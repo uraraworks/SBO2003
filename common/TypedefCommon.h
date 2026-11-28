@@ -1119,6 +1119,7 @@ enum {
 	NPCTYPE_RESERVE4,
 	NPCTYPE_SEARCH2,											/* 検索してついていく2 */
 	NPCTYPE_MIMIC,											/* 宝箱の敵（ふだんは宝箱のふり。調べると正体を現して戦闘２になる） */
+	NPCTYPE_SOCCER,												/* サッカー選手（ボールを敵ゴールへ押していく。コートは CharProcSOCCER.h） */
 	NPCTYPE_MAX
 };
 

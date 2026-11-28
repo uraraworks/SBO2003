@@ -35,6 +35,7 @@
 #include "CharProcSEARCH2.h"
 #include "CharProcSEARCH.h"
 #include "CharProcMOVERAND.h"
+#include "CharProcSOCCER.h"
 /* 傭兵の道さがしを中から確かめるため、protected も見えるようにして読み込む */
 #define protected public
 #include "CharProcMERCENARY.h"
@@ -645,6 +646,102 @@ static void TestEnemyAI2(void)
 	g_aCharInfo.RemoveAt(nChar, 5);
 	g_aMapInfo.RemoveAt(nMap);
 	delete [] aChar;
+}
+
+/* ========================================================================= */
+/* 関数名：	TestSoccer														 */
+/* 内容：	サッカー選手（段階1）：ボールを敵ゴールまで運び、ゴールで定位置へ戻る */
+/*			右へ攻める選手・左へ攻める選手・ボールの後ろ側／同じ行から始める場合 */
+/* ========================================================================= */
+static void TestSoccerOne(int nStartX, int nStartY, int nBallX, int nBallY, int nWantGoal)
+{
+	const SOCCERCOURT &Court = SoccerGetCourt();
+	MAPINFO Map = {};
+	WORD awMap[48 * 70];
+	DWORD adwPC[2], adwNPC[3];
+	CHARINFO *aChar = new CHARINFO[3]();
+	int nMap = g_aMapInfo.GetSize(), nChar = g_aCharInfo.GetSize();
+	WORD wFloor = 0, wWall = 0;
+	for (int i = 0; i < g_wCountMapParts; i ++) {
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE) wFloor = (WORD)i;
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_BLOCK1) wWall = (WORD)i;
+	}
+	std::fill(awMap, awMap + 48 * 70, wFloor);
+	/* コートの四隅は壁 */
+	awMap[Court.nX1 + Court.nY1 * 48] = awMap[Court.nX2 + Court.nY1 * 48] = wWall;
+	awMap[Court.nX1 + Court.nY2 * 48] = awMap[Court.nX2 + Court.nY2 * 48] = wWall;
+	Map.dwID = nMap;
+	Map.nCX = 48;
+	Map.nCY = 70;
+	Map.pwMap = awMap;
+	Map.paTblNoPC = adwPC;
+	Map.dwCountTblNoPC = 1;
+	Map.paTblNoNPC = adwNPC;
+	Map.dwCountTblNoNPC = 2;
+	g_aMapInfo.Add(&Map);
+	for (int i = 0; i < 3; i ++) {
+		PCHARINFO p = &aChar[i];
+		p->dwTblID = nChar + i; p->dwMapID = nMap;
+		p->wHP = p->wMaxHP = 10;
+		p->wGrpMain = CHARGRP_MAIN_NORMAL;
+		p->dwTargetTblID = (DWORD)-1;
+		p->dwX = p->dwY = 1;
+		g_aCharInfo.Add(p);
+	}
+	PCHARINFO pPlayer = &aChar[0], pBall = &aChar[1], pPC = &aChar[2];
+	/* マップに誰かいないと選手は動かないので、通信されない（ログアウト扱い）PC を1人置く */
+	pPC->byGameState = GAMESTATE_LOGOFF;
+	adwPC[0] = pPC->dwTblID; adwPC[1] = (DWORD)-1;
+	adwNPC[0] = pBall->dwTblID; adwNPC[1] = pPlayer->dwTblID; adwNPC[2] = (DWORD)-1;
+	pBall->byNpcType = NPCTYPE_BLOCK2;
+	pBall->dwX = pBall->dwStartX = nBallX; pBall->dwY = pBall->dwStartY = nBallY;
+	pPlayer->byNpcType = NPCTYPE_SOCCER;
+	pPlayer->byGameState = GAMESTATE_MOVE;
+	pPlayer->dwX = pPlayer->dwStartX = nStartX; pPlayer->dwY = pPlayer->dwStartY = nStartY;
+	CCharProcSOCCER Proc;
+	Proc.Create(pPlayer);
+
+	DWORD dwTime = s_dwFakeNow;
+	int nTick = 0, nOut = 0, nGoal = 0, nBallOut = 0;
+	for (; nTick < 200 && nGoal < 2; nTick ++) {
+		dwTime += 500;
+		s_dwFakeNow = dwTime;
+		g_dwTime = dwTime;
+		Proc.Proc(dwTime);
+		/* 選手もボールもコートの外へ出ない */
+		if (pPlayer->dwX < (DWORD)Court.nX1 || pPlayer->dwX > (DWORD)Court.nX2 || pPlayer->dwY < (DWORD)Court.nY1 || pPlayer->dwY > (DWORD)Court.nY2) nOut ++;
+		if (pBall->dwX < (DWORD)Court.nX1 || pBall->dwX > (DWORD)Court.nX2 || pBall->dwY < (DWORD)Court.nY1 || pBall->dwY > (DWORD)Court.nY2) nBallOut ++;
+		/* 選手とボールが同じマスに重ならない */
+		if (pPlayer->dwX == pBall->dwX && pPlayer->dwY == pBall->dwY) nOut ++;
+		nGoal = Proc.GetGoalCount();
+	}
+	printf("soccer start=%d,%d ball=%d,%d goal=%d ticks=%d out=%d ballout=%d\n", nStartX, nStartY, nBallX, nBallY, nGoal, nTick, nOut, nBallOut);
+	if ((nGoal < nWantGoal) || nOut || nBallOut) abort();
+	/* 2回目のゴールで戻した直後なので、ボールは定位置にいる */
+	{
+		DWORD dwBX = pBall->dwX, dwBY = pBall->dwY;
+		printf("soccer ball after goal=%u,%u\n", dwBX, dwBY);
+		if (dwBX != (DWORD)Court.nBallX || dwBY != (DWORD)Court.nBallY) abort();
+	}
+
+	g_aCharInfo.RemoveAt(nChar, 3);
+	g_aMapInfo.RemoveAt(nMap);
+	delete [] aChar;
+}
+
+static void TestSoccer(void)
+{
+	printf("== SOCCER ==\n");
+	DWORD dwNowBack = s_dwFakeNow;
+	/* 右へ攻める（開始位置が左半分）：ボールの手前から・ボールと同じ列から・ボールの手前の別の行から */
+	TestSoccerOne(35, 65, 37, 65, 2);
+	TestSoccerOne(37, 64, 37, 65, 2);
+	TestSoccerOne(36, 66, 37, 65, 2);
+	/* 左へ攻める（開始位置が右半分） */
+	TestSoccerOne(40, 65, 37, 65, 2);
+	TestSoccerOne(37, 66, 37, 65, 2);
+	TestSoccerOne(38, 64, 37, 65, 2);
+	s_dwFakeNow = dwNowBack;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1589,6 +1686,7 @@ static void TestWorld(void)
 	TestSearch2();
 	TestEnemyAI();
 	TestEnemyAI2();
+	TestSoccer();
 
 	/* データには PC がいないので、NPC を複製して PC を作る（ログアウト中 3000 人、うち NLOGIN 人をログイン中にする） */
 	PCHARINFO pTemplate = NULL;

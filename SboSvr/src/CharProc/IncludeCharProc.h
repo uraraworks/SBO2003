@@ -19,6 +19,7 @@
 #include "CharProcSCORE.h"
 #include "CharProcSEARCH.h"
 #include "CharProcSEARCH2.h"
+#include "CharProcSOCCER.h"
 #include "CharProcSTOPRAND.h"
 #include "CharProcUSEMAGIC.h"
 #include "CharProcUSEMAGICPARENT.h"
