@@ -947,7 +947,7 @@ static void PbDrawSpring(HDC hDC, const PINBALLDRAW &D, int sx, int sy, int ty0,
 {
 	const PinballTable &T = PinballGetTable ();
 	const int nSaveL = s_nPzL, nSaveT = s_nPzT, nSaveR = s_nPzR, nSaveB = s_nPzB;		/* 窓に切り取った範囲（終わりに戻す） */
-	const int nFloor = ty0 + PB_LANE_FLOOR, nBottom = nFloor + PBART_SPRING_WELL_H;
+	const int nFloor = ty0 + PB_LANE_FLOOR, nBottom = min (nFloor + PBART_SPRING_WELL_H, sy + PB_VIEW_H);		/* 窓の下端でも切る（画面スクロール中に窓の外へはみ出さない） */
 	const int cx = sx + PbPx (T.nStartX), nHeadY = nFloor + D.nSpring, nCoilTop = nHeadY + PBART_SPRING_HEAD_H;
 	const int nWellL = sx + PB_LANE_L, nWellR = sx + PB_WALL_R + 2;
 	int yy, i;
