@@ -9857,8 +9857,8 @@ void CmdProcHanasu(PWNDINFO pWnd)
 		}
 		return;
 
-	/* 落ち物パズルの掲示板（@h）？ ハイスコアと連勝記録はサーバーが本人にだけ会話の窓で送る */
-	} else if (pChar2->pszNpcSpeech[0] == '@' && pChar2->pszNpcSpeech[1] == 'h') {
+	/* 落ち物パズルの掲示板（@h）・ピンボールの掲示板（@l）？ ハイスコアと連勝記録はサーバーが本人にだけ会話の窓で送る */
+	} else if (pChar2->pszNpcSpeech[0] == '@' && ((pChar2->pszNpcSpeech[1] == 'h') || (pChar2->pszNpcSpeech[1] == 'l'))) {
 		SendCmdTALKRAND (pChar2->dwTblID);
 		pChar2->byDirection = abyDirectionTbl[pChar->byDirection];
 		int nNo = GetWindowID (g_dwMsgIDCommand);
