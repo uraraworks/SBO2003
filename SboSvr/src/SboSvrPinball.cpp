@@ -26,7 +26,11 @@
  *   時間切れで得点が高い方の勝ち（同点は引き分け＝連勝は続き、両者とも席に残る）。途中で席を立つ・切断・離れたら残った側の勝ち。
  *   勝った側は席に残ってひとり用に戻り（次の乱入を受け付ける）、負けた側は席を立つ。連勝は台（席）ごと。
  *   両方の盤は、対戦相手と近くの人の全員に届く（相手の盤は後追い補間で描く）。
- *   ゲームの結果（得点・勝敗・連勝）は FinishResult の 1 か所に集めてある（記録＝ランキングは次の段階。そこに足す）。
+ *   ゲームの結果（得点・勝敗・連勝）は FinishResult の 1 か所に集めてある（記録＝ランキングはそこで足す）。
+ * ランキング（落ち物パズルの記録と同じ作り。型は common/FallingPuzzle.h の PuzzleRecordList）：
+ *   ハイスコア＝ひとり練習のゲームオーバー時の得点（対戦の得点は含めない）、連勝記録＝対戦の連勝数（2 連勝以上。勝つたびにその連勝数で足す）。
+ *   g_PinballScoreRec・g_PinballStreakRec に持つ（上位 10 件・1 キャラ 1 件・同点は先着）。保存は SaveLoad/SboSvrSaveLoadPinballRecord.cpp
+ *   （SBODATA/SboDataPinballRecord.dat）。台詞が "@l" のNPC（マップのメッセージなら "@l" だけの文）で見られる（PinballRecordTalk）。
  */
 #include "include.h"
 #include "Glbldata.h"
@@ -35,6 +39,8 @@
 #include "SboSvrPinball.h"
 #include "../../common/Pinball.h"
 #include "../../common/PinballInfo.h"
+#include "../../common/FallingPuzzle.h"
+#include "SboSvrPuzzle.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -202,10 +208,15 @@ static void VsClear(PINBALLTABLE &Table)
 	Table.nWinStreak = 0;
 }
 
-/* ゲームの結果（得点・勝敗・連勝）。ゲームが終わる時に必ずここを通る。記録（ランキング）を足す時はここに足す */
+/* ゲームの結果（得点・勝敗・連勝）。ゲームが終わる時に必ずここを通る。記録（ランキング）はここで足す：
+   ひとり用のゲームオーバーの得点→ハイスコア、対戦の勝ちの連勝数（2 以上）→連勝記録（同じ名前は良い方だけ残るので、勝つたびに足してよい） */
 static void FinishResult(const PINBALLRESULT &R)
 {
-	(void)R;
+	if (R.nKind == PBRESULT_SOLO) {
+		PinballRecordScore (R.szName, R.dwScore);
+	} else if (R.nKind == PBRESULT_WIN) {
+		PinballRecordStreak (R.szName, (DWORD)R.nStreak);
+	}
 }
 
 /* 結果を作って FinishResult へ渡す */
@@ -295,6 +306,26 @@ static int CountRemain(const PINBALLTABLE &Table)
 	return (nMs + 999) / 1000;
 }
 
+static DWORD FindPartnerNpc(PCHARINFO pNpc, const PINBALLPARAM &Param);
+
+/* 得点の帯を出す側。ペアの台は、隣の台の盤に重ならないよう、左の台は左・右の台は右に出す（台の設定の帯の側より優先）。ペアが無ければ台の設定どおり */
+static int BandSide(const PINBALLTABLE &Table, PCHARINFO pNpc)
+{
+	if (pNpc != NULL && Table.Param.nPair > 0) {
+		DWORD dwPartner = FindPartnerNpc (pNpc, Table.Param);
+		PCHARINFO pPartner = (dwPartner != PINBALL_NOCHAR) ? g_aCharInfo[dwPartner] : NULL;
+		if (pPartner != NULL) {
+			if (pPartner->dwX > pNpc->dwX) {
+				return PUZZLESIDE_LEFT;
+			}
+			if (pPartner->dwX < pNpc->dwX) {
+				return PUZZLESIDE_RIGHT;
+			}
+		}
+	}
+	return Table.Param.nSide;
+}
+
 /* 台の状態のパケットを作る。byKind: FULL=状態 OVER=終わり（本人向け） NONE=消す。byMine は送る相手ごとに書き換える */
 static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf, BOOL bFlash)
 {
@@ -307,7 +338,7 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 	ZeroMemory (&Head, sizeof (Head));
 	Head.byCmd		= CMD_PINBALLSTATE;
 	Head.byKind		= byKind;
-	Head.bySide		= (BYTE)Table.Param.nSide;
+	Head.bySide		= (BYTE)BandSide (Table, pNpc);
 	Head.byIdle		= (BYTE)(bIdle ? PINBALLIDLE_ON : 0);
 	Head.byOver		= (BYTE)((bIdle && Table.bOverShow) ? 1 : 0);
 	Head.byPhase	= (BYTE)g.nPhase;
@@ -583,16 +614,16 @@ static void EndVs(int nTable, PCHARINFO pSkip)
 }
 
 /* 対戦の勝ち・引き分けの知らせ（連勝は 2 以上で付く）。席の人（取れる人）だけに送る */
-static void TellVsResult(PCHARINFO pWin, int nStreak, PCHARINFO pTell1, PCHARINFO pTell2)
+static void TellVsResult(PCHARINFO pWin, int nStreak, DWORD dwScoreHi, DWORD dwScoreLo, PCHARINFO pTell1, PCHARINFO pTell2)
 {
-	char szMsg[128];
+	char szMsg[160];
 
 	if (pWin == NULL) {
-		strcpy (szMsg, "引き分け！");
+		sprintf (szMsg, "%u点対%u点で引き分け！", (unsigned)dwScoreHi, (unsigned)dwScoreLo);
 	} else if (nStreak >= PB_STREAK_MIN) {
-		sprintf (szMsg, "%sの勝ち！ %sの%d連勝！", pWin->szName, pWin->szName, nStreak);
+		sprintf (szMsg, "%u点対%u点で%sの勝ち！ %sの%d連勝！", (unsigned)dwScoreHi, (unsigned)dwScoreLo, pWin->szName, pWin->szName, nStreak);
 	} else {
-		sprintf (szMsg, "%sの勝ち！", pWin->szName);
+		sprintf (szMsg, "%u点対%u点で%sの勝ち！", (unsigned)dwScoreHi, (unsigned)dwScoreLo, pWin->szName);
 	}
 	if (pTell1) {
 		SendCmdSYSMSG (pTell1->pID, szMsg);
@@ -617,7 +648,7 @@ static void VsResolve(int nA, int nB, int nJudge, BOOL bNotifyA, BOOL bNotifyB)
 		/* 引き分け：連勝は途切れない。両者とも席に残る */
 		ReportResult (A, pA, PBRESULT_DRAW, dwSb, A.nWinStreak);
 		ReportResult (B, pB, PBRESULT_DRAW, dwSa, B.nWinStreak);
-		TellVsResult (NULL, 0, bNotifyA ? pA : NULL, bNotifyB ? pB : NULL);
+		TellVsResult (NULL, 0, dwSa, dwSb, bNotifyA ? pA : NULL, bNotifyB ? pB : NULL);
 		EndVs (nA, bNotifyA ? NULL : pA);
 		EndVs (nB, bNotifyB ? NULL : pB);
 	} else {
@@ -630,7 +661,7 @@ static void VsResolve(int nA, int nB, int nJudge, BOOL bNotifyA, BOOL bNotifyB)
 		W.nWinStreak = PinballStreakNext (W.nWinStreak, 1);
 		ReportResult (W, pW, PBRESULT_WIN, bAWin ? dwSb : dwSa, W.nWinStreak);
 		ReportResult (L, pL, PBRESULT_LOSE, bAWin ? dwSa : dwSb, 0);
-		TellVsResult (pW, W.nWinStreak, bNotifyW ? pW : NULL, bNotifyL ? pL : NULL);
+		TellVsResult (pW, W.nWinStreak, bAWin ? dwSa : dwSb, bAWin ? dwSb : dwSa, bNotifyW ? pW : NULL, bNotifyL ? pL : NULL);
 		EndVs (bAWin ? nA : nB, bNotifyW ? NULL : pW);
 		/* 負けた側は、対戦ではなくなったので連勝を 0 にする（席を立つのは呼んだ側） */
 		L.nWinStreak = 0;
@@ -1331,4 +1362,96 @@ void PinballOnLeave(PCHARINFO pChar)
 	if (FindSeat (pChar, &nTable)) {
 		Leave (nTable, FALSE, FALSE);
 	}
+}
+
+/* ========================================================================= */
+/* ランキング（ハイスコア・連勝記録）										 */
+/* ========================================================================= */
+
+#define PINBALL_RECORD_PAGE		(5)			/* メッセージ窓 1 画面の行数（この行数ごとに入力待ちを入れる） */
+
+PuzzleRecordList g_PinballScoreRec;
+PuzzleRecordList g_PinballStreakRec;
+
+void PinballRecordClear(void)
+{
+	g_PinballScoreRec.Clear ();
+	g_PinballStreakRec.Clear ();
+}
+
+int PinballRecordScore(LPCSTR pszName, DWORD dwScore)
+{
+	return g_PinballScoreRec.Add (pszName, dwScore, PuzzleDateJst ());
+}
+
+int PinballRecordStreak(LPCSTR pszName, DWORD dwStreak)
+{
+	if (dwStreak < PUZZLE_STREAK_MIN) {
+		return 0;
+	}
+	return g_PinballStreakRec.Add (pszName, dwStreak, PuzzleDateJst ());
+}
+
+BOOL PinballIsRecordNpc(PCHARINFO pNpc)
+{
+	return pNpc && (pNpc->byNpcType != NPCTYPE_INIT) && pNpc->pszNpcSpeech &&
+		(pNpc->pszNpcSpeech[0] == '@') && (pNpc->pszNpcSpeech[1] == 'l');
+}
+
+BOOL PinballIsRecordText(LPCSTR pszMsg)
+{
+	return pszMsg && (pszMsg[0] == '@') && (pszMsg[1] == 'l');
+}
+
+/* 掲示板に出す文（ハイスコア上位 10 件→連勝記録上位 10 件。@1=改行・@0=入力待ち・最後は @2）。作りは PuzzleRecordMessage と同じ */
+void PinballRecordMessage(char *pszOut, int nSize)
+{
+	std::vector<std::string> aLine;
+	std::string str;
+	int i, nLimit = (nSize < MAX_TALKMSG ? nSize : MAX_TALKMSG) - 8;
+	char sz[160];
+
+	aLine.push_back ("【ピンボール ハイスコア】");
+	if (g_PinballScoreRec.nCount == 0) {
+		aLine.push_back ("まだ記録がありません。");
+	}
+	for (i = 0; i < g_PinballScoreRec.nCount; i ++) {
+		sprintf (sz, "%d位 %s %u点", i + 1, RecordShortName (g_PinballScoreRec.aRec[i].szName).c_str (), g_PinballScoreRec.aRec[i].dwValue);
+		aLine.push_back (sz);
+	}
+	aLine.push_back ("【ピンボール 連勝記録】");
+	if (g_PinballStreakRec.nCount == 0) {
+		aLine.push_back ("まだ記録がありません。");
+	}
+	for (i = 0; i < g_PinballStreakRec.nCount; i ++) {
+		sprintf (sz, "%d位 %s %u連勝", i + 1, RecordShortName (g_PinballStreakRec.aRec[i].szName).c_str (), g_PinballStreakRec.aRec[i].dwValue);
+		aLine.push_back (sz);
+	}
+	for (i = 0; i < (int)aLine.size (); i ++) {
+		std::string strAdd = aLine[i];
+
+		if (i + 1 < (int)aLine.size ()) {
+			strAdd += (((i + 1) % PINBALL_RECORD_PAGE) == 0) ? "@0" : "@1";
+		}
+		if ((int)(str.size () + strAdd.size ()) > nLimit) {
+			break;
+		}
+		str += strAdd;
+	}
+	if ((str.size () >= 2) && (str[str.size () - 2] == '@') && ((str[str.size () - 1] == '1') || (str[str.size () - 1] == '0'))) {
+		str.resize (str.size () - 2);		/* 入りきらずに切った時の、末尾の改行・入力待ちは付けない */
+	}
+	str += "@2";
+	SboTextCopy (pszOut, nSize, str.c_str ());
+}
+
+void PinballRecordTalk(PCHARINFO pChar, PCHARINFO pNpc)
+{
+	char szMsg[MAX_TALKMSG];
+
+	if (!PinballIsRecordNpc (pNpc) || (pChar->byNpcType != NPCTYPE_INIT)) {
+		return;
+	}
+	PinballRecordMessage (szMsg, sizeof (szMsg));
+	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szMsg);
 }

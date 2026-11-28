@@ -20,5 +20,17 @@ extern void PinballProc(void);												/* 周期処理（g_dwTime の経過�
 extern void PinballOnLeave(PCHARINFO pChar);								/* 切断・マップ移動などで席を立たせて台の状態を片付ける（本人へは何も送らない） */
 extern int  PinballSeatCount(void);											/* 今座っている人の数（テスト用） */
 extern int  PinballIdleCount(void);											/* 表に載っている待機中の台の数（テスト用） */
+
+/* ランキング（ピンボール全体で 1 つずつ。上位 PUZZLE_RECORD_MAX 件・1 キャラ 1 件・同点は先着。型は落ち物と同じ PuzzleRecordList。保存は SaveLoad/SboSvrSaveLoadPinballRecord.cpp） */
+struct PuzzleRecordList;
+extern PuzzleRecordList g_PinballScoreRec;									/* ハイスコア（ひとり練習のゲームオーバー時の得点） */
+extern PuzzleRecordList g_PinballStreakRec;									/* 連勝記録（対戦の連勝数） */
+extern void PinballRecordClear(void);										/* 記録を全部消す（終了時・読み込み前） */
+extern int  PinballRecordScore(LPCSTR pszName, DWORD dwScore);				/* ハイスコアに足す（順位 1〜10 か、入らなければ 0） */
+extern int  PinballRecordStreak(LPCSTR pszName, DWORD dwStreak);			/* 連勝記録に足す（2 連勝以上だけ。順位 1〜10 か 0） */
+extern BOOL PinballIsRecordNpc(PCHARINFO pNpc);								/* 台詞が "@l" で始まる掲示板NPCか（ハイスコア・連勝記録を見せる） */
+extern BOOL PinballIsRecordText(LPCSTR pszMsg);								/* マップのメッセージ（調べるマス）が "@l" で始まるか */
+extern void PinballRecordTalk(PCHARINFO pChar, PCHARINFO pNpc);				/* 掲示板NPCに話しかけた（本人にだけメッセージで出す） */
+extern void PinballRecordMessage(char *pszOut, int nSize);					/* 掲示板に出す文を作る（テスト用に外へ出している。@1=改行・@0=入力待ち） */
 struct PinballGame;
 extern PinballGame *PinballGetGame(PCHARINFO pChar);						/* 座っている人のゲーム（座っていなければ NULL。テスト用） */

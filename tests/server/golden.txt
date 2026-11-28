@@ -2632,6 +2632,21 @@ record api scores=1 streaks=1 max=1 top=1 date=1
 board empty text=2
 board full counts=10,10 len<max=1 tenth=2 end=1
 record done seats=0
+== AV6. Pinball records ==
+pinrec empty=00
+pinrec add 1 1 3 0
+pinrec add2 0 0 1
+pinrec streak 0 1 1 0
+pinrec order scores=3 top=A/9000 2nd=B/8000 streaks=2 top=B/3 puzzle=00 date=20261125
+pinrec board A=1 B=0 head=1 streakHead=1 top=1 cut=1 notPuzzle=1
+pinrec speech l=1 h=0
+pinrec board parts A=1 B=0 head=1 plain=1
+pinrec msg len<max=1 end=1
+pinrec save=1 cleared=0 load=1 same=1 counts=4,2 puzzle=00
+pinrec after load addLow=0 addHigh=1
+pinrec api scores=1 streaks=1 max=1 top=1 date=1
+pinrec board empty text=2
+pinrec done
 == AW. SBO Janjan table ==
 jan subgame add ok=1 info=1 ticket=1 x2 cpu=2
 jan speech no=1 old=-1 none=-1

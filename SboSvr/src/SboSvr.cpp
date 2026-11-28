@@ -319,6 +319,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			SaveMarket ();
 			SaveRecycle ();
 			SavePuzzleRecord ();
+			SavePinballRecord ();
 			SaveFlagNameInfo ();
 			SaveFlagGroupInfo ();
 			SaveTalkInfo ();
@@ -513,6 +514,7 @@ BOOL OnCreate(HWND hWnd)
 	LoadMarket ();
 	LoadRecycle ();
 	LoadPuzzleRecord ();
+	LoadPinballRecord ();
 	LoadFlagNameInfo ();
 	LoadFlagGroupInfo ();
 	LoadTalkInfo ();
@@ -637,6 +639,7 @@ void OnDestroy(HWND hWnd)
 	SaveMarket ();				/* 取引所の出品・売上の保存 */
 	SaveRecycle ();				/* リサイクルボックスの中身・記録の保存 */
 	SavePuzzleRecord ();		/* 落ち物パズルのハイスコア・連勝記録の保存 */
+	SavePinballRecord ();		/* ピンボールのハイスコア・連勝記録の保存 */
 	SaveFlagNameInfo ();		/* フラグの名前表の保存 */
 	SaveFlagGroupInfo ();		/* フラグのグループの保存 */
 	SaveTalkInfo ();			/* 会話データの保存 */
@@ -762,6 +765,7 @@ void OnDestroy(HWND hWnd)
 	MarketClear ();
 	RecycleClear ();
 	PuzzleRecordClear ();
+	PinballRecordClear ();
 
 	for (i = 0; i < g_aFlagNameInfo.GetSize (); i ++) {
 		SAFE_DELETE (g_aFlagNameInfo[i]);

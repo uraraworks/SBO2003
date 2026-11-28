@@ -324,6 +324,14 @@ void EventProc_MSG(PCHARINFO pChar, PEVENTINFO pEvent, BYTE byData)
 				SendCmdMAPMSG (pChar->pID, szRecord);
 				break;
 			}
+			/* 文が「@l」で始まるメッセージは、ピンボールのランキングの掲示板（同じ作り） */
+			if (PinballIsRecordText (pMsgTmp) && (pChar->byNpcType == NPCTYPE_INIT)) {
+				char szRecord[MAX_TALKMSG];
+
+				PinballRecordMessage (szRecord, sizeof (szRecord));
+				SendCmdMAPMSG (pChar->pID, szRecord);
+				break;
+			}
 			SendCmdMAPMSG (pChar->pID, pMsgTmp);
 		}
 		break;

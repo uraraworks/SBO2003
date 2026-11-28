@@ -26,6 +26,7 @@
 #include "SboSvrNpcRoute.h"
 #include "SboSvrRecycle.h"
 #include "SboSvrPuzzle.h"
+#include "SboSvrPinball.h"
 #include "../common/FallingPuzzle.h"
 #include "../common/PinballInfo.h"
 #include "../common/Janjan.h"
@@ -2855,6 +2856,17 @@ static std::string PuzzleRecordJson(const PuzzleRecordList &L, const char *pszVa
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataPuzzleRecords()
 {
 	s_strResult = "{\"scores\":" + PuzzleRecordJson(g_PuzzleScoreRec, "score") + ",\"streaks\":" + PuzzleRecordJson(g_PuzzleStreakRec, "streak") +
+			",\"max\":" + JsonNum(PUZZLE_RECORD_MAX) + "}";
+	return s_strResult.c_str();
+}
+
+/*
+ * ピンボールのハイスコアと連勝記録（docs/pinball.md）。読むだけ。形は落ち物パズルの SboWebDataPuzzleRecords と同じ
+ *   scores … ハイスコア（ひとり練習のゲームオーバー時の得点）、streaks … 連勝記録（対戦の連勝数）、max … 残す件数
+ */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataPinballRecords()
+{
+	s_strResult = "{\"scores\":" + PuzzleRecordJson(g_PinballScoreRec, "score") + ",\"streaks\":" + PuzzleRecordJson(g_PinballStreakRec, "streak") +
 			",\"max\":" + JsonNum(PUZZLE_RECORD_MAX) + "}";
 	return s_strResult.c_str();
 }

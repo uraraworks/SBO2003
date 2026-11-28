@@ -811,7 +811,7 @@ BOOL PuzzleIsRecordText(LPCSTR pszMsg)
 #define PUZZLE_RECORD_PAGE		(5)			/* メッセージ窓 1 画面の行数（この行数ごとに入力待ちを入れる） */
 
 /* 名前を表示幅 PUZZLE_RECORD_NAMEW に切る（文字の途中で切らない。切った時は「…」を付ける）。制御コードの印 '@' は全角に直す */
-static std::string RecordShortName(LPCSTR pszName)
+std::string RecordShortName(LPCSTR pszName)
 {
 	std::string str;
 	int nWidth = 0, nTotal = 0, i;

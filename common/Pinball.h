@@ -176,7 +176,7 @@ typedef struct _PBCIRCLE {
 #define PB_PIVOT_LX			(38)
 #define PB_PIVOT_RX			(109)
 #define PB_PIVOT_Y			(200 + PB_YOFS)
-#define PB_LANE_FLOOR		(216 + PB_YOFS)	/* 打ち出しレーンの床 */
+#define PB_LANE_FLOOR		(204 + PB_YOFS)	/* 打ち出しレーンの床 */
 #define PB_LANE_SEPA_TOP	(84)		/* 仕切りの上の端（盤の上の方まで続く） */
 #define PB_SEG_MAX			(20)
 
