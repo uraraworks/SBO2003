@@ -595,6 +595,7 @@ NPC（`char`）の台詞（`szNpcSpeech`）を **`@t` + 番号**（例 `@t012`�
 | `/api/data/tiles` | `{id, x?, y?, w?, h?}` | マップのマス目（`id` は `map` の番号） |
 | `/api/data/chests` | `{}` | 全マップの宝箱の一覧（読むだけ） |
 | `/api/data/dungeon/records` | `{id?, versionNo?, theme?}` | 日替わりダンジョンの版と最短記録（読むだけ。版ごとに上位 20 件。`seed`・`genVer`・`themeRef`（`theme: true` で写しの中身）が同じなら同じ形。仕様は `docs/dungeon-gen.md` の「番外編 段階2」） |
+| `/api/data/pinball/records` | なし | ピンボールのハイスコアと連勝記録（読むだけ。上位 `max`＝10 件ずつ。`scores`＝`{rank,name,score,date}`（ひとり練習のゲームオーバー時の得点）・`streaks`＝`{rank,name,streak,date}`（対戦の連勝数。2 連勝以上）。1 キャラ 1 件・同点は先に達成した方が上。日付は日本時間。ゲーム内では台詞が `@l` の NPC に話しかけると見られる。保存先は `SBODATA/SboDataPinballRecord.dat`。仕様は `docs/pinball.md`） |
 | `/api/data/puzzle/records` | なし | 落ち物パズルのハイスコアと連勝記録（読むだけ。上位 `max`＝10 件ずつ。`scores`＝`{rank,name,score,date}`・`streaks`＝`{rank,name,streak,date}`。1 キャラ 1 件・同点は先に達成した方が上。日付は日本時間。ゲーム内では台詞が `@h` の NPC に話しかけると見られる。保存先は `SBODATA/SboDataPuzzleRecord.dat`。仕様は `docs/falling-puzzle.md`） |
 | `/api/data/dungeon/rebuild` | `{id}` | 日替わりダンジョン（`subGame` の `detail.byRebuildMode` が 1）を今すぐ作り直す（書き込みキーだけ。中の組は外へ戻り、新しいランダムなシードの版になる） |
 | `/api/data/market` | `{}` | 取引所の出品（出品中・期限切れ）とアカウントごとの出品数・売上（読むだけ。下の「取引所」） |
@@ -623,6 +624,7 @@ NPC（`char`）の台詞（`szNpcSpeech`）を **`@t` + 番号**（例 `@t012`�
 | `sbo_chests` | 全マップの宝箱の一覧（読むだけ） |
 | `sbo_dungeon_records` | 日替わりダンジョンの版と最短記録（読むだけ） |
 | `sbo_puzzle_records` | 落ち物パズルのハイスコアと連勝記録（読むだけ） |
+| `sbo_pinball_records` | ピンボールのハイスコアと連勝記録（読むだけ） |
 | `sbo_dungeon_rebuild` | 日替わりダンジョンを今すぐ作り直す（書き込みキーだけ。すぐ動く） |
 | `sbo_market` | 取引所の出品とアカウントごとの出品数・売上（読むだけ） |
 | `sbo_recycle` | リサイクルボックスの箱ごとの中身と、入れた・もらった記録（読むだけ） |

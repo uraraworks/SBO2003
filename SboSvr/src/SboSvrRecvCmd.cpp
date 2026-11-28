@@ -341,6 +341,7 @@ extern BOOL SaveLeaveInfo				(void);								/* 預かり所情報保存 */
 extern BOOL SaveMarket					(void);								/* 取引所の出品・売上保存 */
 extern BOOL SaveRecycle					(void);								/* リサイクルボックスの中身・記録保存 */
 extern BOOL SavePuzzleRecord			(void);								/* 落ち物パズルのハイスコア・連勝記録保存 */
+extern BOOL SavePinballRecord			(void);								/* ピンボールのハイスコア・連勝記録保存 */
 extern BOOL SaveSubGameInfo				(void);								/* サブゲーム情報保存 */
 extern BOOL SaveJobInfo					(void);								/* 職業情報情報保存 */
 extern BOOL SaveMagicUserInfo			(void);								/* 魔法利用者情報情報保存 */
@@ -5470,6 +5471,7 @@ void RecvDataProcSAVEMAP(PBYTE pData, DWORD dwDataSize)
 	SaveMarket ();
 	SaveRecycle ();
 	SavePuzzleRecord ();
+	SavePinballRecord ();
 	WebThreadRenew ();
 
 	PCHARINFO pChar = g_aCharInfo[pPara->dwTblID];
@@ -8450,6 +8452,13 @@ void RecvDataProcTALKRAND(PBYTE pData, DWORD dwDataSize)
 	if (PuzzleIsRecordNpc (pChar)) {
 		if ((s_nCharNoRecv >= 0) && IsNearRecvChar (pChar, 2)) {
 			PuzzleRecordTalk (g_aCharInfo[s_nCharNoRecv], pChar);
+		}
+		return;
+	}
+	/* ピンボールの掲示板（台詞が「@l」で始まる）？ ハイスコアと連勝記録を、話しかけた本人にだけ出す */
+	if (PinballIsRecordNpc (pChar)) {
+		if ((s_nCharNoRecv >= 0) && IsNearRecvChar (pChar, 2)) {
+			PinballRecordTalk (g_aCharInfo[s_nCharNoRecv], pChar);
 		}
 		return;
 	}

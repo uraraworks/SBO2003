@@ -39,3 +39,4 @@ extern BOOL PuzzleIsRecordNpc(PCHARINFO pNpc);								/* 台詞が "@h" で始�
 extern BOOL PuzzleIsRecordText(LPCSTR pszMsg);								/* マップのメッセージ（調べるマス）が "@h" で始まるか（ランキングの掲示板パーツ。ハイスコア・連勝記録を見せる） */
 extern void PuzzleRecordTalk(PCHARINFO pChar, PCHARINFO pNpc);				/* 掲示板NPCに話しかけた（本人にだけ、ハイスコアと連勝記録をメッセージで出す） */
 extern void PuzzleRecordMessage(char *pszOut, int nSize);					/* 掲示板に出す文を作る（テスト用に外へ出している。@1=改行・@0=入力待ち） */
+extern std::string RecordShortName(LPCSTR pszName);					/* 掲示板に出す名前（表示幅 12 で切る。ピンボールのランキングも使う） */

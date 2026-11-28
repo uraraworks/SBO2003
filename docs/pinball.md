@@ -136,9 +136,18 @@
 
 - サブゲームの種別を足す時の注意：`SboSvrSubGameProc.cpp` の周期処理の表 `SubGameProcTbl`（`SUBGAMEID_*` の並びと同じ順）にも、その種別の項目（周期処理が無ければ NULL）を足す。表が足りないと、情報が1件あるだけで表の外を読んで、サーバーが落ちる恐れがある（ピンボール=種別6 の追加時に起きた。`SubGameProc` に範囲チェックも入れてある）。
 
+## ランキング（記録）
+
+落ち物パズルのランキング（`docs/falling-puzzle.md` の「記録」）と同じ作りです。結果（得点・勝敗・連勝）はサーバーの `FinishResult` の 1 か所に集まり、ここで記録を足します。
+
+- **記録するもの**：ピンボール全体でひとつ。**ハイスコア**＝ひとり練習のゲームオーバー時の得点（対戦の得点は含めない）、**連勝記録**＝対戦の連勝数（2 以上。勝つたびにその連勝数で足し、同じキャラは良い方だけ残る）。どちらも上位 10 件・1 キャラ名につき最高 1 件・同じ値は先に達成した方が上・値 0 と名前なしは載らない。名前（UTF-8）・値・達成日（日本時間）を持つ。型は落ち物と同じ `common/FallingPuzzle.h` の `PuzzleRecordList`（`g_PinballScoreRec`・`g_PinballStreakRec`。落ち物の記録とは別のもの）。
+- **保存**：`SBODATA/SboDataPinballRecord.dat`（`SaveLoad/SboSvrSaveLoadPinballRecord.cpp`。落ち物の `SboDataPuzzleRecord.dat` と同じ形式・同じ保存と読み込みの時機。ファイルがなければ空で始まり、空のまま新しくファイルは作らない）。管理者の編集・削除の機能はない。
+- **見る**：台詞が `@l` の NPC（掲示板）に話しかけると、ハイスコアと連勝記録の上位 10 件が複数行のメッセージで出る（見出しは「【ピンボール ハイスコア】」「【ピンボール 連勝記録】」。5 行ごとに待ち。名前は表示幅 12 で省略。記録が空なら「まだ記録がありません。」）。マップのメッセージ（調べるマス）の文を `@l` だけにすると、調べた本人にだけ同じランキングが出る（`EventProc_MSG`）。**NPC の掲示板は台の座る場所のマスから離れた場所に置く**。台詞の印は、使用中の `@a b c d g h i j k m p q r t x y`・`@5 @6 @7` と重ならない `@l` にしている（`@h`＝落ち物、`@i`＝ピンボールの台）。
+- **API**：読むだけの `/api/data/pinball/records`（管理ページ用は `/api/admin/data/pinball/records`、MCP は `sbo_pinball_records`。`docs/ai-data.md`）。`{scores:[{rank,name,score,date}], streaks:[{rank,name,streak,date}], max}`。
+- **テスト**：`tests/server/test_main.cpp` の AV6（登録順・保存と読み直し・掲示板 `@l`・API）。並びのロジック（`PuzzleRecordList`）は `falling_puzzle_test.cpp`。
+
 ## 後で足す所
 
-- 記録（ランキング）：結果（得点・勝敗・連勝）はサーバーの `FinishResult` の 1 か所に集まる（ひとり用のゲームオーバー・対戦の勝ち・負け・引き分け）。落ち物の `PuzzleRecordScore`・`PuzzleRecordStreak` と同じ作りの記録をここで足す。
 - 対戦の拡張：今は得点を競うだけ。片方のコンボで相手へお邪魔（例：相手の球の追加・ターゲット復活）を送る形にするなら、落ち物の `AddPending` に当たるものを `PinballGame` に足し、`VsResolve` の前後で相手の台へ送る。
 - 台の設定の追加：球数・得点・ボールセーブ・コンボ・盤の位置・座る場所はサブゲーム情報になった（「台の作り方」）。重力・バンパーやターゲットの配置などの盤の形は、今は `PinballTable`（`Pinball.h`）の定数。台ごとに変えるなら、`PinballTable` を台の設定から作り、通信の `byTargets`（8 まで）・`wFlash`（16 まで）のビット数を広げる。
 - 効果音（バンパー・フリッパー・壁）：落ち物の `CMD_PUZZLESE` と同じ作りで足せる（今は音なし）。

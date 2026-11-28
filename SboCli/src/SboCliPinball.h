@@ -60,7 +60,7 @@ extern BOOL PinballArtHasSpring(void);							/* 部品シートにバネの絵�
 #define PBART_SPRING_COIL_W	(16)
 #define PBART_SPRING_COIL_H	(16)
 #define PBART_SPRING_DEPTH	(12)	/* 溜め切った時に沈むドット数 */
-#define PBART_SPRING_WELL_H	(24)	/* レーンの床（PB_LANE_FLOOR）から下へ、バネの穴の深さ（ドット）。盤の下端（窓の下端）より下へはみ出して描く */
+#define PBART_SPRING_WELL_H	(20)	/* レーンの床（PB_LANE_FLOOR）から下へ、バネの穴の深さ（ドット）。盤の下端（窓の下端）より下へはみ出して描く */
 #define PBART_SPRING_BACK_MS	(100)	/* 離してバネが元に戻るまで(ms) */
 
 extern void RecvDataProcPINBALLSTATE(PBYTE pData, DWORD dwDataSize);	/* 受信データ処理(ピンボールの状態) */

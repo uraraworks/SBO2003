@@ -25,6 +25,7 @@
 #include "SboSvrSaveLoadMarket.h"
 #include "SboSvrSaveLoadRecycle.h"
 #include "SboSvrSaveLoadPuzzleRecord.h"
+#include "SboSvrSaveLoadPinballRecord.h"
 
 
 /* Copyright(C)URARA-works 2003-2005 */

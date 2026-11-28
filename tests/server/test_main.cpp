@@ -1366,6 +1366,7 @@ static void TestPuzzleVs(const std::vector<int> &aLogin);
 static void TestPuzzleIdle(const std::vector<int> &aLogin);
 static void TestPuzzleSeat(const std::vector<int> &aLogin);
 static void TestPuzzleRecord(const std::vector<int> &aLogin);
+static void TestPinballRecord(const std::vector<int> &aLogin);
 static void TestMaze(const std::vector<int> &aLogin);
 static void TestJan(const std::vector<int> &aLogin);
 static void TestLandSugoroku(const std::vector<int> &aLogin);
@@ -2066,6 +2067,8 @@ static void TestWorld(void)
 	TestPuzzleSeat(aLogin);
 	/* AV5. 落ち物パズルの INSERT COIN の案内（座る場所に立つと本人にだけ）・連勝・ハイスコアと連勝記録（保存・掲示板 @h・API） */
 	TestPuzzleRecord(aLogin);
+	/* AV6. ピンボールのランキング（ハイスコア・連勝記録の登録・保存と読み直し・掲示板 @l・API） */
+	TestPinballRecord(aLogin);
 	/* AW. SBOじゃん（座る場所・コイン・手牌の出し分け・CPU の進行・ロン／鳴き・時間切れ・流局・片付け・観戦） */
 	TestJan(aLogin);
 	/* AW. 迷路対戦の台（サブゲーム情報＋台詞 @k<番号>・座る・進む・壁・不正な操作・勝ち・やり直し・席を立つ・観戦・片付け） */
@@ -8282,6 +8285,9 @@ extern BOOL LoadPuzzleRecord(void);
 extern BOOL LoadRecycle(void);
 extern "C" const char *SboWebDataRecycle();
 extern "C" const char *SboWebDataPuzzleRecords();
+extern BOOL SavePinballRecord(void);
+extern BOOL LoadPinballRecord(void);
+extern "C" const char *SboWebDataPinballRecords();
 static std::string SwapApi(int nMap, const char *pszJson);
 static void SwapRestore(PMAPINFO p, const MAPINFO &Bak);
 static void MimicExamine(PCHARINFO pPC);
@@ -19354,6 +19360,129 @@ static void TestPuzzleRecord(const std::vector<int> &aLogin)
 	SavePuzzleRecord();
 	g_dwTime = dwTimeBack;
 	printf("record done seats=%d\n", PuzzleSeatCount());
+}
+
+/* ------------------------------------------------------------------------- */
+/* AV6. ピンボールのランキング（ハイスコア・連勝記録）。落ち物パズルの AV5 と同じ形	 */
+/*   記録の足し方（1 キャラ 1 件・連勝は 2 以上・同点は先着）・掲示板（NPC と調べるマス）・保存と読み直し・API。	 */
+/*   台に座って遊ぶ流れ（ゲームオーバー・対戦の勝ち）が FinishResult から足す所は、盤面のテスト（pinball_test.cpp）と docs の通り	 */
+/* ------------------------------------------------------------------------- */
+static void TestPinballRecord(const std::vector<int> &aLogin)
+{
+	printf("== AV6. Pinball records ==\n");
+	if (aLogin.size() < 2) return;
+	s_pSpLogin = &aLogin;
+	PCHARINFO pA = g_aCharInfo[aLogin[0]], pB = g_aCharInfo[aLogin[1]];
+	int anConn[2] = { DgTestConn(pA), DgTestConn(pB) };
+	DWORD dwMapBack = pA->dwMapID, dwXBack = pA->dwX, dwYBack = pA->dwY;
+	DWORD dwMapBackB = pB->dwMapID, dwXBackB = pB->dwX, dwYBackB = pB->dwY;
+	char aszNameBack[2][MAX_CHARNAMEBUF];
+
+	strcpy(aszNameBack[0], pA->szName); strcpy(aszNameBack[1], pB->szName);
+	strcpy(pA->szName, "甲"); strcpy(pB->szName, "乙");
+	QuestMovePC(pB, (int)pA->dwMapID, (int)pA->dwX, (int)pA->dwY);
+	QuestMovePC(pA, (int)pA->dwMapID, (int)pA->dwX, (int)pA->dwY);
+	PinballRecordClear();
+	PuzzleRecordClear();
+	g_dwPuzzleNowOverride = 1795575600u;			/* 2026-11-25（日本時間） */
+	printf("pinrec empty=%d%d\n", g_PinballScoreRec.nCount, g_PinballStreakRec.nCount);
+	MockTrace(1);
+
+	/* 1. 登録：1 キャラ 1 件・同点は先着・連勝は 2 以上だけ・名前なしと 0 は載らない。落ち物の記録とは別 */
+	printf("pinrec add %d %d %d %d\n", PinballRecordScore("甲", 5000), PinballRecordScore("乙", 8000), PinballRecordScore("丙", 5000), PinballRecordScore("甲", 4000));
+	printf("pinrec add2 %d %d %d\n", PinballRecordScore("", 100), PinballRecordScore("丁", 0), PinballRecordScore("甲", 9000));
+	printf("pinrec streak %d %d %d %d\n", PinballRecordStreak("甲", 1), PinballRecordStreak("甲", 2), PinballRecordStreak("乙", 3), PinballRecordStreak("甲", 2));
+	printf("pinrec order scores=%d top=%s/%u 2nd=%s/%u streaks=%d top=%s/%u puzzle=%d%d date=%u\n", g_PinballScoreRec.nCount,
+		strcmp(g_PinballScoreRec.aRec[0].szName, "甲") == 0 ? "A" : "?", g_PinballScoreRec.aRec[0].dwValue,
+		strcmp(g_PinballScoreRec.aRec[1].szName, "乙") == 0 ? "B" : "?", g_PinballScoreRec.aRec[1].dwValue,
+		g_PinballStreakRec.nCount, strcmp(g_PinballStreakRec.aRec[0].szName, "乙") == 0 ? "B" : "?", g_PinballStreakRec.aRec[0].dwValue,
+		g_PuzzleScoreRec.nCount, g_PuzzleStreakRec.nCount, g_PinballScoreRec.aRec[0].dwDate);
+
+	/* 2. 掲示板 @l：話しかけた本人にだけ届く。落ち物の @h とは別の文 */
+	NearNpcOpen(pA, "@l");
+	PCHARINFO pL = s_aNearNpc.back();
+	g_PinballScoreRec.Add("あいうえおかきくけこさしすせそたちつてと", 9999, 20261125);
+	{
+		int nTalkA0 = MockCmdCount(anConn[0], CMD_TALKMSG), nTalkB0 = MockCmdCount(anConn[1], CMD_TALKMSG);
+		QuestSendTalk(pA, pL->dwTblID);
+		printf("pinrec board A=%d B=%d head=%d streakHead=%d top=%d cut=%d notPuzzle=%d\n", MockCmdCount(anConn[0], CMD_TALKMSG) - nTalkA0,
+			MockCmdCount(anConn[1], CMD_TALKMSG) - nTalkB0, MockHasText(anConn[0], CMD_TALKMSG, "【ピンボール ハイスコア】"),
+			MockHasText(anConn[0], CMD_TALKMSG, "【ピンボール 連勝記録】"), MockHasText(anConn[0], CMD_TALKMSG, "9999点"),
+			MockHasText(anConn[0], CMD_TALKMSG, "あいうえお…"), !MockHasText(anConn[0], CMD_TALKMSG, "【ハイスコア】"));
+	}
+	printf("pinrec speech l=%d h=%d\n", PinballIsRecordNpc(pL), PinballIsRecordText("@h"));
+	{
+		/* マップのメッセージ（調べるマス）が「@l」だけなら、調べた本人にだけランキングが CMD_MAPMSG で届く。普通のメッセージはそのまま */
+		PMAPINFO pMapB = g_aMapInfo[GetMapNo(pA->dwMapID)];
+		LPSTR *ppOld = pMapB->pMsg;
+		int nOldCount = pMapB->nMsgCount;
+		LPSTR apBoardMsg[2] = { (LPSTR)"@l", (LPSTR)"ふつうの看板です。@2" };
+		EVENTINFO_MSG EvMsg = { 0, 1, 0, 0, 0 };
+		EVENTINFO Ev = { 0, 0, EVENTTYPE_MSG, &EvMsg };
+		pMapB->pMsg = apBoardMsg;
+		pMapB->nMsgCount = 2;
+		int nMsgA0 = MockCmdCount(anConn[0], CMD_MAPMSG), nMsgB0 = MockCmdCount(anConn[1], CMD_MAPMSG);
+		EventProc(pA, &Ev, 1);
+		int nBoardA = MockCmdCount(anConn[0], CMD_MAPMSG) - nMsgA0, nBoardB = MockCmdCount(anConn[1], CMD_MAPMSG) - nMsgB0;
+		BOOL bHead = MockHasText(anConn[0], CMD_MAPMSG, "【ピンボール ハイスコア】");
+		EvMsg.dwNo = 1;
+		EventProc(pA, &Ev, 1);
+		printf("pinrec board parts A=%d B=%d head=%d plain=%d\n", nBoardA, nBoardB, bHead, MockHasText(anConn[0], CMD_MAPMSG, "ふつうの看板です。"));
+		pMapB->pMsg = ppOld;
+		pMapB->nMsgCount = nOldCount;
+	}
+	{
+		char szMsg[MAX_TALKMSG];
+		PinballRecordMessage(szMsg, sizeof(szMsg));
+		int nLen = (int)strlen(szMsg);
+		printf("pinrec msg len<max=%d end=%d\n", nLen < MAX_TALKMSG, nLen >= 2 && strcmp(szMsg + nLen - 2, "@2") == 0);
+	}
+
+	/* 3. 保存して読み直せる（落ち物の記録とは別のファイル）。読み込み後も 1 キャラ 1 件が保たれる */
+	{
+		PuzzleRecordList sc = g_PinballScoreRec, st = g_PinballStreakRec;
+		BOOL bSaved = SavePinballRecord();
+		PinballRecordClear();
+		int nCleared = g_PinballScoreRec.nCount + g_PinballStreakRec.nCount;
+		BOOL bLoaded = LoadPinballRecord();
+		int nSame = (g_PinballScoreRec.nCount == sc.nCount) && (g_PinballStreakRec.nCount == st.nCount);
+		for (int k = 0; nSame && k < sc.nCount; k ++) nSame = strcmp(sc.aRec[k].szName, g_PinballScoreRec.aRec[k].szName) == 0 && sc.aRec[k].dwValue == g_PinballScoreRec.aRec[k].dwValue && sc.aRec[k].dwDate == g_PinballScoreRec.aRec[k].dwDate;
+		for (int k = 0; nSame && k < st.nCount; k ++) nSame = strcmp(st.aRec[k].szName, g_PinballStreakRec.aRec[k].szName) == 0 && st.aRec[k].dwValue == g_PinballStreakRec.aRec[k].dwValue && st.aRec[k].dwDate == g_PinballStreakRec.aRec[k].dwDate;
+		printf("pinrec save=%d cleared=%d load=%d same=%d counts=%d,%d puzzle=%d%d\n", bSaved, nCleared, bLoaded, nSame, g_PinballScoreRec.nCount, g_PinballStreakRec.nCount, g_PuzzleScoreRec.nCount, g_PuzzleStreakRec.nCount);
+		printf("pinrec after load addLow=%d addHigh=%d\n", PinballRecordScore("甲", 100), PinballRecordScore("甲", 20000));
+	}
+
+	/* 4. API の JSON（読むだけ）。落ち物とは別 */
+	{
+		std::string sJson = SboWebDataPinballRecords();
+		printf("pinrec api scores=%d streaks=%d max=%d top=%d date=%d\n", sJson.find("\"scores\":[{\"rank\":1,") != std::string::npos,
+			sJson.find("\"streaks\":[{\"rank\":1,") != std::string::npos, sJson.find("\"max\":10") != std::string::npos,
+			sJson.find("\"score\":20000") != std::string::npos, sJson.find("\"date\":\"2026-11-25\"") != std::string::npos);
+	}
+
+	/* 5. 記録が空の時の掲示板（まだ記録がありません。が 2 回） */
+	PinballRecordClear();
+	{
+		char szMsg[MAX_TALKMSG];
+		int nEmpty = 0;
+		PinballRecordMessage(szMsg, sizeof(szMsg));
+		for (const char *p = szMsg; (p = strstr(p, "まだ記録がありません。")) != NULL; p ++) nEmpty ++;
+		printf("pinrec board empty text=%d\n", nEmpty);
+	}
+
+	/* 片付け */
+	MockTrace(0);
+	delete [] pL->pszNpcSpeech;
+	pL->pszNpcSpeech = new char[1];
+	pL->pszNpcSpeech[0] = '\0';
+	NearNpcClose();
+	QuestMovePC(pB, (int)dwMapBackB, (int)dwXBackB, (int)dwYBackB);
+	QuestMovePC(pA, (int)dwMapBack, (int)dwXBack, (int)dwYBack);
+	g_dwPuzzleNowOverride = 0;
+	strcpy(pA->szName, aszNameBack[0]); strcpy(pB->szName, aszNameBack[1]);
+	PinballRecordClear();
+	SavePinballRecord();
+	printf("pinrec done\n");
 }
 
 /* ------------------------------------------------------------------------- */
