@@ -732,7 +732,7 @@ static void TestSoccerOne(int nStartX, int nStartY, int nBallX, int nBallY, int 
 static void TestSoccer(void)
 {
 	printf("== SOCCER ==\n");
-	DWORD dwNowBack = s_dwFakeNow;
+	DWORD dwNowBack = s_dwFakeNow, dwTimeBack = g_dwTime;
 	/* 右へ攻める（開始位置が左半分）：ボールの手前から・ボールと同じ列から・ボールの手前の別の行から */
 	TestSoccerOne(35, 65, 37, 65, 2);
 	TestSoccerOne(37, 64, 37, 65, 2);
@@ -742,6 +742,7 @@ static void TestSoccer(void)
 	TestSoccerOne(37, 66, 37, 65, 2);
 	TestSoccerOne(38, 64, 37, 65, 2);
 	s_dwFakeNow = dwNowBack;
+	g_dwTime = dwTimeBack;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1661,6 +1662,7 @@ static void TestWorld(void)
 		printf("CreateWindow failed\n");
 		return;
 	}
+	TestSoccer();
 	sgenrand(4357);
 
 	int nChars = g_aCharInfo.GetSize();
@@ -1686,7 +1688,6 @@ static void TestWorld(void)
 	TestSearch2();
 	TestEnemyAI();
 	TestEnemyAI2();
-	TestSoccer();
 
 	/* データには PC がいないので、NPC を複製して PC を作る（ログアウト中 3000 人、うち NLOGIN 人をログイン中にする） */
 	PCHARINFO pTemplate = NULL;
