@@ -3,7 +3,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-OUT = Path(__file__).resolve().parent
+OUT = Path(__file__).resolve().parents[2] / "SboGrpData" / "grp" / "janjan"
 INK = "#30292b"
 WOOD = "#87543e"
 GRAIN = "#a46a4a"
@@ -87,23 +87,32 @@ def table():
 SIDE = "#4f6644"      # tile thickness (side of the tile): deep moss green
 SIDE_DK = "#37492f"
 def tile(size, back):
-    """Upright mahjong-style tile: a square face plus a thickness band below.
-    size 32 -> 32x40 (band 8), size 16 -> 16x20 (band 4)."""
+    """Draw a square face over a deep green thickness band."""
     thick = size // 4
     img, d = canvas(size, size + thick)
     r = size-1
     h = size + thick - 1
-    # thickness (drawn first, the face overlaps its top)
-    cut(d,(0,size-6,r,h),SIDE)
-    line(d,2,size,r-2,size,LEAF)
+    cut(d,(0,size-3,r,h),SIDE,c=2 if size==32 else 1)
+    line(d,1,size,1,h-2,MOSS)
+    line(d,r-1,size,r-1,h-2,SIDE_DK)
     line(d,2,h-1,r-2,h-1,SIDE_DK)
-    cut(d,(0,0,r,r),WOOD if back else TAN)
-    cut(d,(0,0,r,r-2),WINE if back else PAPER)
+    cut(d,(0,0,r,r),WINE if back else CREAM,c=2 if size==32 else 1)
     if not back:
-        d.rectangle((2,2,r-2,r-4),CREAM)
-        line(d,2,2,r-2,2,"#fff6dc")
-        line(d,2,r-3,r-2,r-3,TAN)
+        # Keep the entire 28x28 / 14x14 overlay area a single pale color.
+        line(d,2,0,r-2,0,LIGHT)
+        line(d,0,2,0,r-2,PAPER)
+        line(d,r,2,r,r-2,TAN)
+        line(d,2,r,r-2,r,TAN)
+        if size == 32:
+            line(d,2,1,r-2,1,PAPER)
+            line(d,1,2,1,r-2,PAPER)
+            line(d,r-1,2,r-1,r-2,PAPER)
+            line(d,2,r-1,r-2,r-1,PAPER)
         return img
+    line(d,2,1,r-2,1,ROSE)
+    line(d,1,2,1,r-2,ROSE)
+    line(d,r-1,2,r-1,r-2,WOOD)
+    line(d,2,r-1,r-2,r-1,WOOD)
     line(d,2,3,2,r-5,ROSE)
     for y in range(4,r-4,4 if size==32 else 3):
         line(d,1,y,3,y,PAPER)
@@ -132,9 +141,9 @@ def selection():
         for y, sy in ((0,1),(h-1,-1)):
             def p(dx,dy):
                 return (x+sx*dx,y+sy*dy)
-            d.polygon([p(0,2),p(2,0),p(10,0),p(10,3),p(4,3),
-                       p(3,4),p(3,10),p(0,10)], GOLD, INK)
-            d.line([p(1,8),p(1,3),p(3,1),p(8,1)], LIGHT)
+            d.line([p(0,10),p(0,1),p(1,0),p(10,0)], fill=INK)
+            d.line([p(1,9),p(1,1),p(9,1)], fill=GOLD)
+            d.point(p(1,1), fill=LIGHT)
     return img
 
 
