@@ -144,6 +144,8 @@ inline WORD CharFlagWireFix(WORD wWire)
 #define MAX_TALKMSG			1024									/* 台詞の欄のバイト数（終端含む）。1 セット（16 行）が通信の 1 パケットに収まる大きさ */
 #define MAX_TALKNOMSG		128										/* 「いいえ」の返事の欄のバイト数（終端含む）。台詞より短くして、1 セット（16 行）が 1 パケットに収まるようにしてある */
 #define TALK_NOMSG_DEFAULT	"そうですか。また声をかけてくださいね。"	/* 「いいえ」の返事が空の時の既定（行の話し手が分からないので、だれが言っても自然な一言） */
+#define TALK_GIVE_GOLD_MAX	999999									/* 行で渡すお金（dwGiveGold）の上限（所持金の上限と同じ） */
+#define TALK_GIVE_EXP_MAX	99999999								/* 行で渡す経験値（dwGiveExp）の上限（レベルの必要経験値より十分大きく、加算であふれない大きさ） */
 #define TALK_ASK_TIMEOUT	(60 * 1000)								/* 「はい・いいえ」の答えを待つ時間（ミリ秒。過ぎた答えは無視する） */
 #define TALK_ASK_RANGE		2										/* 「はい・いいえ」に答える時、話しかけた NPC との間に許す距離（マス。話しかける時と同じ） */
 #define MAX_SUBGAME_WARMEMBER	4									/* 戦場ゲーム最大参加人数 */
@@ -4253,6 +4255,8 @@ typedef struct _TALKLINEINFO {
 	WORD		wTakeItem;											/* 話した後に取り上げるアイテム（0=取り上げない。手持ち→大事な物の欄の順に 1 つ。装備中は取らない。持っていなければ印・数値・渡すは動かさない） */
 	BYTE		byAsk;												/* 0=今まで通り 1=台詞のあと「はい・いいえ」で聞く（はいの時だけ印・数値・渡す・取り上げるを反映。いいえは何も動かさず szNoMsg を言う） */
 	char		szNoMsg[MAX_TALKNOMSG];								/* 「いいえ」の時の返事（byAsk=1 の時だけ。空なら TALK_NOMSG_DEFAULT） */
+	DWORD		dwGiveGold;											/* 話した後に渡すお金（0=渡さない。所持金の上限 999999 で止まる。印・数値を動かす時＝取り上げる→渡すが通った時だけ渡す） */
+	DWORD		dwGiveExp;											/* 話した後に渡す経験値（0=渡さない。レベルアップ処理を通す。最高レベルなら増えない。dwGiveGold と同じ時に渡す） */
 } TALKLINEINFO, *PTALKLINEINFO;
 
 /* 会話セットの状態(TALKINFO の byState) */

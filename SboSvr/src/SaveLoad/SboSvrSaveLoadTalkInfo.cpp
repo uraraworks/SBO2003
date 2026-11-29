@@ -371,6 +371,8 @@ typedef struct _TALKFILE {
 	WORD		awTakeItem[MAX_TALKLINE];			/* 取り上げるアイテム（0=取り上げない。古いファイルには無く、0 で読める） */
 	BYTE		abyAsk[MAX_TALKLINE];				/* 「はい・いいえ」で聞く（0=聞かない。古いファイルには無く、0 で読める） */
 	char		aszNoMsg[MAX_TALKLINE][MAX_TALKNOMSG];	/* 「いいえ」の返事（古いファイルには無く、空で読める） */
+	DWORD		adwGiveGold[MAX_TALKLINE];			/* 渡すお金（0=渡さない。古いファイルには無く、0 で読める） */
+	DWORD		adwGiveExp[MAX_TALKLINE];			/* 渡す経験値（0=渡さない。古いファイルには無く、0 で読める） */
 } TALKFILE;
 
 /* 台詞は行ごとに別のカラム（szSpeech0〜szSpeech15）。名前は 1 つずつ書く */
@@ -411,6 +413,8 @@ static const COLINFO s_aTalkCol[] = {
 	TALKCOL_NOMSG (4),  TALKCOL_NOMSG (5),  TALKCOL_NOMSG (6),  TALKCOL_NOMSG (7),
 	TALKCOL_NOMSG (8),  TALKCOL_NOMSG (9),  TALKCOL_NOMSG (10), TALKCOL_NOMSG (11),
 	TALKCOL_NOMSG (12), TALKCOL_NOMSG (13), TALKCOL_NOMSG (14), TALKCOL_NOMSG (15),
+	COLS(TALKFILE, adwGiveGold,		COL_U32ARR, MAX_TALKLINE),
+	COLS(TALKFILE, adwGiveExp,		COL_U32ARR, MAX_TALKLINE),
 };
 
 BOOL SaveFlagNameInfo(void);									/* フラグの名前表保存 */
@@ -455,6 +459,7 @@ static void TalkToFile(TALKFILE *p, const TALKINFO *t)
 		p->awNeedItem[i] = l->wNeedItem;	p->awTakeItem[i] = l->wTakeItem;
 		p->abyAsk[i] = l->byAsk;
 		memcpy (p->aszNoMsg[i], l->szNoMsg, MAX_TALKNOMSG);
+		p->adwGiveGold[i] = l->dwGiveGold;	p->adwGiveExp[i] = l->dwGiveExp;
 	}
 }
 
@@ -495,6 +500,7 @@ static void TalkFromFile(TALKINFO *t, const TALKFILE *p)
 		l->wNeedItem = p->awNeedItem[i];	l->wTakeItem = p->awTakeItem[i];
 		l->byAsk = p->abyAsk[i] ? 1 : 0;
 		memcpy (l->szNoMsg, p->aszNoMsg[i], MAX_TALKNOMSG);
+		l->dwGiveGold = p->adwGiveGold[i];	l->dwGiveExp = p->adwGiveExp[i];
 		l->szNoMsg[MAX_TALKNOMSG - 1] = 0;
 		l->szSpeech[MAX_TALKMSG - 1] = 0;
 	}

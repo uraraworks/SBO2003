@@ -55,8 +55,8 @@ static	int		DamageProc			(PCHARINFO, PCHARINFO, BOOL, BOOL, int);	/* ダメー�
 		void	AddBattleDamage		(PCHARINFO, PCHARINFO, int);	/* 敵に与えたダメージを覚える(報酬を分ける用) */
 		void	ClearBattleDamage	(DWORD);						/* 覚えたダメージを消す(キャラ削除時) */
 static	void	GetRewardMember		(PCHARINFO, PCHARINFO, std::vector<std::pair<PCHARINFO, DWORD> > &);	/* 討伐報酬をもらえるプレイヤー */
-static	void	AddGold				(PCHARINFO, DWORD, BOOL);		/* 所持金を追加 */
 void	AddExp						(PCHARINFO, DWORD, BOOL);		/* 経験値を追加 */
+void	AddGold						(PCHARINFO, DWORD, BOOL);		/* 所持金を追加 */
 
 		void	AddStatus			(PCHARINFO pChar, BYTE byType, int nData);	/* パラメータの追加 */
 
@@ -1597,7 +1597,7 @@ static void GetRewardMember(PCHARINFO pChar, PCHARINFO pCharTarget, std::vector<
 /* 内容：所持金を追加														 */
 /* 日付：2004/07/20															 */
 /* ========================================================================= */
-static void AddGold(PCHARINFO pChar, DWORD dwGold, BOOL bSend)
+void AddGold(PCHARINFO pChar, DWORD dwGold, BOOL bSend)
 {
 	if (pChar->dwGold + dwGold <= 999999) {
 		pChar->dwGold += dwGold;

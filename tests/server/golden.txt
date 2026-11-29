@@ -1285,6 +1285,10 @@ talk ask time 59s flag=1 61s flag=0 pend=0 otherNpc flag=0 pend=1 then flag=1 ta
 talk ask cond gone flag=0 item+0 full flag=0 num=0 item+0 askoff flag=0
 talk ask admin far flag=0
 talk ask reload ask=1 nomsg=また今度ね。 speech=ほしいですか？ | old ask=0 nomsg=(empty) speech=ほしいですか？
+talk givegold first gold+1000 exp+14 flag=1 names=1 sysmsg+=2 order_window_first=1 cap=999999 notake gold+0 exp+0 flag=0 goldonly gold+500 exp+0 exponly gold+0 exp+9
+talk givegold ask first gold+0 exp+0 yes gold+300 exp+5 no gold+0 exp+0
+talk giveexp levelup lv=2>=2 sysmsg+=1 maxlv exp+0 lv=1
+talk givegold reload gold=123456 exp=4567890 speech=【ティカ】@1一つ目。@0【テスカニア】@1二つ目。@0【キャメル】@1三つ目。@2
 quest info reload count=3 same=1
 quest char save=1 load=1
 quest char reload id=2 step=1 flg=4660 counts=1,22,333,4444 time=1700000000 done=06,80
