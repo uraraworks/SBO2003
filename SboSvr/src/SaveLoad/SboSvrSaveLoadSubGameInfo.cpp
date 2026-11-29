@@ -2610,6 +2610,9 @@ static const PINBALLFIELD s_aPinballField[] = {
 	PBFIELD (awTargetX1),		/* ターゲットの配置（版 3） */
 	PBFIELD (awTargetX2),
 	PBFIELD (awTargetY),
+	PBFIELD (byBoardCount),		/* 選べる盤（版 4） */
+	PBFIELD (awBoardInfo),
+	PBFIELD (aszBoardName),
 	PBFIELD (byVersion),		/* 保存の版 */
 	PBFIELD (abyReserved),		/* 将来用 */
 };

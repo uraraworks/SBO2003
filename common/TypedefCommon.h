@@ -1804,7 +1804,9 @@ typedef struct _SUBGAME_SUGOROKUINFOSAVE {
  *   既定値・範囲の丸めは common/PinballInfo.h。0 のままでも遊べるよう、サーバーは範囲に丸めて使う。
  *   項目を足す時は、末尾の abyReserved から切り出すか、この構造体の最後に足す（保存は項目名つきの列なので、
  *   足した項目は SboSvrSaveLoadSubGameInfo.cpp の s_aPinballField に 1 行足すだけ。前の版のサーバーはその項目を読み飛ばす） */
-#define PINBALLINFO_VERSION		(3)								/* 保存の版（項目を足したら上げる。読む側は未知の項目を読み飛ばすので、上げなくても壊れない） */
+#define PINBALLINFO_VERSION		(4)								/* 保存の版（項目を足したら上げる。読む側は未知の項目を読み飛ばすので、上げなくても壊れない） */
+#define PINBALLINFO_BOARDS		(8)								/* 選べる盤の最大件数（版 4） */
+#define PINBALLINFO_BOARDNAME	(32)							/* 盤の名前の欄のバイト数（終端含む。全角 8 文字＝24 バイト程度。UTF-8） */
 #define PINBALLINFO_RESERVED	(13)							/* 将来の項目用に空けてある保存領域（バイト） */
 typedef struct _SUBGAME_PINBALLINFO {
 	WORD		wCoinItem;											/* コインのアイテム番号（0=無料） */
@@ -1842,6 +1844,11 @@ typedef struct _SUBGAME_PINBALLINFO {
 	WORD		awTargetX1[6];										/* ターゲット 6 つ（0〜2 下側・3〜5 上側）の横線の左端 x（8〜139） */
 	WORD		awTargetX2[6];										/* 同 右端 x（左端より小さければ入れ替える） */
 	WORD		awTargetY[6];										/* 同 y（20〜388） */
+	/* ここから版 4 で追加（座る時に選べる盤。0 件なら今まで通り＝メニューなし・この台自身の設定で始まる） */
+	BYTE		byBoardCount;										/* 選べる盤の件数（0〜8。0=メニューなし。1=その盤で始まる。2 以上=座る時に盤のメニューを出す） */
+	BYTE		byBoardPad;											/* 将来用（0） */
+	WORD		awBoardInfo[PINBALLINFO_BOARDS];					/* 各盤の設定が入っているサブゲーム情報の番号（byType 6 のもの。盤の形・物理・絵だけを使う。自分自身の番号も可） */
+	char		aszBoardName[PINBALLINFO_BOARDS][PINBALLINFO_BOARDNAME];	/* 各盤の名前（メニューに出す。UTF-8。空なら「盤N」） */
 } SUBGAME_PINBALLINFO, *PSUBGAME_PINBALLINFO;
 
 /* サブゲーム：ピンボール情報(保存データ。管理者ウィンドウとの通信にも使う。INFO と同じ並び) */
@@ -1880,6 +1887,11 @@ typedef struct _SUBGAME_PINBALLINFOSAVE {
 	WORD		awTargetX1[6];										/* ターゲットの配置 */
 	WORD		awTargetX2[6];
 	WORD		awTargetY[6];
+	/* ここから版 4（INFO と同じ並び） */
+	BYTE		byBoardCount;										/* 選べる盤の件数 */
+	BYTE		byBoardPad;
+	WORD		awBoardInfo[PINBALLINFO_BOARDS];					/* 各盤のサブゲーム情報の番号 */
+	char		aszBoardName[PINBALLINFO_BOARDS][PINBALLINFO_BOARDNAME];	/* 各盤の名前 */
 } SUBGAME_PINBALLINFOSAVE, *PSUBGAME_PINBALLINFOSAVE;
 
 /* サブゲーム：SBOじゃんの台の情報（台1つぶんの設定。台NPCの台詞 "@j<サブゲーム情報の番号>" がこの情報を指す）

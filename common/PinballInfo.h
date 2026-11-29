@@ -13,6 +13,7 @@
 #pragma once
 
 #include "Pinball.h"
+#include <stdio.h>
 
 #define PBI_COIN_MAX		(99)		/* コインの必要枚数の上限 */
 #define PBI_SAVE_SEC_MAX	(PB_CFG_MS_MAX / 1000)
@@ -91,6 +92,58 @@ template<class T> static inline void PinballInfoSetDefault(T *p)
 	}
 }
 
+/* 選べる盤の名前を、終端のある短い文字列にする（欄の最後は必ず 0。途中で切れた UTF-8 の末尾は落とす）。
+   空の名前は、メニューに出す時に PinballBoardLabel が「盤N」にする */
+static inline void PinballBoardNameFix(char *psz)
+{
+	int n;
+
+	psz[PINBALLINFO_BOARDNAME - 1] = 0;
+	n = (int)strlen (psz);
+	/* 末尾が UTF-8 の途中で切れていたら、その文字ぶんを落とす */
+	while (n > 0 && (((unsigned char)psz[n - 1] & 0xC0) == 0x80)) {
+		n --;
+	}
+	if (n > 0) {
+		unsigned char c = (unsigned char)psz[n - 1];
+		int nNeed = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 1;
+		int nHave = (int)strlen (psz) - (n - 1);
+
+		if (nHave < nNeed) {
+			n --;
+		} else {
+			n = (int)strlen (psz);
+		}
+	}
+	psz[n] = 0;
+}
+
+/* メニューに出す盤の名前（nIndex は 0 から。名前が空なら「盤1」「盤2」…） */
+static inline void PinballBoardLabel(const char *pszName, int nIndex, char *pszOut, int nSize)
+{
+	if (pszName != NULL && pszName[0] != 0) {
+		snprintf (pszOut, nSize, "%s", pszName);
+	} else {
+		snprintf (pszOut, nSize, "盤%d", nIndex + 1);
+	}
+}
+
+/* 遊んでいる盤の見分け：盤を選んだ（nBoard が 0 以上＝盤のサブゲーム情報の番号）ならその番号、選んでいない（-1）ならその台自身のサブゲーム情報の番号 */
+static inline int PinballBoardKey(int nBoard, int nInfo)
+{
+	return (nBoard >= 0) ? nBoard : nInfo;
+}
+
+/* ペアの 2 台が対戦できる盤か。両方とも盤を選んでいない台どうしは、今まで通り（盤の見分けは見ない＝常に組める）。
+   どちらかが盤を選んでいれば、同じ盤どうしだけ（違う盤を選んだら、それぞれひとり用で遊ぶ） */
+static inline int PinballBoardMatch(int nBoardA, int nInfoA, int nBoardB, int nInfoB)
+{
+	if ((nBoardA < 0) && (nBoardB < 0)) {
+		return 1;
+	}
+	return (PinballBoardKey (nBoardA, nInfoA) == PinballBoardKey (nBoardB, nInfoB)) ? 1 : 0;
+}
+
 /* 範囲に丸める（保存データ・管理者ウィンドウの入力が範囲外でも、遊べる値にする） */
 template<class T> static inline void PinballInfoClamp(T *p)
 {
@@ -111,6 +164,20 @@ template<class T> static inline void PinballInfoClamp(T *p)
 		PinballShape S;
 		PinballInfoToShape (p, &S);		/* 範囲に丸めた形 */
 		PinballInfoFromShape (p, S);
+	}
+	/* 選べる盤：件数は 0〜8。使わない欄は 0・空にそろえる */
+	p->byBoardCount	= (unsigned char)PbiClampInt (p->byBoardCount, 0, PINBALLINFO_BOARDS);
+	p->byBoardPad	= 0;
+	{
+		int i;
+
+		for (i = 0; i < PINBALLINFO_BOARDS; i ++) {
+			PinballBoardNameFix (p->aszBoardName[i]);
+			if (i >= p->byBoardCount) {
+				p->awBoardInfo[i] = 0;
+				memset (p->aszBoardName[i], 0, PINBALLINFO_BOARDNAME);
+			}
+		}
 	}
 	/* 対戦の時間：0（古い保存データ・未設定）は既定の秒数。それ以外は範囲に丸める */
 	p->wVsSec		= (unsigned short)((p->wVsSec == 0) ? PB_VS_SEC_DEFAULT : PbiClampInt (p->wVsSec, PB_VS_SEC_MIN, PB_VS_SEC_MAX));

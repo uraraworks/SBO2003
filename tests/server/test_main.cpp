@@ -26,6 +26,8 @@
 #include "../../common/MazeAttack.h"
 #include "../../common/MazeTable.h"
 #include "../../common/Janjan.h"
+#include "../../common/Pinball.h"
+#include "../../common/PinballInfo.h"
 #include "../../common/DungeonText.h"
 #include <algorithm>
 #pragma push_macro("max")
@@ -2380,6 +2382,7 @@ static void TestPuzzleIdle(const std::vector<int> &aLogin);
 static void TestPuzzleSeat(const std::vector<int> &aLogin);
 static void TestPuzzleRecord(const std::vector<int> &aLogin);
 static void TestPinballRecord(const std::vector<int> &aLogin);
+static void TestPinballBoard(const std::vector<int> &aLogin);
 static void TestMaze(const std::vector<int> &aLogin);
 static void TestJan(const std::vector<int> &aLogin);
 static void TestLandSugoroku(const std::vector<int> &aLogin);
@@ -3087,6 +3090,8 @@ static void TestWorld(void)
 	TestPuzzleRecord(aLogin);
 	/* AV6. ピンボールのランキング（ハイスコア・連勝記録の登録・保存と読み直し・掲示板 @l・API） */
 	TestPinballRecord(aLogin);
+	/* AV7. ピンボールの盤の選択（座る時の盤のメニュー・同じ盤だけ乱入・違う盤はそれぞれひとり用・メニューを断れば座らない・保存とデータ API） */
+	TestPinballBoard(aLogin);
 	/* AW. SBOじゃん（座る場所・コイン・手牌の出し分け・CPU の進行・ロン／鳴き・時間切れ・流局・片付け・観戦） */
 	TestJan(aLogin);
 	/* AW. 迷路対戦の台（サブゲーム情報＋台詞 @k<番号>・座る・進む・壁・不正な操作・勝ち・やり直し・席を立つ・観戦・片付け） */
@@ -21221,6 +21226,248 @@ static void TestPinballRecord(const std::vector<int> &aLogin)
 	PinballRecordClear();
 	SavePinballRecord();
 	printf("pinrec done\n");
+}
+
+/* ------------------------------------------------------------------------- */
+/* AV7. ピンボールの盤の選択（サブゲーム情報の「選べる盤」。docs/pinball.md）							 */
+/*     選べる盤が 2 件以上の台は、座る時に盤のメニュー（「はい・いいえ」を順に聞く）が出る・使えない番号の欄は飛ばす・	 */
+/*     選んだ盤の形で始まる・同じ盤を選んだ 2 人だけ乱入できる（先客の盤に目印）・違う盤はそれぞれひとり用・	 */
+/*     メニューを全部断れば座らない・選べる盤が空の台は今まで通り・保存して読み直せる・データ API の範囲と参照の確認	 */
+/* ------------------------------------------------------------------------- */
+static int PinballInfoAddTest(int nGravity, int nArt, int nPair, int nBoards, const WORD *pawBoard, const char *const *papszName)
+{
+	PSUBGAMEINFO pSub = new SUBGAMEINFO;
+	PSUBGAME_PINBALLINFO pInfo = new SUBGAME_PINBALLINFO;
+	ZeroMemory(pSub, sizeof(SUBGAMEINFO));
+	PinballInfoSetDefault(pInfo);
+	pInfo->wGravity = (WORD)nGravity;
+	pInfo->byArt = (BYTE)nArt;
+	pInfo->byPair = (BYTE)nPair;
+	pInfo->byBoardCount = (BYTE)nBoards;
+	for (int i = 0; i < nBoards; i ++) {
+		pInfo->awBoardInfo[i] = pawBoard[i];
+		strcpy(pInfo->aszBoardName[i], papszName[i]);
+	}
+	PinballInfoClamp(pInfo);
+	pSub->byType = SUBGAMEID_PINBALL;
+	pSub->pInfo = pInfo;
+	g_aSubaGameInfo.Add(pSub);
+	return g_aSubaGameInfo.GetSize() - 1;
+}
+
+static void PinballNpcAt(PCHARINFO p, int nInfo)
+{
+	char szSpeech[32];
+	sprintf(szSpeech, "@i%d", nInfo);
+	NearNpcOpen(p, szSpeech);
+}
+
+static void TestPinballBoard(const std::vector<int> &aLogin)
+{
+	printf("== AV7. Pinball board select ==\n");
+	if (aLogin.size() < 2) return;
+	s_pSpLogin = &aLogin;
+	PCHARINFO pA = g_aCharInfo[aLogin[0]], pB = g_aCharInfo[aLogin[1]];
+	int anConn[2] = { DgTestConn(pA), DgTestConn(pB) };
+	DWORD dwMapBack = pA->dwMapID, dwXBack = pA->dwX, dwYBack = pA->dwY;
+	DWORD dwMapBackB = pB->dwMapID, dwXBackB = pB->dwX, dwYBackB = pB->dwY;
+	BYTE byStateBack = pA->byCharState, byStateBackB = pB->byCharState;
+	WORD wHPBack = pA->wHP, wHPBackB = pB->wHP;
+	DWORD dwTimeBack = g_dwTime, dwFakeBack = s_dwFakeNow;
+	int nBase = g_aSubaGameInfo.GetSize();
+
+	pA->byCharState = CHARSTATE_MOVE; pB->byCharState = CHARSTATE_MOVE;
+	if (pA->wHP == 0) pA->wHP = 10;
+	if (pB->wHP == 0) pB->wHP = 10;
+	QuestMovePC(pB, (int)pA->dwMapID, (int)pA->dwX, (int)pA->dwY);
+	QuestMovePC(pA, (int)pA->dwMapID, (int)pA->dwX, (int)pA->dwY);
+	DWORD dwX = pA->dwX, dwY = pA->dwY;
+	MockTrace(1);
+	g_dwTime = (s_dwFakeNow = max(s_dwFakeNow, g_dwTime) + 1000);
+
+	/* 盤 2 つ（重力 7・絵 2 と、重力 3）。台のペア（ペア 7）は同じ「選べる盤」を持つ（2 番目の 9999 は使えない番号なので飛ばす）。
+	   ペア 9 の 2 台は選べる盤なし（今まで通り） */
+	const WORD awList[3] = { (WORD)nBase, 9999, (WORD)(nBase + 1) };
+	const char *const apszName[3] = { "もり", "ゆうれい", "うみ" };
+	int nB1 = PinballInfoAddTest(7, 2, 0, 0, NULL, NULL);
+	int nB2 = PinballInfoAddTest(3, 0, 0, 0, NULL, NULL);
+	int nT1 = PinballInfoAddTest(5, 0, 7, 3, awList, apszName);
+	int nT2 = PinballInfoAddTest(5, 0, 7, 3, awList, apszName);
+	int nT3 = PinballInfoAddTest(4, 0, 9, 0, NULL, NULL);
+	int nT4 = PinballInfoAddTest(6, 0, 9, 0, NULL, NULL);
+	printf("pinboard infos b=%d,%d t=%d,%d,%d,%d\n", nB1 - nBase, nB2 - nBase, nT1 - nBase, nT2 - nBase, nT3 - nBase, nT4 - nBase);
+
+	PinballNpcAt(pA, nT1);
+	PCHARINFO pT1 = s_aNearNpc.back();
+	QuestMovePC(pB, (int)pA->dwMapID, (int)dwX + 2, (int)dwY);
+	PinballNpcAt(pB, nT2);
+	PCHARINFO pT2 = s_aNearNpc.back();
+	PuzzlePlace(pB, pT2, dwX + 4, dwY);
+	PinballNpcAt(pB, nT3);
+	PCHARINFO pT3 = s_aNearNpc.back();
+	PuzzlePlace(pB, pT2, dwX + 6, dwY);
+	PinballNpcAt(pB, nT4);
+	PCHARINFO pT4 = s_aNearNpc.back();
+	/* 席は台NPCの 1 つ下 */
+	PuzzlePlace(pA, pT1, dwX, dwY + 1);
+	PuzzlePlace(pB, pT2, dwX + 2, dwY + 1);
+	int nSeatErr = 0;
+	{
+		PinballGame *pGA, *pGB;
+		int nTalk, nSys;
+
+		/* 1. A が台 1 に座る：メニュー（1/2「もり」）→ いいえ → 2/2「うみ」→ はい → 乱入されてもよいかの問い → はい → 座る（形は「うみ」＝重力 3） */
+		nTalk = MockCmdCount(anConn[0], CMD_TALKMSG);
+		PinballSit(pA, pT1);
+		printf("pinboard A menu1 talk=%d seated=%d one=%d name=%d mark=%d\n", MockCmdCount(anConn[0], CMD_TALKMSG) - nTalk, PinballIsSeated(pA),
+			MockHasText(anConn[0], CMD_TALKMSG, "1/2"), MockHasText(anConn[0], CMD_TALKMSG, "「もり」"), MockHasText(anConn[0], CMD_TALKMSG, "遊んでいる盤"));
+		nTalk = MockCmdCount(anConn[0], CMD_TALKMSG);
+		PinballAnswer(pA, pT1->dwTblID, FALSE);
+		printf("pinboard A menu2 talk=%d seated=%d two=%d name=%d skipped=%d\n", MockCmdCount(anConn[0], CMD_TALKMSG) - nTalk, PinballIsSeated(pA),
+			MockHasText(anConn[0], CMD_TALKMSG, "2/2"), MockHasText(anConn[0], CMD_TALKMSG, "「うみ」"), MockHasText(anConn[0], CMD_TALKMSG, "ゆうれい"));
+		nTalk = MockCmdCount(anConn[0], CMD_TALKMSG);
+		PinballAnswer(pA, pT1->dwTblID, TRUE);
+		printf("pinboard A allow-ask talk=%d seated=%d text=%d\n", MockCmdCount(anConn[0], CMD_TALKMSG) - nTalk, PinballIsSeated(pA), MockHasText(anConn[0], CMD_TALKMSG, "乱入されてもよい"));
+		PinballAnswer(pA, pT1->dwTblID, TRUE);
+		pGA = PinballGetGame(pA);
+		printf("pinboard A seated=%d gravity=%d vs=%d seats=%d\n", PinballIsSeated(pA), pGA ? pGA->Tbl.Shape.nGravity : -1, pGA ? pGA->bVs : -1, PinballSeatCount());
+
+		/* 2. B が台 2 に座り、違う盤（「もり」）を選ぶ：乱入の問いは出ず、乱入されてもよいかの問い → はい → それぞれひとり用（A は重力 3・B は重力 7） */
+		PinballSit(pB, pT2);
+		printf("pinboard B menu1 seated=%d mark=%d\n", PinballIsSeated(pB), MockHasText(anConn[1], CMD_TALKMSG, "遊んでいる盤"));
+		nTalk = MockCmdCount(anConn[1], CMD_TALKMSG);
+		PinballAnswer(pB, pT2->dwTblID, TRUE);
+		printf("pinboard B other-board talk=%d join-ask=%d allow-ask=%d seated=%d\n", MockCmdCount(anConn[1], CMD_TALKMSG) - nTalk, MockHasText(anConn[1], CMD_TALKMSG, "乱入して対戦"),
+			MockHasText(anConn[1], CMD_TALKMSG, "乱入されてもよい"), PinballIsSeated(pB));
+		PinballAnswer(pB, pT2->dwTblID, TRUE);
+		pGA = PinballGetGame(pA); pGB = PinballGetGame(pB);
+		printf("pinboard B solo seated=%d gravityA=%d gravityB=%d vsA=%d vsB=%d seats=%d\n", PinballIsSeated(pB), pGA ? pGA->Tbl.Shape.nGravity : -1, pGB ? pGB->Tbl.Shape.nGravity : -1,
+			pGA ? pGA->bVs : -1, pGB ? pGB->bVs : -1, PinballSeatCount());
+		PinballOnLeave(pB);
+		printf("pinboard B left seated=%d seats=%d\n", PinballIsSeated(pB), PinballSeatCount());
+
+		/* 3. B が台 2 に座り直し、A と同じ盤（「うみ」。先客の盤に目印）を選ぶ：乱入の問い → はい → 対戦（両方とも重力 3） */
+		nTalk = MockCmdCount(anConn[1], CMD_TALKMSG);
+		PinballSit(pB, pT2);
+		PinballAnswer(pB, pT2->dwTblID, FALSE);
+		printf("pinboard B2 menu2 mark=%d seated=%d\n", MockHasText(anConn[1], CMD_TALKMSG, "「うみ」（遊んでいる盤）"), PinballIsSeated(pB));
+		nTalk = MockCmdCount(anConn[1], CMD_TALKMSG);
+		PinballAnswer(pB, pT2->dwTblID, TRUE);
+		printf("pinboard B2 join-ask talk=%d text=%d seated=%d\n", MockCmdCount(anConn[1], CMD_TALKMSG) - nTalk, MockHasText(anConn[1], CMD_TALKMSG, "乱入して対戦"), PinballIsSeated(pB));
+		PinballAnswer(pB, pT2->dwTblID, TRUE);
+		pGA = PinballGetGame(pA); pGB = PinballGetGame(pB);
+		printf("pinboard B2 versus seated=%d gravityA=%d gravityB=%d vsA=%d vsB=%d seats=%d\n", PinballIsSeated(pB), pGA ? pGA->Tbl.Shape.nGravity : -1, pGB ? pGB->Tbl.Shape.nGravity : -1,
+			pGA ? pGA->bVs : -1, pGB ? pGB->bVs : -1, PinballSeatCount());
+		PinballOnLeave(pB);
+		PinballOnLeave(pA);
+		printf("pinboard all left seats=%d\n", PinballSeatCount());
+
+		/* 4. メニューを全部断れば座らない（座ろうとした人にだけ SYSMSG）。答えが無い・別の台への答えは捨てられる */
+		nSys = MockCmdCount(anConn[0], CMD_SYSMSG);
+		PinballSit(pA, pT1);
+		PinballAnswer(pA, pT1->dwTblID, FALSE);
+		BOOL bStray = PinballAnswer(pA, pT2->dwTblID, TRUE);
+		PinballAnswer(pA, pT1->dwTblID, FALSE);
+		BOOL bAgain = PinballAnswer(pA, pT1->dwTblID, TRUE);
+		printf("pinboard A cancel seated=%d seats=%d stray=%d msg=%d sys=%d again=%d\n", PinballIsSeated(pA), PinballSeatCount(), bStray, MockHasText(anConn[0], CMD_SYSMSG, "座りませんでした"),
+			MockCmdCount(anConn[0], CMD_SYSMSG) - nSys, bAgain);
+
+		/* 5. 選べる盤が空の 2 台（ペア 9）は今まで通り：メニューなし・台自身の形（重力 4・6）・乱入の問いは盤に関係なく出る */
+		PuzzlePlace(pA, pT3, dwX + 4, dwY + 1);
+		PuzzlePlace(pB, pT4, dwX + 6, dwY + 1);
+		/* （メニューが出れば「はい」1 回では座れない。1 回で座れる＝メニューなし） */
+		nTalk = MockCmdCount(anConn[0], CMD_TALKMSG);
+		PinballSit(pA, pT3);
+		printf("pinboard legacy A ask talk=%d seated=%d\n", MockCmdCount(anConn[0], CMD_TALKMSG) - nTalk, PinballIsSeated(pA));
+		PinballAnswer(pA, pT3->dwTblID, TRUE);
+		printf("pinboard legacy A yes-once seated=%d\n", PinballIsSeated(pA));
+		nTalk = MockCmdCount(anConn[1], CMD_TALKMSG);
+		PinballSit(pB, pT4);
+		printf("pinboard legacy B ask talk=%d seated=%d\n", MockCmdCount(anConn[1], CMD_TALKMSG) - nTalk, PinballIsSeated(pB));
+		PinballAnswer(pB, pT4->dwTblID, TRUE);
+		printf("pinboard legacy B yes-once seated=%d\n", PinballIsSeated(pB));
+		pGA = PinballGetGame(pA); pGB = PinballGetGame(pB);
+		printf("pinboard legacy versus gravityA=%d gravityB=%d vsA=%d vsB=%d\n", pGA ? pGA->Tbl.Shape.nGravity : -1, pGB ? pGB->Tbl.Shape.nGravity : -1, pGA ? pGA->bVs : -1, pGB ? pGB->bVs : -1);
+		PinballOnLeave(pB);
+		PinballOnLeave(pA);
+		(void)nSeatErr;
+	}
+
+	/* 6. 最初の盤（「もり」＝重力 7）を選んで、乱入されてもよいかを断る（ひとり用で始まる） */
+	PuzzlePlace(pA, pT1, dwX, dwY + 1);
+	PinballSit(pA, pT1);
+	PinballAnswer(pA, pT1->dwTblID, TRUE);
+	PinballAnswer(pA, pT1->dwTblID, FALSE);
+	{
+		PinballGame *pG = PinballGetGame(pA);
+		printf("pinboard first-board seated=%d gravity=%d\n", PinballIsSeated(pA), pG ? pG->Tbl.Shape.nGravity : -1);
+	}
+	PinballOnLeave(pA);
+
+	/* 7. 保存して読み直せる（選べる盤の件数・番号・名前。読み込みは空の表に入れる作りなので、今の表を退避して空にしてから読む） */
+	{
+		SaveSubGameInfo();
+		std::vector<PSUBGAMEINFO> aOrig;
+		for (int i = 0; i < g_aSubaGameInfo.GetSize(); i ++) aOrig.push_back(g_aSubaGameInfo[i]);
+		int nCount = (int)aOrig.size();
+		g_aSubaGameInfo.RemoveAll();
+		LoadSubGameInfo();
+		PSUBGAME_PINBALLINFO pL = (g_aSubaGameInfo.GetSize() == nCount && g_aSubaGameInfo[nT1]->byType == SUBGAMEID_PINBALL) ? (PSUBGAME_PINBALLINFO)g_aSubaGameInfo[nT1]->pInfo : NULL;
+		printf("pinboard load ok=%d count=%d info=%d,%d,%d name=%s,%s,%s ver=%d\n", pL != NULL, pL ? pL->byBoardCount : -1, pL ? pL->awBoardInfo[0] - nBase : -1, pL ? pL->awBoardInfo[1] : -1,
+			pL ? pL->awBoardInfo[2] - nBase : -1, pL ? pL->aszBoardName[0] : "-", pL ? pL->aszBoardName[1] : "-", pL ? pL->aszBoardName[2] : "-", pL ? pL->byVersion : -1);
+		for (int i = 0; i < g_aSubaGameInfo.GetSize(); i ++) {
+			PSUBGAMEINFO pDel = g_aSubaGameInfo[i];
+			SAFE_DELETE_ARRAY(pDel->pInfo);
+			delete pDel;
+		}
+		g_aSubaGameInfo.RemoveAll();
+		for (int i = 0; i < nCount; i ++) g_aSubaGameInfo.Add(aOrig[i]);
+	}
+
+	/* 8. データ API：選べる盤の件数（0〜8）・件数ぶんの番号はピンボール（byType 6）か自分自身・名前は 31 バイトまで。足して読み直せる */
+	{
+		int nNew = g_aSubaGameInfo.GetSize();
+		char szJson[512];
+		std::string strOk, strBad9, strBadRef, strBadName, strSelf, strGet;
+
+		sprintf(szJson, "{\"byType\":6,\"detail\":{\"byBoardCount\":2,\"awBoardInfo\":[%d,%d,0,0,0,0,0,0],\"szBoardName1\":\"もり\",\"szBoardName2\":\"うみ\"}}", nB1, nB2);
+		strOk = FlagGroupApi("subGame", nNew, szJson);
+		strGet = SboWebDataGet("subGame", nNew);
+		printf("pinboard api add ok=%d get=%d,%d,%d size=%d\n", strOk.find("\"ok\":true") != std::string::npos, strGet.find("\"byBoardCount\":2") != std::string::npos,
+			strGet.find("\"szBoardName1\":\"もり\"") != std::string::npos, strGet.find("\"szBoardName2\":\"うみ\"") != std::string::npos, g_aSubaGameInfo.GetSize() - nNew);
+		strBad9 = FlagGroupApi("subGame", nNew, "{\"detail\":{\"byBoardCount\":9}}");
+		strBadRef = FlagGroupApi("subGame", nNew, "{\"detail\":{\"byBoardCount\":1,\"awBoardInfo\":[30000,0,0,0,0,0,0,0]}}");
+		strBadName = FlagGroupApi("subGame", nNew, "{\"detail\":{\"szBoardName1\":\"あいうえおかきくけこさしすせそたちつてと\"}}");
+		sprintf(szJson, "{\"detail\":{\"byBoardCount\":1,\"awBoardInfo\":[%d,0,0,0,0,0,0,0]}}", nNew);
+		strSelf = FlagGroupApi("subGame", nNew, szJson);
+		printf("pinboard api bad9=%d ref=%d name=%d self=%d\n", strBad9.find("\"ok\":false") != std::string::npos, strBadRef.find("\"ok\":false") != std::string::npos,
+			strBadName.find("\"ok\":false") != std::string::npos, strSelf.find("\"ok\":true") != std::string::npos);
+		PSUBGAME_PINBALLINFO pN = (g_aSubaGameInfo.GetSize() > nNew) ? (PSUBGAME_PINBALLINFO)g_aSubaGameInfo[nNew]->pInfo : NULL;
+		printf("pinboard api after count=%d info0=%d name=%s\n", pN ? pN->byBoardCount : -1, pN ? pN->awBoardInfo[0] - nNew : -1, pN ? pN->aszBoardName[0] : "-");
+	}
+
+	/* 片付け */
+	MockTrace(0);
+	PinballOnLeave(pA); PinballOnLeave(pB);
+	NearNpcClose();
+	for (int i = g_aSubaGameInfo.GetSize() - 1; i >= nBase; i --) {
+		PSUBGAMEINFO pDel = g_aSubaGameInfo[i];
+		g_aSubaGameInfo.RemoveAt(i);
+		SAFE_DELETE_ARRAY(pDel->pInfo);
+		delete pDel;
+	}
+	for (int k = 0; k < 4; k ++) {
+		g_dwTime = (s_dwFakeNow += 1000);
+		PinballProc();
+	}
+	QuestMovePC(pB, (int)dwMapBackB, (int)dwXBackB, (int)dwYBackB);
+	QuestMovePC(pA, (int)dwMapBack, (int)dwXBack, (int)dwYBack);
+	pA->byCharState = byStateBack; pB->byCharState = byStateBackB;
+	pA->wHP = wHPBack; pB->wHP = wHPBackB;
+	g_dwTime = dwTimeBack;
+	s_dwFakeNow = dwFakeBack;		/* 後のテスト（迷路対戦のCPUなど）が時刻に左右されるので、進めた分を戻す */
+	SaveSubGameInfo();
+	printf("pinboard done seats=%d idle=%d\n", PinballSeatCount(), PinballIdleCount());
 }
 
 /* ------------------------------------------------------------------------- */
