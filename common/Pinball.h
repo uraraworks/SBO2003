@@ -15,6 +15,8 @@
  *   中央下の穴（落ちると球が減る）・右端の打ち出しレーン（プランジャー）・バンパー 3 個・ターゲット 3 個。
  * 衝突：ボール（円）対 壁（線分）・アーチ（内側の円）・バンパー（円）・ターゲット（線分）・フリッパー（回る線分＋太さ）。
  *       1 ステップの移動が小さくなるようにステップをさらに分けて（サブステップ）調べるので、すり抜けない。
+ * 台ごとの違い：バンパー・ターゲットの配置と物理（重力・反発・フリッパーの強さ・打ち出しの倍率）は PinballShape（既定は上の定数）。
+ *       PinballTable(&形) で台を作り、PinballGame::Start(&設定, &形) で渡す。サーバー・クライアント・テストが同じ形で作る。
  * 通信するもの：ボール位置・速度・フリッパーの角度（段階）・ターゲットの倒れた印・得点・残り球・状態。
  */
 
@@ -180,6 +182,113 @@ typedef struct _PBCIRCLE {
 #define PB_LANE_SEPA_TOP	(84)		/* 仕切りの上の端（盤の上の方まで続く） */
 #define PB_SEG_MAX			(20)
 
+/* ========================================================================= */
+/* 台ごとに変えられる盤の形（バンパー・ターゲットの配置と物理）。サブゲーム情報（SUBGAME_PINBALLINFO）から作る	 */
+/*   既定値は、これまで定数で決めていた値と同じ（何も設定しなければ今のまま）。範囲外は Clamp が丸める。	 */
+/*   壁・斜め壁・アーチ・フリッパーの軸・穴・レーンの形は変えない（定数のまま）。							 */
+/*   サーバー・クライアント（先読み）・テストは同じ値から PinballTable を作る（物理が食い違わないように）。	 */
+/* ========================================================================= */
+#define PB_SHAPE_BUMPERS	(9)			/* 配置を持つバンパーの数（盤が低い時は、0〜2 と最後の 8 だけを使う） */
+#define PB_SHAPE_TARGETS	(6)			/* 配置を持つターゲットの数（盤が低い時は 0〜2 だけ） */
+/* 物理の範囲（最小, 最大）。既定は右の括弧 */
+#define PB_SH_GRAVITY_MIN	(1)			/* 重力（1 ステップあたり、下向き）。既定 PB_GRAVITY */
+#define PB_SH_GRAVITY_MAX	(20)
+#define PB_SH_E_MAX			(300)		/* 反発（/256）の上限。下限は 0。壁・アーチ・ターゲット・バンパー・フリッパーで共通 */
+#define PB_SH_KICK_MAX		(1500)		/* バンパーが返す速さの下限の上限。下限は 0 */
+#define PB_SH_FLIPPOW_MIN	(25)		/* フリッパーの強さ（％。100=今まで）。フリッパーが球へ伝える面の速さの倍率 */
+#define PB_SH_FLIPPOW_MAX	(200)
+#define PB_SH_LAUNCH_MIN	(50)		/* 打ち出しの強さの倍率（％。100=今まで）。最大の強さ（nLaunchMax）に掛ける */
+#define PB_SH_LAUNCH_MAX	(150)
+#define PB_SH_VMAX_MIN		(300)		/* 球の速さの上限（打ち出しレーンの中以外）。既定 PB_VMAX */
+#define PB_SH_VMAX_MAX		(1500)
+/* 配置の範囲（設計座標）。バンパーは円が左の壁・レーンの仕切りをはみ出さない x、ターゲットは線の太さが仕切りをはみ出さない x。
+   y は、アーチの上の方〜フリッパーの手前（既定の一番下のバンパー・ターゲットまで）。打ち出しレーンやフリッパーの上に重ならない */
+#define PB_SH_BX_MIN		(PB_WALL_L + 9)
+#define PB_SH_BX_MAX		(PB_LANE_L - 9)
+#define PB_SH_TX_MIN		(PB_WALL_L + 2)
+#define PB_SH_TX_MAX		(PB_LANE_L - 2)
+#define PB_SH_Y_MIN			(20)
+#define PB_SH_Y_MAX			(PB_PIVOT_Y - 36)
+
+static inline int PbClampI(int n, int nMin, int nMax)
+{
+	return (n < nMin) ? nMin : (n > nMax) ? nMax : n;
+}
+
+struct PinballShape {
+	int		nGravity;				/* 重力（1〜20。既定 5） */
+	int		nEWall;					/* 壁の反発（0〜300 /256。既定 150） */
+	int		nEArch;					/* アーチの反発（既定 90） */
+	int		nETarget;				/* ターゲットの反発（既定 150） */
+	int		nEBumper;				/* バンパーの反発（既定 256） */
+	int		nEFlipper;				/* フリッパーの反発（既定 110） */
+	int		nBumperKick;			/* バンパーが返す速さの下限（0〜1500。既定 640） */
+	int		nFlipPower;				/* フリッパーの強さ（25〜200 ％。既定 100） */
+	int		nLaunchPct;				/* 打ち出しの強さの倍率（50〜150 ％。既定 100） */
+	int		nVMax;					/* 球の速さの上限（300〜1500。既定 900） */
+	int		aBumperX[PB_SHAPE_BUMPERS], aBumperY[PB_SHAPE_BUMPERS];		/* バンパーの中心（設計座標。y は盤の上端からのドット） */
+	int		aTargetX1[PB_SHAPE_TARGETS], aTargetX2[PB_SHAPE_TARGETS], aTargetY[PB_SHAPE_TARGETS];	/* ターゲット（横線）の両端の x と y */
+
+	void SetDefault(void)
+	{
+		static const int s_anBx[PB_SHAPE_BUMPERS] = { 58, 100, 79, 58, 100, 79, 34, 124, 74 };
+		int i;
+
+		nGravity = PB_GRAVITY;
+		nEWall = PB_E_WALL;
+		nEArch = PB_E_ARCH;
+		nETarget = PB_E_TARGET;
+		nEBumper = 256;
+		nEFlipper = PB_E_FLIPPER;
+		nBumperKick = PB_BUMPER_KICK;
+		nFlipPower = 100;
+		nLaunchPct = 100;
+		nVMax = PB_VMAX;
+		/* バンパー 0〜2 が下側・3〜5 が上側（アーチの下）・6・7 が中ほど・8 がフリッパーの上の真ん中 */
+		for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+			aBumperX[i] = s_anBx[i];
+		}
+		aBumperY[0] = 62 + PB_YOFS;  aBumperY[1] = 62 + PB_YOFS;  aBumperY[2] = 92 + PB_YOFS;
+		aBumperY[3] = 62;            aBumperY[4] = 62;            aBumperY[5] = 92;
+		aBumperY[6] = aBumperY[7] = (150 + 130 + PB_YOFS) / 2;
+		aBumperY[8] = 164 + PB_YOFS;
+		/* ターゲット 0〜2 が下側・3〜5 が上側 */
+		for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
+			aTargetX1[i] = 28 + 38 * (i % 3);
+			aTargetX2[i] = 44 + 38 * (i % 3);
+			aTargetY[i] = (i < 3) ? (130 + PB_YOFS) : 150;
+		}
+	}
+	/* 範囲に丸める（外から来た値・保存データを、そのまま使っても壊れないように）。x・y の範囲は PB_SH_BX_MIN〜PB_SH_Y_MAX */
+	void Clamp(void)
+	{
+		int i;
+
+		nGravity = PbClampI (nGravity, PB_SH_GRAVITY_MIN, PB_SH_GRAVITY_MAX);
+		nEWall = PbClampI (nEWall, 0, PB_SH_E_MAX);
+		nEArch = PbClampI (nEArch, 0, PB_SH_E_MAX);
+		nETarget = PbClampI (nETarget, 0, PB_SH_E_MAX);
+		nEBumper = PbClampI (nEBumper, 0, PB_SH_E_MAX);
+		nEFlipper = PbClampI (nEFlipper, 0, PB_SH_E_MAX);
+		nBumperKick = PbClampI (nBumperKick, 0, PB_SH_KICK_MAX);
+		nFlipPower = PbClampI (nFlipPower, PB_SH_FLIPPOW_MIN, PB_SH_FLIPPOW_MAX);
+		nLaunchPct = PbClampI (nLaunchPct, PB_SH_LAUNCH_MIN, PB_SH_LAUNCH_MAX);
+		nVMax = PbClampI (nVMax, PB_SH_VMAX_MIN, PB_SH_VMAX_MAX);
+		for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+			aBumperX[i] = PbClampI (aBumperX[i], PB_SH_BX_MIN, PB_SH_BX_MAX);
+			aBumperY[i] = PbClampI (aBumperY[i], PB_SH_Y_MIN, PB_SH_Y_MAX);
+		}
+		for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
+			aTargetX1[i] = PbClampI (aTargetX1[i], PB_SH_TX_MIN, PB_SH_TX_MAX);
+			aTargetX2[i] = PbClampI (aTargetX2[i], PB_SH_TX_MIN, PB_SH_TX_MAX);
+			if (aTargetX1[i] > aTargetX2[i]) {
+				int nTmp = aTargetX1[i]; aTargetX1[i] = aTargetX2[i]; aTargetX2[i] = nTmp;
+			}
+			aTargetY[i] = PbClampI (aTargetY[i], PB_SH_Y_MIN, PB_SH_Y_MAX);
+		}
+	}
+};
+
 struct PinballTable {
 	PBSEG		aSeg[PB_SEG_MAX];
 	int			nSeg;
@@ -190,6 +299,7 @@ struct PinballTable {
 	int			nStartX, nStartY;				/* 球が打ち出しを待つ位置 */
 	int			nDrainY;						/* これより下に球の中心が行くと穴に落ちた */
 	int			nLaunchMax;						/* 打ち出しの最大の強さ */
+	PinballShape Shape;							/* 作った時の盤の形（配置・物理。範囲に丸めた値） */
 
 	void AddSeg(int x1, int y1, int x2, int y2, int nE, int nTarget)
 	{
@@ -197,36 +307,34 @@ struct PinballTable {
 		s.x1 = PbX (x1); s.y1 = PbY (y1); s.x2 = PbX (x2); s.y2 = PbY (y2);
 		s.nE = nE; s.nTarget = nTarget;
 	}
-	PinballTable()
+	PinballTable(const PinballShape *pShape = NULL)
 	{
+		int i;
+
+		if (pShape) {
+			Shape = *pShape;
+		} else {
+			Shape.SetDefault ();
+		}
+		Shape.Clamp ();
 		nSeg = 0;
-		AddSeg (PB_WALL_L, PB_ARCH_CY, PB_WALL_L, PB_DIAG_TOP, PB_E_WALL, -1);				/* 左の壁 */
-		AddSeg (PB_WALL_L, PB_DIAG_TOP, PB_PIVOT_LX, PB_PIVOT_Y, PB_E_WALL, -1);			/* 左の斜め壁 */
-		AddSeg (PB_LANE_L, PB_DIAG_TOP, PB_PIVOT_RX, PB_PIVOT_Y, PB_E_WALL, -1);			/* 右の斜め壁 */
-		AddSeg (PB_LANE_L, PB_LANE_SEPA_TOP, PB_LANE_L, PB_LANE_FLOOR, PB_E_WALL, -1);		/* レーンの仕切り */
-		AddSeg (PB_WALL_R, PB_ARCH_CY, PB_WALL_R, PB_LANE_FLOOR, PB_E_WALL, -1);			/* 右の壁（レーンの外側） */
-		AddSeg (PB_LANE_L, PB_LANE_FLOOR, PB_WALL_R, PB_LANE_FLOOR, PB_E_WALL, -1);		/* レーンの床 */
-		AddSeg (PB_PIVOT_LX, PB_PIVOT_Y, PB_PIVOT_LX, PB_PIVOT_Y + 34, PB_E_WALL, -1);	/* 穴へ落ちる縦穴の壁（軸の下。軸の外側へ回り込めないようにする） */
-		AddSeg (PB_PIVOT_RX, PB_PIVOT_Y, PB_PIVOT_RX, PB_PIVOT_Y + 34, PB_E_WALL, -1);
-		/* 下側の窓の中のターゲット 3 つ・バンパー 3 つ（盤が 1 画面分の時の配置。盤が高い時は下端に寄せる） */
-		AddSeg (28, 130 + PB_YOFS, 44, 130 + PB_YOFS, PB_E_TARGET, 0);
-		AddSeg (66, 130 + PB_YOFS, 82, 130 + PB_YOFS, PB_E_TARGET, 1);
-		AddSeg (104, 130 + PB_YOFS, 120, 130 + PB_YOFS, PB_E_TARGET, 2);
-		aBumper[0].x = PbX (58);  aBumper[0].y = PbY (62 + PB_YOFS);
-		aBumper[1].x = PbX (100); aBumper[1].y = PbY (62 + PB_YOFS);
-		aBumper[2].x = PbX (79);  aBumper[2].y = PbY (92 + PB_YOFS);
-		aBumper[PB_BUMPERS - 1].x = PbX (74); aBumper[PB_BUMPERS - 1].y = PbY (164 + PB_YOFS);	/* フリッパーの上の真ん中 */
-#if PB_UPPER
-		/* 上側（アーチの下）にターゲット 3 つ・バンパー 3 つ、中ほどにバンパー 2 つ */
-		AddSeg (28, 150, 44, 150, PB_E_TARGET, 3);
-		AddSeg (66, 150, 82, 150, PB_E_TARGET, 4);
-		AddSeg (104, 150, 120, 150, PB_E_TARGET, 5);
-		aBumper[3].x = PbX (58);  aBumper[3].y = PbY (62);
-		aBumper[4].x = PbX (100); aBumper[4].y = PbY (62);
-		aBumper[5].x = PbX (79);  aBumper[5].y = PbY (92);
-		aBumper[6].x = PbX (34);  aBumper[6].y = PbY ((150 + 130 + PB_YOFS) / 2);
-		aBumper[7].x = PbX (124); aBumper[7].y = PbY ((150 + 130 + PB_YOFS) / 2);
-#endif
+		AddSeg (PB_WALL_L, PB_ARCH_CY, PB_WALL_L, PB_DIAG_TOP, Shape.nEWall, -1);				/* 左の壁 */
+		AddSeg (PB_WALL_L, PB_DIAG_TOP, PB_PIVOT_LX, PB_PIVOT_Y, Shape.nEWall, -1);			/* 左の斜め壁 */
+		AddSeg (PB_LANE_L, PB_DIAG_TOP, PB_PIVOT_RX, PB_PIVOT_Y, Shape.nEWall, -1);			/* 右の斜め壁 */
+		AddSeg (PB_LANE_L, PB_LANE_SEPA_TOP, PB_LANE_L, PB_LANE_FLOOR, Shape.nEWall, -1);		/* レーンの仕切り */
+		AddSeg (PB_WALL_R, PB_ARCH_CY, PB_WALL_R, PB_LANE_FLOOR, Shape.nEWall, -1);			/* 右の壁（レーンの外側） */
+		AddSeg (PB_LANE_L, PB_LANE_FLOOR, PB_WALL_R, PB_LANE_FLOOR, Shape.nEWall, -1);		/* レーンの床 */
+		AddSeg (PB_PIVOT_LX, PB_PIVOT_Y, PB_PIVOT_LX, PB_PIVOT_Y + 34, Shape.nEWall, -1);	/* 穴へ落ちる縦穴の壁（軸の下。軸の外側へ回り込めないようにする） */
+		AddSeg (PB_PIVOT_RX, PB_PIVOT_Y, PB_PIVOT_RX, PB_PIVOT_Y + 34, Shape.nEWall, -1);
+		/* ターゲット（0〜2 が下側の窓の中・3〜5 が上側。盤が 1 画面分の時は下側の 3 つだけ）とバンパー。配置は Shape（既定は盤が高い時に下端に寄せた配置） */
+		for (i = 0; i < PB_TARGETS; i ++) {
+			AddSeg (Shape.aTargetX1[i], Shape.aTargetY[i], Shape.aTargetX2[i], Shape.aTargetY[i], Shape.nETarget, i);
+		}
+		for (i = 0; i < PB_BUMPERS; i ++) {
+			int nSrc = (i == PB_BUMPERS - 1) ? PB_SHAPE_BUMPERS - 1 : i;		/* 最後の 1 つは、フリッパーの上の真ん中 */
+			aBumper[i].x = PbX (Shape.aBumperX[nSrc]);
+			aBumper[i].y = PbY (Shape.aBumperY[nSrc]);
+		}
 		nArchCx = (PbX (PB_WALL_L) + PbX (PB_WALL_R)) / 2;
 		nArchCy = PbY (PB_ARCH_CY);
 		nArchR = (PbX (PB_WALL_R) - PbX (PB_WALL_L)) / 2;
@@ -241,8 +349,9 @@ struct PinballTable {
 			/* 打ち出しの最大：レーンの床から、レーンの真上のアーチの縁まで届くのに要る速さの二乗に PB_LAUNCH_REACH/10 を掛けて平方根 */
 			long long nLim = (long long)nArchR - PB_BALL_R, nDx = nStartX - nArchCx;
 			long long nTop = nArchCy - (long long)PbIsqrt ((unsigned long long)(nLim * nLim - nDx * nDx));	/* 球の中心が行けるアーチの一番上（レーンの真上） */
-			long long nRise = nStartY - nTop;		/* 1 ステップあたり重力 PB_GRAVITY：v^2 = 2*g*距離 */
-			nLaunchMax = (int)PbIsqrt ((unsigned long long)(2LL * PB_GRAVITY * nRise * PB_LAUNCH_REACH / 10));
+			long long nRise = nStartY - nTop;		/* 1 ステップあたり重力：v^2 = 2*g*距離 */
+			nLaunchMax = (int)PbIsqrt ((unsigned long long)(2LL * Shape.nGravity * nRise * PB_LAUNCH_REACH / 10));
+			nLaunchMax = (int)((long long)nLaunchMax * Shape.nLaunchPct / 100);		/* 打ち出しの強さの倍率（100 ％なら変わらない） */
 			if (nLaunchMax < PB_LAUNCH_MIN + 100) nLaunchMax = PB_LAUNCH_MIN + 100;
 			if (nLaunchMax > PB_VMAX_LANE) nLaunchMax = PB_VMAX_LANE;
 		}
@@ -340,7 +449,7 @@ static inline int PinballStreakNext(int nStreak, int nOutcome)
 }
 
 /* ========================================================================= */
-/* 台ごとに変えられる設定（サブゲーム情報 SUBGAME_PINBALLINFO から作る。物理・盤の形は変えない） */
+/* 台ごとに変えられる設定（サブゲーム情報 SUBGAME_PINBALLINFO から作る。球数・ボールセーブ・コンボ・得点。物理と配置は上の PinballShape） */
 /* ========================================================================= */
 struct PinballConfig {
 	int		nBalls;			/* 球数（1〜PB_BALLS_MAX） */
@@ -394,16 +503,22 @@ struct PinballGame {
 	unsigned int	dwStep;				/* 開始からの固定ステップ数 */
 	unsigned int	nAcc;				/* Update の端数（ミリ秒×PB_STEP_HZ。1000 で 1 ステップ） */
 	PinballConfig	Cfg;				/* 台の設定（球数・ボールセーブ・コンボ・得点） */
+	PinballTable	Tbl;				/* 盤の形（配置・物理。始めた時に決まり、遊んでいる間は変わらない。コピーしても壊れないよう値で持つ） */
 	/* 対戦（時間制）。球は落ちても次の球が出る（球数の上限なし）・ボールセーブは最初の球だけ・打ち出しに共有の乱数が入る */
 	int				bVs;				/* 対戦中のゲーム */
 	unsigned int	nSeed;				/* 対戦の乱数の種（ペアの 2 台で同じ。サーバーが決める） */
 	int				nLaunchNo;			/* 打ち出した回数（下位 8 ビットだけ通信で送る。乱数列の何番目かを決める） */
 	int				nBallNo;			/* 対戦で穴に落ちた球の数（0=最初の球。255 で頭打ち） */
 
-	/* 始める。pCfg が NULL なら既定の設定。サーバーとクライアントは同じ設定で始める（先読みが合うように） */
-	void Start(const PinballConfig *pCfg = NULL)
+	/* 始める。pCfg が NULL なら既定の設定、pShape が NULL なら既定の盤の形。サーバーとクライアントは同じ設定・同じ形で始める（先読みが合うように） */
+	void Start(const PinballConfig *pCfg = NULL, const PinballShape *pShape = NULL)
 	{
-		memset (this, 0, sizeof (*this));
+		memset ((void *)this, 0, sizeof (*this));
+		if (pShape) {
+			Tbl = PinballTable (pShape);
+		} else {
+			Tbl = PinballGetTable ();
+		}
 		if (pCfg) {
 			Cfg = *pCfg;
 		} else {
@@ -414,16 +529,16 @@ struct PinballGame {
 		SetReady ();
 	}
 	/* 対戦で始める。ペアの 2 台に同じ dwSeed を渡すと、同じ番号の打ち出しは同じ乱数（PinballLaunchJitter）になる */
-	void StartVs(const PinballConfig *pCfg, unsigned int dwSeed)
+	void StartVs(const PinballConfig *pCfg, unsigned int dwSeed, const PinballShape *pShape = NULL)
 	{
-		Start (pCfg);
+		Start (pCfg, pShape);
 		bVs = 1;
 		nSeed = dwSeed ? dwSeed : 1;
 	}
 	/* 打ち出しレーンで球を待たせる */
 	void SetReady(void)
 	{
-		const PinballTable &T = PinballGetTable ();
+		const PinballTable &T = Tbl;
 		nPhase = PB_PHASE_READY;
 		nX = T.nStartX;
 		nY = T.nStartY;
@@ -445,7 +560,7 @@ struct PinballGame {
 		}
 		if (nHoldMs < 0) nHoldMs = 0;
 		if (nHoldMs > PB_CHARGE_MS) nHoldMs = PB_CHARGE_MS;
-		nPower = PB_LAUNCH_MIN + (PinballGetTable ().nLaunchMax - PB_LAUNCH_MIN) * nHoldMs / PB_CHARGE_MS;
+		nPower = PB_LAUNCH_MIN + (Tbl.nLaunchMax - PB_LAUNCH_MIN) * nHoldMs / PB_CHARGE_MS;
 		nVx = bVs ? PinballLaunchJitter (nSeed, nLaunchNo) : 0;
 		nVy = -nPower;
 		nPhase = PB_PHASE_PLAY;
@@ -501,7 +616,7 @@ inline void PinballGame::LimitSpeed(void)
 	unsigned long long v2 = (unsigned long long)((long long)nVx * nVx + (long long)nVy * nVy);
 
 	/* 打ち出しレーンの中は上限が高い（盤が高い時、強く打ち出して上のアーチまで届かせるため） */
-	long long nMax = (nX > PinballGetTable ().nLaneL) ? PB_VMAX_LANE : PB_VMAX;
+	long long nMax = (nX > Tbl.nLaneL) ? PB_VMAX_LANE : Tbl.Shape.nVMax;
 
 	if (v2 > (unsigned long long)(nMax * nMax)) {
 		unsigned int v = PbIsqrt (v2);
@@ -607,18 +722,23 @@ inline int PinballGame::CollideFlipper(const PinballTable &T, int bRight, int nP
 	PinballFlipperTip (T, bRight, nPrevAng, &ptx, &pty);
 	sx = (int)((long long)(tx - ptx) * t / 1024);
 	sy = (int)((long long)(ty - pty) * t / 1024);
+	if (T.Shape.nFlipPower != 100) {
+		/* フリッパーの強さ：面の速さの倍率（100 ％なら今までと同じ） */
+		sx = (int)((long long)sx * T.Shape.nFlipPower / 100);
+		sy = (int)((long long)sy * T.Shape.nFlipPower / 100);
+	}
 	nX = qx + (int)((long long)nNx * rr / PB_NORM);
 	nY = qy + (int)((long long)nNy * rr / PB_NORM);
 	{
 		int nVxBefore = nVx, nVyBefore = nVy;
-		Reflect (nNx, nNy, PB_E_FLIPPER, sx, sy);
+		Reflect (nNx, nNy, T.Shape.nEFlipper, sx, sy);
 		return (nVx != nVxBefore) || (nVy != nVyBefore);
 	}
 }
 
 inline int PinballGame::Step(void)
 {
-	const PinballTable &T = PinballGetTable ();
+	const PinballTable &T = Tbl;
 	int nEv = 0, nPrevL = nAngL, nPrevR = nAngR, i, nSub, nMax;
 	int nHitL = 0, nHitR = 0;
 
@@ -638,7 +758,7 @@ inline int PinballGame::Step(void)
 	if (nSaveSteps > 0) {
 		nSaveSteps --;
 	}
-	nVy += PB_GRAVITY;
+	nVy += T.Shape.nGravity;
 	LimitSpeed ();
 	/* サブステップ：1 回の移動が球の半径の半分以下になるように分ける（すり抜け防止） */
 	nMax = (abs (nVx) > abs (nVy)) ? abs (nVx) : abs (nVy);
@@ -658,7 +778,7 @@ inline int PinballGame::Step(void)
 				int nNx = (int)(-dx * PB_NORM / (long long)d), nNy = (int)(-dy * PB_NORM / (long long)d);	/* 内向き */
 				nX = T.nArchCx + (int)(dx * lim / (long long)d);
 				nY = T.nArchCy + (int)(dy * lim / (long long)d);
-				Reflect (nNx, nNy, PB_E_ARCH, 0, 0);
+				Reflect (nNx, nNy, T.Shape.nEArch, 0, 0);
 				nEv |= PB_EV_WALL;
 			}
 		}
@@ -696,12 +816,12 @@ inline int PinballGame::Step(void)
 				}
 				nX = T.aBumper[j].x + (int)((long long)nNx * rr / PB_NORM);
 				nY = T.aBumper[j].y + (int)((long long)nNy * rr / PB_NORM);
-				Reflect (nNx, nNy, 256, 0, 0);
+				Reflect (nNx, nNy, T.Shape.nEBumper, 0, 0);
 				v2 = (unsigned long long)((long long)nVx * nVx + (long long)nVy * nVy);
-				if (v2 < (unsigned long long)PB_BUMPER_KICK * PB_BUMPER_KICK) {
+				if (v2 < (unsigned long long)T.Shape.nBumperKick * T.Shape.nBumperKick) {
 					/* 弱い時は、外向きに決まった強さで弾く */
-					nVx = nNx * PB_BUMPER_KICK / PB_NORM;
-					nVy = nNy * PB_BUMPER_KICK / PB_NORM;
+					nVx = nNx * T.Shape.nBumperKick / PB_NORM;
+					nVy = nNy * T.Shape.nBumperKick / PB_NORM;
 				}
 				nEv |= AddHit (Cfg.nScoreBumper, PB_EV_BUMPER, j);
 			}

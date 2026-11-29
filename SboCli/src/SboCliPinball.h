@@ -12,6 +12,8 @@
 /* 描くための情報（GetPinballView が返す） */
 typedef struct _PINBALLDRAW {
 	CMDPARA_PINBALLSTATE	St;							/* 最後に届いた状態（byMine・byIdle・byOver・得点・残り球・コンボ・ターゲットなど） */
+	const PinballTable *pTbl;						/* この台の盤（状態に付いてきた盤の形から作ったもの。台の表の中を指す。NULL なら既定の盤） */
+	int			nArt;								/* 絵のセット番号（0〜9。GetPinballArt に渡す） */
 	int			nBallX, nBallY;						/* 描くボールの中心（1/256 ドット） */
 	BOOL		bBallShow;							/* ボールを描くか（待機中・穴に落ちて返事待ち・終了では描かない） */
 	int			nAngL, nAngR;						/* 描くフリッパーの段階 */
@@ -24,10 +26,11 @@ typedef struct _PINBALLDRAW {
 	int			nCamY;								/* 窓（高さ PB_VIEW_H）の上端が、盤の上端から何ドット下か（0〜PB_YOFS。待機中・打ち出し前は下端 PB_YOFS）。クライアントだけで決める */
 } PINBALLDRAW, *PPINBALLDRAW;
 
-/* 盤の差し替え絵（SboGrpData/grp/pinball_bg.png・pinball_parts.png。docs/pinball-art.md）。
-   両方読めて大きさが合っている時だけ TRUE（それ以外は図形で描く）。初めて呼んだ時に読み込む */
-extern BOOL GetPinballArt(CImg32 **ppBg, CImg32 **ppParts);
-extern BOOL PinballArtHasSpring(void);							/* 部品シートにバネの絵（頭・コイル）がある（古い部品シートなら FALSE。バネだけ図形で描く） */
+/* 盤の差し替え絵（SboGrpData/grp/pinball_bg.png・pinball_parts.png と、番号付きの pinball_bg<番号>.png・pinball_parts<番号>.png。docs/pinball-art.md）。
+   nArt は絵のセット番号（PINBALLDRAW::nArt。0〜9）。その番号の 2 枚が読めて大きさが合っていればそれを、使えなければ 0 番を、
+   それも使えなければ FALSE（図形で描く）。番号ごとに、初めて呼んだ時に読み込む */
+extern BOOL GetPinballArt(int nArt, CImg32 **ppBg, CImg32 **ppParts);
+extern BOOL PinballArtHasSpring(int nArt);							/* 部品シートにバネの絵（頭・コイル）がある（古い部品シートなら FALSE。バネだけ図形で描く） */
 
 /* 部品の絵の位置（pinball_parts.png。16 ドット格子。左上 x,y と大きさ w,h）。当たり判定の中心が、各セルの (中心 x,中心 y) に重なる */
 #define PBART_PARTS_W		(128)

@@ -12,6 +12,7 @@
  *   番号が無い・情報が無い・種別がピンボールでない時は、台ではない（何もしない）。台NPCは見えない（byGhost を CHARGHOST_NAMEONLY にして送る）。
  * 設定は、ゲームを始める時に取り込む（遊んでいる間に変えても、そのゲームは変わらない。待機中の台は変えたらすぐ盤の位置などに反映）。
  * クライアントの先読み・帯の表示・座る場所の判定に要る設定は、CMDPARA_PINBALLSTATE の末尾で一緒に送る。
+ * 盤の形（バンパー・ターゲットの配置と物理）と絵のセット番号は、既定と違う台だけ、状態のパケットの直後に CMDPARA_PINBALLSHAPE を付けて送る（座った時・見ている人にも同じ。docs/pinball.md）。
  * ゲームの正はサーバー。周期処理（PinballProc）で g_dwTime の経過時間から固定ステップ（1/120 秒）を回す。
  * キーは押した時と離した時だけ届く（PINBALLKEY_*）。届いた時、まず経過時間ぶんゲームを進めてから反映する（入力の時刻が合う）。
  * 状態は PINBALLSTATE_FULL を、約 PINBALL_SEND_MS ごとと、得点・球・状態が変わった時に、盤を見ている全員
@@ -73,6 +74,8 @@ typedef struct _PINBALLPARAM {
 	int		nSdx;							/* 座る場所：台のマスから（マス） */
 	int		nSdy;
 	PinballConfig	Cfg;					/* ゲームの設定（球数・ボールセーブ・コンボ・得点） */
+	PinballShape	Shape;					/* 盤の形（バンパー・ターゲットの配置と物理。範囲に丸めた値。次に始まるゲームから効く） */
+	int		nArt;							/* 絵のセット番号（0〜PBI_ART_MAX。クライアントの描画だけが使う） */
 	int		nPair;							/* ペア番号（0=ペアなし。同じマップ・同じ番号の台 2 台が対戦できる） */
 	int		nVsSec;							/* 対戦の時間（秒） */
 } PINBALLPARAM;
@@ -179,6 +182,8 @@ static BOOL LoadParam(PCHARINFO pNpc, PINBALLPARAM *pParam)
 		pParam->nSdx		= Info.cSeatDx;
 		pParam->nSdy		= Info.cSeatDy;
 		PinballInfoToConfig (&Info, &pParam->Cfg);
+		PinballInfoToShape (&Info, &pParam->Shape);
+		pParam->nArt		= Info.byArt;
 		pParam->nPair		= Info.byPair;
 		pParam->nVsSec		= Info.wVsSec;
 	}
@@ -192,6 +197,7 @@ static BOOL ParamSame(const PINBALLPARAM &a, const PINBALLPARAM &b)
 		(a.nDx == b.nDx) && (a.nDy == b.nDy) && (a.nSide == b.nSide) && (a.nSdx == b.nSdx) && (a.nSdy == b.nSdy) &&
 		(a.Cfg.nBalls == b.Cfg.nBalls) && (a.Cfg.nSaveMs == b.Cfg.nSaveMs) && (a.Cfg.nComboMs == b.Cfg.nComboMs) &&
 		(a.Cfg.nScoreBumper == b.Cfg.nScoreBumper) && (a.Cfg.nScoreTarget == b.Cfg.nScoreTarget) && (a.Cfg.nScoreBonus == b.Cfg.nScoreBonus) &&
+		(memcmp (&a.Shape, &b.Shape, sizeof (a.Shape)) == 0) && (a.nArt == b.nArt) &&
 		(a.nPair == b.nPair) && (a.nVsSec == b.nVsSec);
 }
 
@@ -403,6 +409,32 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 	}
 	aBuf.resize (sizeof (Head));
 	memcpy (&aBuf[0], &Head, sizeof (Head));
+	/* 盤の形（配置・物理）と絵のセット。既定のままで絵が 0 番なら付けない（今までと同じ大きさ。付いていなければ、クライアントは既定の形で先読みする）。
+	   消す通知（NONE）には付けない。パケットに付けるのは、台の今の設定（Table.Param。遊んでいる間は変わらない） */
+	if ((byKind != PINBALLSTATE_NONE) && (!PinballShapeIsDefault (Table.Param.Shape) || (Table.Param.nArt != 0))) {
+		CMDPARA_PINBALLSHAPE Sh;
+		const PinballShape &S = Table.Param.Shape;
+		int i;
+
+		ZeroMemory (&Sh, sizeof (Sh));
+		Sh.byVersion	= PINBALLSHAPE_VERSION;
+		Sh.byArt		= (BYTE)Table.Param.nArt;
+		Sh.wGravity		= (WORD)S.nGravity;		Sh.wEWall		= (WORD)S.nEWall;		Sh.wEArch		= (WORD)S.nEArch;
+		Sh.wETarget		= (WORD)S.nETarget;		Sh.wEBumper		= (WORD)S.nEBumper;		Sh.wEFlipper	= (WORD)S.nEFlipper;
+		Sh.wBumperKick	= (WORD)S.nBumperKick;	Sh.wFlipPower	= (WORD)S.nFlipPower;	Sh.wLaunchPct	= (WORD)S.nLaunchPct;
+		Sh.wVMax		= (WORD)S.nVMax;
+		for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+			Sh.awBumperX[i] = (WORD)S.aBumperX[i];
+			Sh.awBumperY[i] = (WORD)S.aBumperY[i];
+		}
+		for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
+			Sh.awTargetX1[i] = (WORD)S.aTargetX1[i];
+			Sh.awTargetX2[i] = (WORD)S.aTargetX2[i];
+			Sh.awTargetY[i] = (WORD)S.aTargetY[i];
+		}
+		aBuf.resize (sizeof (Head) + sizeof (Sh));
+		memcpy (&aBuf[sizeof (Head)], &Sh, sizeof (Sh));
+	}
 }
 
 /* 待機中の台の、その人だけへの案内（座る場所に立っている→PINBALLIDLE_SEAT。必要な枚数が 0 なら FREE も） */
@@ -594,7 +626,7 @@ static void ToIdle(int nTable, BOOL bOver)
 	Table.dwOverTime = g_dwTime;
 	Table.bCharging = FALSE;
 	VsClear (Table);		/* 席を立つ・負け・ひとり用の結果で連勝は 0 に戻る */
-	Table.Game.Start (&Table.Param.Cfg);
+	Table.Game.Start (&Table.Param.Cfg, &Table.Param.Shape);
 }
 
 /* 対戦を終える（席に残る側。ひとり用に戻って続ける。次の乱入を受け付ける）。ゲームは最初からやり直す */
@@ -608,7 +640,7 @@ static void EndVs(int nTable, PCHARINFO pSkip)
 	Table.bCount = FALSE;
 	Table.nCountSent = 0;
 	Table.bCharging = FALSE;
-	Table.Game.Start (&Table.Param.Cfg);
+	Table.Game.Start (&Table.Param.Cfg, &Table.Param.Shape);
 	Table.dwLastTick = g_dwTime;
 	SendTable (nTable, PINBALLSTATE_FULL, pSkip);
 }
@@ -1023,7 +1055,7 @@ void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
 		Table.dwAck = 0;
 		Table.dwLastKey = 0;
 		Table.nKeyTokens = 0;
-		Table.Game.Start (&Param.Cfg);
+		Table.Game.Start (&Param.Cfg, &Param.Shape);
 		Table.dwLastTick = g_dwTime;
 		Table.dwLastSend = g_dwTime;
 		Table.bCharging = FALSE;
@@ -1056,8 +1088,8 @@ void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
 		DWORD dwEnd = dwStart + (DWORD)Partner.Param.nVsSec * 1000;		/* 時間は、先に遊んでいた側の台の設定 */
 		PCHARINFO pOther = SeatChar (Partner);
 
-		Table.Game.StartVs (&Table.Param.Cfg, dwSeed);
-		Partner.Game.StartVs (&Partner.Param.Cfg, dwSeed);
+		Table.Game.StartVs (&Table.Param.Cfg, dwSeed, &Table.Param.Shape);
+		Partner.Game.StartVs (&Partner.Param.Cfg, dwSeed, &Partner.Param.Shape);
 		Table.bVs = Partner.bVs = TRUE;
 		Table.dwOppNpc = Partner.dwNpc;
 		Partner.dwOppNpc = Table.dwNpc;
@@ -1208,7 +1240,7 @@ static void IdleScan(void)
 				Table.dwAck = 0;
 				Table.dwLastKey = 0;
 				Table.nKeyTokens = 0;
-				Table.Game.Start (&Param.Cfg);
+				Table.Game.Start (&Param.Cfg, &Param.Shape);
 				Table.dwLastTick = g_dwTime;
 				Table.dwLastSend = g_dwTime;
 				Table.bCharging = FALSE;
@@ -1284,7 +1316,7 @@ void PinballProc(void)
 
 				if (LoadParam (pNpc, &Np) && !ParamSame (Np, Table.Param)) {
 					Table.Param = Np;
-					Table.Game.Start (&Np.Cfg);
+					Table.Game.Start (&Np.Cfg, &Np.Shape);
 					SendTable (i, PINBALLSTATE_FULL);
 				}
 			}

@@ -2271,6 +2271,22 @@ static const DATAFIELD s_aFieldSgPinball[] = {
 	FLD (SUBGAME_PINBALLINFO, cSeatDy,		"座る場所Y",			FT_S8, 0, "同（縦）。-60〜60。既定 1（台NPCの 1 つ下）"),
 	FLD (SUBGAME_PINBALLINFO, byPair,		"ペア番号",				FT_U8, 0, "同じマップ・同じ番号の台 2 台が 1 組になり、対戦できる（ひとりが遊んでいる所へ乱入）。0=ペアなし。既定 0"),
 	FLD (SUBGAME_PINBALLINFO, wVsSec,		"対戦の時間(秒)",		FT_U16, 0, "10〜600。対戦は時間制（球数の上限なし）で、時間切れで得点が高い方の勝ち。既定 90"),
+	FLD (SUBGAME_PINBALLINFO, byArt,		"絵のセット番号",		FT_U8, 0, "0〜9。0=pinball_bg.png・pinball_parts.png、1〜=pinball_bg<番号>.png・pinball_parts<番号>.png（SboGrpData/grp。無ければ 0 番、それも無ければ図形）。盤の形・物理とは無関係（絵だけ切り替わる）。座っている人・見ている人に盤の形と一緒に届く。docs/pinball-art.md"),
+	FLD (SUBGAME_PINBALLINFO, wGravity,		"重力",					FT_U16, 0, "1〜20（1 ステップ＝1/120 秒あたり、下向きに足す速さ）。既定 5。盤の形と物理は、次に始まるゲームから効く（遊んでいる途中のゲームは変わらない）"),
+	FLD (SUBGAME_PINBALLINFO, wEWall,		"壁の反発",				FT_U16, 0, "0〜300（/256。大きいほど跳ねる）。既定 150"),
+	FLD (SUBGAME_PINBALLINFO, wEArch,		"アーチの反発",			FT_U16, 0, "0〜300（/256）。既定 90（小さくして、沿って回りやすくしてある）"),
+	FLD (SUBGAME_PINBALLINFO, wETarget,		"ターゲットの反発",		FT_U16, 0, "0〜300（/256）。既定 150"),
+	FLD (SUBGAME_PINBALLINFO, wEBumper,		"バンパーの反発",		FT_U16, 0, "0〜300（/256）。既定 256"),
+	FLD (SUBGAME_PINBALLINFO, wEFlipper,	"フリッパーの反発",		FT_U16, 0, "0〜300（/256）。既定 110"),
+	FLD (SUBGAME_PINBALLINFO, wBumperKick,	"バンパーが返す速さの下限",	FT_U16, 0, "0〜1500（1 ステップあたり）。バンパーに当たって弱い時、外向きにこの速さで弾く。既定 640"),
+	FLD (SUBGAME_PINBALLINFO, wFlipPower,	"フリッパーの強さ(%)",	FT_U16, 0, "25〜200。フリッパーが球へ伝える速さの倍率（打ち返しの速さ）。既定 100"),
+	FLD (SUBGAME_PINBALLINFO, wLaunchPct,	"打ち出しの強さの倍率(%)",	FT_U16, 0, "50〜150。↓を押し切った時の最大の強さに掛ける。既定 100"),
+	FLD (SUBGAME_PINBALLINFO, wVMax,		"球の速さの上限",		FT_U16, 0, "300〜1500（1 ステップあたり。打ち出しレーンの中は別）。既定 900"),
+	FLDA(SUBGAME_PINBALLINFO, awBumperX,	"バンパーの x",			FT_U16ARR, WORD, 0, "9 個（必ず全部指定）。設計座標の中心の x。15〜132（円が壁・レーンの仕切りに重ならない範囲）。0〜2=下側・3〜5=上側（アーチの下）・6〜7=中ほど・8=フリッパーの上の真ん中。盤が低い設定（PB_H）の時は 0〜2 と 8 だけ使う。既定 [58,100,79,58,100,79,34,124,74]"),
+	FLDA(SUBGAME_PINBALLINFO, awBumperY,	"バンパーの y",			FT_U16ARR, WORD, 0, "9 個（必ず全部指定）。盤の上端からのドット（盤の高さ 448）。20〜388。既定 [286,286,316,62,62,92,252,252,388]。半径 9 の円が壁やほかのバンパー・ターゲットに重ならないようにする（重なる配置は止められない）"),
+	FLDA(SUBGAME_PINBALLINFO, awTargetX1,	"ターゲットの左端x",	FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。横線の左端の x。8〜139。0〜2=下側・3〜5=上側。既定 [28,66,104,28,66,104]"),
+	FLDA(SUBGAME_PINBALLINFO, awTargetX2,	"ターゲットの右端x",	FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。横線の右端の x。8〜139。左端より小さければ入れ替わる。既定 [44,82,120,44,82,120]"),
+	FLDA(SUBGAME_PINBALLINFO, awTargetY,	"ターゲットのy",		FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。盤の上端からのドット。20〜388。既定 [354,354,354,150,150,150]"),
 };
 
 static const DATAFIELD s_aFieldSgJanjan[] = {
@@ -4573,6 +4589,39 @@ static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, std::string &strErr
 	if (p->wVsSec < PB_VS_SEC_MIN || p->wVsSec > PB_VS_SEC_MAX) {
 		strErr = "detail.wVsSec は " + JsonNum(PB_VS_SEC_MIN) + "〜" + JsonNum(PB_VS_SEC_MAX) + " にしてください";
 		return false;
+	}
+	if (p->byArt > PBI_ART_MAX) {
+		strErr = "detail.byArt は 0〜" + JsonNum(PBI_ART_MAX) + " にしてください";
+		return false;
+	}
+	/* 盤の形（物理・配置）。範囲に丸めた値と違えば範囲外 */
+	{
+		PinballShape Cl;
+		const WORD *apw[] = { &p->wGravity, &p->wEWall, &p->wEArch, &p->wETarget, &p->wEBumper, &p->wEFlipper, &p->wBumperKick, &p->wFlipPower, &p->wLaunchPct, &p->wVMax };
+		const int *apn[] = { &Cl.nGravity, &Cl.nEWall, &Cl.nEArch, &Cl.nETarget, &Cl.nEBumper, &Cl.nEFlipper, &Cl.nBumperKick, &Cl.nFlipPower, &Cl.nLaunchPct, &Cl.nVMax };
+		const char *apszName[] = { "wGravity", "wEWall", "wEArch", "wETarget", "wEBumper", "wEFlipper", "wBumperKick", "wFlipPower", "wLaunchPct", "wVMax" };
+		const int anMin[] = { PB_SH_GRAVITY_MIN, 0, 0, 0, 0, 0, 0, PB_SH_FLIPPOW_MIN, PB_SH_LAUNCH_MIN, PB_SH_VMAX_MIN };
+		const int anMax[] = { PB_SH_GRAVITY_MAX, PB_SH_E_MAX, PB_SH_E_MAX, PB_SH_E_MAX, PB_SH_E_MAX, PB_SH_E_MAX, PB_SH_KICK_MAX, PB_SH_FLIPPOW_MAX, PB_SH_LAUNCH_MAX, PB_SH_VMAX_MAX };
+		PinballInfoToShape(p, &Cl);
+		for (int i = 0; i < 10; i ++) {
+			if ((int)*apw[i] != *apn[i]) {
+				strErr = std::string("detail.") + apszName[i] + " は " + JsonNum(anMin[i]) + "〜" + JsonNum(anMax[i]) + " にしてください";
+				return false;
+			}
+		}
+		for (int i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+			if ((int)p->awBumperX[i] != Cl.aBumperX[i] || (int)p->awBumperY[i] != Cl.aBumperY[i]) {
+				strErr = "バンパー " + JsonNum(i) + " の位置（awBumperX・awBumperY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_BX_MIN) + "〜" + JsonNum(PB_SH_BX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください（9 個とも指定）";
+				return false;
+			}
+		}
+		for (int i = 0; i < PB_SHAPE_TARGETS; i ++) {
+			if ((int)p->awTargetX1[i] < PB_SH_TX_MIN || (int)p->awTargetX1[i] > PB_SH_TX_MAX || (int)p->awTargetX2[i] < PB_SH_TX_MIN || (int)p->awTargetX2[i] > PB_SH_TX_MAX ||
+				(int)p->awTargetY[i] < PB_SH_Y_MIN || (int)p->awTargetY[i] > PB_SH_Y_MAX) {
+				strErr = "ターゲット " + JsonNum(i) + " の位置（awTargetX1・awTargetX2・awTargetY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_TX_MIN) + "〜" + JsonNum(PB_SH_TX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください（6 個とも指定）";
+				return false;
+			}
+		}
 	}
 	if (p->cDx < -PBP_SEAT_LIMIT || p->cDx > PBP_SEAT_LIMIT || p->cDy < -PBP_SEAT_LIMIT || p->cDy > PBP_SEAT_LIMIT ||
 		p->cSeatDx < -PBP_SEAT_LIMIT || p->cSeatDx > PBP_SEAT_LIMIT || p->cSeatDy < -PBP_SEAT_LIMIT || p->cSeatDy > PBP_SEAT_LIMIT) {

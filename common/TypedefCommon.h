@@ -1798,7 +1798,7 @@ typedef struct _SUBGAME_SUGOROKUINFOSAVE {
  *   既定値・範囲の丸めは common/PinballInfo.h。0 のままでも遊べるよう、サーバーは範囲に丸めて使う。
  *   項目を足す時は、末尾の abyReserved から切り出すか、この構造体の最後に足す（保存は項目名つきの列なので、
  *   足した項目は SboSvrSaveLoadSubGameInfo.cpp の s_aPinballField に 1 行足すだけ。前の版のサーバーはその項目を読み飛ばす） */
-#define PINBALLINFO_VERSION		(2)								/* 保存の版（項目を足したら上げる。読む側は未知の項目を読み飛ばすので、上げなくても壊れない） */
+#define PINBALLINFO_VERSION		(3)								/* 保存の版（項目を足したら上げる。読む側は未知の項目を読み飛ばすので、上げなくても壊れない） */
 #define PINBALLINFO_RESERVED	(13)							/* 将来の項目用に空けてある保存領域（バイト） */
 typedef struct _SUBGAME_PINBALLINFO {
 	WORD		wCoinItem;											/* コインのアイテム番号（0=無料） */
@@ -1818,6 +1818,24 @@ typedef struct _SUBGAME_PINBALLINFO {
 	BYTE		byPair;												/* ペア番号（同じマップ・同じ番号の台 2 台が対戦できる。0=ペアなし。版 2 で追加） */
 	BYTE		byVersion;											/* 保存の版（PINBALLINFO_VERSION） */
 	BYTE		abyReserved[PINBALLINFO_RESERVED];					/* 将来用（0 で保存する） */
+	/* ここから版 3 で追加（盤の形と絵。末尾に足した。既定値・範囲は common/PinballInfo.h と common/Pinball.h の PinballShape）。
+	   保存データに無い（古いデータ）項目は既定値（今までの定数・配置）になる */
+	BYTE		byArt;												/* 絵のセット番号（0〜9。0=pinball_bg.png・pinball_parts.png、1〜=pinball_bg<番号>.png・pinball_parts<番号>.png。無ければ 0 番→図形。形・物理とは無関係） */
+	WORD		wGravity;											/* 重力（1〜20。既定 5） */
+	WORD		wEWall;												/* 壁の反発（0〜300 /256。既定 150） */
+	WORD		wEArch;												/* アーチの反発（既定 90） */
+	WORD		wETarget;											/* ターゲットの反発（既定 150） */
+	WORD		wEBumper;											/* バンパーの反発（既定 256） */
+	WORD		wEFlipper;											/* フリッパーの反発（既定 110） */
+	WORD		wBumperKick;										/* バンパーが返す速さの下限（0〜1500。既定 640） */
+	WORD		wFlipPower;											/* フリッパーの強さ（25〜200 ％。既定 100） */
+	WORD		wLaunchPct;											/* 打ち出しの強さの倍率（50〜150 ％。既定 100） */
+	WORD		wVMax;												/* 球の速さの上限（300〜1500。既定 900） */
+	WORD		awBumperX[9];										/* バンパー 9 個の中心の x（15〜132。設計座標。0〜2 下側・3〜5 上側・6〜7 中ほど・8 フリッパーの上の真ん中） */
+	WORD		awBumperY[9];										/* 同 y（20〜388。盤の上端からのドット） */
+	WORD		awTargetX1[6];										/* ターゲット 6 つ（0〜2 下側・3〜5 上側）の横線の左端 x（8〜139） */
+	WORD		awTargetX2[6];										/* 同 右端 x（左端より小さければ入れ替える） */
+	WORD		awTargetY[6];										/* 同 y（20〜388） */
 } SUBGAME_PINBALLINFO, *PSUBGAME_PINBALLINFO;
 
 /* サブゲーム：ピンボール情報(保存データ。管理者ウィンドウとの通信にも使う。INFO と同じ並び) */
@@ -1839,6 +1857,23 @@ typedef struct _SUBGAME_PINBALLINFOSAVE {
 	BYTE		byPair;												/* ペア番号（0=ペアなし） */
 	BYTE		byVersion;											/* 保存の版 */
 	BYTE		abyReserved[PINBALLINFO_RESERVED];					/* 将来用 */
+	/* ここから版 3（INFO と同じ並び） */
+	BYTE		byArt;												/* 絵のセット番号 */
+	WORD		wGravity;											/* 物理 */
+	WORD		wEWall;
+	WORD		wEArch;
+	WORD		wETarget;
+	WORD		wEBumper;
+	WORD		wEFlipper;
+	WORD		wBumperKick;
+	WORD		wFlipPower;
+	WORD		wLaunchPct;
+	WORD		wVMax;
+	WORD		awBumperX[9];										/* バンパーの配置 */
+	WORD		awBumperY[9];
+	WORD		awTargetX1[6];										/* ターゲットの配置 */
+	WORD		awTargetX2[6];
+	WORD		awTargetY[6];
 } SUBGAME_PINBALLINFOSAVE, *PSUBGAME_PINBALLINFOSAVE;
 
 /* サブゲーム：SBOじゃんの台の情報（台1つぶんの設定。台NPCの台詞 "@j<サブゲーム情報の番号>" がこの情報を指す）
@@ -4706,6 +4741,31 @@ typedef struct _CMDPARA_PINBALLSTATE {
 	BYTE		byLaunchNo;											/* 対戦で打ち出した回数の下位 8 ビット（先読みの乱数列の位置） */
 	DWORD		dwSeed;												/* 対戦の乱数の種（ペアの 2 台で同じ） */
 } CMDPARA_PINBALLSTATE, *PCMDPARA_PINBALLSTATE;
+
+/* CMDPARA_PINBALLSTATE の直後に、盤の形が既定と違う時（または絵のセット番号が 0 でない時）だけ続けて付ける。
+   付いていない（パケットの大きさが CMDPARA_PINBALLSTATE だけ）なら、既定の盤の形・絵のセット 0。
+   古いクライアントは大きさが足りていれば先頭だけ読むので、付いていても落ちない（盤の形は既定のままになる）。
+   新しいクライアントは、付いていない古いサーバーの状態も受け付ける。 */
+#define PINBALLSHAPE_VERSION	(1)									/* 盤の形の並びの版（クライアントが知らない版なら無視して既定の形） */
+typedef struct _CMDPARA_PINBALLSHAPE {
+	BYTE		byVersion;											/* PINBALLSHAPE_VERSION */
+	BYTE		byArt;												/* 絵のセット番号（0〜9） */
+	WORD		wGravity;											/* 物理（SUBGAME_PINBALLINFO と同じ意味。範囲に丸めた値） */
+	WORD		wEWall;
+	WORD		wEArch;
+	WORD		wETarget;
+	WORD		wEBumper;
+	WORD		wEFlipper;
+	WORD		wBumperKick;
+	WORD		wFlipPower;
+	WORD		wLaunchPct;
+	WORD		wVMax;
+	WORD		awBumperX[9];										/* バンパーの配置（設計座標） */
+	WORD		awBumperY[9];
+	WORD		awTargetX1[6];										/* ターゲットの配置 */
+	WORD		awTargetX2[6];
+	WORD		awTargetY[6];
+} CMDPARA_PINBALLSHAPE, *PCMDPARA_PINBALLSHAPE;
 #pragma pack(pop)
 
 /* CMD_PINBALLKEY の中身（CMDPARA_PUZZLEKEY と同じ並び） */

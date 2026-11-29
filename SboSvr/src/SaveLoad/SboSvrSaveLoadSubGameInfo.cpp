@@ -2580,6 +2580,22 @@ static const PINBALLFIELD s_aPinballField[] = {
 	PBFIELD (cSeatDy),			/* 座る場所(縦) */
 	PBFIELD (wVsSec),			/* 対戦の時間(秒)（版 2） */
 	PBFIELD (byPair),			/* ペア番号（版 2） */
+	PBFIELD (byArt),			/* 絵のセット番号（版 3） */
+	PBFIELD (wGravity),			/* 物理（版 3） */
+	PBFIELD (wEWall),
+	PBFIELD (wEArch),
+	PBFIELD (wETarget),
+	PBFIELD (wEBumper),
+	PBFIELD (wEFlipper),
+	PBFIELD (wBumperKick),
+	PBFIELD (wFlipPower),
+	PBFIELD (wLaunchPct),
+	PBFIELD (wVMax),
+	PBFIELD (awBumperX),		/* バンパーの配置（版 3） */
+	PBFIELD (awBumperY),
+	PBFIELD (awTargetX1),		/* ターゲットの配置（版 3） */
+	PBFIELD (awTargetX2),
+	PBFIELD (awTargetY),
 	PBFIELD (byVersion),		/* 保存の版 */
 	PBFIELD (abyReserved),		/* 将来用 */
 };
