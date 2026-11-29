@@ -130,6 +130,44 @@ struct PinballReplayData {
 	}
 };
 
+/* 再生の順番（台ごとに持つ。サーバーのメニューから選ぶ） */
+enum {
+	PBREPLAY_MODE_ORDER = 0,		/* リプレイの上位から順番に（既定） */
+	PBREPLAY_MODE_RANDOM,			/* ランダム */
+	PBREPLAY_MODE_RANK,				/* 順位を指定（その順位を繰り返し） */
+	PBREPLAY_MODE_STOP,				/* 停止（デモしない） */
+};
+
+/* 再生できる一覧（得点順。panRank[i] はリプレイ内の順位）n 件から、次に流すものの添字を選ぶ。選べない（0 件・停止・指定の順位が無い）時は -1。
+   順番は *pnCursor（次に流す添字。最後まで行ったら 0 へ戻る）を進める。ランダムは uRand（乱数）を件数で割った余り */
+static inline int PinballReplayChoose(int nMode, int nRank, int *pnCursor, const int *panRank, int n, unsigned int uRand)
+{
+	int i, nCur;
+
+	if ((n <= 0) || (nMode == PBREPLAY_MODE_STOP)) {
+		return -1;
+	}
+	if (nMode == PBREPLAY_MODE_RANDOM) {
+		return (int)(uRand % (unsigned int)n);
+	}
+	if (nMode == PBREPLAY_MODE_RANK) {
+		for (i = 0; i < n; i ++) {
+			if (panRank[i] == nRank) {
+				return i;
+			}
+		}
+		return -1;
+	}
+	nCur = pnCursor ? *pnCursor : 0;
+	if ((nCur < 0) || (nCur >= n)) {
+		nCur = 0;
+	}
+	if (pnCursor) {
+		*pnCursor = nCur + 1;
+	}
+	return nCur;
+}
+
 /* リプレイの一覧（得点の高い順。同点は古い方が上）に 1 件足す：10 件未満なら必ず入り、10 件いっぱいなら最下位より高い時だけ
    入って最下位を押し出す（同点は古い方を残すので入らない）。入った順位（1〜）を返し、入らなければ 0。ランキング（記録）とは無関係 */
 static inline int PinballReplayInsert(std::vector<PinballReplayData> &aList, const PinballReplayData &D)

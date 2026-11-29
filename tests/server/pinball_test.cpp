@@ -1055,6 +1055,30 @@ int main()
 				CHECK ((int)aRaw.size () == PBR_KEEP_MAX && aRaw[0].dwScore == 13 && aRaw.back ().dwScore == 4);
 			}
 		}
+		/* 再生の順番（PinballReplayChoose）：順番は 1 位から順に最後まで行ったら 1 位へ・ランダムは範囲内・指定順位はその順位・停止と 0 件は選ばない */
+		{
+			int anRank[4] = { 1, 2, 3, 5 };		/* 版違いで 4 位が抜けた一覧（添字と順位が違ってよい） */
+			int nCur = 0, i, a;
+
+			for (i = 0; i < 9; i ++) {
+				a = PinballReplayChoose (PBREPLAY_MODE_ORDER, 0, &nCur, anRank, 4, 0);
+				CHECK (a == i % 4);
+			}
+			nCur = 99;		/* 一覧が減って続きが範囲外になっても 1 位へ戻る */
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_ORDER, 0, &nCur, anRank, 4, 0) == 0 && nCur == 1);
+			for (i = 0; i < 50; i ++) {
+				a = PinballReplayChoose (PBREPLAY_MODE_RANDOM, 0, &nCur, anRank, 4, (unsigned int)(i * 7919u + 13u));
+				CHECK (a >= 0 && a < 4);
+			}
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANDOM, 0, NULL, anRank, 4, 7) == 3);
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANK, 3, &nCur, anRank, 4, 0) == 2);
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANK, 3, &nCur, anRank, 4, 0) == 2);		/* 繰り返し：何度でも同じ */
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANK, 5, &nCur, anRank, 4, 0) == 3);
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANK, 4, &nCur, anRank, 4, 0) == -1);		/* その順位が無い */
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_STOP, 0, &nCur, anRank, 4, 0) == -1);		/* 停止 */
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_ORDER, 0, &nCur, anRank, 0, 0) == -1);		/* 0 件 */
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANDOM, 0, &nCur, anRank, 0, 0) == -1);
+		}
 		/* 記録の上限：超えたら保存しない印 */
 		{
 			PinballReplayRec Rec;

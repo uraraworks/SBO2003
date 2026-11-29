@@ -163,7 +163,16 @@ typedef struct _PINBALLASK {
 	BOOL	bBoardAsk;						/* TRUE=盤のメニューの問い（nBoardIdx 番目の盤で遊ぶか。いいえなら次の盤）。この時 bAllowAsk は使わない */
 	int		nBoardIdx;						/* 盤のメニューで今聞いている盤（選べる盤の並びの添字） */
 	int		nBoard;							/* 乱入・乱入されてもよいかの問いの時：選んだ盤（選べる盤の並びの添字。-1=盤を選んでいない） */
+	BOOL	bRepAsk;						/* TRUE=リプレイの順番のメニューの問い（nRepStep 番目。この時ほかのフラグは使わない） */
+	int		nRepStep;						/* リプレイのメニューで今聞いていること（REPSTEP_*。REPSTEP_RANK + k＝k 位） */
 } PINBALLASK;
+enum {
+	REPSTEP_ORDER = 0,						/* 順番で流しますか */
+	REPSTEP_RANDOM,							/* ランダムで流しますか */
+	REPSTEP_RANKASK,						/* 順位を指定しますか（はい＝1 位から順に聞く） */
+	REPSTEP_STOP,							/* 止めますか（デモしない） */
+	REPSTEP_RANK = 10,						/* REPSTEP_RANK + k：k 位を繰り返しますか（k=1〜PBR_KEEP_MAX） */
+};
 static std::map<DWORD, PINBALLASK> s_mapAsk;
 
 static std::vector<PINBALLTABLE> s_aTable;
@@ -1086,6 +1095,111 @@ static void BoardRestoreOwn(PINBALLTABLE &Table)
 	}
 }
 
+static void ReplayAnswer(PCHARINFO pChar, PCHARINFO pNpc, int nStep, BOOL bYes);
+
+/* ---- リプレイの順番のメニュー（台ごと。座る場所以外で台NPCに話しかけると出る。座る・コインの処理とは無関係） ----
+   「はい・いいえ」しか無いので、順番→ランダム→順位指定→停止の順に聞く（盤のメニューと同じ作り）。順位指定は、はいの後に 1 位から順に聞く */
+static void ReplayAsk(PCHARINFO pChar, PCHARINFO pNpc, int nStep)
+{
+	PINBALLASK Ask;
+	char szAsk[160];
+
+	memset (&Ask, 0, sizeof (Ask));
+	Ask.dwNpc = pNpc->dwTblID;
+	Ask.dwTime = g_dwTime;
+	Ask.bRepAsk = TRUE;
+	Ask.nRepStep = nStep;
+	s_mapAsk[pChar->dwTblID] = Ask;
+	if (nStep >= REPSTEP_RANK) {
+		sprintf (szAsk, "%d位のリプレイを繰り返し流しますか？（「いいえ」で次の順位）@y", nStep - REPSTEP_RANK);
+	} else if (nStep == REPSTEP_ORDER) {
+		int nRank = 1, nMode = PinballReplayGetMode (pNpc->dwTblID, pNpc->dwMapID, &nRank);
+		char szNow[48];
+
+		if (nMode == PBREPLAY_MODE_RANDOM)		strcpy (szNow, "ランダム");
+		else if (nMode == PBREPLAY_MODE_RANK)	sprintf (szNow, "%d位を繰り返し", nRank);
+		else if (nMode == PBREPLAY_MODE_STOP)	strcpy (szNow, "停止");
+		else									strcpy (szNow, "順番");
+		sprintf (szAsk, "この台のリプレイの流し方を選びます（今は「%s」）。上位から順番に流しますか？（「いいえ」で次の選択肢）@y", szNow);
+	} else if (nStep == REPSTEP_RANDOM) {
+		strcpy (szAsk, "ランダムに流しますか？（「いいえ」で次の選択肢）@y");
+	} else if (nStep == REPSTEP_RANKASK) {
+		strcpy (szAsk, "順位を指定して、同じリプレイを繰り返し流しますか？（「いいえ」で次の選択肢）@y");
+	} else {
+		strcpy (szAsk, "リプレイを止めますか？（止めると、この台ではリプレイを流しません）@y");
+	}
+	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szAsk);
+}
+
+/* 答え：はい＝その順番に決めて（待機中なら流し始めて）終わり。いいえ＝次の選択肢（最後もいいえなら変えない） */
+static void ReplayAnswer(PCHARINFO pChar, PCHARINFO pNpc, int nStep, BOOL bYes)
+{
+	int nMode, nRank = 0, nNext = -1;
+	char szMsg[96];
+
+	if (!PinballIsTableNpc (pNpc) || (pChar->dwMapID != pNpc->dwMapID) || (abs ((int)pChar->dwX - (int)pNpc->dwX) > 2) || (abs ((int)pChar->dwY - (int)pNpc->dwY) > 2)) {
+		return;		/* 台の近くを離れた */
+	}
+	if (!bYes) {
+		if (nStep == REPSTEP_ORDER)			nNext = REPSTEP_RANDOM;
+		else if (nStep == REPSTEP_RANDOM)	nNext = REPSTEP_RANKASK;
+		else if (nStep == REPSTEP_RANKASK)	nNext = REPSTEP_STOP;
+		else if ((nStep >= REPSTEP_RANK) && (nStep - REPSTEP_RANK < PinballReplayCount ()) && (nStep - REPSTEP_RANK < PBR_KEEP_MAX)) {
+			nNext = nStep + 1;
+		}
+		if (nNext >= 0) {
+			ReplayAsk (pChar, pNpc, nNext);
+		} else {
+			SendCmdSYSMSG (pChar->pID, "リプレイの流し方は変えませんでした。");
+		}
+		return;
+	}
+	if (nStep == REPSTEP_RANKASK) {
+		ReplayAsk (pChar, pNpc, REPSTEP_RANK + 1);
+		return;
+	}
+	if (nStep >= REPSTEP_RANK) {
+		nMode = PBREPLAY_MODE_RANK;
+		nRank = nStep - REPSTEP_RANK;
+		sprintf (szMsg, "リプレイを%d位の繰り返しにしました。", nRank);
+	} else if (nStep == REPSTEP_RANDOM) {
+		nMode = PBREPLAY_MODE_RANDOM;
+		strcpy (szMsg, "リプレイをランダムにしました。");
+	} else if (nStep == REPSTEP_STOP) {
+		nMode = PBREPLAY_MODE_STOP;
+		strcpy (szMsg, "リプレイを止めました。");
+	} else {
+		nMode = PBREPLAY_MODE_ORDER;
+		strcpy (szMsg, "リプレイを上位から順番にしました。");
+	}
+	PinballReplayStartAt (pNpc->dwTblID, pNpc->dwMapID, nMode, nRank);
+	SendCmdSYSMSG (pChar->pID, szMsg);
+}
+
+BOOL PinballReplayTalk(PCHARINFO pChar, PCHARINFO pNpc)
+{
+	int anIdx[PBR_KEEP_MAX];
+
+	if (!PinballIsTableNpc (pNpc) || (pChar->byNpcType != NPCTYPE_INIT)) {
+		return FALSE;
+	}
+	if (OnSeatCell (pChar, pNpc)) {
+		return FALSE;		/* 座る場所のマス：今まで通り座る（PinballSit） */
+	}
+	/* 台の近く（2 マス以内・同じ空間）の、どこにも座っていない人だけ。それ以外は何も起きない（今まで通り） */
+	if (PinballIsSeated (pChar) || PuzzleIsSeated (pChar) || MazeIsSeated (pChar) || JanIsSeated (pChar) ||
+		(pChar->dwMapID != pNpc->dwMapID) || !IsSameSpace (pNpc, pChar) ||
+		(abs ((int)pChar->dwX - (int)pNpc->dwX) > 2) || (abs ((int)pChar->dwY - (int)pNpc->dwY) > 2)) {
+		return TRUE;
+	}
+	if (PinballReplayPlaylist (anIdx, NULL, PBR_KEEP_MAX) <= 0) {
+		SendCmdSYSMSG (pChar->pID, "リプレイはまだありません。");
+		return TRUE;
+	}
+	ReplayAsk (pChar, pNpc, REPSTEP_ORDER);
+	return TRUE;
+}
+
 /* 「乱入しますか？」「乱入されてもよいですか？」への答え（CMD_TALKANSWER から。問いを出していなければ FALSE） */
 BOOL PinballAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
 {
@@ -1108,6 +1222,10 @@ BOOL PinballAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
 	pNpc = g_aCharInfo[dwNpcTblID];
 	if (Ask.bBoardAsk) {
 		BoardAnswer (pChar, pNpc, Ask, bYes);		/* 盤のメニューへの答え */
+		return TRUE;
+	}
+	if (Ask.bRepAsk) {
+		ReplayAnswer (pChar, pNpc, Ask.nRepStep, bYes);		/* リプレイの順番のメニューへの答え（座らない） */
 		return TRUE;
 	}
 	/* 座る条件は PinballSit が改めて確かめる（その間に台が使われた・立つ場所を離れた時は座らない）。
@@ -1536,7 +1654,7 @@ static void ReplayProc(int nTable)
 			return;
 		}
 		Table.bRepWant = FALSE;
-		pD = PinballReplayPick (&nRank);
+		pD = PinballReplayPick (Table.dwNpc, Table.dwMapID, &nRank);
 		if (pD == NULL) {
 			return;
 		}
@@ -1674,15 +1792,20 @@ void PinballProc(void)
 /* 指定の台（待機中のもの）で、指定の順番のリプレイを始める（S キーのメニューなどから。席に誰かいる・台が表に無い・リプレイが無い時は FALSE） */
 BOOL PinballReplayStartAt(DWORD dwNpc, DWORD dwMapID, int nMode, int nRank)
 {
-	int nTable = FindTable (dwNpc, dwMapID), nPickRank = 0, nOldMode = PinballReplayGetMode ();
+	int nTable = FindTable (dwNpc, dwMapID), nPickRank = 0;
 	const PinballReplayData *pD;
 
+	PinballReplaySetMode (dwNpc, dwMapID, nMode, nRank);		/* 順番は台ごとに覚える（台が表に無い・遊ばれている時も覚え、次に待機中になった時から効く） */
 	if ((nTable < 0) || !s_aTable[nTable].bIdle) {
 		return FALSE;
 	}
-	PinballReplaySetMode (nMode, nRank);
-	pD = PinballReplayPick (&nPickRank);
-	PinballReplaySetMode (nOldMode, 0);
+	if (nMode == PBREPLAY_MODE_STOP) {
+		s_aTable[nTable].Rep.Stop ();		/* 流している途中でも止めて、待機中の台に戻す */
+		s_aTable[nTable].bRepWant = FALSE;
+		SendTable (nTable, PINBALLSTATE_FULL);
+		return FALSE;
+	}
+	pD = PinballReplayPick (dwNpc, dwMapID, &nPickRank);
 	if (pD == NULL) {
 		return FALSE;
 	}

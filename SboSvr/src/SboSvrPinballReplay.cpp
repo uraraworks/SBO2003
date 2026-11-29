@@ -6,7 +6,7 @@
  * 仕様は docs/pinball.md の「リプレイ」。入力の記録と再生の中身は common/PinballReplay.h。
  * ひとり用のゲームで出た得点のリプレイを、リプレイ自身の上位 10 件（台全体で 1 つの枠。得点の高い順、同点は古い方が上）だけ持つ。
  * 10 件未満なら必ず保存、10 件いっぱいなら最下位より高い得点の時だけ保存して最下位を押し出す。ランキング（記録）の判定とは独立。
- * 再生の順番：順番（既定。1 位から順に、最後まで行ったら 1 位へ）・ランダム・順位指定（順位はリプレイ内の順位）。
+ * 再生の順番（台ごと・メモリ上）：順番（既定。1 位から順に、最後まで行ったら 1 位へ）・ランダム・順位指定（順位はリプレイ内の順位）・停止（デモしない）。
  */
 #include "include.h"
 #include "Glbldata.h"
@@ -21,14 +21,35 @@
 
 std::vector<PinballReplayData> g_aPinballReplay;
 
-static int s_nMode = PBREPLAY_MODE_ORDER;
-static int s_nModeRank = 1;
-static int s_nCursor = 0;			/* 順番再生：次に流すのは再生できる一覧の何番目か */
+/* 台ごとの再生の順番（メモリ上だけ。台が少ないので配列を探す） */
+struct ReplayTableMode {
+	DWORD	dwNpc, dwMapID;
+	int		nMode, nRank, nCursor;		/* nCursor＝順番再生で次に流すのは再生できる一覧の何番目か */
+};
+static std::vector<ReplayTableMode> s_aTableMode;
+
+static ReplayTableMode *FindMode(DWORD dwNpc, DWORD dwMapID, BOOL bCreate)
+{
+	size_t i;
+	ReplayTableMode M;
+
+	for (i = 0; i < s_aTableMode.size (); i ++) {
+		if ((s_aTableMode[i].dwNpc == dwNpc) && (s_aTableMode[i].dwMapID == dwMapID)) {
+			return &s_aTableMode[i];
+		}
+	}
+	if (!bCreate) {
+		return NULL;
+	}
+	M.dwNpc = dwNpc; M.dwMapID = dwMapID; M.nMode = PBREPLAY_MODE_ORDER; M.nRank = 1; M.nCursor = 0;
+	s_aTableMode.push_back (M);
+	return &s_aTableMode.back ();
+}
 
 void PinballReplayClear(void)
 {
 	g_aPinballReplay.clear ();
-	s_nCursor = 0;
+	PinballReplayResetCursor ();
 }
 
 int PinballReplayCount(void)
@@ -85,48 +106,43 @@ int PinballReplayPlaylist(int *panIdx, int *panRank, int nMax)
 	return n;
 }
 
-void PinballReplaySetMode(int nMode, int nRank)
+void PinballReplaySetMode(DWORD dwNpc, DWORD dwMapID, int nMode, int nRank)
 {
-	s_nMode = nMode;
-	s_nModeRank = nRank;
+	ReplayTableMode *pM = FindMode (dwNpc, dwMapID, TRUE);
+
+	pM->nMode = nMode;
+	pM->nRank = nRank;
+	pM->nCursor = 0;
 }
 
-int PinballReplayGetMode(void)
+int PinballReplayGetMode(DWORD dwNpc, DWORD dwMapID, int *pnRank)
 {
-	return s_nMode;
+	ReplayTableMode *pM = FindMode (dwNpc, dwMapID, FALSE);
+
+	if (pnRank) {
+		*pnRank = pM ? pM->nRank : 1;
+	}
+	return pM ? pM->nMode : PBREPLAY_MODE_ORDER;
 }
 
 void PinballReplayResetCursor(void)
 {
-	s_nCursor = 0;
+	size_t i;
+
+	for (i = 0; i < s_aTableMode.size (); i ++) {
+		s_aTableMode[i].nCursor = 0;
+	}
 }
 
-const PinballReplayData *PinballReplayPick(int *pnRank)
+const PinballReplayData *PinballReplayPick(DWORD dwNpc, DWORD dwMapID, int *pnRank)
 {
-	int anIdx[PUZZLE_RECORD_MAX], anRank[PUZZLE_RECORD_MAX], n, nPick = 0, i;
+	int anIdx[PUZZLE_RECORD_MAX], anRank[PUZZLE_RECORD_MAX], n, nPick;
+	ReplayTableMode *pM = FindMode (dwNpc, dwMapID, TRUE);
 
 	n = PinballReplayPlaylist (anIdx, anRank, PUZZLE_RECORD_MAX);
-	if (n <= 0) {
-		return NULL;
-	}
-	if (s_nMode == PBREPLAY_MODE_RANDOM) {
-		nPick = rand () % n;
-	} else if (s_nMode == PBREPLAY_MODE_RANK) {
-		nPick = -1;
-		for (i = 0; i < n; i ++) {
-			if (anRank[i] == s_nModeRank) {
-				nPick = i;
-			}
-		}
-		if (nPick < 0) {
-			return NULL;		/* その順位のリプレイが無い（再生できない） */
-		}
-	} else {
-		if (s_nCursor >= n) {
-			s_nCursor = 0;
-		}
-		nPick = s_nCursor;
-		s_nCursor ++;
+	nPick = PinballReplayChoose (pM->nMode, pM->nRank, &pM->nCursor, anRank, n, (unsigned int)rand ());
+	if (nPick < 0) {
+		return NULL;		/* 0 件・停止・その順位のリプレイが無い（再生しない） */
 	}
 	if (pnRank) {
 		*pnRank = anRank[nPick];
