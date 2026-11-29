@@ -15,6 +15,7 @@
 
 #include <string>
 #include <vector>
+#include <map>
 #include "DungeonGen/MiniJson.h"
 #include "SboSvrSoccer.h"
 
@@ -41,6 +42,7 @@ enum {
 	SOCCERTUNE_RESTART_MAX,										/* restartMax：ゴール無しで仕切り直しが連続したら強制終了する回数 */
 	SOCCERTUNE_MATCH_EXTRA_SEC,									/* matchExtraSec：試合全体の上限＝試合時間＋この秒数（超えたら強制終了） */
 	SOCCERTUNE_RESET_AFTER_SEC,									/* resetAfterSec：コートに人がいない時、受付に話してリセットできる試合の経過秒数 */
+	SOCCERTUNE_HEAR_RANGE,										/* hearRange：受付が発言を聞き取る距離（マス。縦横の大きい方） */
 	SOCCERTUNE_MAX
 };
 extern DWORD SoccerConfigTune(int nIndex);																			/* 調整値の今の値（範囲外の番号は 0） */
@@ -58,3 +60,14 @@ extern SoccerTeam SoccerConfigGetTeam(int nIndex);																/* 設定の�
 extern void SoccerConfigGetRules(int *pnWinScore, DWORD *pdwTimeLimitMs, BOOL *pbNoticeFive, BOOL *pbNoticeOne);	/* 勝ちの点数・試合時間（ミリ秒）・5分/1分の案内 */
 extern void SoccerConfigCommitPending(void);																		/* 保留中のコート・登場場所を今の値にする（試合が始まる時） */
 extern BOOL SoccerConfigIsActive(void);																			/* サブゲーム情報のサッカー設定を使っているか */
+
+/* 受付・選手の台詞（detail.texts。コマンド語・返事・説明・あいさつ・コイントスの文。省いた項目は既定文。反映は SoccerConfigRefresh で即時） */
+#define SOCCERCFG_TEXT_WORD_MAX		(31)							/* コマンド語の長さの上限（バイト） */
+#define SOCCERCFG_TEXT_SENT_MAX		(200)							/* 返事・あいさつなど 1 文の長さの上限（バイト） */
+#define SOCCERCFG_TEXT_LONG_MAX		(400)							/* 説明文の長さの上限（バイト） */
+extern int  SoccerConfigTextCount(void);																			/* 台詞の項目の数 */
+extern const char *SoccerConfigTextKey(int nIndex);																/* 項目名（範囲外は NULL） */
+extern std::string SoccerConfigTextDefault(const char *pszKey);														/* 既定文（知らない項目名は空） */
+extern std::string SoccerConfigText(const char *pszKey);															/* 今の文（設定で変えていればそれ、無ければ既定。知らない項目名は空） */
+extern std::string SoccerTextFormat(const std::string &strTmpl, const std::map<std::string, std::string> &mapVar);	/* {名前} を mapVar で置き換える（無い名前は空） */
+extern std::string SoccerConfigTextF(const char *pszKey, const std::map<std::string, std::string> &mapVar);			/* 今の文を置き換えて返す */

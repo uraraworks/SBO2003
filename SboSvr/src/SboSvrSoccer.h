@@ -17,6 +17,7 @@
  *
  * きっかけ：台詞が "@s" の NPC（サッカー受付）に話しかけると SoccerReceptionTalk が試合を始める。
  *   受付 NPC の配置は管理者ウィンドウ・データ API から（台詞を "@s" にするだけ）。
+ *   受付は近く（rules.hearRange マス以内）の人間の通常の発言も聞き取り（SoccerReceptionHear）、コマンド語（作戦切替・開始・中断）に一致したら実行して返事を発言する。語・返事・説明・あいさつ・コイントスの文は設定の texts（SboSvrSoccerConfig.h）。
  *   コートに人間のプレイヤーがいる間は始めない。試合中にマップから人がいなくなったら、すぐ片付ける。
  *   選手はほかの選手・人間と重なれる（受付・得点板・ボールなどの NPC と壁は障害物）。ボールが狭い範囲から出ない「膠着」は、片方が押し手を引き、もう片方が横へ逃がす。
  *   終わらない試合の安全装置：試合全体の時間の上限・ゴール無しの仕切り直しの連続・受付でのリセット（SoccerMatchCanReset）。どれも片付けて待機へ戻す。数値は設定の rules の調整値。
@@ -25,6 +26,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 /* ========================================================================= */
 /* 登場場所（コートの下の通路。座標はここだけに置く）						 */
@@ -105,6 +107,22 @@ extern BOOL SoccerMatchIsPlayer(PCHARINFO pChar);								/* 試合中の選手�
 /* 受付（台詞が "@s" の NPC） */
 extern BOOL SoccerIsReceptionNpc(PCHARINFO pNpc);								/* サッカー受付か */
 extern void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc);				/* 話しかけられた：設定のチームから 2 つ選んで試合を始める（始められなければ理由を伝える）。台詞 "@s<左チーム番号>,<右チーム番号>" で指定、無ければ最初の 2 件（設定が無ければ既定の 2 チーム） */
+/* 受付の聞き取り（近くでの発言＝人間の通常の発言から、コマンド語に一致したものを実行して、受付が返事を発言する）。コマンド語・返事・説明は設定の texts */
+enum {
+	SOCCERCMD_NONE = 0,											/* コマンドではない */
+	SOCCERCMD_TACTIC,											/* 「<チーム名>作戦<作戦名>」：そのチームの作戦を切り替える（試合中だけ） */
+	SOCCERCMD_START,											/* 「試合」「<チーム名>試合」：試合を始める（試合が無い時だけ。チーム名ありはそのチームを左に） */
+	SOCCERCMD_END												/* 「終了」「リセット」：試合を中断する（受付に話しかけてのリセットと同じ条件） */
+};
+struct SoccerCommand {
+	int			nKind;											/* SOCCERCMD_* */
+	std::string	strTeam;										/* チーム名（TACTIC は必ず。START は付けた時だけ） */
+	std::string	strTactic;										/* 作戦名（TACTIC） */
+	int			nTacticID;										/* 作戦名の作戦の番号（TACTIC。表に無ければ -1） */
+	SoccerCommand() : nKind (SOCCERCMD_NONE), nTacticID (-1) {}
+};
+extern int  SoccerReceptionParseCommand(const char *pszSpeech, const std::vector<std::string> &aTeam, SoccerCommand &Cmd);	/* 発言を読む（SOCCERCMD_* を返す）。aTeam は指示の対象にできるチーム名。前後の空白・末尾の句読点は無視、全体が一致した時だけコマンド */
+extern BOOL SoccerReceptionHear(PCHARINFO pChar, const char *pszSpeech);					/* 人間の通常の発言を、近く（rules.hearRange マス以内）の受付が聞き取る（コマンドを実行して返事したら TRUE。受信処理から呼ぶ） */
 extern BOOL SoccerReceptionParse(const char *pszSpeech, int *pnTeam0, int *pnTeam1);	/* 台詞を読む（"@s" だけ=FALSE・番号は -1。"@s1,2"=TRUE・番号） */
 
 /* コートのマスの判定（CCharProcSOCCER の単体練習と、指揮役が共有する） */
@@ -135,4 +153,7 @@ extern int  SoccerMatchGetStalemateCount(void);									/* 膠着とみなした
 extern int  SoccerMatchGetRestartRun(void);										/* ゴール無しで連続して仕切り直した回数 */
 extern int  SoccerMatchGetLastForcedEnd(void);									/* 最後の強制終了の理由（SOCCER_FORCED_*。始めると 0 に戻る） */
 extern BOOL SoccerMatchCanReset(void);											/* 受付に話してリセットできる状態か（試合中・コートに人間がいない・試合が resetAfterSec 以上続いている） */
+extern void SoccerMatchSetCoinFix(int nCoin);									/* コイントスの目を決め打つ（-1=ほんとうに投げる・0=表・1=裏） */
+extern std::string SoccerReceptionGetLastTalk(void);							/* 受付が最後に話しかけた人へ送った台詞（説明＋結果） */
+extern int  SoccerMatchGetCoin(void);											/* 今の試合のコイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
 extern int  SoccerMatchGetNoticeFlags(void);									/* 残り時間の案内を済ませたか（1=残り5分 2=残り1分） */

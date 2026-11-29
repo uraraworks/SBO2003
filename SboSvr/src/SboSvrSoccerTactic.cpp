@@ -195,6 +195,34 @@ const SOCCERTACTIC *SoccerTacticFirst(void)
 	return s_aTactic.empty () ? NULL : &s_aTactic[0];
 }
 
+const SOCCERTACTIC *SoccerTacticFindByName(const char *pszName)
+{
+	size_t i;
+
+	if (pszName == NULL || pszName[0] == '\0') {
+		return NULL;
+	}
+	SoccerTacticFirst ();										/* 既定を入れる */
+	for (i = 0; i < s_aTactic.size (); i ++) {
+		if (s_aTactic[i].strName == pszName) {
+			return &s_aTactic[i];
+		}
+	}
+	return NULL;
+}
+
+int SoccerTacticCount(void)
+{
+	SoccerTacticFirst ();
+	return (int)s_aTactic.size ();
+}
+
+const SOCCERTACTIC *SoccerTacticAt(int nIndex)
+{
+	SoccerTacticFirst ();
+	return ((nIndex >= 0) && (nIndex < (int)s_aTactic.size ())) ? &s_aTactic[nIndex] : NULL;
+}
+
 /* ========================================================================= */
 /* 部品の名前（SCOND_*・SACT_* の並びと同じ）									 */
 /* ========================================================================= */
