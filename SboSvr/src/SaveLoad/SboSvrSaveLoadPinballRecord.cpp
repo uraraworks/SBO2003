@@ -15,6 +15,7 @@
 #include "include.h"
 #include "Glbldata.h"
 #include "SboSvrPinball.h"
+#include "SboSvrSaveLoadPinballReplay.h"
 #include "../../../common/FallingPuzzle.h"
 #include <stdio.h>
 #include <string.h>
@@ -345,7 +346,12 @@ BOOL SavePinballRecord(void)
 		p->dwValue = g_PinballStreakRec.aRec[i].dwValue;
 		p->dwDate = g_PinballStreakRec.aRec[i].dwDate;
 	}
-	return SaveColumns (szFile, s_aPinballRecCol, sizeof (s_aPinballRecCol) / sizeof (s_aPinballRecCol[0]), (const BYTE *)&aData[0], sizeof (PINBALLRECFILE), nCount);
+	{
+		BOOL bRet = SaveColumns (szFile, s_aPinballRecCol, sizeof (s_aPinballRecCol) / sizeof (s_aPinballRecCol[0]), (const BYTE *)&aData[0], sizeof (PINBALLRECFILE), nCount);
+
+		SavePinballReplay ();		/* ハイスコアのリプレイも一緒に保存する */
+		return bRet;
+	}
 }
 
 /* ========================================================================= */
@@ -361,6 +367,7 @@ BOOL LoadPinballRecord(void)
 	PinballRecordClear ();
 	MakeFileName (szFile, "SboDataPinballRecord.dat");
 	if (!LoadColumns (szFile, s_aPinballRecCol, sizeof (s_aPinballRecCol) / sizeof (s_aPinballRecCol[0]), sizeof (PINBALLRECFILE), PINBALLRECFILE_MAX, aData, &nCount)) {
+		LoadPinballReplay ();
 		return FALSE;
 	}
 	for (i = 0; i < nCount; i ++) {
@@ -376,6 +383,7 @@ BOOL LoadPinballRecord(void)
 			g_PinballStreakRec.Add (szName, p->dwValue, p->dwDate);
 		}
 	}
+	LoadPinballReplay ();		/* リプレイは、ランキングを読み込んだ後に読む（載っていないものは捨てる） */
 	return TRUE;
 }
 

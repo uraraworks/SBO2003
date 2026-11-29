@@ -48,6 +48,9 @@ typedef struct _PBSAMPLE {
 typedef struct _PBVIEW {
 	BOOL					bUse;
 	CMDPARA_PINBALLSTATE	St;				/* 最後に届いた状態 */
+	BOOL					bReplay;		/* リプレイ再生中の台（byIdle に PINBALLIDLE_REPLAY が付いていた。St.byIdle は 0 にして遊んでいる台と同じに扱う） */
+	BYTE					byRepSeat;		/* リプレイ再生中の台の、座る場所の案内（元の byIdle の SEAT・FREE） */
+	CMDPARA_PINBALLREPLAY	Rep;			/* リプレイの順位・名前・日時 */
 	PinballShape			Shape;			/* この台の盤の形（状態に付いてきた設定。付いていなければ既定。先読みと描画に使う） */
 	PinballTable			Tbl;			/* Shape から作った盤（描画が使う。先読みの Sim は自分の分を持つ） */
 	int						nArt;			/* 絵のセット番号（0〜PBI_ART_MAX） */
@@ -245,7 +248,7 @@ static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
 	int nArt = 0, i;
 
 	S.SetDefault ();
-	if (dwDataSize >= sizeof (CMDPARA_PINBALLSTATE) + sizeof (CMDPARA_PINBALLSHAPE)) {
+	if (dwDataSize >= sizeof (CMDPARA_PINBALLSTATE) + sizeof (CMDPARA_PINBALLSHAPE)) {		/* リプレイの情報が末尾に付く時は、その分を引いた大きさで渡される */
 		CMDPARA_PINBALLSHAPE Sh;
 
 		memcpy (&Sh, pData + sizeof (CMDPARA_PINBALLSTATE), sizeof (Sh));
@@ -295,6 +298,21 @@ void RecvDataProcPINBALLSTATE(PBYTE pData, DWORD dwDataSize)
 	case PINBALLSTATE_OVER:
 		pView = ViewFind (pPara->dwNpc, TRUE);
 		memcpy (&pView->St, pData, sizeof (CMDPARA_PINBALLSTATE));
+		/* リプレイ再生中の台：末尾の再生の情報を読み、盤の形の有無は残りの大きさで決める。盤は遊んでいる台と同じに扱う（byIdle を 0 にして、座る場所の案内だけ別に持つ） */
+		pView->bReplay = FALSE;
+		pView->byRepSeat = 0;
+		if ((pPara->byKind == PINBALLSTATE_FULL) && (pPara->byIdle & PINBALLIDLE_REPLAY) &&
+			(dwDataSize >= sizeof (CMDPARA_PINBALLSTATE) + sizeof (CMDPARA_PINBALLREPLAY))) {
+			memcpy (&pView->Rep, pData + dwDataSize - sizeof (CMDPARA_PINBALLREPLAY), sizeof (CMDPARA_PINBALLREPLAY));
+			pView->Rep.szName[PINBALLREPLAY_NAME - 1] = 0;
+			pView->Rep.szDate[PINBALLREPLAY_DATE - 1] = 0;
+			if (pView->Rep.byVersion == PINBALLREPLAY_VERSION) {
+				pView->bReplay = TRUE;
+				pView->byRepSeat = (BYTE)(pPara->byIdle & (PINBALLIDLE_SEAT | PINBALLIDLE_FREE));
+				pView->St.byIdle = 0;
+				dwDataSize -= sizeof (CMDPARA_PINBALLREPLAY);
+			}
+		}
 		ViewSetShape (pView, pData, dwDataSize);
 		/* 当たった印（光らせる） */
 		for (i = 0; i < PB_BUMPERS + PB_TARGETS; i ++) {
@@ -698,6 +716,17 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 	pOut->nArt = pView->nArt;
 	pOut->nTargetMask = pView->St.byTargets;
 	pOut->bOver = (pView->dwOverTime != 0) || (pView->St.byOver != 0);
+	if (pView->bReplay) {
+		/* リプレイ：最後の盤面を残す。座る場所に立っている人には GAME OVER の代わりに INSERT COIN の案内を出す */
+		pOut->bReplay = TRUE;
+		pOut->bySeatHint = pView->byRepSeat;
+		pOut->nReplayRank = pView->Rep.byRank;
+		memcpy (pOut->szReplayName, pView->Rep.szName, sizeof (pOut->szReplayName));
+		memcpy (pOut->szReplayDate, pView->Rep.szDate, sizeof (pOut->szReplayDate));
+		if (pView->byRepSeat) {
+			pOut->bOver = FALSE;
+		}
+	}
 	for (i = 0; i < PB_BUMPERS + PB_TARGETS; i ++) {
 		pOut->dwFlashAge[i] = pView->dwFlashTime[i] ? (DWORD)(dwNow - pView->dwFlashTime[i]) : 0xFFFFFFFF;
 		if (pOut->dwFlashAge[i] < PINBALL_FLASH_MS) {

@@ -4790,6 +4790,7 @@ enum {
 #define PINBALLIDLE_ON		(0x01)									/* 待機中（席が空） */
 #define PINBALLIDLE_SEAT	(0x02)									/* 受け取った本人が座る場所のマスに立っている */
 #define PINBALLIDLE_FREE	(0x04)									/* この台は必要な枚数が 0（SEAT と一緒に付く） */
+#define PINBALLIDLE_REPLAY	(0x08)									/* リプレイ再生中の台（ON と一緒に付く。パケットの末尾に CMDPARA_PINBALLREPLAY が付く。盤は遊んでいる台と同じに描く） */
 #pragma pack(push, 1)
 typedef struct _CMDPARA_PINBALLSTATE {
 	BYTE		byCmd;												/* コマンドID */
@@ -4862,6 +4863,20 @@ typedef struct _CMDPARA_PINBALLSHAPE {
 	WORD		awTargetX2[6];
 	WORD		awTargetY[6];
 } CMDPARA_PINBALLSHAPE, *PCMDPARA_PINBALLSHAPE;
+
+/* リプレイ再生中の台（byIdle に PINBALLIDLE_REPLAY が付いている時だけ）の、パケットの一番末尾に付ける再生の情報。
+   CMDPARA_PINBALLSTATE ［＋ CMDPARA_PINBALLSHAPE（既定と違う盤の時だけ）］ ＋ これ。
+   古いクライアントは、これを付けただけのパケット（CMDPARA_PINBALLSHAPE より小さい）は先頭だけ読み、盤の形が付く時は形の位置が変わらないので今までどおり読む（待機中の台として描く）。
+   新しいクライアントは、REPLAY の印がある時だけ、末尾からこれを読み、残りの大きさで盤の形の有無を決める */
+#define PINBALLREPLAY_VERSION	(1)
+#define PINBALLREPLAY_NAME		(40)								/* 名前の欄（終端込み。長ければ切る） */
+#define PINBALLREPLAY_DATE		(20)								/* 日時の欄（"2026/11/29 12:34"） */
+typedef struct _CMDPARA_PINBALLREPLAY {
+	BYTE		byVersion;											/* PINBALLREPLAY_VERSION */
+	BYTE		byRank;												/* ランキングの順位（1〜） */
+	char		szName[PINBALLREPLAY_NAME];							/* 記録したプレイヤー名（UTF-8） */
+	char		szDate[PINBALLREPLAY_DATE];							/* 記録した日時 */
+} CMDPARA_PINBALLREPLAY, *PCMDPARA_PINBALLREPLAY;
 #pragma pack(pop)
 
 /* CMD_PINBALLKEY の中身（CMDPARA_PUZZLEKEY と同じ並び） */

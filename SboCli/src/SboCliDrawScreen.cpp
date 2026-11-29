@@ -1240,10 +1240,22 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 		g_bDraw = TRUE;
 	}
 	/* 座る場所に立っている時の案内（待機中の台の、本人にだけ） */
-	if ((St.byIdle & PINBALLIDLE_SEAT) && !D.bOver) {
+	if (D.bReplay) {
+		/* リプレイ再生中の表示（盤の右下。順位・名前・日時。帯の側と同じ側の盤の横に出す）。遊んでいる台と同じ盤の絵の上に、半透明の枠で重ねる */
+		const int nPanelW = 122, nPanelH = 54;
+		int px = (St.bySide == PUZZLESIDE_LEFT) ? (sx - 6 - nPanelW) : (sx + nW + 6), py = sy + nH - nPanelH;
+
+		PuzFrame (hDC, px, py, nPanelW, nPanelH, RGB (200, 120, 120), 150);
+		wsprintf (szTmp, "REPLAY %d位", D.nReplayRank);
+		PuzText (hDC, px + 6, py + 3, szTmp, RGB (255, 150, 120), 14, FALSE);
+		PuzText (hDC, px + 6, py + 19, (LPSTR)D.szReplayName, RGB (255, 255, 255), 14, FALSE);
+		PuzText (hDC, px + 6, py + 35, (LPSTR)D.szReplayDate, RGB (200, 200, 200), 14, FALSE);
+		g_bDraw = TRUE;
+	}
+	if (((St.byIdle | D.bySeatHint) & PINBALLIDLE_SEAT) && !D.bOver) {
 		g_bDraw = TRUE;
 		if (((timeGetTime () / 500) & 1) == 0) {
-			BOOL bFree = (St.byIdle & PINBALLIDLE_FREE) ? TRUE : FALSE;
+			BOOL bFree = ((St.byIdle | D.bySeatHint) & PINBALLIDLE_FREE) ? TRUE : FALSE;
 			PuzText (hDC, sx + nW / 2, sy + nH / 2 - 18, (LPSTR)(bFree ? "PUSH START" : "INSERT COIN"), RGB (255, 235, 120), 16, TRUE);
 			if (bFree) {
 				PuzText (hDC, sx + nW / 2, sy + nH / 2 + 2, (LPSTR)"（Sキー）", RGB (255, 255, 255), 16, TRUE);
