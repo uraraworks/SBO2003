@@ -1312,7 +1312,7 @@ static void DrawPinball(int nX, int nY, BOOL bTop)
 /*		 下の層（bTop=FALSE。キャラより前＝地図のパーツの後）は卓の面・枠・座る場所の目印・	 */
 /*		 手牌・鳴いた組・川（捨て牌）。上の層（bTop=TRUE。ウィンドウの下）は名前札・得点・	 */
 /*		 山の残り・「上がり！」「流局」・座る場所の案内・座っている本人の手牌の別枠（画面下に固定）	 */
-/*		 卓は 7×7 マス = 224 ドット四方。牌は 16 ドット（回転しない）。4 席とも同じ向きの格子で	 */
+/*		 卓は 7×7 マス = 224 ドット四方。牌は幅 16・高さ 20（面 16＋厚み 4。他席の手牌は卓を囲む向きに回す。川の牌だけ高さ 16）。4 席とも同じ向きの格子で	 */
 /*		 川を並べ、持ち主は枠の色と名前札の色で見分ける。							 */
 /*		 配置（卓の左上が原点。JAN_BAND=20）：									 */
 /*		   各辺に手牌の帯（席0=下 席1=右 席2=上 席3=左。牌の列は辺の中央そろえ）、			 */
@@ -1323,18 +1323,21 @@ static void DrawPinball(int nX, int nY, BOOL bTop)
 /*		 SboGrpData/grp/janjan/jan_*.png の素材を透明度つきで重ねる（読めない物は単色＋縁の描画にもどる）	 */
 /* ========================================================================= */
 #define JAN_TBL			(224)		/* 卓の大きさ（7×7 マス） */
-#define JAN_T			(16)		/* 卓の上の牌の大きさ */
-#define JAN_BAND		(20)		/* 辺の手牌の帯の厚み（牌 16＋手前の線） */
+#define JAN_T			(16)		/* 卓の上の牌の幅（高さは厚みの帯を足した JAN_TH。川の牌だけ高さも 16） */
+#define JAN_TH			(20)		/* 卓の上の牌の高さ（面 16＋厚み 4） */
+#define JAN_TP			(14)		/* 卓の上の牌の面に重ねる絵の大きさ（面の中央。周りに 1 ドットの縁） */
+#define JAN_BAND		(20)		/* 辺の手牌の帯の厚み（牌の高さ 20。卓の縁にそろえて置く） */
 #define JAN_BOX			(92)		/* 川の箱の大きさ（内側 184 四方の 4 分の 1） */
 #define JAN_HEAD		(14)		/* 名前札の高さ */
 #define JAN_RCOL		(5)			/* 川の列数 */
 #define JAN_RROW		(4)			/* 川の行数 */
-#define JAN_BIG			(32)		/* 自分の手牌の牌の大きさ */
-#define JAN_PIC			(28)		/* 32 の台に重ねる牌の絵の大きさ */
+#define JAN_BIG			(32)		/* 自分の手牌の牌の幅 */
+#define JAN_BIG_H		(40)		/* 自分の手牌の牌の高さ（面 32＋厚み 8） */
+#define JAN_PIC			(28)		/* 32 の面に重ねる牌の絵の大きさ */
 #define JAN_BIG_STEP	(34)		/* 自分の手牌の牌の間隔 */
 #define JAN_PANEL_W		(448)		/* 自分の手牌の別枠の幅（画面 480 の縦持ちでも収まる） */
-#define JAN_PANEL_H		(136)		/* 別枠の高さ（素材は 96。上下の枠・文字・バー・操作・牌の間を 6 ドット以上あける。卓（視点固定で下端が画面の 320）と重ならない 148 以下） */
-#define JAN_OP_H		(36)		/* 操作の行のボタンの高さ（素材は 24。上下 8 ドットの縁を残して縦に伸ばす） */
+#define JAN_PANEL_H		(148)		/* 別枠の高さ（素材は 96。上下の枠・文字・バー・操作・牌の間を 3〜6 ドットあける。卓（視点固定で下端が画面の 320）と重ならない 148 以下） */
+#define JAN_OP_H		(46)		/* 操作の行のボタンの高さ（素材は 24。上下 8 ドットの縁を残して縦に伸ばす。中に高さ 40 の牌が入る） */
 #define JAN_VIEW_DRAW_MAX	(16)	/* GetJanState の添字の数（SboCliRecvCmd.cpp の JAN_VIEW_MAX と同じ） */
 
 /* 牌の絵の割り当て（牌id 0〜15 → SboGrpData/grp/char<ファイル番号>.png の<行>行目の「正面・立ち止まり」のコマ）。
@@ -1360,8 +1363,8 @@ static const COLORREF s_aclJanSeat[JANJAN_SEATS] = {
 	RGB (235, 95, 85), RGB (95, 150, 245), RGB (100, 205, 115), RGB (240, 205, 75),
 };
 
-static CImg32 *s_pJanSheetR[4];		/* 16 ドット版を回した物（添字は回転 JAN_ROT_*。0 は使わない） */
-static CImg32 *s_pJanSheet16;		/* 牌の絵 16 ドット版（横に 16 個。キャラの絵を 1/2 にしたもの） */
+static CImg32 *s_pJanSheetR[4];		/* 14 ドット版を回した物（添字は回転 JAN_ROT_*。0 は使わない） */
+static CImg32 *s_pJanSheet16;		/* 牌の絵 14 ドット版（横に 16 個。32 版を縮めたもの。卓の上の牌の面に重ねる） */
 static CImg32 *s_pJanSheet32;		/* 牌の絵 32 ドット版（横に 16 個） */
 static CImg32 *s_pJanSheet28;		/* 牌の絵 28 ドット版（32 の台の中央に重ねる。32 版を縮めたもの） */
 
@@ -1378,8 +1381,8 @@ typedef struct _JANIMG {
 	BYTE		*pRgba;				/* 読み込んだ絵（上の行から R,G,B,A）。NULL なら使えない */
 } JANIMG;
 static JANIMG s_aJanImg[JIMG_MAX] = {
-	{"IDP_JAN_TABLE", 224, 224, NULL}, {"IDP_JAN_TILE_FRONT", 32, 32, NULL}, {"IDP_JAN_TILE_FRONT16", 16, 16, NULL},
-	{"IDP_JAN_TILE_BACK", 32, 32, NULL}, {"IDP_JAN_TILE_BACK16", 16, 16, NULL}, {"IDP_JAN_TILE_SEL32", 36, 36, NULL},
+	{"IDP_JAN_TABLE", 224, 224, NULL}, {"IDP_JAN_TILE_FRONT", 32, 40, NULL}, {"IDP_JAN_TILE_FRONT16", 16, 20, NULL},
+	{"IDP_JAN_TILE_BACK", 32, 40, NULL}, {"IDP_JAN_TILE_BACK16", 16, 20, NULL}, {"IDP_JAN_TILE_SEL32", 36, 44, NULL},
 	{"IDP_JAN_PANEL", 448, 96, NULL}, {"IDP_JAN_BTN", 192, 24, NULL}, {"IDP_JAN_NAMEPLATE", 92, 14, NULL},
 	{"IDP_JAN_RIVERBOX", 92, 78, NULL}, {"IDP_JAN_SEATMARK", 26, 26, NULL}, {"IDP_JAN_BANNER", 200, 48, NULL},
 	{"IDP_JAN_TURN", 16, 16, NULL},
@@ -1488,27 +1491,47 @@ static void JanArt(int nImg, int dx, int dy, COLORREF clTint, int nTint, int nOp
 	JanArtEx (nImg, dx, dy, 0, 0, s_aJanImg[nImg].nW, s_aJanImg[nImg].nH, s_aJanImg[nImg].nW, 0, clTint, nTint, nOpa);
 }
 
-/* 回転 nRot（JAN_ROT_*）した 16×16 の絵の (x,y) に入る元の絵の位置 */
-static void JanRotSrc(int nRot, int x, int y, int *pnSx, int *pnSy)
+/* 幅 nW・高さ nH の絵を nRot（JAN_ROT_*）回した絵の (x,y) に入る元の絵の位置（回すと縦横が入れかわる：奇数回転は幅 nH・高さ nW） */
+static void JanRotSrcWH(int nRot, int x, int y, int nW, int nH, int *pnSx, int *pnSy)
 {
 	switch (nRot) {
-	case JAN_ROT_CW:	*pnSx = y;				*pnSy = JAN_T - 1 - x;	break;		/* 右に 90 度 */
-	case JAN_ROT_180:	*pnSx = JAN_T - 1 - x;	*pnSy = JAN_T - 1 - y;	break;
-	case JAN_ROT_CCW:	*pnSx = JAN_T - 1 - y;	*pnSy = x;				break;		/* 左に 90 度 */
+	case JAN_ROT_CW:	*pnSx = y;				*pnSy = nH - 1 - x;		break;		/* 右に 90 度 */
+	case JAN_ROT_180:	*pnSx = nW - 1 - x;		*pnSy = nH - 1 - y;		break;
+	case JAN_ROT_CCW:	*pnSx = nW - 1 - y;		*pnSy = x;				break;		/* 左に 90 度 */
 	default:			*pnSx = x;				*pnSy = y;				break;
 	}
 }
 
-/* 16×16 の素材を nRot 回して重ねる（回転なしは JanArt と同じ。色は掛けない） */
-static void JanArtRot16(int nImg, int dx, int dy, int nRot)
+/* 卓の上の牌（幅 16・高さ 20）を nRot 回した時の大きさ */
+static void JanSmallSize(int nRot, int *pnW, int *pnH)
+{
+	BOOL bSide = ((nRot == JAN_ROT_CW) || (nRot == JAN_ROT_CCW)) ? TRUE : FALSE;
+
+	*pnW = bSide ? JAN_TH : JAN_T;
+	*pnH = bSide ? JAN_T : JAN_TH;
+}
+
+/* 回転した卓の上の牌の中で、面の絵（14×14）の左上の位置（厚みの帯は牌の下側＝回すと卓の縁の側になる） */
+static void JanSmallPicOfs(int nRot, int *pnX, int *pnY)
+{
+	*pnX = (nRot == JAN_ROT_CW) ? (JAN_TH - JAN_T + 1) : 1;
+	*pnY = (nRot == JAN_ROT_180) ? (JAN_TH - JAN_T + 1) : 1;
+}
+
+/* 幅 16・高さ 20 の素材を nRot 回して重ねる（回転なしは JanArt と同じ。色は掛けない。川の牌は nCropH で上から nCropH 行だけ） */
+static void JanArtRot16(int nImg, int dx, int dy, int nRot, int nCropH = 0)
 {
 	const JANIMG &Im = s_aJanImg[nImg];
 	CImg32 *pDst = g_pDibDrawMap;
-	int xx, yy, nSx, nSy, a, nDW, nDH;
+	int xx, yy, nSx, nSy, a, nDW, nDH, nOW, nOH;
 	BYTE *pBits, *pS, *pD;
 
 	if (nRot == JAN_ROT_0) {
-		JanArt (nImg, dx, dy, JAN_NOTINT, 0, 255);
+		if (nCropH > 0) {
+			JanArtEx (nImg, dx, dy, 0, 0, Im.nW, nCropH, Im.nW, 0, JAN_NOTINT, 0, 255);
+		} else {
+			JanArt (nImg, dx, dy, JAN_NOTINT, 0, 255);
+		}
 		return;
 	}
 	if ((Im.pRgba == NULL) || (pDst == NULL)) {
@@ -1517,12 +1540,13 @@ static void JanArtRot16(int nImg, int dx, int dy, int nRot)
 	nDW = pDst->Width ();
 	nDH = pDst->Height ();
 	pBits = pDst->GetBits ();
-	for (yy = 0; yy < JAN_T; yy ++) {
-		for (xx = 0; xx < JAN_T; xx ++) {
+	JanSmallSize (nRot, &nOW, &nOH);
+	for (yy = 0; yy < nOH; yy ++) {
+		for (xx = 0; xx < nOW; xx ++) {
 			if ((dx + xx < max (s_nPzL, 0)) || (dx + xx >= min (s_nPzR, nDW)) || (dy + yy < max (s_nPzT, 0)) || (dy + yy >= min (s_nPzB, nDH))) {
 				continue;
 			}
-			JanRotSrc (nRot, xx, yy, &nSx, &nSy);
+			JanRotSrcWH (nRot, xx, yy, Im.nW, Im.nH, &nSx, &nSy);
 			pS = Im.pRgba + (nSy * Im.nW + nSx) * 4;
 			a = pS[3];
 			if (a <= 0) {
@@ -1578,7 +1602,7 @@ static void JanArtRotTint(int nImg, int dx, int dy, int nRot, COLORREF clTint, i
 }
 
 /* 牌の絵の一覧を作る（最初に描く時に 1 回）。キャラの絵は 2 倍に拡大して持っているので、
-   16 ドット版は 1 ドットおきに取り出す。取り出せなければ FALSE（その間は牌の絵なしで描く） */
+   14 ドット版は 32 版から取り出す。取り出せなければ FALSE（その間は牌の絵なしで描く） */
 static BOOL JanSheetInit(void)
 {
 	int i, xx, yy, no, sx, sy;
@@ -1593,7 +1617,7 @@ static BOOL JanSheetInit(void)
 	p16 = new CImg32;
 	p32 = new CImg32;
 	p28 = new CImg32;
-	if (!p16->Create (JANJAN_KINDS * JAN_T, JAN_T) || !p32->Create (JANJAN_KINDS * JAN_BIG, JAN_BIG)
+	if (!p16->Create (JANJAN_KINDS * JAN_TP, JAN_TP) || !p32->Create (JANJAN_KINDS * JAN_BIG, JAN_BIG)
 			|| !p28->Create (JANJAN_KINDS * JAN_PIC, JAN_PIC)) {
 		delete p16;
 		delete p32;
@@ -1611,9 +1635,12 @@ static BOOL JanSheetInit(void)
 		sx = 1 * 64;							/* 向き「下」の 1 コマ目（立ち止まり） */
 		sy = 32 * (int)s_aJanTileGrp[i].byRow;
 		p32->Blt (i * JAN_BIG, 0, JAN_BIG, JAN_BIG, g_apDibCharBack[no], sx, sy, TRUE);
-		for (yy = 0; yy < JAN_T; yy ++) {
-			for (xx = 0; xx < JAN_T; xx ++) {
-				p16->Blt (i * JAN_T + xx, yy, 1, 1, g_apDibCharBack[no], sx + xx * 2, sy + yy * 2, TRUE);
+	}
+	/* 14 ドット版：32 版を 1 ドットずつ取り出して縮める（卓の上の牌の面の中央に収める） */
+	for (i = 0; i < JANJAN_KINDS; i ++) {
+		for (yy = 0; yy < JAN_TP; yy ++) {
+			for (xx = 0; xx < JAN_TP; xx ++) {
+				p16->Blt (i * JAN_TP + xx, yy, 1, 1, p32, i * JAN_BIG + xx * JAN_BIG / JAN_TP, yy * JAN_BIG / JAN_TP, TRUE);
 			}
 		}
 	}
@@ -1625,21 +1652,21 @@ static BOOL JanSheetInit(void)
 			}
 		}
 	}
-	/* 他席の牌の向き用に、16 ドット版を 90 度単位で回した物を作る（最近傍の回転なのでドットは崩れない） */
+	/* 他席の牌の向き用に、14 ドット版を 90 度単位で回した物を作る（最近傍の回転なのでドットは崩れない） */
 	for (i = 1; i < 4; i ++) {
 		CImg32 *pR = new CImg32;
 		int nSrcX, nSrcY, t;
 
-		if (!pR->Create (JANJAN_KINDS * JAN_T, JAN_T)) {
+		if (!pR->Create (JANJAN_KINDS * JAN_TP, JAN_TP)) {
 			delete pR;
 			continue;
 		}
 		pR->Clear ();
 		for (t = 0; t < JANJAN_KINDS; t ++) {
-			for (yy = 0; yy < JAN_T; yy ++) {
-				for (xx = 0; xx < JAN_T; xx ++) {
-					JanRotSrc (i, xx, yy, &nSrcX, &nSrcY);
-					pR->Blt (t * JAN_T + xx, yy, 1, 1, p16, t * JAN_T + nSrcX, nSrcY, TRUE);
+			for (yy = 0; yy < JAN_TP; yy ++) {
+				for (xx = 0; xx < JAN_TP; xx ++) {
+					JanRotSrcWH (i, xx, yy, JAN_TP, JAN_TP, &nSrcX, &nSrcY);
+					pR->Blt (t * JAN_TP + xx, yy, 1, 1, p16, t * JAN_TP + nSrcX, nSrcY, TRUE);
 				}
 			}
 		}
@@ -1732,53 +1759,85 @@ static void JanTriDown(HDC hDC, int x, int y, int w, COLORREF cl)
 	}
 }
 
-/* 卓の上の牌（16 ドット）。nTile が範囲外なら絵なし。clEdge は縁の色 */
-static void JanTileSmall(HDC hDC, int x, int y, int nTile, COLORREF clEdge, BOOL bMark = FALSE, int nRot = JAN_ROT_0)
+/* 素材が読めない時の、牌の台（面 nFW×nFH＋下に厚みの帯 nThick の単色）。全体の縁は clEdge */
+static void JanTileFlat(HDC hDC, int x, int y, int nFW, int nFH, int nThick, COLORREF clEdge)
+{
+	JanRect (hDC, x, y + nFH, nFW, nThick, RGB (60, 90, 55), 255);
+	JanRect (hDC, x, y, nFW, nFH, RGB (245, 240, 220), 255);
+	JanEdge (hDC, x, y, nFW, nFH + nThick, clEdge);
+}
+
+/* 卓の上の牌（幅 16・高さ 20。面 16＋下に厚み 4）。nTile が範囲外なら絵なし。clEdge は縁の色。
+   bFlat は川の牌（高さ 16：厚みなしの面だけ。川の箱に高さの余裕が無いので） */
+static void JanTileSmall(HDC hDC, int x, int y, int nTile, COLORREF clEdge, BOOL bMark = FALSE, int nRot = JAN_ROT_0, BOOL bFlat = FALSE)
 {
 	BOOL bArt = (s_aJanImg[JIMG_FRONT16].pRgba != NULL) ? TRUE : FALSE;
+	int nW, nH, nPx, nPy;
 
+	if (bFlat) {
+		nRot = JAN_ROT_0;
+	}
+	JanSmallSize (nRot, &nW, &nH);
+	JanSmallPicOfs (nRot, &nPx, &nPy);
 	if (bArt) {
-		JanArtRot16 (JIMG_FRONT16, x, y, nRot);
-	} else {
+		JanArtRot16 (JIMG_FRONT16, x, y, nRot, bFlat ? JAN_T : 0);
+	} else if (bFlat) {
 		JanRect (hDC, x, y, JAN_T, JAN_T, RGB (245, 240, 220), 255);
+	} else {
+		/* 回した時の面と厚みの位置：厚みは牌の下側（0＝下・CW＝左・180＝上・CCW＝右） */
+		int nTh = JAN_TH - JAN_T;
+		if (nRot == JAN_ROT_0) {
+			JanTileFlat (hDC, x, y, JAN_T, JAN_T, nTh, clEdge);
+		} else if (nRot == JAN_ROT_180) {
+			JanRect (hDC, x, y, JAN_T, nTh, RGB (60, 90, 55), 255);
+			JanRect (hDC, x, y + nTh, JAN_T, JAN_T, RGB (245, 240, 220), 255);
+			JanEdge (hDC, x, y, nW, nH, clEdge);
+		} else if (nRot == JAN_ROT_CW) {
+			JanRect (hDC, x, y, nTh, JAN_T, RGB (60, 90, 55), 255);
+			JanRect (hDC, x + nTh, y, JAN_T, JAN_T, RGB (245, 240, 220), 255);
+			JanEdge (hDC, x, y, nW, nH, clEdge);
+		} else {
+			JanRect (hDC, x + JAN_T, y, nTh, JAN_T, RGB (60, 90, 55), 255);
+			JanRect (hDC, x, y, JAN_T, JAN_T, RGB (245, 240, 220), 255);
+			JanEdge (hDC, x, y, nW, nH, clEdge);
+		}
 	}
 	if ((nTile >= 0) && (nTile < JANJAN_KINDS)) {
-		JanBlt (x, y, JAN_T, JAN_T, ((nRot != JAN_ROT_0) && s_pJanSheetR[nRot]) ? s_pJanSheetR[nRot] : s_pJanSheet16, nTile * JAN_T, 0);
+		JanBlt (x + nPx, y + nPy, JAN_TP, JAN_TP, ((nRot != JAN_ROT_0) && s_pJanSheetR[nRot]) ? s_pJanSheetR[nRot] : s_pJanSheet16, nTile * JAN_TP, 0);
 	}
 	/* 素材の台には縁があるので、色の縁は鳴いた組の目印（bMark）の時だけ重ねる */
-	if (!bArt || bMark) {
-		JanEdge (hDC, x, y, JAN_T, JAN_T, clEdge);
+	if (bMark) {
+		JanEdge (hDC, x, y, nW, bFlat ? JAN_T : nH, clEdge);
 	}
 }
 
-/* 卓の上の牌の裏面（16 ドット） */
+/* 卓の上の牌の裏面（幅 16・高さ 20） */
 static void JanTileBackSmall(HDC hDC, int x, int y, int nRot = JAN_ROT_0)
 {
+	int nW, nH;
+
 	if (s_aJanImg[JIMG_BACK16].pRgba != NULL) {
 		JanArtRot16 (JIMG_BACK16, x, y, nRot);
 		return;
 	}
-	JanRect (hDC, x, y, JAN_T, JAN_T, RGB (55, 70, 160), 255);
-	JanEdge (hDC, x + 3, y + 3, JAN_T - 6, JAN_T - 6, RGB (120, 135, 215));
-	JanEdge (hDC, x, y, JAN_T, JAN_T, RGB (200, 205, 235));
+	JanSmallSize (nRot, &nW, &nH);
+	JanRect (hDC, x, y, nW, nH, RGB (55, 70, 160), 255);
+	JanEdge (hDC, x + 3, y + 3, nW - 6, nH - 6, RGB (120, 135, 215));
+	JanEdge (hDC, x, y, nW, nH, RGB (200, 205, 235));
 }
 
-/* 自分の手牌の牌（32 ドット） */
+/* 自分の手牌の牌（幅 32・高さ 40。面 32＋下に厚み 8） */
 static void JanTileBig(HDC hDC, int x, int y, int nTile)
 {
 	if (s_aJanImg[JIMG_FRONT].pRgba != NULL) {
-		/* 素材の台（32）の中央に、牌の絵（28）を重ねる */
+		/* 素材の台（32×40）の面の中央に、牌の絵（28）を重ねる */
 		JanArt (JIMG_FRONT, x, y, JAN_NOTINT, 0, 255);
-		if ((nTile >= 0) && (nTile < JANJAN_KINDS)) {
-			JanBlt (x + (JAN_BIG - JAN_PIC) / 2, y + (JAN_BIG - JAN_PIC) / 2, JAN_PIC, JAN_PIC, s_pJanSheet28, nTile * JAN_PIC, 0);
-		}
-		return;
+	} else {
+		JanTileFlat (hDC, x, y, JAN_BIG, JAN_BIG, JAN_BIG_H - JAN_BIG, RGB (90, 70, 40));
 	}
-	JanRect (hDC, x, y, JAN_BIG, JAN_BIG, RGB (245, 240, 220), 255);
 	if ((nTile >= 0) && (nTile < JANJAN_KINDS)) {
-		JanBlt (x, y, JAN_BIG, JAN_BIG, s_pJanSheet32, nTile * JAN_BIG, 0);
+		JanBlt (x + (JAN_BIG - JAN_PIC) / 2, y + (JAN_BIG - JAN_PIC) / 2, JAN_PIC, JAN_PIC, s_pJanSheet28, nTile * JAN_PIC, 0);
 	}
-	JanEdge (hDC, x, y, JAN_BIG, JAN_BIG, RGB (90, 70, 40));
 }
 
 /* 席の手牌の行（列）の並び：手牌（引いた牌は少し離す）→ 鳴いた組（公開）。
@@ -1813,10 +1872,10 @@ static int JanStripLayout(const JANSEATWIRE &Seat, BOOL bGap, int nStep, int nGa
 static void JanStripOrigin(int nSeat, int nLen, int *pnX, int *pnY, BOOL *pbHoriz)
 {
 	switch (nSeat) {
-	case 0:		*pnX = (JAN_TBL - nLen) / 2;	*pnY = JAN_TBL - JAN_BAND + 2;	*pbHoriz = TRUE;	break;
-	case 1:		*pnX = JAN_TBL - JAN_BAND + 2;	*pnY = (JAN_TBL - nLen) / 2;	*pbHoriz = FALSE;	break;
-	case 2:		*pnX = (JAN_TBL - nLen) / 2;	*pnY = 2;						*pbHoriz = TRUE;	break;
-	default:	*pnX = 2;						*pnY = (JAN_TBL - nLen) / 2;	*pbHoriz = FALSE;	break;
+	case 0:		*pnX = (JAN_TBL - nLen) / 2;	*pnY = JAN_TBL - JAN_TH;		*pbHoriz = TRUE;	break;
+	case 1:		*pnX = JAN_TBL - JAN_TH;		*pnY = (JAN_TBL - nLen) / 2;	*pbHoriz = FALSE;	break;
+	case 2:		*pnX = (JAN_TBL - nLen) / 2;	*pnY = 0;						*pbHoriz = TRUE;	break;
+	default:	*pnX = 0;						*pnY = (JAN_TBL - nLen) / 2;	*pbHoriz = FALSE;	break;
 	}
 }
 
@@ -1929,25 +1988,14 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 				nLen = JANJAN_HAND * JAN_T;
 				JanStripOrigin (s, nLen, &nX, &nY, &bHoriz);
 				for (i = 0; i < 8; i ++) {
-					JanEdge (hDC, sx + nX + (bHoriz ? i * JAN_T : 0), sy + nY + (bHoriz ? 0 : i * JAN_T), JAN_T, JAN_T, RGB (60, 120, 80));
+					JanEdge (hDC, sx + nX + (bHoriz ? i * JAN_T : 0), sy + nY + (bHoriz ? 0 : i * JAN_T), bHoriz ? JAN_T : JAN_TH, bHoriz ? JAN_TH : JAN_T, RGB (60, 120, 80));
 				}
 				continue;
 			}
 
-			/* 手牌の帯（内側に席の色の線。手番の席は太く黄色） */
+			/* 手牌の帯の置き場所（卓の縁にそろえる） */
 			nLen = JanStripLayout (Seat, bGap, JAN_T, 4, 6, aHandOff, aMeldOff);
 			JanStripOrigin (s, nLen, &nX, &nY, &bHoriz);
-			{
-				COLORREF clBar = bTurn ? RGB (255, 240, 120) : clSeat;
-				int nBarW = bTurn ? 3 : 2;
-				if (bHoriz) {
-					int by2 = (s == 0) ? (sy + nY - nBarW) : (sy + nY + JAN_T);
-					JanRect (hDC, sx + nX - 2, by2, nLen + 4, nBarW, clBar, 255);
-				} else {
-					int bx2 = (s == 3) ? (sx + nX + JAN_T) : (sx + nX - nBarW);
-					JanRect (hDC, bx2, sy + nY - 2, nBarW, nLen + 4, clBar, 255);
-				}
-			}
 			for (i = 0; i < nHand; i ++) {
 				int tx = sx + nX + (bHoriz ? aHandOff[i] : 0), ty = sy + nY + (bHoriz ? 0 : aHandOff[i]);
 				if (Seat.abyHand[i] < JANJAN_KINDS) {
@@ -1961,6 +2009,18 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 				JanTileSmall (hDC, tx, ty, Seat.aMeld[i / JANJAN_SET_SIZE].abyTile[i % JANJAN_SET_SIZE],
 					(Seat.aMeld[i / JANJAN_SET_SIZE].byKind == JANJAN_MELD_SOROI) ? RGB (60, 160, 70) : RGB (70, 110, 220), TRUE, s_anJanSeatRot[s & 3]);
 			}
+			/* 手牌の列の縁（牌の厚みの帯に重ねる席の色の線。手番の席は太く黄色）。牌の後に描いて、席の色のレールにする */
+			{
+				COLORREF clBar = bTurn ? RGB (255, 240, 120) : clSeat;
+				int nBarW = bTurn ? 3 : 2;
+				if (bHoriz) {
+					int by2 = (s == 0) ? (sy + JAN_TBL - 1 - nBarW) : (sy + 1);
+					JanRect (hDC, sx + nX, by2, nLen, nBarW, clBar, 255);
+				} else {
+					int bx2 = (s == 1) ? (sx + JAN_TBL - 1 - nBarW) : (sx + 1);
+					JanRect (hDC, bx2, sy + nY, nBarW, nLen, clBar, 255);
+				}
+			}
 
 			/* 川（捨て牌。上向きのまま、4 席とも左から右・上から下の同じ向き。多い時は新しい方を残す） */
 			nFrom = max (0, nRiver - JAN_RCOL * JAN_RROW);
@@ -1968,7 +2028,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 				int nIdx = i - nFrom;
 				int tx = sx + bx + (JAN_BOX - JAN_RCOL * JAN_T) / 2 + (nIdx % JAN_RCOL) * JAN_T;
 				int ty = sy + by + JAN_HEAD + (nIdx / JAN_RCOL) * JAN_T;
-				JanTileSmall (hDC, tx, ty, Seat.abyRiver[i], clSeat);		/* 素材の台の時、席の色は箱の色で見せる */
+				JanTileSmall (hDC, tx, ty, Seat.abyRiver[i], clSeat, FALSE, JAN_ROT_0, TRUE);		/* 素材の台の時、席の色は箱の色で見せる */
 				/* 最後の捨て牌（ロン・鳴きの対象。ロンで終わった時は上がり牌）を目立たせる */
 				if ((i == nRiver - 1) && (St.byLastTile < JANJAN_KINDS) && (St.byLastSeat == s) && (Seat.abyRiver[i] == St.byLastTile)) {
 					/* 申し出の対象の間だけ点滅（点いている時は黄色の太枠・消えている時は細い白枠） */
@@ -2137,11 +2197,11 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 /* 操作のボタンの中の牌（nTs は 32 か 16。縦はボタンの真ん中）。色の縁で、そろい（緑）・組そろい（青）を見分ける */
 static void JanOpTile(HDC hDC, int x, int by, int nTs, int nTile, COLORREF clEdge)
 {
-	int y = by + (JAN_OP_H - nTs) / 2;
+	int y = by + (JAN_OP_H - ((nTs >= JAN_BIG) ? JAN_BIG_H : JAN_TH)) / 2;
 
 	if (nTs >= JAN_BIG) {
 		JanTileBig (hDC, x, y, nTile);
-		JanEdge (hDC, x - 1, y - 1, JAN_BIG + 2, JAN_BIG + 2, clEdge);
+		JanEdge (hDC, x - 1, y - 1, JAN_BIG + 2, JAN_BIG_H + 2, clEdge);
 	} else {
 		JanTileSmall (hDC, x, y, nTile, clEdge, TRUE);
 	}
@@ -2172,7 +2232,7 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 	SIZE size;
 	/* 操作の行の並び：他人の捨て牌への申し出の待ちで、そろい・組そろいがある時は、ボタンの中に［手牌A］［手牌B］＋［もらう牌］の順に牌を並べる（3 枚組の完成形が見える）。
 	   誰が捨てたかは案内文に出す。そろい・組そろいが無い（ロンだけ）時は、左端に「○○が捨てた［牌］」。
-	   横に収まらなければ、牌を 32→16 ドットに、それでも収まらなければ組そろいの言葉を「組」に縮める（1 行のまま。別枠の高さは変えない） */
+	   横に収まらなければ、牌を 32×40→16×20 に、それでも収まらなければ組そろいの言葉を「組」に縮める（1 行のまま。別枠の高さは変えない） */
 	static const char *s_apszOp[] = { "離席", "捨てる", "ツモ上がり", "ロン", "そろい", "組そろい", "見送り", "開始" };
 	int anW[JAN_OP_MAX], nOpTotal = 0, nPreW = 0, nNameW = 0;
 	const int nOpInner = JAN_PANEL_W - 20 - (((s_aJanImg[JIMG_PANEL].pRgba != NULL) ? 4 : 0) + ((s_aJanImg[JIMG_PANEL].pRgba != NULL) ? 3 : 0)) * 2;
@@ -2224,9 +2284,9 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 	/* 別枠の素材（448×96。枠の厚みは 7）。素材がある時は、中身を枠の内側に収まるよう少しずらす */
 	BOOL bPnl = (s_aJanImg[JIMG_PANEL].pRgba != NULL) ? TRUE : FALSE;
 	int nPadX = bPnl ? 4 : 0;
-	/* 縦の並び（枠の内側は py+8 から py+H-8。各段のあいだは 6 ドット以上あける）：
-	   案内文 py+14〜28／残り時間バー py+34〜38／操作行 py+44〜80／牌 py+88〜120（カーソルは上下 2 はみ出す） */
-	const int nYMsg = 14, nYBar = 34, nYOp = 44, nYTile = 88;
+	/* 縦の並び（H=148。枠の内側は py+8 から py+H-8）：
+	   案内文 py+12〜26／残り時間バー py+31〜35／操作行 py+41〜87（高さ 46）／牌 py+95〜135（高さ 40。カーソルは上下 2 はみ出す） */
+	const int nYMsg = 12, nYBar = 31, nYOp = 41, nYTile = 95;
 
 	if (bPnl) {
 		/* 席の色を乗算で薄く掛け、内側に席の色の細い線も足す（4 席を見分けるため） */
@@ -2286,12 +2346,12 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 
 		if (bShowLast && !bTri) {
 			/* 「○○が捨てた［牌］」（ロンだけの時。捨てられた牌が分かるように） */
-			int ty = by + (JAN_OP_H - JAN_BIG) / 2;
+			int ty = by + (JAN_OP_H - JAN_BIG_H) / 2;
 			PuzText (hDC, bx, by + (JAN_OP_H - 14) / 2, szLastName, RGB (255, 255, 255), 14, FALSE);
 			PuzText (hDC, bx + nNameW, by + (JAN_OP_H - 14) / 2, (LPSTR)"が捨てた", RGB (255, 255, 255), 14, FALSE);
 			GetTextExtentPoint32 (hDC, "が捨てた", strlen ("が捨てた"), &size);
 			JanTileBig (hDC, bx + nNameW + size.cx + 4, ty, St.byLastTile);
-			JanEdge (hDC, bx + nNameW + size.cx + 4 - 1, ty - 1, JAN_BIG + 2, JAN_BIG + 2, bBlink ? RGB (255, 245, 90) : RGB (255, 255, 255));
+			JanEdge (hDC, bx + nNameW + size.cx + 4 - 1, ty - 1, JAN_BIG + 2, JAN_BIG_H + 2, bBlink ? RGB (255, 245, 90) : RGB (255, 255, 255));
 			g_bDraw = TRUE;
 			bx += nPreW;
 		}
@@ -2351,7 +2411,7 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 	}
 	for (i = 0; i < nMeld * JANJAN_SET_SIZE; i ++) {
 		JanTileBig (hDC, nStartX + aMeldOff[i], nTileY, Seat.aMeld[i / JANJAN_SET_SIZE].abyTile[i % JANJAN_SET_SIZE]);
-		JanEdge (hDC, nStartX + aMeldOff[i] - 1, nTileY - 1, JAN_BIG + 2, JAN_BIG + 2,
+		JanEdge (hDC, nStartX + aMeldOff[i] - 1, nTileY - 1, JAN_BIG + 2, JAN_BIG_H + 2,
 			(Seat.aMeld[i / JANJAN_SET_SIZE].byKind == JANJAN_MELD_SOROI) ? RGB (60, 160, 70) : RGB (70, 110, 220));
 	}
 	/* 手牌のカーソル（手牌の行にいる時は黄色の太枠と▼。操作の行にいる時は細い灰色の枠） */
@@ -2364,8 +2424,8 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 				/* 選択カーソルの素材（36×36）。捨てられる時は点滅、捨てられない時は薄く */
 				JanArt (JIMG_SEL, cx - 2, nTileY - 2, JAN_NOTINT, 0, D.bCanDiscard ? (bBlink ? 255 : 150) : 120);
 			} else {
-				JanEdge (hDC, cx - 1, nTileY - 1, JAN_BIG + 2, JAN_BIG + 2, clCur);
-				JanEdge (hDC, cx - 2, nTileY - 2, JAN_BIG + 4, JAN_BIG + 4, clCur);
+				JanEdge (hDC, cx - 1, nTileY - 1, JAN_BIG + 2, JAN_BIG_H + 2, clCur);
+				JanEdge (hDC, cx - 2, nTileY - 2, JAN_BIG + 4, JAN_BIG_H + 4, clCur);
 				JanTriDown (hDC, cx + JAN_BIG / 2 - 5, nTileY - 8, 11, clCur);
 			}
 			if (D.bCanDiscard) {
@@ -2374,7 +2434,7 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 		} else if (bSelArt) {
 			JanArt (JIMG_SEL, cx - 2, nTileY - 2, JAN_NOTINT, 0, 100);
 		} else {
-			JanEdge (hDC, cx - 1, nTileY - 1, JAN_BIG + 2, JAN_BIG + 2, RGB (130, 130, 130));
+			JanEdge (hDC, cx - 1, nTileY - 1, JAN_BIG + 2, JAN_BIG_H + 2, RGB (130, 130, 130));
 		}
 	}
 }

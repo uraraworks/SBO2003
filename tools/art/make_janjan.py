@@ -84,9 +84,19 @@ def table():
     return img
 
 
+SIDE = "#4f6644"      # tile thickness (side of the tile): deep moss green
+SIDE_DK = "#37492f"
 def tile(size, back):
-    img, d = canvas(size, size)
+    """Upright mahjong-style tile: a square face plus a thickness band below.
+    size 32 -> 32x40 (band 8), size 16 -> 16x20 (band 4)."""
+    thick = size // 4
+    img, d = canvas(size, size + thick)
     r = size-1
+    h = size + thick - 1
+    # thickness (drawn first, the face overlaps its top)
+    cut(d,(0,size-6,r,h),SIDE)
+    line(d,2,size,r-2,size,LEAF)
+    line(d,2,h-1,r-2,h-1,SIDE_DK)
     cut(d,(0,0,r,r),WOOD if back else TAN)
     cut(d,(0,0,r,r-2),WINE if back else PAPER)
     if not back:
@@ -116,9 +126,10 @@ def tile(size, back):
 
 
 def selection():
-    img, d = canvas(36,36)
-    for x, sx in ((0,1),(35,-1)):
-        for y, sy in ((0,1),(35,-1)):
+    w, h = 36, 44
+    img, d = canvas(w,h)
+    for x, sx in ((0,1),(w-1,-1)):
+        for y, sy in ((0,1),(h-1,-1)):
             def p(dx,dy):
                 return (x+sx*dx,y+sy*dy)
             d.polygon([p(0,2),p(2,0),p(10,0),p(10,3),p(4,3),
