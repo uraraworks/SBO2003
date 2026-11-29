@@ -92,6 +92,7 @@ void SendCmdCHARSTATUSGOLDEXP	(DWORD, DWORD);								/* コマンド送信(キ�
 void SendCmdTARGETCHARPC		(DWORD, DWORD);								/* コマンド送信(ついていく通知) */
 void SendCmdADDCHAREFC			(DWORD, COLORREF, LPSTR);					/* コマンド送信(文字エフェクト追加) */
 void SendCmdCHGCOLOR			(DWORD);									/* コマンド送信(色変換) */
+void SendCmdMAPLOOK				(DWORD);									/* コマンド送信(マップの時間帯・季節) */
 void SendCmdSTTMPLATE			(DWORD, BYTE);								/* コマンド送信(ステータステンプレート情報) */
 void SendCmdLEAVEITEMGET		(DWORD);									/* コマンド送信(預けてるアイテム取得) */
 void SendCmdSUBGAMECOUNT		(DWORD);									/* コマンド送信(サブゲーム数通知) */
@@ -2915,6 +2916,28 @@ void SendCmdCHGCOLOR(DWORD dwMapID)
 	pSendData->color = pMap->clChg;
 
 	SendCmdInsideMap (dwMapID, (LPBYTE)pSendData, sizeof (CMDPARA_CHGMAPCOLOR));
+	delete pSendData;
+}
+
+/* ========================================================================= */
+/* 関数名：SendCmdMAPLOOK													 */
+/* 内容：コマンド送信(マップの時間帯・季節。そのマップにいる全員へ)			 */
+/* ========================================================================= */
+void SendCmdMAPLOOK(DWORD dwMapNo)
+{
+	PCMDPARA_MAPLOOK pSendData;
+	PMAPINFO pMap = g_aMapInfo[dwMapNo];
+
+	pSendData = new CMDPARA_MAPLOOK;
+	ZeroMemory (pSendData, sizeof (CMDPARA_MAPLOOK));
+	pSendData->byCmd = CMD_MAPLOOK;
+	pSendData->dwMapID = pMap->dwID;
+	pSendData->byTimeZone = pMap->byTimeZone;
+	pSendData->bySeason = pMap->bySeason;
+	pSendData->bySeasonPartsCount = pMap->bySeasonPartsCount;
+	CopyMemory (pSendData->aSeasonParts, pMap->aSeasonParts, sizeof (pSendData->aSeasonParts));
+
+	SendCmdInsideMap (dwMapNo, (LPBYTE)pSendData, sizeof (CMDPARA_MAPLOOK));
 	delete pSendData;
 }
 

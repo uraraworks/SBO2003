@@ -32,6 +32,8 @@
 	var ENEMY_TYPES = { 11: true, 13: true };
 	var MSGEVT = ['自動', '調べる', '話しかける'];
 	var WEATHER = ['なし', '雪', '雨', '昼夜'];
+	var TIMEZONE = ['なし', '朝', '昼', '夕', '夜'];
+	var SEASON = ['なし', '春', '夏', '秋', '冬'];
 	var FLAGS = [[0x02, '戦闘できる'], [0x04, 'サブゲーム'], [0x08, '暗闇'], [0x10, 'マップ内放送'],
 		[0x20, '移動系の特技禁止'], [0x40, '魔法禁止'], [0x01, 'エフェクト可']];
 	var ITEMTYPE = ['効果なし', '特定位置へ移動', 'HP回復', '武器', '鎧', '盾', '兜', '種', 'サブゲーム参加', '酒',
@@ -261,6 +263,9 @@
 			L.push('| 初期位置 / 入口 | (' + m.nStartX + ',' + m.nStartY + ') / (' + m.nEntranceX + ',' + m.nEntranceY + ') |');
 			L.push('| BGM | ' + (BGM[m.byBGM] || '?') + '（' + m.byBGM + '） |');
 			L.push('| 天候 / 明るさ | ' + (m.byWeather < 4 ? WEATHER[m.byWeather] : m.byWeather) + ' / ' + (m.byLightLevel ? '暗さ ' + m.byLightLevel : 'ふつう') + ' |');
+			if (m.byTimeZone || m.bySeason) {
+				L.push('| 時間帯 / 季節 | ' + (TIMEZONE[m.byTimeZone] || m.byTimeZone) + ' / ' + (SEASON[m.bySeason] || m.bySeason) + ' |');
+			}
 			L.push('| 設定 | ' + (flg.length ? flg.join('・') : '（なし：戦闘できない）') + ' |');
 			var outs = {};
 			warps.forEach(function (w) { if (w.to != null && w.to !== id) outs[w.to] = true; });

@@ -555,6 +555,7 @@ const RECVDATAPROC RecvDataProcTbl[] = {
 	RecvDataProcADMINTRIALROOM,			/* CMD_ADMINTRIALROOM */
 	NULL,								/* CMD_LANDSTATE(サーバー→クライアントのみ) */
 	RecvDataProcBOTDECLARE,				/* CMD_BOTDECLARE */
+	NULL,								/* CMD_MAPLOOK(サーバー→クライアントのみ) */
 
 	NULL
 };
@@ -5681,6 +5682,42 @@ void RecvDataProcMAPINFOCHG(PBYTE pData, DWORD dwDataSize)
 		pPL->wParts = pPara->aPartsLight[nPL].wParts;
 		pPL->byLight = min (pPara->aPartsLight[nPL].byLight, (BYTE)MAPLIGHT_RANGE_MAX);
 	}
+	/* 時間帯・季節（範囲外は 0=設定なしに丸める。置き換えは季節 1〜4・存在するパーツだけ・同じ(季節,wFrom)は最初の行だけ残す） */
+	BYTE byTimeZoneOld = pMap->byTimeZone;
+	BYTE bySeasonOld = pMap->bySeason;
+	BYTE bySeasonPartsCountOld = pMap->bySeasonPartsCount;
+	MAPSEASONPARTS aSeasonPartsOld[MAX_MAPSEASONPARTS];
+	CopyMemory (aSeasonPartsOld, pMap->aSeasonParts, sizeof (aSeasonPartsOld));
+	pMap->byTimeZone = (pPara->byTimeZone <= MAPTIMEZONE_NIGHT) ? pPara->byTimeZone : (BYTE)MAPTIMEZONE_NONE;
+	pMap->bySeason = (pPara->bySeason <= MAPSEASON_WINTER) ? pPara->bySeason : (BYTE)MAPSEASON_NONE;
+	ZeroMemory (pMap->aSeasonParts, sizeof (pMap->aSeasonParts));
+	pMap->bySeasonPartsCount = 0;
+	for (int nSP = 0; nSP < (int)pPara->bySeasonPartsCount && nSP < MAX_MAPSEASONPARTS; nSP ++) {
+		const MAPSEASONPARTS *pIn = &pPara->aSeasonParts[nSP];
+		if ((pIn->bySeason < MAPSEASON_SPRING) || (pIn->bySeason > MAPSEASON_WINTER)) {
+			continue;
+		}
+		if ((pIn->wFrom >= g_wCountMapParts) || (pIn->wTo >= g_wCountMapParts)) {
+			continue;
+		}
+		BOOL bDup = FALSE;
+		for (int nDup = 0; nDup < (int)pMap->bySeasonPartsCount; nDup ++) {
+			if ((pMap->aSeasonParts[nDup].bySeason == pIn->bySeason) && (pMap->aSeasonParts[nDup].wFrom == pIn->wFrom)) {
+				bDup = TRUE;
+				break;
+			}
+		}
+		if (bDup) {
+			continue;
+		}
+		PMAPSEASONPARTS pOut = &pMap->aSeasonParts[pMap->bySeasonPartsCount ++];
+		pOut->bySeason = pIn->bySeason;
+		pOut->wFrom = pIn->wFrom;
+		pOut->wTo = pIn->wTo;
+	}
+	BOOL bChgLook = ((byTimeZoneOld != pMap->byTimeZone) || (bySeasonOld != pMap->bySeason) ||
+			(bySeasonPartsCountOld != pMap->bySeasonPartsCount) ||
+			(memcmp (aSeasonPartsOld, pMap->aSeasonParts, sizeof (aSeasonPartsOld)) != 0));
 
 	/* BGMが変更された？ */
 	if (wBGMOld != pPara->wBGM) {
@@ -5689,6 +5726,10 @@ void RecvDataProcMAPINFOCHG(PBYTE pData, DWORD dwDataSize)
 	/* 色変更あり？ */
 	if (bChgColor) {
 		SendCmdCHGCOLOR (nNo);
+	}
+	/* 時間帯・季節が変わった？（変わった時だけ、そのマップの全員へ小さい通知を送る） */
+	if (bChgLook) {
+		SendCmdMAPLOOK ((DWORD)nNo);
 	}
 
 	SAFE_DELETE_ARRAY (pMap->pszName);
