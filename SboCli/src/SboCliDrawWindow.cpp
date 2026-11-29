@@ -1040,15 +1040,33 @@ void DrawWindowMSG(PWNDINFO pWnd)
 	int nScrollTotal = 0;		/* 全部描き終わった時点でずれた行数 */
 	int nDrawFrom = 0;			/* ここ（pszMsg のバイト位置）より前の文字は描いてあるので描かない */
 	int nBack = 0;				/* 入力待ちの間に読み返している行数（上へ戻した分だけ下にずらして描く） */
+	int nPageFrom = 0;			/* 最後の「@n」（ページ切り替え）の後ろ（pszMsg のバイト位置）。これより前の文字は消えているので描かない */
+	int nPagePos = 0;
 	for (nPass = 0; nPass < 2; nPass ++) {
 		BOOL bDraw = (nPass == 1);
 		int nScroll = 0;		/* その文字を描く時点でずれた行数 */
 		x = 16;
 		y = 16;
 		nCount = 0;
+		nPagePos = 0;
 		for (i = 0; i < pWnd->nData1; i ++) {
 			if (pWnd->pszMsg[i] == '@') {
 				switch (pWnd->pszMsg[i + 1]) {
+				case 'n':		/* ページ切り替え（入力待ちの後、窓を空にして次の文字を 1 行目から書く） */
+					i ++;
+					if (i + 1 < pWnd->nData1) {
+						/* 次のページに進んだ：ずれた行数・行の数えも新しいページとして数え直す */
+						x = 16;
+						y = 16;
+						nCount = 0;
+						nScroll = 0;
+						nPagePos = i + 1;
+					} else {
+						/* まだ入力待ちの間は今のページを見せたままにして、入力待ちの印だけ次の行に出す（@0 と同じ） */
+						nCount ++;
+					}
+					continue;
+
 				case '0':		/* 入力待ち */
 					i ++;
 					x = 16;
@@ -1112,7 +1130,7 @@ void DrawWindowMSG(PWNDINFO pWnd)
 				y = pWnd->nCy - 32;
 				nCount = pWnd->nCy / 16 - 3;
 			}
-			if (bDraw && (i - (nChar - 1) >= nDrawFrom)) {
+			if (bDraw && (i - (nChar - 1) >= nDrawFrom) && (i - (nChar - 1) >= nPageFrom)) {
 				/* この後にずれる行数だけ上に描く。上へはみ出す行は描かない */
 				int yDraw = y - (nScrollTotal - nBack - nScroll) * 16;
 				if ((yDraw >= 16) && (yDraw <= pWnd->nCy - 32)) {
@@ -1125,6 +1143,7 @@ void DrawWindowMSG(PWNDINFO pWnd)
 		nScrollTotal = nScroll;
 
 		if (nPass == 0) {
+			nPageFrom = nPagePos;
 			/* 読み返せるのは入力待ちの間だけ。上にずれた行数より多くは戻さない */
 			pWnd->nMsgScrollMax = nScrollTotal;
 			if ((pWnd->nData2 == 1) || (pWnd->nData2 == 2)) {
@@ -1139,7 +1158,7 @@ void DrawWindowMSG(PWNDINFO pWnd)
 			   長いメッセージほど重く、スマホでは文字の流れや効果音が遅れていた */
 			nDrawFrom = 0;
 			if ((nBack == 0) && (pWnd->nMsgDrawLen > 0) && (pWnd->nMsgDrawLen <= pWnd->nData1) &&
-					(pWnd->nData2 == 0) && (pWnd->nMsgDrawScroll == nScrollTotal) &&
+					(pWnd->nData2 == 0) && (pWnd->nMsgDrawScroll == nScrollTotal) && (nPageFrom <= pWnd->nMsgDrawLen) &&
 					(pWnd->dwMsgDrawHash == MsgDrawHash (pWnd->pszMsg, pWnd->nMsgDrawLen))) {
 				nDrawFrom = pWnd->nMsgDrawLen;
 			} else {

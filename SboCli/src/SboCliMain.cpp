@@ -3507,6 +3507,13 @@ BOOL MsgProc(PWNDINFO pWnd)
 		bRet = FALSE;
 		break;
 
+	/* ページ切り替え（入力待ち。キーで進むと窓を空にして、次の文字を 1 行目から書く。描画側 DrawWindowMSG が空にする） */
+	case 'n':
+		pWnd->nData2 = 1;
+		pWnd->nData1 ++;
+		bRet = FALSE;
+		break;
+
 	/* 点滅無しで入力待ち */
 	case '2':
 		pWnd->nData2 = 2;

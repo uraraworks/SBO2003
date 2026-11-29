@@ -536,7 +536,7 @@ static const DATAFIELD s_aFieldTalkLine[] = {
 	FLDA(TALKLINEINFO, abyCondNo,		"数値の条件の数値番号",	FT_U8ARR, BYTE, FF_PADMAX, s_pszNoteTalkNoNum),
 	FLDA(TALKLINEINFO, abyCondCmp,		"数値の条件の比べ方",	FT_U8ARR, BYTE, 0, "abyCondNo と同じ並び。0=以上 1=ちょうど 2=以下"),
 	FLDA(TALKLINEINFO, abyCondVal,		"数値の条件の値",		FT_U8ARR, BYTE, 0, "abyCondNo と同じ並び。0〜255"),
-	FLDS(TALKLINEINFO, szSpeech,		"台詞",					FT_STR, FF_MULTILINE, "NPC の台詞と同じ書き方（@0 入力待ち・@1 改行・@2 点滅無しで入力待ち など。ページ送りあり）。話しかけた本人にだけ出る。最大 1023 バイト。空だと「……」"),
+	FLDS(TALKLINEINFO, szSpeech,		"台詞",					FT_STR, FF_MULTILINE, "NPC の台詞と同じ書き方（@0 入力待ち・@1 改行・@2 点滅無しで入力待ち・@n 入力待ち後に窓を空にして次のページ など。ページ送りあり）。話しかけた本人にだけ出る。最大 1023 バイト。空だと「……」"),
 	FLDA(TALKLINEINFO, awSetOn,			"話した後に立てる印",	FT_U16ARR, WORD, FF_PADMAX, s_pszNoteTalkNoBit),
 	FLDA(TALKLINEINFO, awSetOff,		"話した後に消す印",		FT_U16ARR, WORD, FF_PADMAX, s_pszNoteTalkNoBit),
 	FLDA(TALKLINEINFO, abyActNo,		"話した後に動かす数値の番号",	FT_U8ARR, BYTE, FF_PADMAX, s_pszNoteTalkNoNum),

@@ -99,7 +99,7 @@
 				return '〔復活地点を ' + mapName(parseInt(m, 10)) + ' (' + parseInt(x, 10) + ',' + parseInt(y, 10) + ') に〕';
 			});
 			msg = msg.replace(/@9\d{5}/g, '〔見た目を記録〕').replace(/@3\d\d/g, '');
-			msg = msg.split('@0').join(' ▼ ').split('@1').join(' ').split('@2').join('');
+			msg = msg.split('@0').join(' ▼ ').split('@n').join(' ▼ ').split('@1').join(' ').split('@2').join('');
 			msg = msg.replace(/\|/g, '｜').replace(/\s+/g, ' ');
 			return msg.trim();
 		}
@@ -477,7 +477,7 @@
 			'4. **NPC** … 名前（無ければ台詞の【】から）・位置・動き・役割（お店・預かり所・転職・着せ替え・アイテムをくれる等）・台詞（制御コードは読みやすく置き換え）。',
 			'5. **お店** … 店番号ごとの売り物と値段。',
 			'6. **イベント** … 入口の行き先、看板などのメッセージ、扉・回復・階段の数。', '',
-			'台詞の置き換え: `@0`→「▼」（入力待ち）、`@1`→改行（空白）、`@4NNNNN`→〔アイテム「…」をもらう〕、`@8MMMXXXYYY`→〔復活地点を…に〕。', '',
+			'台詞の置き換え: `@0`・`@n`→「▼」（入力待ち。`@n` は窓を空にして次のページ）、`@1`→改行（空白）、`@4NNNNN`→〔アイテム「…」をもらう〕、`@8MMMXXXYYY`→〔復活地点を…に〕。', '',
 			'## 気づいたこと（調整の候補）', '');
 		var enemyTmpl = sttmp.filter(function (x) { return x && ENEMY_TYPES[x.byNpcType]; });
 		var lv0 = enemyTmpl.filter(function (x) { return x.byLevel === 0; });
