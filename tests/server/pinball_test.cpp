@@ -400,6 +400,87 @@ int main()
 		}
 	}
 
+	/* はまり（バンパーと壁の間で同じバウンドを続ける）：8 秒ほど狭い範囲（縦か横のどちらか）から出られないと、決まった向きに弾いて抜けさせる */
+	{
+		PinballGame a, b, c;
+		int nKick = 0, nKickAt = -1, nEvAll = 0;
+		unsigned int dwScoreAtKick = 0;
+
+		/* はまりの例（変更前は 2 分たっても抜けなかった）：上のバンパーと壁・アーチの間を、横に長く（縦は狭く）往復し続けて得点が入り続ける。
+		   何も押さなくても、はまって 8 秒たつと弾かれて抜け、穴へ落ちる。2 台で毎ステップ同じ（サーバーと先読み） */
+		{
+			static const int s_anCase[4][4] = { { 10, 63, -400, 0 }, { 16, 63, -500, -300 }, { 60, 58, 300, -200 }, { 25, 63, -100, -300 } };
+			for (int k = 0; k < 4; k ++) {
+				a.Start (); b.Start ();
+				a.nPhase = b.nPhase = PB_PHASE_PLAY;
+				a.nX = b.nX = s_anCase[k][0] * PB_FP; a.nY = b.nY = s_anCase[k][1] * PB_FP; a.nVx = b.nVx = s_anCase[k][2]; a.nVy = b.nVy = s_anCase[k][3];
+				nKick = 0; nKickAt = -1;
+				for (i = 0; i < 120 * 60 && a.nPhase == PB_PHASE_PLAY; i ++) {
+					int nEv = a.Step (), nEvB = b.Step ();
+					CHECK (nEv == nEvB && a.nX == b.nX && a.nY == b.nY && a.nVx == b.nVx && a.nVy == b.nVy && a.dwScore == b.dwScore);
+					if (nEv & PB_EV_STALL) { nKick ++; if (nKickAt < 0) { nKickAt = i; dwScoreAtKick = a.dwScore; } }
+				}
+				CHECK (nKick >= 1 && nKickAt >= PB_TRAP_MS * PB_STEP_HZ / 1000);		/* 8 秒たってから弾く */
+				CHECK (a.nPhase != PB_PHASE_PLAY);										/* 1 分以内に抜けて穴へ落ちた */
+				CHECK (a.dwScore - dwScoreAtKick <= 2000);									/* 抜けたあとは得点が入り続けない */
+			}
+		}
+
+		/* 弾きの向きは、球の位置が盤の左半分なら右へ・右半分なら左へ（乱数ではなく決まった規則）。上向き。数え直しも確かめる */
+		a.Start (); b.Start (); c.Start ();
+		a.nPhase = b.nPhase = c.nPhase = PB_PHASE_PLAY;
+		a.nX = 30 * PB_FP; b.nX = 120 * PB_FP; c.nX = 30 * PB_FP;
+		a.nY = b.nY = c.nY = 150 * PB_FP;
+		a.nTrapSteps = b.nTrapSteps = PB_TRAP_MS * PB_STEP_HZ / 1000 - 1;
+		a.nTrapMinX = a.nTrapMaxX = a.nX; a.nTrapMinY = a.nTrapMaxY = a.nY;
+		b.nTrapMinX = b.nTrapMaxX = b.nX; b.nTrapMinY = b.nTrapMaxY = b.nY;
+		c.nTrapSteps = PB_TRAP_MS * PB_STEP_HZ / 1000 - 1;
+		c.nTrapMinX = c.nTrapMaxX = c.nX - 2 * PB_TRAP_BOX; c.nTrapMinY = c.nTrapMaxY = c.nY - 2 * PB_TRAP_BOX;		/* 縦も横も広く動いていたら数え直し：弾かない */
+		CHECK ((a.Step () & PB_EV_STALL) && a.nVx > 0 && a.nVy < 0 && a.nTrapSteps == 0);
+		CHECK ((b.Step () & PB_EV_STALL) && b.nVx < 0 && b.nVy < 0);
+		CHECK (!(c.Step () & PB_EV_STALL) && c.nTrapSteps == 1);
+		/* フリッパーのある下側（斜め壁の上の端より下）では数えない */
+		a.Start (); a.nPhase = PB_PHASE_PLAY;
+		a.nX = 79 * PB_FP; a.nY = PbY (PB_DIAG_TOP) + 5 * PB_FP;
+		a.nTrapSteps = PB_TRAP_MS * PB_STEP_HZ / 1000 - 1; a.nTrapMinX = a.nTrapMaxX = a.nX; a.nTrapMinY = a.nTrapMaxY = a.nY;
+		CHECK (!(a.Step () & PB_EV_STALL) && a.nTrapSteps == 0);
+		/* 打ち出し・フリッパーで打ち返した時は数え直す */
+		a.Start ();
+		CHECK (a.Launch (0));
+		a.nTrapSteps = 5;
+		a.Launch (0);
+		CHECK (a.nTrapSteps == 5);			/* 打ち出し済みなら何も変わらない */
+		a.nPhase = PB_PHASE_READY; a.Launch (0);
+		CHECK (a.nTrapSteps == 0);
+
+		/* ランダム遊びで見つかった、右の壁ぎわを縦に往復する（横が狭く縦は広い）はまりも、横が狭いので同じように弾かれる */
+		{
+			PinballGame g;
+			int nHold = 0, nVert = 0;
+			s_dwRnd = 781;
+			g.Start ();
+			for (i = 0; i < 120 * 120; i ++) {
+				if ((Rnd () % 90) == 0) g.SetFlipper (0, Rnd () & 1);
+				if ((Rnd () % 90) == 0) g.SetFlipper (1, Rnd () & 1);
+				if (g.nPhase == PB_PHASE_READY) {
+					nHold ++;
+					if (nHold > (int)(Rnd () % 150)) { g.Launch ((int)(Rnd () % 1100)); nHold = 0; }
+				}
+				if ((g.Step () & PB_EV_STALL) && (g.nTrapMaxX - g.nTrapMinX < PB_TRAP_BOX) && (g.nTrapMaxY - g.nTrapMinY >= PB_TRAP_BOX)) nVert ++;
+				if (g.nPhase == PB_PHASE_OVER) g.Start ();
+			}
+			CHECK (nVert >= 1);
+		}
+
+		/* 通常の遊び：打ち出して何もしないで落ちるまでは、はまりの弾きは起きない（ランダム遊びの毎ステップが変更前と同じことは、変更前のヘッダーとのハッシュ比較で確認した） */
+		a.Start ();
+		a.Launch (PB_CHARGE_MS);
+		for (i = 0; i < 120 * 40 && a.nPhase == PB_PHASE_PLAY; i ++) {
+			nEvAll |= a.Step ();
+		}
+		CHECK (!(nEvAll & PB_EV_STALL));
+	}
+
 	/* 縦に長い盤：最大の打ち出しで上のアーチまで届き、盤の中（上のバンパー域）を通って、下の穴まで戻ってくる */
 	{
 		const PinballTable &T = PinballGetTable ();
