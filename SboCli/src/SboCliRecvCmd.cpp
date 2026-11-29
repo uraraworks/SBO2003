@@ -8931,9 +8931,9 @@ void GetCameraBase(int *pnX, int *pnY, int *pnOfsX, int *pnOfsY)
 		return;
 	}
 	if (JanSeatCameraBase (pnX, pnY)) {
-		/* SBOじゃんの席に座っている間は、卓の中心を画面の横の中心・縦は 30 ドット上（手牌の別枠より上に卓全体が収まる位置。2 行の別枠でも重ならない）に固定する */
+		/* SBOじゃんの席に座っている間は、卓の中心を画面の横の中心・縦は 60 ドット上（手牌の別枠より上に卓全体が収まる位置。別枠が 2 行で高くなっても重ならない）に固定する */
 		*pnOfsX = 0;
-		*pnOfsY = -30;
+		*pnOfsY = -60;
 		return;
 	}
 	*pnX = (int)pMy->dwX;

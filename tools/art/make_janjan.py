@@ -149,9 +149,6 @@ def buttons():
         cut(d,(1,1,62,20),face,base,c=3)
         line(d,5,2,58,2,high)
         line(d,6,19,57,19,thread)
-        for x in (5,58):
-            d.line([(x,8),(x,13)],base)
-            d.point((x,7),high)
         strip.alpha_composite(img,(64*i,0))
     return strip
 
