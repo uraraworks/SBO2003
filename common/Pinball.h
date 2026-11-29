@@ -66,6 +66,7 @@
 #define PB_SCORE_TARGET		(300)		/* 既定：ターゲットの得点 */
 #define PB_SCORE_BONUS		(1000)		/* 既定：ターゲットを全部倒した時のボーナス */
 #define PB_BALLS_MAX		(9)			/* 球数の上限（帯に並べて描ける数） */
+#define PB_PHYSICS_VER		(2)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
 #define PB_CFG_MS_MAX		(60000)		/* ボールセーブ・コンボの時間の上限(ミリ秒) */
 #define PB_CFG_SCORE_MAX	(60000)		/* 得点の設定の上限 */
 #define PB_STALL_MS			(5000)		/* 球がほとんど動かないままこの時間たつと、軽く弾いて救う */

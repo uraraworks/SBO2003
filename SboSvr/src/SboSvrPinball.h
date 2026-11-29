@@ -32,5 +32,9 @@ extern BOOL PinballIsRecordNpc(PCHARINFO pNpc);								/* 台詞が "@l" で始�
 extern BOOL PinballIsRecordText(LPCSTR pszMsg);								/* マップのメッセージ（調べるマス）が "@l" で始まるか */
 extern void PinballRecordTalk(PCHARINFO pChar, PCHARINFO pNpc);				/* 掲示板NPCに話しかけた（本人にだけメッセージで出す） */
 extern void PinballRecordMessage(char *pszOut, int nSize);					/* 掲示板に出す文を作る（テスト用に外へ出している。@1=改行・@0=入力待ち） */
+/* リプレイ（保存・順番の選び方は SboSvrPinballReplay.h。再生は待機中の台の近くに人がいる間だけ） */
+extern BOOL PinballReplayStartAt(DWORD dwNpc, DWORD dwMapID, int nMode, int nRank);	/* その台の再生の順番（PBREPLAY_MODE_*。nRank は順位指定の時の順位）を決め、待機中ならその順番で始める（停止なら今の再生を止める）。始めた時 TRUE */
+extern BOOL PinballReplayTalk(PCHARINFO pChar, PCHARINFO pNpc);			/* 台NPCに話しかけた時、座る場所のマス以外ならリプレイの順番のメニュー（「はい・いいえ」を順に聞く）を出して TRUE。座る場所のマスなら何もせず FALSE（呼んだ側が PinballSit する） */
+extern int  PinballReplayTableState(DWORD dwNpc, DWORD dwMapID, BOOL *pbDone, DWORD *pdwStep);	/* 台のリプレイの様子（テスト用。再生中か最後の盤面を残している間は順位、そうでなければ 0） */
 struct PinballGame;
 extern PinballGame *PinballGetGame(PCHARINFO pChar);						/* 座っている人のゲーム（座っていなければ NULL。テスト用） */

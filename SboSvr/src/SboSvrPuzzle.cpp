@@ -45,13 +45,21 @@
  * キー入力の先読み：クライアントが自分の落ち物を先に動かすため、キーの連番を覚えて、通知の dwAck で返す。
  * 送る相手（台ごと）: 座っている人・対戦相手の台の人・台の近くにいる人（観戦。画面に入る距離。PUZZLE_WATCH_MS ごとに見直し、
  *   近づいた時に盤面全体を 1 回送り、離れた時に NONE を送る）。
+ * リプレイ（docs/falling-puzzle.md の「リプレイ」。記録と再生の中身は common/PuzzleReplay.h、保存する一覧は SboSvrPuzzleReplay.cpp）：
+ *   ひとり用のゲームの間、観戦者に送っている CMD_PUZZLESTATE（SendTable が送る FULL・MOVE と、終わりの OVER）を「記録を始めてからの経過 ms ＋中身」で記録し（RecordPacket）、
+ *   ゲームオーバーの時（Leave）にリプレイ自身の上位 10 件に入れば保存する（ReplaySave）。対戦（ペアの台）の記録は今は無い（対戦になったら保存しない）。
+ *   再生は、席が空の台（待機中）の近くに人がいる間だけ、記録したパケットを時刻どおりに同じ CMD_PUZZLESTATE で流す（ReplayProc。別のゲームは動かさない）。
+ *   byIdle に PUZZLEIDLE_REPLAY を付け、盤面全体のパケットの末尾に CMDPARA_PUZZLEREPLAY（順位・名前・日時）を付ける。座ってコインを入れたら（台の表ごと作り直されて）止まる。
+ *   台NPC（@p）に座る場所以外のマスから話しかけると、リプレイの順番のメニュー（PuzzleReplayTalk）。座る・コイン・対戦開始の処理は変えていない。
  */
 #include "include.h"
 #include "Glbldata.h"
 #include "SboSvrRecvCmd.h"
 #include "SboSvrQuest.h"
 #include "SboSvrPuzzle.h"
+#include "SboSvrPuzzleReplay.h"
 #include "../../common/FallingPuzzle.h"
+#include "../../common/PuzzleReplay.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -61,6 +69,10 @@
 #include <map>
 
 #define PUZZLE_NOCHAR			((DWORD)-1)
+
+/* リプレイの記録は、CMD_PUZZLESTATE の形・種類の値に頼っている。変わったら PZR_REPLAY_VER（common/PuzzleReplay.h）を上げる */
+static_assert ((sizeof (DWORD) != 4) || (sizeof (CMDPARA_PUZZLESTATE) == 36), "CMDPARA_PUZZLESTATE の形が変わった：リプレイの版（PZR_REPLAY_VER）を上げて、記録する欄を見直すこと");
+static_assert (PUZZLESTATE_FULL == PZR_KIND_FULL && PUZZLESTATE_MOVE == PZR_KIND_MOVE && PUZZLESTATE_OVER == PZR_KIND_OVER, "リプレイの種類の値");
 #define PUZZLE_KEY_BUCKET		(8)			/* キー入力のバケツの大きさ（回線が遅れてまとめて届いたキーを捨てないための余裕。連打・改造対策） */
 #define PUZZLE_KEY_FILL_MS		(25)		/* バケツに 1 個たまる時間（平均してこれより速い入力は捨てる） */
 #define PUZZLE_NEAR				(3)			/* 座る場所のマスからこれ以上離れたら席を立たせる（マス） */
@@ -123,6 +135,9 @@ typedef struct _PUZZLETABLE {
 	DWORD		dwOverTime;					/* ゲームオーバーになった時刻 */
 	int			nWinStreak;					/* 対戦に勝って続けている連勝数（席を立つ・負け・ゲームオーバーで 0 に戻る） */
 	std::vector<PUZZLEWATCH>	aWatch;		/* 盤面を送ってある人（座っている人・対戦相手・近くにいる人） */
+	PuzzleReplayRec		Rec;				/* 遊んでいる間に送ったパケットの記録（席に座って始めると台の表ごと作り直されるので、前のゲームのものは残らない） */
+	PuzzleReplayPlay	Rep;				/* 待機中の台で流しているリプレイ（Rep.bOn の間だけ有効。席に座ると台の表ごと作り直されて止まる） */
+	BOOL		bRepWant;					/* 見ている人がいれば次のリプレイを始めたい（新しく表に載った時・席を立った後。ゲームオーバーの最後の盤面を残している間は立てない） */
 } PUZZLETABLE;
 
 static std::vector<PUZZLETABLE> s_aTable;
@@ -215,6 +230,9 @@ static void ToIdle(int nTable, BOOL bLast)
 	Table.dwOppNpc = (DWORD)-1;
 	Table.bCount = FALSE;
 	Table.nWinStreak = 0;
+	Table.Rec.Clear ();
+	Table.Rep.Stop ();
+	Table.bRepWant = !bLast;		/* 席を立った後は、見ている人がいればリプレイを始める。ゲームオーバーの最後の盤面は、次に座るか再生を指定されるまで残す */
 	if (!bLast) {
 		ZeroMemory (&Table.Seat.Game, sizeof (Table.Seat.Game));
 		Table.Seat.Game.Board.Init (nCols, nRows);
@@ -249,6 +267,62 @@ static int CountRemain(const PUZZLETABLE &Table)
 	return (nMs <= 0) ? 0 : (nMs + 999) / 1000;
 }
 
+/* リプレイ再生中の台の状態のパケットを作る（byKind は FULL か MOVE）。落ち物・次・レベル・ライン・得点・盤面は記録したもの（Rep.Cur・Rep.aCur）、
+   台の位置・帯の側・台NPCの番号は今の台のもの。FULL の末尾に再生の情報（CMDPARA_PUZZLEREPLAY）を付ける。最後まで流したら、落ち物と次の表示は消す（最後の盤面だけ） */
+static void BuildReplayState(const PUZZLETABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf)
+{
+	const PuzzleReplayPlay &R = Table.Rep;
+	const PuzzleReplayPkt &C = R.Cur;
+	CMDPARA_PUZZLESTATE Head;
+	PCHARINFO pNpc = (Table.dwNpc < (DWORD)g_aCharInfo.GetSize ()) ? g_aCharInfo[Table.dwNpc] : NULL;
+	int nCells = R.Log.Cells (), nX, nY;
+	BOOL bFull = (byKind == PUZZLESTATE_FULL);
+
+	ZeroMemory (&Head, sizeof (Head));
+	Head.byCmd		= CMD_PUZZLESTATE;
+	Head.byKind		= byKind;
+	Head.bySide		= (BYTE)Table.Param.nSide;
+	Head.byCols		= (BYTE)R.Log.nCols;
+	Head.byRows		= (BYTE)R.Log.nRows;
+	Head.byPiece	= R.bDone ? (BYTE)255 : C.byPiece;
+	Head.byRot		= C.byRot;
+	Head.byNext		= R.bDone ? (BYTE)255 : C.byNext;
+	Head.byLevel	= C.byLevel;
+	Head.cX			= C.cX;
+	Head.cY			= C.cY;
+	Head.wLines		= C.wLines;
+	Head.dwScore	= C.dwScore;
+	Head.dwNpc		= Table.dwNpc;
+	Head.byIdle		= (BYTE)(PUZZLEIDLE_ON | PUZZLEIDLE_REPLAY);
+	Head.byOver		= (BYTE)((R.bDone && Table.bOverShow) ? 1 : 0);
+	if (pNpc) {
+		PuzzleFieldPos ((int)pNpc->dwX, (int)pNpc->dwY, Table.Param.nDx, Table.Param.nDy, &nX, &nY);
+		Head.sFieldX = (short)nX;
+		Head.sFieldY = (short)nY;
+	}
+	aBuf.resize (sizeof (Head) + (bFull ? nCells + sizeof (CMDPARA_PUZZLEREPLAY) : 0));
+	memcpy (&aBuf[0], &Head, sizeof (Head));
+	if (bFull) {
+		CMDPARA_PUZZLEREPLAY Rp;
+		std::string strName = RecordShortName (R.szName);
+		size_t nLen = strName.size ();
+
+		memcpy (&aBuf[sizeof (Head)], &R.aCur[0], nCells);
+		ZeroMemory (&Rp, sizeof (Rp));
+		Rp.byVersion = PUZZLEREPLAY_VERSION;
+		Rp.byRank = (BYTE)R.nRank;
+		if (nLen > PUZZLEREPLAY_NAME - 1) {
+			nLen = PUZZLEREPLAY_NAME - 1;
+			while ((nLen > 0) && (((BYTE)strName[nLen] & 0xC0) == 0x80)) {
+				nLen --;		/* UTF-8 の文字の途中で切らない */
+			}
+		}
+		memcpy (Rp.szName, strName.c_str (), nLen);
+		strncpy (Rp.szDate, R.szDate, PUZZLEREPLAY_DATE - 1);
+		memcpy (&aBuf[sizeof (Head) + nCells], &Rp, sizeof (Rp));
+	}
+}
+
 /* 台の状態のパケットを作る。byKind: FULL=盤面全体 MOVE=位置だけ OVER=終わり（盤面付き） NONE=消す。
    byMine は送る相手ごとに書き換える */
 static void BuildState(const PUZZLETABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf)
@@ -260,6 +334,10 @@ static void BuildState(const PUZZLETABLE &Table, BYTE byKind, std::vector<BYTE> 
 	BOOL bIdle = Table.bIdle && (byKind != PUZZLESTATE_OVER);
 	PCHARINFO pNpc = (Table.dwNpc < (DWORD)g_aCharInfo.GetSize ()) ? g_aCharInfo[Table.dwNpc] : NULL;
 
+	if (Table.bIdle && Table.Rep.bOn && ((byKind == PUZZLESTATE_FULL) || (byKind == PUZZLESTATE_MOVE))) {
+		BuildReplayState (Table, byKind, aBuf);		/* リプレイ再生中の台（遊んでいる台と同じに送る） */
+		return;
+	}
 	ZeroMemory (&Head, sizeof (Head));
 	Head.byCmd		= CMD_PUZZLESTATE;
 	Head.byKind		= byKind;
@@ -332,9 +410,41 @@ static BYTE SendStateTo(const PUZZLETABLE &Table, PCHARINFO pChar, std::vector<B
 	if ((pHead->byKind == PUZZLESTATE_FULL) && (pHead->byIdle & PUZZLEIDLE_ON)) {
 		byFlag = SeatFlag (Table, pChar);
 	}
-	pHead->byIdle = (BYTE)((pHead->byIdle & PUZZLEIDLE_ON) | byFlag);
+	pHead->byIdle = (BYTE)((pHead->byIdle & (PUZZLEIDLE_ON | PUZZLEIDLE_REPLAY)) | byFlag);
 	SendCmdPUZZLESTATE (pChar->pID, &aBuf[0], (DWORD)aBuf.size ());
 	return byFlag;
+}
+
+/* 遊んでいる台が送ったパケット（FULL・MOVE・OVER）をリプレイに記録する。ひとり用の間だけ（対戦になったら、その記録は保存しない）。
+   中身は CMDPARA_PUZZLESTATE のうち遊んでいる間に変わる欄だけ（common/PuzzleReplay.h）。時刻は記録を始めた（最初に送った）時刻からの経過 ms */
+static void RecordPacket(PUZZLETABLE &Table, BYTE byKind, const std::vector<BYTE> &aBuf)
+{
+	const CMDPARA_PUZZLESTATE *pH;
+	PuzzleReplayPkt P;
+	BOOL bBoard = (byKind == PUZZLESTATE_FULL) || (byKind == PUZZLESTATE_OVER);
+
+	if (Table.bIdle || ((byKind != PUZZLESTATE_FULL) && (byKind != PUZZLESTATE_MOVE) && (byKind != PUZZLESTATE_OVER)) || (aBuf.size () < sizeof (CMDPARA_PUZZLESTATE))) {
+		return;
+	}
+	if (Table.bVs) {
+		Table.Rec.bInvalid = 1;
+		return;
+	}
+	pH = (const CMDPARA_PUZZLESTATE *)&aBuf[0];
+	if (bBoard && (aBuf.size () != sizeof (CMDPARA_PUZZLESTATE) + (size_t)pH->byCols * pH->byRows)) {
+		Table.Rec.bInvalid = 1;
+		return;
+	}
+	P.byKind = byKind;
+	P.byPiece = pH->byPiece;
+	P.byRot = pH->byRot;
+	P.byNext = pH->byNext;
+	P.byLevel = pH->byLevel;
+	P.cX = pH->cX;
+	P.cY = pH->cY;
+	P.wLines = pH->wLines;
+	P.dwScore = pH->dwScore;
+	Table.Rec.Add (g_dwTime, P, bBoard ? &aBuf[sizeof (CMDPARA_PUZZLESTATE)] : NULL, pH->byCols, pH->byRows);
 }
 
 /* 台の状態を、盤面を送ってある全員（座っている人・対戦相手・近くにいる人）に送る。pSkip には送らない */
@@ -345,6 +455,7 @@ static void SendTable(int nTable, BYTE byKind, PCHARINFO pSkip = NULL)
 	int i;
 
 	BuildState (Table, byKind, aBuf);
+	RecordPacket (Table, byKind, aBuf);
 	for (i = 0; i < (int)Table.aWatch.size (); i ++) {
 		PCHARINFO pChar = WatchChar (Table.aWatch[i]);
 		if ((pChar == NULL) || (pChar == pSkip)) {
@@ -510,10 +621,13 @@ static void EndVs(int nTable, PCHARINFO pSkip)
 /* 席を立たせる。byKind は周りへ知らせる内容（NONE=消す・OVER=終わりの盤面を少し見せる）。
    bNotifySelf でなければ本人へは送らない（切断）。bLost なら得点を知らせる。
    対戦中なら残った側の勝ち（両者へ「○○の勝ち！」）。台は空になって表から消える */
+static void ReplaySave(PUZZLETABLE &Table, PCHARINFO pSelf, BOOL bWasVs);
+
 static void Leave(int nTable, BYTE byKind, BOOL bNotifySelf, BOOL bLost)
 {
 	PUZZLETABLE &Table = s_aTable[nTable];
 	PCHARINFO pSelf = SeatChar (Table.Seat);
+	BOOL bWasVs = Table.bVs;
 	char szMsg[128];
 
 	if (Table.bVs) {
@@ -549,6 +663,7 @@ static void Leave(int nTable, BYTE byKind, BOOL bNotifySelf, BOOL bLost)
 		}
 		if (bLost) {
 			PuzzleRecordScore (pSelf->szName, Table.Seat.Game.dwScore);
+			ReplaySave (Table, pSelf, bWasVs);		/* リプレイは、ランキングとは別に、リプレイ自身の上位 10 件に入るかで保存する */
 		}
 	}
 	if (bLost && pSelf) {
@@ -578,6 +693,32 @@ static void Leave(int nTable, BYTE byKind, BOOL bNotifySelf, BOOL bLost)
 			Table.aWatch[nW].byFlag = SeatFlag (Table, pSelf);
 		}
 	}
+}
+
+/* ひとり用のゲームのリプレイを保存する（ゲームオーバーの時。リプレイの上位 10 件に入る時だけ。Leave から。席を立つ前の台の状態で呼ぶ）。
+   終わりのパケット（OVER）を最後に足して、記録が最初から最後まで揃っていて、得点が最後と一致するものだけ保存する（PuzzleReplayAdd が確かめる）。
+   対戦があった・記録が上限を超えた・最初を見逃した記録は保存しない */
+static void ReplaySave(PUZZLETABLE &Table, PCHARINFO pSelf, BOOL bWasVs)
+{
+	std::vector<BYTE> aOver;
+	PuzzleReplayData D;
+
+	if (bWasVs || (pSelf == NULL)) {
+		return;
+	}
+	BuildState (Table, PUZZLESTATE_OVER, aOver);
+	RecordPacket (Table, PUZZLESTATE_OVER, aOver);
+	if (!Table.Rec.bStarted || Table.Rec.bInvalid || Table.Rec.bOverflow) {
+		return;
+	}
+	D.nVer = PZR_REPLAY_VER;
+	D.nGame = PZR_GAME_PUZZLE;
+	strncpy (D.szName, pSelf->szName, sizeof (D.szName) - 1);
+	D.szName[sizeof (D.szName) - 1] = 0;
+	PuzzleReplayDateString (D.szDate, sizeof (D.szDate));
+	D.dwScore = Table.Seat.Game.dwScore;
+	D.Log = Table.Rec.Log;
+	PuzzleReplayAdd (D);
 }
 
 /* 席の本人だけに、今の落ち物の位置（MOVE）を dwAck 付きで返す。
@@ -771,6 +912,7 @@ void PuzzleRecordClear(void)
 {
 	g_PuzzleScoreRec.Clear ();
 	g_PuzzleStreakRec.Clear ();
+	PuzzleReplayClear ();		/* リプレイも空にする（読み込みで入れ直す） */
 }
 
 /* 今日の日付（日本時間の年月日） */
@@ -945,7 +1087,17 @@ typedef struct _PUZZLEASK {
 	DWORD	dwTime;				/* 問いを出した時刻 */
 	BOOL	bCoinUsed;			/* 道具のコインから座ろうとしたか */
 	BOOL	bAllowAsk;			/* TRUE=「乱入されてもよいか」の問い、FALSE=「乱入するか」の問い */
+	BOOL	bRepAsk = FALSE;	/* TRUE=リプレイの順番のメニューの問い（nRepStep 番目。この時ほかのフラグは使わない） */
+	int		nRepStep = 0;		/* リプレイのメニューで今聞いていること（REPSTEP_*。REPSTEP_RANK + k＝k 位） */
 } PUZZLEASK;
+enum {
+	REPSTEP_ORDER = 0,			/* 順番で流しますか */
+	REPSTEP_RANDOM,				/* ランダムで流しますか */
+	REPSTEP_RANKASK,			/* 順位を指定しますか（はい＝流せる中で一番上の順位から順に聞く） */
+	REPSTEP_STOP,				/* 止めますか（デモしない） */
+	REPSTEP_RANK = 10,			/* REPSTEP_RANK + k：k 位を繰り返しますか（k=1〜PZR_KEEP_MAX） */
+};
+static void ReplayAnswer(PCHARINFO pChar, PCHARINFO pNpc, int nStep, BOOL bYes);
 static std::map<DWORD, PUZZLEASK> s_mapAsk;
 
 BOOL PuzzleAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
@@ -967,9 +1119,144 @@ BOOL PuzzleAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
 		return TRUE;
 	}
 	pNpc = g_aCharInfo[dwNpcTblID];
+	if (Ask.bRepAsk) {
+		ReplayAnswer (pChar, pNpc, Ask.nRepStep, bYes);		/* リプレイの順番のメニューへの答え（座らない） */
+		return TRUE;
+	}
 	/* 座る条件は PuzzleSit が改めて確かめる（その間に台が使われた・立つ場所を離れた時は座らない）。
 	   乱入の問い：はい=乱入、いいえ=ひとりで。乱入されてもよいかの問い：はい=乱入OK、いいえ=乱入NG */
 	PuzzleSit (pChar, pNpc, Ask.bCoinUsed, Ask.bAllowAsk ? (bYes ? 3 : 4) : (bYes ? 1 : 2));
+	return TRUE;
+}
+
+/* ---- リプレイの順番のメニュー（台ごと。座る場所以外で台NPCに話しかけると出る。座る・コインの処理とは無関係） ----
+   「はい・いいえ」しか無いので、順番→ランダム→順位指定→停止の順に聞く（ピンボールと同じ作り）。順位指定は、はいの後に、その台で流せる記録を上位から順に聞く
+   （台の盤面の大きさと同じ記録だけ流せる）。nFrom 位以降で、その台で流せる一番上の順位（無ければ -1） */
+static int NextPlayRank(int nCols, int nRows, int nFrom)
+{
+	int anRank[PZR_KEEP_MAX], n, i;
+
+	n = PuzzleReplayPlaylist (nCols, nRows, NULL, anRank, PZR_KEEP_MAX);
+	for (i = 0; i < n; i ++) {
+		if (anRank[i] >= nFrom) {
+			return anRank[i];
+		}
+	}
+	return -1;
+}
+
+static void ReplayAsk(PCHARINFO pChar, PCHARINFO pNpc, int nStep)
+{
+	PUZZLEASK Ask;
+	char szAsk[160];
+
+	Ask.dwNpc = pNpc->dwTblID;
+	Ask.dwTime = timeGetTime ();
+	Ask.bCoinUsed = FALSE;
+	Ask.bAllowAsk = FALSE;
+	Ask.bRepAsk = TRUE;
+	Ask.nRepStep = nStep;
+	s_mapAsk[pChar->dwTblID] = Ask;
+	if (nStep >= REPSTEP_RANK) {
+		sprintf (szAsk, "%d位のリプレイを繰り返し流しますか？（「いいえ」で次の順位）@y", nStep - REPSTEP_RANK);
+	} else if (nStep == REPSTEP_ORDER) {
+		int nRank = 1, nMode = PuzzleReplayGetMode (pNpc->dwTblID, pNpc->dwMapID, &nRank);
+		char szNow[48];
+
+		if (nMode == PZREPLAY_MODE_RANDOM)		strcpy (szNow, "ランダム");
+		else if (nMode == PZREPLAY_MODE_RANK)	sprintf (szNow, "%d位を繰り返し", nRank);
+		else if (nMode == PZREPLAY_MODE_STOP)	strcpy (szNow, "停止");
+		else									strcpy (szNow, "順番");
+		sprintf (szAsk, "この台のリプレイの流し方を選びます（今は「%s」）。上位から順番に流しますか？（「いいえ」で次の選択肢）@y", szNow);
+	} else if (nStep == REPSTEP_RANDOM) {
+		strcpy (szAsk, "ランダムに流しますか？（「いいえ」で次の選択肢）@y");
+	} else if (nStep == REPSTEP_RANKASK) {
+		strcpy (szAsk, "順位を指定して、同じリプレイを繰り返し流しますか？（「いいえ」で次の選択肢）@y");
+	} else {
+		strcpy (szAsk, "リプレイを止めますか？（止めると、この台ではリプレイを流しません）@y");
+	}
+	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szAsk);
+}
+
+/* 答え：はい＝その順番に決めて（待機中なら流し始めて）終わり。いいえ＝次の選択肢（最後もいいえなら変えない） */
+static void ReplayAnswer(PCHARINFO pChar, PCHARINFO pNpc, int nStep, BOOL bYes)
+{
+	PUZZLEPARAM Param;
+	int nMode, nRank = 0, nNext = -1;
+	char szMsg[96];
+
+	if (!PuzzleIsTableNpc (pNpc) || (pChar->dwMapID != pNpc->dwMapID) || (abs ((int)pChar->dwX - (int)pNpc->dwX) > 2) || (abs ((int)pChar->dwY - (int)pNpc->dwY) > 2)) {
+		return;		/* 台の近くを離れた */
+	}
+	ParseParam (pNpc->pszNpcSpeech, &Param);
+	if (!bYes) {
+		if (nStep == REPSTEP_ORDER)			nNext = REPSTEP_RANDOM;
+		else if (nStep == REPSTEP_RANDOM)	nNext = REPSTEP_RANKASK;
+		else if (nStep == REPSTEP_RANKASK)	nNext = REPSTEP_STOP;
+		else if (nStep >= REPSTEP_RANK) {
+			int nR = NextPlayRank (Param.nCols, Param.nRows, nStep - REPSTEP_RANK + 1);
+
+			if (nR > 0) {
+				nNext = REPSTEP_RANK + nR;
+			}
+		}
+		if (nNext >= 0) {
+			ReplayAsk (pChar, pNpc, nNext);
+		} else {
+			SendCmdSYSMSG (pChar->pID, "リプレイの流し方は変えませんでした。");
+		}
+		return;
+	}
+	if (nStep == REPSTEP_RANKASK) {
+		int nR = NextPlayRank (Param.nCols, Param.nRows, 1);
+
+		if (nR > 0) {
+			ReplayAsk (pChar, pNpc, REPSTEP_RANK + nR);
+		} else {
+			SendCmdSYSMSG (pChar->pID, "この台で流せるリプレイがありません。");
+		}
+		return;
+	}
+	if (nStep >= REPSTEP_RANK) {
+		nMode = PZREPLAY_MODE_RANK;
+		nRank = nStep - REPSTEP_RANK;
+		sprintf (szMsg, "リプレイを%d位の繰り返しにしました。", nRank);
+	} else if (nStep == REPSTEP_RANDOM) {
+		nMode = PZREPLAY_MODE_RANDOM;
+		strcpy (szMsg, "リプレイをランダムにしました。");
+	} else if (nStep == REPSTEP_STOP) {
+		nMode = PZREPLAY_MODE_STOP;
+		strcpy (szMsg, "リプレイを止めました。");
+	} else {
+		nMode = PZREPLAY_MODE_ORDER;
+		strcpy (szMsg, "リプレイを上位から順番にしました。");
+	}
+	PuzzleReplayStartAt (pNpc->dwTblID, pNpc->dwMapID, nMode, nRank);
+	SendCmdSYSMSG (pChar->pID, szMsg);
+}
+
+BOOL PuzzleReplayTalk(PCHARINFO pChar, PCHARINFO pNpc)
+{
+	PUZZLEPARAM Param;
+
+	if (!PuzzleIsTableNpc (pNpc) || (pChar->byNpcType != NPCTYPE_INIT)) {
+		return FALSE;
+	}
+	if (PuzzleOnSeatCell (pChar, pNpc)) {
+		return FALSE;		/* 座る場所のマス：今まで通り座る（PuzzleSit） */
+	}
+	/* 台の近く（2 マス以内・同じ空間）の、どこにも座っていない人だけ。それ以外は何も起きない（今まで通り） */
+	if (PuzzleIsSeated (pChar) || PinballIsSeated (pChar) || MazeIsSeated (pChar) || JanIsSeated (pChar) ||
+		(pChar->dwMapID != pNpc->dwMapID) || !IsSameSpace (pNpc, pChar) ||
+		(abs ((int)pChar->dwX - (int)pNpc->dwX) > 2) || (abs ((int)pChar->dwY - (int)pNpc->dwY) > 2)) {
+		return TRUE;
+	}
+	ParseParam (pNpc->pszNpcSpeech, &Param);
+	if (PuzzleReplayPlaylist (Param.nCols, Param.nRows, NULL, NULL, PZR_KEEP_MAX) <= 0) {
+		SendCmdSYSMSG (pChar->pID, (PuzzleReplayCount () > 0) ? "この台の盤面の大きさのリプレイはまだありません。" : "リプレイはまだありません。");
+		return TRUE;
+	}
+	ReplayAsk (pChar, pNpc, REPSTEP_ORDER);
 	return TRUE;
 }
 
@@ -1257,6 +1544,7 @@ static void IdleScan(void)
 				Table.bOverShow = FALSE;
 				Table.dwOverTime = 0;
 				Table.nWinStreak = 0;
+				Table.bRepWant = TRUE;		/* 近くに人がいる間は、リプレイを流す */
 				Table.Seat.dwChar = PUZZLE_NOCHAR;
 				Table.Seat.dwPID = 0;
 				Table.Seat.dwLastKey = 0;
@@ -1268,6 +1556,60 @@ static void IdleScan(void)
 			}
 		}
 	}
+}
+
+/* 待機中の台のリプレイ：流し始める時に最初のパケット（0 ms）を送り、流している間は、記録した時刻になったパケットを順に、見ている人へ同じ CMD_PUZZLESTATE で送る。
+   終わり（OVER）は最後の盤面に GAME OVER を出して止まる（字が消えたあとも最後の盤面は残る） */
+static void ReplayPump(int nTable)
+{
+	const PuzzleReplayPkt *pP;
+
+	while ((pP = s_aTable[nTable].Rep.Pop (g_dwTime)) != NULL) {
+		PUZZLETABLE &Table = s_aTable[nTable];
+		BYTE byKind = (pP->byKind == PZR_KIND_MOVE) ? PUZZLESTATE_MOVE : PUZZLESTATE_FULL;
+
+		if (pP->byKind == PZR_KIND_OVER) {
+			Table.bOverShow = TRUE;
+			Table.dwOverTime = g_dwTime;
+		}
+		SendTable (nTable, byKind);
+	}
+}
+
+static void ReplayStart(int nTable, const PuzzleReplayData &D, int nRank)
+{
+	PUZZLETABLE &Table = s_aTable[nTable];
+
+	Table.Rep.Start (D, nRank, g_dwTime);
+	Table.bRepWant = FALSE;
+	Table.bLast = FALSE;			/* 流している間は、誰もいなくなれば表から消えて止まる（最後の盤面は残さない） */
+	Table.bOverShow = FALSE;
+	ReplayPump (nTable);
+}
+
+static void ReplayProc(int nTable)
+{
+	PUZZLETABLE &Table = s_aTable[nTable];
+
+	if (!Table.bIdle) {
+		return;
+	}
+	if (!Table.Rep.bOn) {
+		const PuzzleReplayData *pD;
+		int nRank = 0;
+
+		if (!Table.bRepWant || Table.bOverShow) {
+			return;
+		}
+		Table.bRepWant = FALSE;
+		pD = PuzzleReplayPick (Table.dwNpc, Table.dwMapID, Table.Param.nCols, Table.Param.nRows, &nRank);
+		if (pD == NULL) {
+			return;
+		}
+		ReplayStart (nTable, *pD, nRank);
+		return;
+	}
+	ReplayPump (nTable);
 }
 
 void PuzzleProc(void)
@@ -1313,6 +1655,8 @@ void PuzzleProc(void)
 			}
 			if (Table.aWatch.empty () && !Table.bLast) {
 				s_aTable.erase (s_aTable.begin () + i);
+			} else {
+				ReplayProc (i);		/* 近くに人がいる間だけリプレイを進める（誰もいなければ表ごと消えて止まる） */
 			}
 			continue;
 		}
@@ -1369,4 +1713,49 @@ void PuzzleOnLeave(PCHARINFO pChar)
 	if (FindSeat (pChar, &nTable)) {
 		Leave (nTable, PUZZLESTATE_NONE, FALSE, FALSE);
 	}
+}
+
+/* 指定の台（待機中のもの）で、指定の順番のリプレイを始める（台NPCのメニューから。席に誰かいる・台が表に無い・その台で流せるリプレイが無い時は FALSE。
+   順番は台ごとに覚える（台が表に無い・遊ばれている時も覚え、次に待機中になった時から効く）） */
+BOOL PuzzleReplayStartAt(DWORD dwNpc, DWORD dwMapID, int nMode, int nRank)
+{
+	int nTable = FindTable (dwNpc, dwMapID), nPickRank = 0;
+	const PuzzleReplayData *pD;
+
+	PuzzleReplaySetMode (dwNpc, dwMapID, nMode, nRank);
+	if ((nTable < 0) || !s_aTable[nTable].bIdle) {
+		return FALSE;
+	}
+	if (nMode == PZREPLAY_MODE_STOP) {
+		/* 流している途中でも止めて、待機中の台（空の盤面）に戻す */
+		if (s_aTable[nTable].Rep.bOn) {
+			s_aTable[nTable].Rep.Stop ();
+			ZeroMemory (&s_aTable[nTable].Seat.Game, sizeof (s_aTable[nTable].Seat.Game));
+			s_aTable[nTable].Seat.Game.Board.Init (s_aTable[nTable].Param.nCols, s_aTable[nTable].Param.nRows);
+			s_aTable[nTable].bLast = FALSE;
+			s_aTable[nTable].bOverShow = FALSE;
+			SendTable (nTable, PUZZLESTATE_FULL);
+		}
+		s_aTable[nTable].bRepWant = FALSE;
+		return FALSE;
+	}
+	pD = PuzzleReplayPick (dwNpc, dwMapID, s_aTable[nTable].Param.nCols, s_aTable[nTable].Param.nRows, &nPickRank);
+	if (pD == NULL) {
+		return FALSE;
+	}
+	ReplayStart (nTable, *pD, nPickRank);
+	return TRUE;
+}
+
+/* 台のリプレイの様子（テスト用）。再生中か最後の盤面を残している間は順位（1〜）、そうでなければ 0。pbDone に終わったか、pnPackets に流したパケットの数 */
+int PuzzleReplayTableState(DWORD dwNpc, DWORD dwMapID, BOOL *pbDone, int *pnPackets)
+{
+	int nTable = FindTable (dwNpc, dwMapID);
+
+	if ((nTable < 0) || !s_aTable[nTable].bIdle || !s_aTable[nTable].Rep.bOn) {
+		return 0;
+	}
+	if (pbDone) *pbDone = s_aTable[nTable].Rep.bDone ? TRUE : FALSE;
+	if (pnPackets) *pnPackets = (int)s_aTable[nTable].Rep.nNext;
+	return s_aTable[nTable].Rep.nRank;
 }

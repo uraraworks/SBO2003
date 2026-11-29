@@ -8538,14 +8538,16 @@ void RecvDataProcTALKRAND(PBYTE pData, DWORD dwDataSize)
 	/* 落ち物パズルの台（台詞が「@p」で始まる）？ 座る場所のマスに立っていれば、座る（無料の台だけ始まる。有料の台は道具のコインを使う案内だけ。コイン使用は ItemProc → PuzzleUseItem）
 	   （台NPCは見えず目の前でなくてよい。座る場所かどうかは PuzzleSit が見る） */
 	if (PuzzleIsTableNpc (pChar)) {
-		if (s_nCharNoRecv >= 0) {
+		/* 座る場所のマス以外（台NPCの近く）で話しかけた時は、座らずにリプレイの順番のメニューを出す（PuzzleReplayTalk が TRUE を返した時）。座る場所のマスなら今まで通り座る */
+		if ((s_nCharNoRecv >= 0) && !PuzzleReplayTalk (g_aCharInfo[s_nCharNoRecv], pChar)) {
 			PuzzleSit (g_aCharInfo[s_nCharNoRecv], pChar);
 		}
 		return;
 	}
 	/* ピンボールの台（台詞が「@i<サブゲーム情報の番号>」）？ 座る場所のマスに立っていれば座る（落ち物パズルの台と同じ作り） */
 	if (PinballIsTableNpc (pChar)) {
-		if (s_nCharNoRecv >= 0) {
+		/* 座る場所のマス以外（台NPCの近く）で話しかけた時は、座らずにリプレイの順番のメニューを出す（PinballReplayTalk が TRUE を返した時）。座る場所のマスなら今まで通り座る */
+		if ((s_nCharNoRecv >= 0) && !PinballReplayTalk (g_aCharInfo[s_nCharNoRecv], pChar)) {
 			PinballSit (g_aCharInfo[s_nCharNoRecv], pChar);
 		}
 		return;
