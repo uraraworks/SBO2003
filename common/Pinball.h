@@ -68,7 +68,7 @@
 #define PB_CFG_SCORE_MAX	(60000)		/* 得点の設定の上限 */
 #define PB_STALL_MS			(5000)		/* 球がほとんど動かないままこの時間たつと、軽く弾いて救う */
 #define PB_TARGETS			(PB_UPPER ? 6 : 3)	/* 0〜2 が下側、3〜5 が上側 */
-#define PB_BUMPERS			(PB_UPPER ? 8 : 3)	/* 0〜2 が下側、3〜5 が上側（アーチの下）、6・7 が中ほど */
+#define PB_BUMPERS			(PB_UPPER ? 9 : 4)	/* 0〜2 が下側、3〜5 が上側（アーチの下）、6・7 が中ほど。最後の 1 つ（8。盤が低い時は 3）はフリッパーの上の真ん中（真ん中へ真っすぐ落ちるのを横へ散らす） */
 #define PB_TRIG				(1024)		/* sin/cos の表の 1.0 */
 #define PB_NORM				(1024)		/* 法線ベクトルの 1.0 */
 
@@ -215,6 +215,7 @@ struct PinballTable {
 		aBumper[0].x = PbX (58);  aBumper[0].y = PbY (62 + PB_YOFS);
 		aBumper[1].x = PbX (100); aBumper[1].y = PbY (62 + PB_YOFS);
 		aBumper[2].x = PbX (79);  aBumper[2].y = PbY (92 + PB_YOFS);
+		aBumper[PB_BUMPERS - 1].x = PbX (74); aBumper[PB_BUMPERS - 1].y = PbY (164 + PB_YOFS);	/* フリッパーの上の真ん中 */
 #if PB_UPPER
 		/* 上側（アーチの下）にターゲット 3 つ・バンパー 3 つ、中ほどにバンパー 2 つ */
 		AddSeg (28, 150, 44, 150, PB_E_TARGET, 3);
