@@ -19,6 +19,20 @@
 - 画像はリソース `IDP_PINBALL_BG`・`IDP_PINBALL_PARTS` として読む（`SboGrpData/SboGrpData.rc`）。ブラウザ版は `tools/web/build.sh` が他の画像と同じく `.data` に入れる（`tools/web/gen_resources.py`。キャッシュも同じ扱い）。ファイルが無いとビルドは「図形で描きます」と知らせるだけで続く。
 - Windows 版のリソース DLL（`SboGrpData.rc`）は、絵のファイルが無いとビルドが通らないので、`#ifdef SBO_PINBALL_ART` で囲んである。絵を置いたら、`SboGrpData` のリソースのプリプロセッサ定義に `SBO_PINBALL_ART` を足す（または絵を正式に入れる時に `#ifdef`・`#endif` の行を消す）。
 
+### 絵のセット（番号付きファイル。台ごとに絵だけ切り替える）
+
+台の設定（サブゲーム情報の `byArt`。0〜9。データ API の `detail`。`docs/pinball.md`・`docs/ai-data.md`）で、台ごとに使う絵のセットを選べる。**形（当たり判定）・物理は絵の番号と無関係**で、絵だけが変わる。
+
+| `byArt` | 背景 | 部品シート | リソース名 |
+|---|---|---|---|
+| 0（既定） | `pinball_bg.png` | `pinball_parts.png` | `IDP_PINBALL_BG`・`IDP_PINBALL_PARTS` |
+| 1〜9 | `pinball_bg<番号>.png`（例 `pinball_bg1.png`） | `pinball_parts<番号>.png` | `IDP_PINBALL_BG<番号>`・`IDP_PINBALL_PARTS<番号>` |
+
+- 番号付きの 2 枚も、0 番と同じ大きさ・形式・描き方の約束（上と下の節）。**番号の絵は、背景と部品シートの両方が使える時だけ使う**。使えない（ファイルが無い・形式違い・大きさ違い・片方だけ）時は **0 番にフォールバック**し、0 番も使えなければ**図形**で描く（番号の絵が無くても台は壊れない）。
+- 置く手順：`SboGrpData/grp/` に `pinball_bg1.png`・`pinball_parts1.png` を置き、`SboGrpData/SboGrpData.rc` の `#ifdef SBO_PINBALL_ART` の中に 0 番と同じ書き方で 2 行足す（`IDP_PINBALL_BG1  PNG  MOVEABLE PURE  "grp\\pinball_bg1.png"`・`IDP_PINBALL_PARTS1 …`）。ブラウザ版は `tools/web/gen_resources.py` が `.rc` の行から拾う（`grp/pinball_` で始まるファイルは、無くても警告だけでビルドが続くので、`.rc` に行があってファイルが無くてもよい。Windows 版のリソース DLL は無いとビルドが通らないので、置いたものだけ書く）。サーバー側の追加作業は無い（番号は台の設定の数字で、サーバーは絵を知らない）。
+- 絵は番号ごとに、初めて使う時に 1 回だけ読む（`SboCliPinball.cpp` の `GetPinballArt(nArt, …)`）。番号は座った人にも見ている人にも、盤の形と同じ送り方（`CMDPARA_PINBALLSHAPE`。`docs/pinball.md` の「通信」）で届く。
+- チェック：`tools/pinball/check_art.py` は、背景と部品シートのファイルを引数で渡すだけで名前に依らず調べるので、番号付きにもそのまま使える（例 `python3 tools/pinball/check_art.py pinball_bg1.png pinball_parts1.png --preview out/preview1.png`）。**重ねるガイド（当たり判定・位置の表）は既定の盤の形のもの**で、台の設定でバンパー・ターゲットの配置を変えた台の絵は、その配置に合わせて自分で描き、ガイドの位置とは合わなくなる（`make_art_template.py` はまだ台の設定の配置を読まない）。
+
 ## 色・描き方の約束（SBO らしさ）
 
 - **透明は黒 (0,0,0)**。ゲームのカラーキーが純黒なので、絵の中で黒を使ってはいけない（透けて見える）。縁取りは **(16,16,32) くらいの暗い色**にする。`check_art.py` が「ほぼ黒」を教える。
@@ -110,7 +124,7 @@
 
 ## 作りの要点（開発向け）
 
-- 読み込み：`SboCliPinball.cpp` の `GetPinballArt`（初めて描く時に 1 回）。`ReadGrpData2`（`SboCliMain.cpp`）で読む。8 ビットのパレット PNG 以外は読まずに空の絵を返す（RGB の PNG を置いても落ちない）。
+- 読み込み：`SboCliPinball.cpp` の `GetPinballArt`（絵のセット番号ごとに、初めて描く時に 1 回。番号の絵が使えなければ 0 番）。`ReadGrpData2`（`SboCliMain.cpp`）で読む。8 ビットのパレット PNG 以外は読まずに空の絵を返す（RGB の PNG を置いても落ちない）。
 - 描画：`SboCliDrawScreen.cpp` の `DrawPinballOne`。背景は窓が映している範囲（`nCamY`〜+224）だけ写し、部品は当たり判定の位置を中心に写す。窓の外には描かない（切り取り）。フリッパーだけは `PbArtBltRot` で回して描く。部品シートの並びは `SboCliPinball.h` の `PBART_*`（テンプレート作成スクリプトも同じ値を読む）。
-- 当たり判定・物理・通信は絵と無関係（サーバーは絵を知らない）。
-- 後で足せるもの：スリングショット・レーンのプランジャー・飾りなどの部品は、シートの空いた所（右・下）にセルを足し、`PBART_*` と描画を足す。台ごとに絵を変える（台のデータ化）時は、リソース名を台の番号で分ける。
+- 当たり判定・物理は絵と無関係（サーバーは絵を知らない。絵のセット番号だけ、通信で台の設定として届く）。絵は `PINBALLDRAW::nArt`（台ごとに最後に届いた状態から）で選び、`GetPinballArt(nArt, …)`・`PinballArtHasSpring(nArt)` に渡す。盤の形（バンパー・ターゲットの位置）も `PINBALLDRAW::pTbl`（台ごとの `PinballTable`）から描く。
+- 後で足せるもの：スリングショット・レーンのプランジャー・飾りなどの部品は、シートの空いた所（右・下）にセルを足し、`PBART_*` と描画を足す。台ごとの絵は、上の「絵のセット」で番号付きにできる（9 まで）。

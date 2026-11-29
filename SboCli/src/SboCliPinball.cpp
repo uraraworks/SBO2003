@@ -18,6 +18,7 @@
 #include "stdafx.h"
 #include "common/Pinball.h"
 #include "Glbldata.h"
+#include "common/PinballInfo.h"
 #include "SboCliSendCmd.h"
 #include "SboCliRecvCmd.h"
 #include "SboCliPinball.h"
@@ -47,6 +48,9 @@ typedef struct _PBSAMPLE {
 typedef struct _PBVIEW {
 	BOOL					bUse;
 	CMDPARA_PINBALLSTATE	St;				/* 最後に届いた状態 */
+	PinballShape			Shape;			/* この台の盤の形（状態に付いてきた設定。付いていなければ既定。先読みと描画に使う） */
+	PinballTable			Tbl;			/* Shape から作った盤（描画が使う。先読みの Sim は自分の分を持つ） */
+	int						nArt;			/* 絵のセット番号（0〜PBI_ART_MAX） */
 	DWORD					dwOverTime;		/* 本人のゲームオーバーを受けた時刻（0=なし） */
 	DWORD					dwFlashTime[PB_BUMPERS + PB_TARGETS];	/* 当たった印を受けた時刻 */
 	/* 本人の先読み */
@@ -91,7 +95,9 @@ static PBVIEW *ViewFind(DWORD dwNpc, BOOL bAlloc)
 	if (nFree < 0) {
 		nFree = 0;
 	}
-	ZeroMemory (&s_aView[nFree], sizeof (PBVIEW));
+	ZeroMemory ((void *)&s_aView[nFree], sizeof (PBVIEW));
+	s_aView[nFree].Shape.SetDefault ();
+	s_aView[nFree].Tbl = PinballGetTable ();
 	s_aView[nFree].bUse = TRUE;
 	s_aView[nFree].nLatMs = 40;
 	return &s_aView[nFree];
@@ -105,7 +111,7 @@ static BOOL Predictable(const PBVIEW *pView)
 }
 
 /* サーバーの状態から先読み用のゲームを作る */
-static void SimFromState(PinballGame *pG, const CMDPARA_PINBALLSTATE &St)
+static void SimFromState(PinballGame *pG, const CMDPARA_PINBALLSTATE &St, const PinballShape &Shape)
 {
 	PinballConfig Cfg;
 
@@ -116,7 +122,7 @@ static void SimFromState(PinballGame *pG, const CMDPARA_PINBALLSTATE &St)
 	Cfg.nScoreBumper	= St.wScoreBumper;
 	Cfg.nScoreTarget	= St.wScoreTarget;
 	Cfg.nScoreBonus		= St.wScoreBonus;
-	pG->Start (&Cfg);
+	pG->Start (&Cfg, &Shape);		/* 盤の形もサーバーと同じ（状態に付いてきた設定） */
 	pG->nPhase = St.byPhase;
 	pG->nX = St.nBallX;
 	pG->nY = St.nBallY;
@@ -199,7 +205,7 @@ static void Rebase(PBVIEW *pView, DWORD dwNow)
 		nOldY = pView->Sim.nY + pView->nOffY;
 		bOldPlay = TRUE;
 	}
-	SimFromState (&T, pView->St);
+	SimFromState (&T, pView->St, pView->Shape);
 	/* 状態は片道ぶん古い。その時刻から今まで、未処理のキーを時刻どおりにかけながら進める */
 	dwVt = dwNow - (DWORD)pView->nLatMs;
 	for (i = 0; i < pView->nPred; i ++) {
@@ -231,6 +237,43 @@ static void Rebase(PBVIEW *pView, DWORD dwNow)
 	pView->dwSimTime = dwNow;
 }
 
+/* 状態の直後に付いてきた盤の形（CMDPARA_PINBALLSHAPE）を台に取り込む。付いていない・知らない版なら、既定の形・絵のセット 0。
+   古いサーバー（盤の形を知らない）の状態も、これで今までどおりに遊べる */
+static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
+{
+	PinballShape S;
+	int nArt = 0, i;
+
+	S.SetDefault ();
+	if (dwDataSize >= sizeof (CMDPARA_PINBALLSTATE) + sizeof (CMDPARA_PINBALLSHAPE)) {
+		CMDPARA_PINBALLSHAPE Sh;
+
+		memcpy (&Sh, pData + sizeof (CMDPARA_PINBALLSTATE), sizeof (Sh));
+		if (Sh.byVersion == PINBALLSHAPE_VERSION) {
+			S.nGravity = Sh.wGravity;		S.nEWall = Sh.wEWall;		S.nEArch = Sh.wEArch;
+			S.nETarget = Sh.wETarget;		S.nEBumper = Sh.wEBumper;	S.nEFlipper = Sh.wEFlipper;
+			S.nBumperKick = Sh.wBumperKick;	S.nFlipPower = Sh.wFlipPower;	S.nLaunchPct = Sh.wLaunchPct;
+			S.nVMax = Sh.wVMax;
+			for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+				S.aBumperX[i] = Sh.awBumperX[i];
+				S.aBumperY[i] = Sh.awBumperY[i];
+			}
+			for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
+				S.aTargetX1[i] = Sh.awTargetX1[i];
+				S.aTargetX2[i] = Sh.awTargetX2[i];
+				S.aTargetY[i] = Sh.awTargetY[i];
+			}
+			nArt = PbiClampInt (Sh.byArt, 0, PBI_ART_MAX);
+		}
+	}
+	S.Clamp ();
+	if (memcmp (&S, &pView->Shape, sizeof (S)) != 0) {
+		pView->Shape = S;
+		pView->Tbl = PinballTable (&pView->Shape);
+	}
+	pView->nArt = nArt;
+}
+
 void RecvDataProcPINBALLSTATE(PBYTE pData, DWORD dwDataSize)
 {
 	PCMDPARA_PINBALLSTATE pPara = (PCMDPARA_PINBALLSTATE)pData;
@@ -252,6 +295,7 @@ void RecvDataProcPINBALLSTATE(PBYTE pData, DWORD dwDataSize)
 	case PINBALLSTATE_OVER:
 		pView = ViewFind (pPara->dwNpc, TRUE);
 		memcpy (&pView->St, pData, sizeof (CMDPARA_PINBALLSTATE));
+		ViewSetShape (pView, pData, dwDataSize);
 		/* 当たった印（光らせる） */
 		for (i = 0; i < PB_BUMPERS + PB_TARGETS; i ++) {
 			if (pPara->wFlash & (1 << i)) {
@@ -499,12 +543,16 @@ static void CamUpdate(PBVIEW *pView, PPINBALLDRAW pOut, DWORD dwNow, BOOL bFollo
 	if (pOut->nCamY > PB_YOFS) pOut->nCamY = PB_YOFS;
 }
 
-/* 差し替え絵を読む（初めて描く時に 1 回だけ。リソースが無い・形式違い・大きさ違いなら図形で描く） */
+/* 差し替え絵を読む（絵のセット番号ごとに、初めて使う時に 1 回だけ。0=pinball_bg・pinball_parts、1〜=pinball_bg<番号>・pinball_parts<番号>。
+   リソースが無い・形式違い・大きさ違いなら、その番号は使わず 0 番へ、0 番も使えなければ図形で描く） */
 extern void ReadGrpData2(LPSTR pszName, CImg32 **pDib, int nSize);	/* SboCliMain.cpp */
 
-static int s_nArtState = 0;				/* 0=未読み込み・1=使える・2=使わない */
-static CImg32 *s_pArtBg = NULL, *s_pArtParts = NULL;
-static BOOL s_bArtSpring = FALSE;			/* 部品シートにバネの絵がある */
+typedef struct _PBART {
+	int			nState;				/* 0=未読み込み・1=使える・2=使わない */
+	CImg32		*pBg, *pParts;
+	BOOL		bSpring;			/* 部品シートにバネの絵がある */
+} PBART;
+static PBART s_aArt[PBI_ART_MAX + 1];
 
 /* 部品シートの四角（x,y,w,h）に、透明（黒）でないドットが 1 つでもあるか */
 static BOOL ArtCellUsed(CImg32 *pImg, int x, int y, int w, int h)
@@ -522,32 +570,66 @@ static BOOL ArtCellUsed(CImg32 *pImg, int x, int y, int w, int h)
 	return FALSE;
 }
 
-BOOL GetPinballArt(CImg32 **ppBg, CImg32 **ppParts)
+/* 番号 nArt の絵を（まだなら）読む。使えれば TRUE */
+static BOOL ArtLoad(int nArt)
 {
-	if (s_nArtState == 0) {
-		s_nArtState = 2;
-		ReadGrpData2 ("IDP_PINBALL_BG", &s_pArtBg, 1);
-		ReadGrpData2 ("IDP_PINBALL_PARTS", &s_pArtParts, 1);
-		if (s_pArtBg && s_pArtParts && (s_pArtBg->Width () == PB_W) && (s_pArtBg->Height () == PB_H) &&
-			(s_pArtParts->Width () >= PBART_PARTS_W) && (s_pArtParts->Height () >= PBART_PARTS_H)) {
-			s_nArtState = 1;
-			s_bArtSpring = ArtCellUsed (s_pArtParts, PBART_SPRING_X, PBART_SPRING_HEAD_Y, PBART_SPRING_HEAD_W, PBART_SPRING_HEAD_H) &&
-				ArtCellUsed (s_pArtParts, PBART_SPRING_X, PBART_SPRING_COIL_Y, PBART_SPRING_COIL_W, PBART_SPRING_COIL_H);
+	PBART &A = s_aArt[nArt];
+
+	if (A.nState == 0) {
+		char szBg[32], szParts[32];
+
+		A.nState = 2;
+		if (nArt == 0) {
+			strcpy (szBg, "IDP_PINBALL_BG");
+			strcpy (szParts, "IDP_PINBALL_PARTS");
+		} else {
+			sprintf (szBg, "IDP_PINBALL_BG%d", nArt);
+			sprintf (szParts, "IDP_PINBALL_PARTS%d", nArt);
+		}
+		ReadGrpData2 (szBg, &A.pBg, 1);
+		ReadGrpData2 (szParts, &A.pParts, 1);
+		if (A.pBg && A.pParts && (A.pBg->Width () == PB_W) && (A.pBg->Height () == PB_H) &&
+			(A.pParts->Width () >= PBART_PARTS_W) && (A.pParts->Height () >= PBART_PARTS_H)) {
+			A.nState = 1;
+			A.bSpring = ArtCellUsed (A.pParts, PBART_SPRING_X, PBART_SPRING_HEAD_Y, PBART_SPRING_HEAD_W, PBART_SPRING_HEAD_H) &&
+				ArtCellUsed (A.pParts, PBART_SPRING_X, PBART_SPRING_COIL_Y, PBART_SPRING_COIL_W, PBART_SPRING_COIL_H);
 		}
 	}
-	if (s_nArtState != 1) {
+	return (A.nState == 1) ? TRUE : FALSE;
+}
+
+/* 使う絵の番号（nArt が使えればそれ、使えなければ 0 番。どちらも使えなければ -1＝図形） */
+static int ArtResolve(int nArt)
+{
+	if ((nArt < 0) || (nArt > PBI_ART_MAX)) {
+		nArt = 0;
+	}
+	if (ArtLoad (nArt)) {
+		return nArt;
+	}
+	if ((nArt != 0) && ArtLoad (0)) {
+		return 0;
+	}
+	return -1;
+}
+
+BOOL GetPinballArt(int nArt, CImg32 **ppBg, CImg32 **ppParts)
+{
+	int n = ArtResolve (nArt);
+
+	if (n < 0) {
 		return FALSE;
 	}
-	*ppBg = s_pArtBg;
-	*ppParts = s_pArtParts;
+	*ppBg = s_aArt[n].pBg;
+	*ppParts = s_aArt[n].pParts;
 	return TRUE;
 }
 
-BOOL PinballArtHasSpring(void)
+BOOL PinballArtHasSpring(int nArt)
 {
-	CImg32 *pBg, *pParts;
+	int n = ArtResolve (nArt);
 
-	return GetPinballArt (&pBg, &pParts) && s_bArtSpring;
+	return (n >= 0) && s_aArt[n].bSpring;
 }
 
 /* 打ち出しのバネの沈み（見た目だけ。物理・サーバーは関係ない）。
@@ -612,6 +694,8 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 	}
 	ZeroMemory (pOut, sizeof (PINBALLDRAW));
 	pOut->St = pView->St;
+	pOut->pTbl = &pView->Tbl;
+	pOut->nArt = pView->nArt;
 	pOut->nTargetMask = pView->St.byTargets;
 	pOut->bOver = (pView->dwOverTime != 0) || (pView->St.byOver != 0);
 	for (i = 0; i < PB_BUMPERS + PB_TARGETS; i ++) {
