@@ -24,11 +24,15 @@ def canvas(w, h):
     return img, ImageDraw.Draw(img)
 
 
-def cut(d, box, fill, outline=INK, c=2):
-    """A clipped rectangle with a single-pixel outline."""
+def cut(d, box, fill, outline=INK, c=2, top=True, bottom=True):
+    """A clipped rectangle with a single-pixel outline.
+
+    top/bottom False leaves those corners square (no notch)."""
     x, y, r, b = box
-    d.polygon([(x+c,y),(r-c,y),(r,y+c),(r,b-c),
-               (r-c,b),(x+c,b),(x,b-c),(x,y+c)], fill, outline)
+    t = c if top else 0
+    u = c if bottom else 0
+    d.polygon([(x+t,y),(r-t,y),(r,y+t),(r,b-u),
+               (r-u,b),(x+u,b),(x,b-u),(x,y+t)], fill, outline)
 
 
 def line(d, x, y, r, b, color):
@@ -84,19 +88,19 @@ def table():
     return img
 
 
-SIDE = "#4f6644"      # tile thickness (side of the tile): deep moss green
-SIDE_DK = "#37492f"
+SIDE = "#7a8f62"      # tile thickness (side of the tile): soft moss green
+SIDE_DK = "#5d7249"
 def tile(size, back):
     """Draw a square face over a deep green thickness band."""
     thick = size // 4
     img, d = canvas(size, size + thick)
     r = size-1
     h = size + thick - 1
-    cut(d,(0,size-3,r,h),SIDE,c=2 if size==32 else 1)
+    cut(d,(0,size-3,r,h),SIDE,c=2 if size==32 else 1,top=False)
     line(d,1,size,1,h-2,MOSS)
     line(d,r-1,size,r-1,h-2,SIDE_DK)
     line(d,2,h-1,r-2,h-1,SIDE_DK)
-    cut(d,(0,0,r,r),WINE if back else CREAM,c=2 if size==32 else 1)
+    cut(d,(0,0,r,r),WINE if back else CREAM,c=2 if size==32 else 1,bottom=False)
     if not back:
         # Keep the entire 28x28 / 14x14 overlay area a single pale color.
         line(d,2,0,r-2,0,LIGHT)
