@@ -9164,6 +9164,8 @@ void RecvDataProcPUZZLESTATE(PBYTE pData, DWORD dwDataSize)
 /* 内容：受信データ処理(土地取りすごろくの盤の状態)							 */
 /*		 サーバーは状態が変わるたびに盤の全体（各マスの持ち主・各自の所持金・周回・手番）を送ってくる。	 */
 /*		 最後に届いたものを覚え、DrawScreen が盤の各マスの上と帯に重ね描きする（DrawLand）。	 */
+/*		 開始前（待機中）や参加していない人には、盤の近くに来た時に LANDSTATE_IDLE（参加者 0・全部未購入）が届く。	 */
+/*		 盤の絵と 28 コマの一覧だけ描き、帯は「参加待ち」。離れると NONE が届いて消える	 */
 /*		 byAsk が付いていれば、本人に「買いますか？」の確認を出す（はい・いいえ。IDCONFIRMTYPE_LANDBUY）。	 */
 /*		 手番や段階が変わって byAsk が付かなくなったら（時間切れ・他の人の脱落など）その確認を閉じる。	 */
 /*		 自分の番でなくなったらコマンド（サイコロ）の窓も閉じる。NONE が届いたら全部消す	 */
@@ -9201,7 +9203,12 @@ void RecvDataProcLANDSTATE(PBYTE pData, DWORD dwDataSize)
 		g_bDraw = TRUE;
 		return;
 	}
-	if ((pPara->byKind != LANDSTATE_FULL) || (pPara->byPlayers < 1) || (pPara->byPlayers > LAND_MAX_PLAYERS) ||
+	/* 開始前（待機中）の盤は参加者 0 で届く（盤の絵・土地名・値段・一覧だけ見せる。手番も確認も無い） */
+	if (pPara->byKind == LANDSTATE_IDLE) {
+		if (pPara->byPlayers != 0) {
+			return;
+		}
+	} else if ((pPara->byKind != LANDSTATE_FULL) || (pPara->byPlayers < 1) || (pPara->byPlayers > LAND_MAX_PLAYERS) ||
 		(pPara->byTurn >= pPara->byPlayers)) {
 		return;
 	}
@@ -9218,6 +9225,13 @@ void RecvDataProcLANDSTATE(PBYTE pData, DWORD dwDataSize)
 	s_bLandValid = TRUE;
 	s_dwLandRecv = timeGetTime ();
 	s_dwLandMapID = g_pMapInfo ? g_pMapInfo->dwID : 0;
+
+	/* 待機中の盤は見せるだけ。前のゲームの購入の確認が残っていれば閉じる（ほかの窓には触らない） */
+	if (s_Land.byKind == LANDSTATE_IDLE) {
+		LandEraseWindows (TRUE, FALSE, -1);
+		g_bDraw = TRUE;
+		return;
+	}
 
 	/* 自分の番でサイコロ待ちではない間は、コマンドの窓（サイコロ）を閉じる（時間切れで自動で振られた時など） */
 	if (!((s_Land.byMe == s_Land.byTurn) && (s_Land.byPhase == LANDPHASE_ROLL))) {
@@ -9260,7 +9274,7 @@ void RecvDataProcLANDSTATE(PBYTE pData, DWORD dwDataSize)
 	g_bDraw = TRUE;
 }
 
-/* 重ね描きする状態を取得（遊んでいる間・観戦中だけ TRUE） */
+/* 重ね描きする状態を取得（遊んでいる間・観戦中・盤の近くで待機中の盤を見ている間だけ TRUE） */
 BOOL GetLandState(PCMDPARA_LANDSTATE pOut, DWORD *pdwRecvTime)
 {
 	if (!s_bLandValid || (g_byGameState != GAMESTATE_MOVE)) {

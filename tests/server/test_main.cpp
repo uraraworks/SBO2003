@@ -23664,6 +23664,31 @@ static void LandAdvance(DWORD nID, DWORD dwMs, int nRounds)
 	}
 }
 
+/* その人が最後に受けた CMD_LANDSTATE（無ければ FALSE。MockTrace(1) の後に届いたものから探す） */
+static BOOL LandLastState(int nConn, CMDPARA_LANDSTATE *pOut)
+{
+	char *psz = MockCmdAll(nConn, CMD_LANDSTATE);
+	size_t nLen = strlen(psz), nPos = 0;
+	BOOL bRet = FALSE;
+
+	ZeroMemory(pOut, sizeof(*pOut));
+	while (nPos < nLen) {
+		size_t nEnd = nPos;
+		while (nEnd < nLen && psz[nEnd] != ',') nEnd ++;
+		if ((nEnd - nPos) / 2 == sizeof(CMDPARA_LANDSTATE)) {
+			for (size_t i = 0; i < sizeof(CMDPARA_LANDSTATE); i ++) {
+				unsigned int u = 0;
+				sscanf(psz + nPos + i * 2, "%2x", &u);
+				((BYTE *)pOut)[i] = (BYTE)u;
+			}
+			bRet = TRUE;
+		}
+		nPos = nEnd + 1;
+	}
+	free(psz);
+	return bRet;
+}
+
 /* キャラを nCell の中央のマスへ置く（テストで nPos だけずらした時、駒の位置を合わせる） */
 static void LandPlaceAt(PSUBGAME_SUGOROKUINFO pSg, PCHARINFO p, int nCell)
 {
@@ -23704,7 +23729,16 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	memcpy(abyBackC, pC->abySubStatus, sizeof(abyBackC));
 	pA->byCharState = pB->byCharState = pC->byCharState = CHARSTATE_MOVE;
 	/* B・C も A と同じマップへ（受付は A の場所。盤の左上は A の 1 つ右下） */
+	/* （盤の近くの人を探すサーバーは、マップの PC 表を見るので、表も移す） */
+	DeleteTblNoPC((int)pB->dwTblID);
+	DeleteTblNoPC((int)pC->dwTblID);
 	pB->dwMapID = pC->dwMapID = pA->dwMapID;
+	AddTblNoPC((int)pB->dwTblID);
+	AddTblNoPC((int)pC->dwTblID);
+	/* C は参加しない人。受付（盤のすぐ隣）に立たせておく */
+	pC->dwX = pA->dwX;
+	pC->dwY = pA->dwY;
+	MockTrace(1);
 
 	/* 土地取りのすごろくを 1 つ足す */
 	PSUBGAME_SUGOROKUINFO pSg = new SUBGAME_SUGOROKUINFO;
@@ -23740,10 +23774,31 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	printf("land join players=%d state=%d\n", pSg->adwPlayerTblID.GetSize(), pSg->byState);
 
 	/* 募集中に回しても始まらない。60 秒たつと始まる */
+	int nIdleA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nIdleC0 = MockCmdCount(nConnC, CMD_LANDSTATE);
 	LandAdvance(nID, 15000, 2);
 	printf("land recruiting state=%d land=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0);
+	/* 開始前：盤の近くにいる参加していない人（C）へ、待機中の盤（全部未購入・参加者 0・28 コマの名前と値段）が 1 通だけ届く。
+	   参加した人（A）には届かない（参加者は始まってから）。時間が進んでも送り直さない */
+	{
+		CMDPARA_LANDSTATE St;
+		BOOL bGot = LandLastState(nConnC, &St);
+		int nCells = 0, nOwned = 0, nNamed = 0, nTown = 0;
+		for (int i = 0; i < LAND_CELLS; i ++) {
+			nCells ++;
+			if (St.aCell[i].byOwner != LANDSTATE_OWNER_NONE) nOwned ++;
+			if (St.aCell[i].byKind == LANDCELL_TOWN) {
+				nTown ++;
+				if (St.aCell[i].szName[0] && St.aCell[i].szShort[0] && St.aCell[i].wPrice > 0) nNamed ++;
+			}
+		}
+		printf("land idle C got=%d count+%d kind=%d players=%d me=%d origin=%d,%d cells=%d owned=%d town=%d named=%d A+%d\n", (int)bGot,
+			MockCmdCount(nConnC, CMD_LANDSTATE) - nIdleC0, (int)St.byKind, (int)St.byPlayers, (int)St.byMe,
+			(int)(St.wOriginX - dwOriginX), (int)(St.wOriginY - dwOriginY), nCells, nOwned, nTown, nNamed,
+			MockCmdCount(nConnA, CMD_LANDSTATE) - nIdleA0);
+		LandAdvance(nID, 600, 3);
+		printf("land idle not resent C+%d\n", MockCmdCount(nConnC, CMD_LANDSTATE) - nIdleC0);
+	}
 	int nStateA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nStateC0 = MockCmdCount(nConnC, CMD_LANDSTATE);
-	MockTrace(1);
 	LandAdvance(nID, 20000, 2);
 	LandGame *pG = SubLand_GetGame(pSg);
 	printf("land start land=%d state=%d turn=%d phase=%d players=%d gold=%d,%d\n", pG ? 1 : 0, pSg->byState, pG ? pG->nTurn : -1, pG ? pG->nPhase : -1,
@@ -23756,6 +23811,14 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	printf("land start corners A=%d,%d B=%d,%d\n", (int)(pA->dwX - dwOriginX), (int)(pA->dwY - dwOriginY), (int)(pB->dwX - dwOriginX), (int)(pB->dwY - dwOriginY));
 	printf("land start msg=%d turnmsg=%d stateA=%d\n", MockHasText(nConnA, CMD_SYSMSG, "土地取りすごろく"), MockHasText(nConnA, CMD_SYSMSG, "の番です"),
 		MockCmdCount(nConnA, CMD_LANDSTATE) - nStateA0);
+
+	/* 始まると、盤の近くにいた参加していない人（C）へも観戦者と同じ本物の状態（byPlayers=2・byMe=観戦者）が届く（開始前の待機中の盤が残らない） */
+	{
+		CMDPARA_LANDSTATE St;
+		BOOL bGot = LandLastState(nConnC, &St);
+		printf("land watcher live at start got=%d count+%d kind=%d players=%d viewer=%d\n", (int)bGot, MockCmdCount(nConnC, CMD_LANDSTATE) - nStateC0,
+			(int)St.byKind, (int)St.byPlayers, (int)(St.byMe == LANDSTATE_ME_VIEWER));
+	}
 
 	/* 途中から観戦（C）：盤の状態がすぐ届く。参加は断られる（ゲーム中は参加できない） */
 	{
@@ -23909,6 +23972,35 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	printf("land closed state=%d land=%d players=%d viewers=%d A=%d C=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0, pSg->adwPlayerTblID.GetSize(),
 		pSg->adwViewerTblID.GetSize(), pA->abySubStatus[0], pC->abySubStatus[0]);
 	printf("land A back to reception=%d\n", pA->dwX == pSg->byX && pA->dwY == pSg->byY);
+
+	/* 終わると、受付に戻った人（A）・盤の近くにいる人（C）へまた待機中の盤が届く（前のゲームの持ち主が残らない）。
+	   盤から離れると NONE で消え（古い状態が残らない）、戻るとまた 1 通だけ届く */
+	{
+		CMDPARA_LANDSTATE StA, StC;
+		int nA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nC0 = MockCmdCount(nConnC, CMD_LANDSTATE);
+		LandAdvance(nID, 600, 2);
+		BOOL bA = LandLastState(nConnA, &StA), bC = LandLastState(nConnC, &StC);
+		int nOwnedA = 0;
+		for (int i = 0; i < LAND_CELLS; i ++) if (StA.aCell[i].byOwner != LANDSTATE_OWNER_NONE) nOwnedA ++;
+		printf("land idle again A=%d,kind=%d,+%d C=%d,kind=%d,+%d players=%d owned=%d\n", (int)bA, (int)StA.byKind, MockCmdCount(nConnA, CMD_LANDSTATE) - nA0,
+			(int)bC, (int)StC.byKind, MockCmdCount(nConnC, CMD_LANDSTATE) - nC0, (int)StA.byPlayers, nOwnedA);
+
+		int nC1 = MockCmdCount(nConnC, CMD_LANDSTATE);
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 + 5;				/* 盤の外枠から 5 マス：まだ見える距離 */
+		LandAdvance(nID, 600, 2);
+		int nNear = MockCmdCount(nConnC, CMD_LANDSTATE) - nC1;
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 + 40;			/* 遠く */
+		LandAdvance(nID, 600, 2);
+		bC = LandLastState(nConnC, &StC);
+		printf("land leave near+%d far kind=%d +%d\n", nNear, (int)StC.byKind, MockCmdCount(nConnC, CMD_LANDSTATE) - nC1);
+		int nC2 = MockCmdCount(nConnC, CMD_LANDSTATE);
+		LandAdvance(nID, 600, 3);
+		printf("land far silent +%d\n", MockCmdCount(nConnC, CMD_LANDSTATE) - nC2);
+		pC->dwX = pA->dwX;
+		LandAdvance(nID, 600, 2);
+		bC = LandLastState(nConnC, &StC);
+		printf("land return kind=%d +%d\n", (int)StC.byKind, MockCmdCount(nConnC, CMD_LANDSTATE) - nC2);
+	}
 	MockTrace(0);
 
 	/* 片付け */
@@ -23916,8 +24008,12 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	delete pInfo;
 	delete pSg;
 	pA->dwX = dwXA; pA->dwY = dwYA; pA->dwMapID = dwMapA;
+	DeleteTblNoPC((int)pB->dwTblID);
+	DeleteTblNoPC((int)pC->dwTblID);
 	pB->dwX = dwXB; pB->dwY = dwYB; pB->dwMapID = dwMapB;
 	pC->dwX = dwXC; pC->dwY = dwYC; pC->dwMapID = dwMapC;
+	AddTblNoPC((int)pB->dwTblID);
+	AddTblNoPC((int)pC->dwTblID);
 	pA->byCharState = byStateA; pB->byCharState = byStateB; pC->byCharState = byStateC;
 	memcpy(pA->abySubStatus, abyBackA, sizeof(abyBackA));
 	memcpy(pB->abySubStatus, abyBackB, sizeof(abyBackB));
