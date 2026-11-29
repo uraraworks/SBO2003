@@ -1461,6 +1461,7 @@ int GetSubGameDataSize(BYTE byType)
 	case SUBGAMEID_PINBALL:		nSize = sizeof (SUBGAME_PINBALLINFO);	break;
 	case SUBGAMEID_MAZETABLE:	nSize = sizeof (SUBGAME_MAZETABLEINFO);	break;
 	case SUBGAMEID_JANJAN:		nSize = sizeof (SUBGAME_JANJANINFO);	break;
+	case SUBGAMEID_SOCCER:		nSize = sizeof (SUBGAME_SOCCERINFO);	break;
 	}
 
 	return nSize;
@@ -9991,6 +9992,10 @@ void RecvDataProcSUBGAMEINFO(PBYTE pData, DWORD dwDataSize)
 	}
 
 	PSUBGAMEINFO pInfo = g_aSubaGameInfo[pRecv->dwTblID];
+	/* サッカーの設定は管理者ウィンドウからは変えない（入れ子の配列があるのでデータ API で編集する。種別の付け替えも受けない） */
+	if ((pInfo->byType == SUBGAMEID_SOCCER) || (pRecv->byData == SUBGAMEID_SOCCER)) {
+		return;
+	}
 	pInfoBack = pInfo->pInfo;
 	byTypeBack = pInfo->byType;
 	/* マップ番号を変える前に、元のマップにいる人の探索マップも消す */

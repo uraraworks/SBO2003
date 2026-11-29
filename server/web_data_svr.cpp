@@ -33,6 +33,7 @@
 #include "SboSvrMapSwapEdit.h"
 #include "SboSvrDungeonDaily.h"
 #include "SboSvrSubGameProc.h"
+#include "SboSvrSoccerConfig.h"
 #include "../common/MazeTable.h"
 #include "CharProc/IncludeCharProc.h"
 
@@ -2279,7 +2280,7 @@ static const DATAFIELD s_aFieldSgJanjan[] = {
 	FLD (SUBGAME_JANJANINFO, wWaitSec,		"参加募集の待ち時間(秒)",	FT_U16, 0, "最初の人が座ってから開始までの秒数（その間に別の人が空いている席に座れる。空き席は CPU が埋める）。5〜600。0=既定の 60"),
 };
 
-static const char *s_apszSubGameName[] = { "なし", "爆弾ゲーム", "迷路", "ダンジョン", "戦場ゲーム", "すごろく", "ピンボール", "迷路対戦の台", "SBOじゃん" };
+static const char *s_apszSubGameName[] = { "なし", "爆弾ゲーム", "迷路", "ダンジョン", "戦場ゲーム", "すごろく", "ピンボール", "迷路対戦の台", "SBOじゃん", "サッカー" };
 static_assert(sizeof(s_apszSubGameName) / sizeof(s_apszSubGameName[0]) == SUBGAMEID_MAX, "s_apszSubGameName");
 
 /* 種別の名前（範囲外・名前が空の番号は "?"） */
@@ -2313,6 +2314,12 @@ static std::string SubGameJson(PSUBGAMEINFO pInfo)
 	out += std::string(",\"typeName\":\"") + SubGameTypeName(pInfo->byType) + "\"";
 	int nCount = 0;
 	const DATAFIELD *paField = SubGameFields(pInfo->byType, &nCount);
+	if (pInfo->byType == SUBGAMEID_SOCCER) {
+		/* サッカー：コート・ルール・チーム・作戦の表（入れ子。SboSvrSoccerConfig.cpp が組み立てる） */
+		out += ",\"detail\":";
+		out += pInfo->pInfo ? SoccerConfigToJson((const SUBGAME_SOCCERINFO *)pInfo->pInfo) : std::string("{}");
+		return out;
+	}
 	out += ",\"detail\":{";
 	if (paField && pInfo->pInfo) {
 		out += FieldsJson((const BYTE *)pInfo->pInfo, paField, nCount);
@@ -2507,7 +2514,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 			out += "[{\"name\":\"byUse\",\"type\":\"u8\",\"label\":\"使用中なら1\"},{\"name\":\"dwGold\",\"type\":\"u32\",\"label\":\"預けたお金\"},{\"name\":\"items\",\"type\":\"object[]\",\"label\":\"預けたアイテム（item=item の番号・count=個数）\"}]";
 			break;
 		case KIND_SUBGAME:
-			out += "[{\"name\":\"byType\",\"type\":\"u8\",\"label\":\"種別\",\"note\":\"0=無し 1=爆弾ゲーム 2=迷路 3=ダンジョン 4=戦場ゲーム 5=すごろく 6=ピンボール 7=迷路対戦の台 8=SBOじゃん。足せるのは迷路(2)・ピンボール(6)・迷路対戦の台(7)だけ（byType と detail を指定。ピンボール・迷路対戦の台は detail を省くと全部既定値）。変えられるのは 迷路・ピンボール・迷路対戦の台⇔無し(0) だけで、0 にすると迷路が止まる・ピンボールの台が台でなくなる・迷路対戦の台は設定が消え、台NPCが台でなくなる。迷路対戦の台は、NPC の台詞 @k<このサブゲームの番号> で使う\"},{\"name\":\"typeName\",\"type\":\"string\",\"label\":\"種別の名前\",\"readonly\":true},{\"name\":\"detail\",\"type\":\"object\",\"label\":\"種別ごとの設定（detailByType）。すごろくは events・parts も\"}]";
+			out += "[{\"name\":\"byType\",\"type\":\"u8\",\"label\":\"種別\",\"note\":\"0=無し 1=爆弾ゲーム 2=迷路 3=ダンジョン 4=戦場ゲーム 5=すごろく 6=ピンボール 7=迷路対戦の台 8=SBOじゃん 9=サッカー。足せるのは迷路(2)・ピンボール(6)・迷路対戦の台(7)・SBOじゃん(8)・サッカー(9)だけ（byType と detail を指定。ピンボール・迷路対戦の台は detail を省くと全部既定値）。変えられるのは 迷路・ピンボール・迷路対戦の台⇔無し(0) だけで、0 にすると迷路が止まる・ピンボールの台が台でなくなる・迷路対戦の台は設定が消え、台NPCが台でなくなる。迷路対戦の台は、NPC の台詞 @k<このサブゲームの番号> で使う\"},{\"name\":\"typeName\",\"type\":\"string\",\"label\":\"種別の名前\",\"readonly\":true},{\"name\":\"detail\",\"type\":\"object\",\"label\":\"種別ごとの設定（detailByType）。すごろくは events・parts も\"}]";
 			out += ",\"detailByType\":{";
 			for (int t = SUBGAMEID_BOMB; t < SUBGAMEID_MAX; t ++) {
 				int nCount = 0;
@@ -2516,6 +2523,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 				if (t > SUBGAMEID_BOMB) out += ",";
 				out += "\"" + JsonNum(t) + "\":" + FieldSchemaJson(paField, nCount);
 			}
+			/* サッカー（9）は入れ子の設定なので項目表ではなく説明で返す（詳しくは docs/soccer.md・docs/ai-data.md） */
+			out += ",\"9\":[{\"name\":\"court\",\"type\":\"object\",\"label\":\"コート\",\"note\":\"mapId・x1,y1,x2,y2（床の範囲）・goalY1,goalY2・ballX,ballY・gateX,gateY（入口）・spawnY,spawnX0,spawnX1（登場場所）・scoreY（得点板NPCの行）。変えたい項目だけでよい\"}"
+					",{\"name\":\"rules\",\"type\":\"object\",\"label\":\"ルール\",\"note\":\"byWinScore（先取点 1〜99）・timeSec（試合時間 30〜3600）・noticeFive・noticeOne（残り5分・1分の案内 0/1）\"}"
+					",{\"name\":\"teams\",\"type\":\"object[]\",\"label\":\"チーム（2〜4）\",\"note\":\"name・wGrpID・tacticId。配列で丸ごと置き換え。[] で既定の 2 チーム（あか・あお）\"}"
+					",{\"name\":\"tactics\",\"type\":\"object[]\",\"label\":\"作戦の表（最大8）\",\"note\":\"id・name・desc・roles・params・rules（ルールは最大32個。条件・行動の名前は docs/soccer.md の一覧のものだけ）。配列で丸ごと置き換え。[] で既定の 2 種\"}]";
 			out += "}";
 			break;
 		}
@@ -4588,15 +4600,39 @@ static bool CheckJanjanDetail(const SUBGAME_JANJANINFO *p, std::string &strErr)
 	return true;
 }
 
-/* データ API で足せる・止められるサブゲーム（迷路・ピンボール・迷路対戦の台） */
+/* データ API で足せる・止められるサブゲーム（迷路・ピンボール・迷路対戦の台・SBOじゃん・サッカー） */
 static bool IsApiSubGame(int nType)
 {
-	return nType == SUBGAMEID_MAZE || nType == SUBGAMEID_PINBALL || nType == SUBGAMEID_MAZETABLE || nType == SUBGAMEID_JANJAN;
+	return nType == SUBGAMEID_MAZE || nType == SUBGAMEID_PINBALL || nType == SUBGAMEID_MAZETABLE || nType == SUBGAMEID_JANJAN || nType == SUBGAMEID_SOCCER;
+}
+
+/* 読み取った JSON を、サッカーの設定が読む形（SboSvr/src/DungeonGen/MiniJson.h）へ写す */
+static void ToMiniJson(const JVal &Src, DungeonGen::JVal &Dst)
+{
+	switch (Src.t) {
+	case JVal::BOOL_:	Dst.t = DungeonGen::JVal::BOOL_;	Dst.b = Src.b;	break;
+	case JVal::NUM:		Dst.t = DungeonGen::JVal::NUM;		Dst.n = Src.n;	break;
+	case JVal::STR:		Dst.t = DungeonGen::JVal::STR;		Dst.s = Src.s;	break;
+	case JVal::ARR:
+		Dst.t = DungeonGen::JVal::ARR;
+		Dst.a.resize(Src.a.size());
+		for (size_t i = 0; i < Src.a.size(); i ++) ToMiniJson(Src.a[i], Dst.a[i]);
+		break;
+	case JVal::OBJ:
+		Dst.t = DungeonGen::JVal::OBJ;
+		Dst.o.resize(Src.o.size());
+		for (size_t i = 0; i < Src.o.size(); i ++) {
+			Dst.o[i].first = Src.o[i].first;
+			ToMiniJson(Src.o[i].second, Dst.o[i].second);
+		}
+		break;
+	default:			Dst.t = DungeonGen::JVal::NUL;		break;
+	}
 }
 
 /*
  * サブゲームを変える・足す
- *   足せるのは迷路（byType 2）・ピンボール（byType 6）・迷路対戦の台（byType 7）・SBOじゃん（byType 8）だけ。byType 0 にすると止まる・消える（元に戻す時の「消す」）。
+ *   足せるのは迷路（byType 2）・ピンボール（byType 6）・迷路対戦の台（byType 7）・SBOじゃん（byType 8）・サッカー（byType 9）だけ。byType 0 にすると止まる・消える（元に戻す時の「消す」）。
  *   種類が 0 の枠は迷路・ピンボール・迷路対戦の台・SBOじゃんにして使い回せる。
  *   ピンボールは実行中の値を持たないので、止める時は枠を空にするだけ（台は、台詞の番号の情報が無くなると台でなくなる）。
  *   SBOじゃんは実行中の値を持たないので、止める時は枠を空にするだけ（台は、台詞の番号の情報が無くなると既定の台になる）。
@@ -4648,13 +4684,13 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 		bool bOk = (nTypeNow == SUBGAMEID_NONE && IsApiSubGame(nTypeNew)) ||
 				   (IsApiSubGame(nTypeNow) && nTypeNew == SUBGAMEID_NONE);
 		if (!bOk) {
-			strErr = bAdd ? "足せるのは迷路（byType 2）・ピンボール（byType 6）・迷路対戦の台（byType 7）・SBOじゃん（byType 8）だけです" :
-					"種類（byType）は 迷路(2)・ピンボール(6)・迷路対戦の台(7)・SBOじゃん(8)⇔無し(0) だけ変えられます（ほかは管理者ウィンドウで）";
+			strErr = bAdd ? "足せるのは迷路（byType 2）・ピンボール（byType 6）・迷路対戦の台（byType 7）・SBOじゃん（byType 8）・サッカー（byType 9）だけです" :
+					"種類（byType）は 迷路(2)・ピンボール(6)・迷路対戦の台(7)・SBOじゃん(8)・サッカー(9)⇔無し(0) だけ変えられます（ほかは管理者ウィンドウで）";
 			return false;
 		}
 	}
 	if (bAdd && !IsApiSubGame(nTypeNew)) {
-		strErr = "足せるのは迷路（byType 2）・ピンボール（byType 6）・迷路対戦の台（byType 7）・SBOじゃん（byType 8）だけです。byType と detail を指定してください";
+		strErr = "足せるのは迷路（byType 2）・ピンボール（byType 6）・迷路対戦の台（byType 7）・SBOじゃん（byType 8）・サッカー（byType 9）だけです。byType と detail を指定してください";
 		return false;
 	}
 	const JVal *pName = chg.Get("typeName");
@@ -4685,6 +4721,9 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 			delete [] (BYTE *)pOldRaw;
 		}
 		SaveSubGameInfo();
+		if (nTypeNow == SUBGAMEID_SOCCER) {
+			SoccerConfigRefresh();		/* サッカーの設定を止めたら、組み込みの既定に戻す */
+		}
 		return true;
 	}
 
@@ -4693,7 +4732,7 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 	int nSize = GetSubGameDataSize(nTypeNew);
 	bool bNew = (nTypeNew != nTypeNow);		/* 足す・空き枠を迷路・ピンボール・SBOじゃんにする */
 	if (pDetail) {
-		if (paField == NULL || nSize <= 0 || (!bNew && pInfo->pInfo == NULL)) {
+		if ((paField == NULL && nTypeNew != SUBGAMEID_SOCCER) || nSize <= 0 || (!bNew && pInfo->pInfo == NULL)) {
 			strErr = "このサブゲームには設定がありません";
 			return false;
 		}
@@ -4702,7 +4741,7 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 			return false;
 		}
 		static const char *apszSgExtra[] = { "events", "parts", NULL };
-		if (!CheckKnownKeys(*pDetail, paField, nCount, (nTypeNew == SUBGAMEID_SUGOROKU) ? apszSgExtra : NULL, strErr)) {
+		if (nTypeNew != SUBGAMEID_SOCCER && !CheckKnownKeys(*pDetail, paField, nCount, (nTypeNew == SUBGAMEID_SUGOROKU) ? apszSgExtra : NULL, strErr)) {
 			return false;
 		}
 		if (pDetail->Get("events") || pDetail->Get("parts")) {
@@ -4727,7 +4766,21 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 	if (bNew && nTypeNew == SUBGAMEID_JANJAN && nSize > 0) {
 		JanjanInfoSetDefault((PSUBGAME_JANJANINFO)&aWork[0]);		/* 省いた項目は既定値（CPU強さは 2） */
 	}
-	if (pDetail && !ApplyFields(&aWork[0], paField, nCount, *pDetail, strErr, "detail.")) {
+	if (nTypeNew == SUBGAMEID_SOCCER) {
+		/* サッカーは入れ子の設定なので、項目表ではなく SoccerConfigApply が範囲・部品名・ルール数・参照を確かめて当てる（失敗なら作業用は変わらない） */
+		if (bNew) {
+			SoccerConfigSetDefault((PSUBGAME_SOCCERINFO)&aWork[0]);		/* 省いた項目は既定値（今のコード内の定数） */
+		}
+		DungeonGen::JVal Mini;
+		if (pDetail) {
+			ToMiniJson(*pDetail, Mini);
+		} else {
+			Mini.t = DungeonGen::JVal::OBJ;
+		}
+		if (!SoccerConfigApply((PSUBGAME_SOCCERINFO)&aWork[0], Mini, strErr)) {
+			return false;
+		}
+	} else if (pDetail && !ApplyFields(&aWork[0], paField, nCount, *pDetail, strErr, "detail.")) {
 		return false;
 	}
 	if (nTypeNew == SUBGAMEID_MAZE && pDetail && !CheckMazeDetail((const SUBGAME_MAZEINFO *)&aWork[0], strErr)) {
@@ -4794,6 +4847,8 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 			pInfo->byType = (BYTE)nTypeNew;
 			pInfo->pInfo = pNew;
 		}
+	} else if (pDetail && nSize > 0 && nTypeNew == SUBGAMEID_SOCCER) {
+		CopyMemory(pInfo->pInfo, &aWork[0], nSize);		/* サッカーの設定は丸ごと（ポインタを持たない） */
 	} else if (pDetail && nSize > 0) {
 		/* 元のマップ番号で通知してから設定を書き戻す（下見では捨てない） */
 		if (nTypeNew == SUBGAMEID_DUNGEON) {
@@ -4816,6 +4871,9 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 		}
 	}
 	SaveSubGameInfo();
+	if (nTypeNew == SUBGAMEID_SOCCER) {
+		SoccerConfigRefresh();		/* 作戦の表はすぐ入れ替え、コート・ルール・チームは次の試合開始から */
+	}
 	if (pDetail || bNew) {
 		SubGameRenewIfEmpty(nID);
 	}

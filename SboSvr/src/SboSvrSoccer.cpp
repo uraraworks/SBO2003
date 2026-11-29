@@ -12,6 +12,7 @@
 #include "SboSvrQuest.h"
 #include "SboSvrSoccerTactic.h"
 #include "SboSvrSoccer.h"
+#include "SboSvrSoccerConfig.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -34,7 +35,7 @@
 #define SOCCER_PATH_MARGIN		(3)							/* 経路探索の範囲：出発・目的地・コートを含む四角にこれだけ余白を付ける */
 #define SOCCER_PATH_REPLAN_MAX		(5)							/* ふさがれて探し直す回数の上限（選手 1 人あたり）。超えたら歩くのをやめ、時間が来たら整列の位置へ置く */
 
-/* 得点板（NPCTYPE_SCORE）の探す範囲：コートの上の壁の行 ±1 */
+/* 得点板（NPCTYPE_SCORE）の探す範囲：得点板の行（SOCCERCOURT の nScoreY。既定はコートの上の壁の行）±1 */
 #define SOCCER_SCORE_ROWSPAN		(1)
 
 /* ========================================================================= */
@@ -243,6 +244,9 @@ struct Match {
 	bool		abTapDone[2][SOCCER_TEAM_MAX];
 	int			nStall;											/* 仕切り直した回数 */
 	int			nWinner;										/* 終了時の勝ち（-1=引き分け） */
+	int			nWinScore;										/* この試合の先取点（試合開始時の設定。途中で設定を変えても変わらない） */
+	DWORD		dwTimeLimitMs;									/* この試合の時間 */
+	bool		bNoticeFive, bNoticeOne;						/* 残り 5 分・1 分の案内を出す */
 	Match() { Clear (); }
 	void Clear(void) {
 		int i, j;
@@ -257,6 +261,9 @@ struct Match {
 		bNotice1 = bNotice2 = false;
 		nStall = 0;
 		nWinner = -1;
+		nWinScore = SOCCER_WIN_SCORE;
+		dwTimeLimitMs = SOCCER_TIME_LIMIT_MS;
+		bNoticeFive = bNoticeOne = true;
 		for (i = 0; i < 2; i ++) {
 			for (j = 0; j < SOCCER_TEAM_MAX; j ++) {
 				adwTblID[i][j] = (DWORD)-1;
@@ -389,7 +396,7 @@ static BOOL FindScoreboards(PCHARINFO *ppBoard)
 		pChar = g_aCharInfo[pMap->paTblNoNPC[i]];
 		if ((pChar->byNpcType != NPCTYPE_SCORE) || (pChar->dwSpaceID != SPACE_NORMAL) ||
 			((int)pChar->dwX < Court ().nX1) || ((int)pChar->dwX > Court ().nX2) ||
-			(abs ((int)pChar->dwY - (Court ().nY1 - 1)) > SOCCER_SCORE_ROWSPAN)) {
+			(abs ((int)pChar->dwY - Court ().nScoreY) > SOCCER_SCORE_ROWSPAN)) {
 			continue;
 		}
 		/* 一番左と一番右 */
@@ -814,6 +821,9 @@ static void MakeLineup(void)
 		if (pT == NULL) {
 			pT = SoccerTacticGet (1);
 		}
+		if (pT == NULL) {
+			pT = SoccerTacticFirst ();
+		}
 		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
 			if (pT) {
 				const std::string &strRole = pT->aRole[((size_t)i < pT->aRole.size ()) ? (size_t)i : pT->aRole.size () - 1];
@@ -929,6 +939,7 @@ static void Cleanup(void)
 	g_Match.anScore[0] = g_Match.anScore[1] = 0;
 	ShowScore ();
 	g_Match.Clear ();
+	SoccerConfigCommitPending ();								/* 試合の間に設定が変わっていれば、ここ（試合の後）からコート・登場場所を切り替える */
 }
 
 void SoccerMatchAbort(void)
@@ -961,14 +972,18 @@ BOOL SoccerMatchIsPlayer(PCHARINFO pChar)
 
 int SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1)
 {
-	PMAPINFO pMap = GetCourtMap ();
+	PMAPINFO pMap;
 	int nInCourt = 0, t, i, x, y, k;
 	PCHARINFO pBall, pChar;
 	DWORD dwNow = timeGetTime ();
+	int nWin;
+	BOOL bFive, bOne;
 
 	if (g_Match.nState != SOCCERSTATE_IDLE) {
 		return SOCCER_START_BUSY;
 	}
+	SoccerConfigCommitPending ();									/* 設定が変わっていれば、この試合からコート・登場場所を切り替える */
+	pMap = GetCourtMap ();
 	if (pMap == NULL) {
 		return SOCCER_START_NOMAP;
 	}
@@ -979,6 +994,10 @@ int SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1)
 		return SOCCER_START_HUMAN_IN_COURT;
 	}
 	g_Match.Clear ();
+	SoccerConfigGetRules (&nWin, &g_Match.dwTimeLimitMs, &bFive, &bOne);
+	g_Match.nWinScore = nWin;
+	g_Match.bNoticeFive = (bFive != FALSE);
+	g_Match.bNoticeOne = (bOne != FALSE);
 	pBall = FindBall ();
 	if (pBall == NULL) {
 		return SOCCER_START_NOBALL;
@@ -1041,6 +1060,9 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 		pT = SoccerTacticGet (1);
 	}
 	if (pT == NULL) {
+		pT = SoccerTacticFirst ();
+	}
+	if (pT == NULL) {
 		return;
 	}
 	ZeroMemory (&Ctx, sizeof (Ctx));
@@ -1066,7 +1088,7 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 	Ctx.nBallX = (int)pBall->dwX;
 	Ctx.nBallY = (int)pBall->dwY;
 	Ctx.nPusher = (g_Match.nPusher < 0) ? -1 : ((g_Match.nPusher == nTeam) ? 0 : 1);
-	Ctx.nRemainSec = (dwElapsed >= (DWORD)SOCCER_TIME_LIMIT_MS) ? 0 : (int)(((DWORD)SOCCER_TIME_LIMIT_MS - dwElapsed) / 1000);
+	Ctx.nRemainSec = (dwElapsed >= g_Match.dwTimeLimitMs) ? 0 : (int)((g_Match.dwTimeLimitMs - dwElapsed) / 1000);
 	Ctx.nDiff = g_Match.anScore[nTeam] - g_Match.anScore[1 - nTeam];
 	Ctx.pField = &Field;
 	SoccerTacticDecide (*pT, Ctx, aMove);
@@ -1147,7 +1169,7 @@ static void BeginFinish(DWORD dwNow)
 /* 試合の時間が尽きたか */
 static BOOL TimeIsUp(DWORD dwNow)
 {
-	return g_Match.dwPlayStart && (dwNow >= g_Match.dwPlayStart) && ((dwNow - g_Match.dwPlayStart) >= (DWORD)SOCCER_TIME_LIMIT_MS);
+	return g_Match.dwPlayStart && (dwNow >= g_Match.dwPlayStart) && ((dwNow - g_Match.dwPlayStart) >= g_Match.dwTimeLimitMs);
 }
 
 /* 残り 5 分・1 分の案内 */
@@ -1155,17 +1177,22 @@ static void NoticeRemain(DWORD dwNow)
 {
 	char szTmp[256];
 	DWORD dwElapsed = (dwNow >= g_Match.dwPlayStart) ? dwNow - g_Match.dwPlayStart : 0;
-	DWORD dwRemain = ((DWORD)SOCCER_TIME_LIMIT_MS > dwElapsed) ? (DWORD)SOCCER_TIME_LIMIT_MS - dwElapsed : 0;
+	DWORD dwRemain = (g_Match.dwTimeLimitMs > dwElapsed) ? g_Match.dwTimeLimitMs - dwElapsed : 0;
 
+	/* 試合時間がその長さに満たない（5 分以下の試合など）時は、その案内は出さない */
 	if (!g_Match.bNotice1 && (dwRemain <= (DWORD)SOCCER_NOTICE1_SEC * 1000)) {
 		g_Match.bNotice1 = true;
-		snprintf (szTmp, sizeof (szTmp), "サッカー 残り5分です。 %s", ScoreText ().c_str ());
-		Say (szTmp);
+		if (g_Match.bNoticeFive && (g_Match.dwTimeLimitMs > (DWORD)SOCCER_NOTICE1_SEC * 1000)) {
+			snprintf (szTmp, sizeof (szTmp), "サッカー 残り5分です。 %s", ScoreText ().c_str ());
+			Say (szTmp);
+		}
 	}
 	if (!g_Match.bNotice2 && (dwRemain <= (DWORD)SOCCER_NOTICE2_SEC * 1000)) {
 		g_Match.bNotice2 = true;
-		snprintf (szTmp, sizeof (szTmp), "サッカー 残り1分です。 %s", ScoreText ().c_str ());
-		Say (szTmp);
+		if (g_Match.bNoticeOne && (g_Match.dwTimeLimitMs > (DWORD)SOCCER_NOTICE2_SEC * 1000)) {
+			snprintf (szTmp, sizeof (szTmp), "サッカー 残り1分です。 %s", ScoreText ().c_str ());
+			Say (szTmp);
+		}
 	}
 }
 
@@ -1257,8 +1284,15 @@ void SoccerMatchProc(void)
 			WalkToLineup (TRUE);
 			FaceForward ();
 			{
-				char szTmp[256];
-				snprintf (szTmp, sizeof (szTmp), "サッカーの試合を始めます！ %s 対 %s（%d点先取・10分）", g_Match.aTeam[0].strName.c_str (), g_Match.aTeam[1].strName.c_str (), SOCCER_WIN_SCORE);
+				char szTmp[256], szTime[32];
+				DWORD dwSec = g_Match.dwTimeLimitMs / 1000;
+
+				if ((dwSec % 60) == 0) {
+					snprintf (szTime, sizeof (szTime), "%u分", (unsigned)(dwSec / 60));
+				} else {
+					snprintf (szTime, sizeof (szTime), "%u秒", (unsigned)dwSec);
+				}
+				snprintf (szTmp, sizeof (szTmp), "サッカーの試合を始めます！ %s 対 %s（%d点先取・%s）", g_Match.aTeam[0].strName.c_str (), g_Match.aTeam[1].strName.c_str (), g_Match.nWinScore, szTime);
 				Say (szTmp);
 			}
 			SetState (SOCCERSTATE_GREET, dwNow);
@@ -1282,7 +1316,7 @@ void SoccerMatchProc(void)
 
 	case SOCCERSTATE_GOAL:
 		if ((dwNow - g_Match.dwStateTime) >= (DWORD)SOCCER_GOAL_MS) {
-			if ((g_Match.anScore[0] >= SOCCER_WIN_SCORE) || (g_Match.anScore[1] >= SOCCER_WIN_SCORE) || TimeIsUp (dwNow)) {
+			if ((g_Match.anScore[0] >= g_Match.nWinScore) || (g_Match.anScore[1] >= g_Match.nWinScore) || TimeIsUp (dwNow)) {
 				BeginFinish (dwNow);
 			} else {
 				BeginLineup (pBall, dwNow);
@@ -1356,6 +1390,35 @@ BOOL SoccerIsReceptionNpc(PCHARINFO pNpc)
 		(pNpc->pszNpcSpeech[0] == '@') && (pNpc->pszNpcSpeech[1] == 's');
 }
 
+/* 台詞 "@s" の後ろの "<左>,<右>"（数字 2 つ）を読む。無ければ FALSE（番号は -1） */
+BOOL SoccerReceptionParse(const char *pszSpeech, int *pnTeam0, int *pnTeam1)
+{
+	const char *p;
+	int n0 = 0, n1 = 0, nDigit0 = 0, nDigit1 = 0;
+
+	*pnTeam0 = *pnTeam1 = -1;
+	if ((pszSpeech == NULL) || (pszSpeech[0] != '@') || (pszSpeech[1] != 's')) {
+		return FALSE;
+	}
+	p = pszSpeech + 2;
+	for (; (*p >= '0') && (*p <= '9') && (nDigit0 < 3); p ++, nDigit0 ++) {
+		n0 = n0 * 10 + (*p - '0');
+	}
+	if ((nDigit0 == 0) || (*p != ',')) {
+		return FALSE;
+	}
+	p ++;
+	for (; (*p >= '0') && (*p <= '9') && (nDigit1 < 3); p ++, nDigit1 ++) {
+		n1 = n1 * 10 + (*p - '0');
+	}
+	if (nDigit1 == 0) {
+		return FALSE;
+	}
+	*pnTeam0 = n0;
+	*pnTeam1 = n1;
+	return TRUE;
+}
+
 void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
 {
 	const char *pszText;
@@ -1364,7 +1427,18 @@ void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
 	if ((pChar == NULL) || (pNpc == NULL) || (pChar->byNpcType != NPCTYPE_INIT)) {
 		return;
 	}
-	switch (SoccerMatchStart (SoccerTeamDefault (0), SoccerTeamDefault (1))) {
+	int nTeam0 = -1, nTeam1 = -1, nCount = SoccerConfigGetTeamCount ();
+
+	/* 設定のチームから 2 つ選ぶ：台詞 "@s<左>,<右>" で指定（範囲外・同じ番号なら最初の 2 件）。設定が無ければ既定の 2 チーム */
+	SoccerReceptionParse (pNpc->pszNpcSpeech, &nTeam0, &nTeam1);
+	if ((nTeam0 < 0) || (nTeam1 < 0) || (nTeam0 >= nCount) || (nTeam1 >= nCount) || (nTeam0 == nTeam1)) {
+		nTeam0 = 0;
+		nTeam1 = 1;
+	}
+	SoccerTeam Team0 = (nCount >= 2) ? SoccerConfigGetTeam (nTeam0) : SoccerTeamDefault (0);
+	SoccerTeam Team1 = (nCount >= 2) ? SoccerConfigGetTeam (nTeam1) : SoccerTeamDefault (1);
+
+	switch (SoccerMatchStart (Team0, Team1)) {
 	case SOCCER_START_OK:
 		pszText = "サッカーの試合を始めます。コートから離れて見ていてください。";
 		break;
@@ -1388,6 +1462,42 @@ void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
 /* ========================================================================= */
 /* テスト用																	 */
 /* ========================================================================= */
+
+int SoccerMatchGetWinScore(void)
+{
+	int nWin;
+	DWORD dwTime;
+	BOOL bFive, bOne;
+
+	if (g_Match.nState != SOCCERSTATE_IDLE) {
+		return g_Match.nWinScore;
+	}
+	SoccerConfigGetRules (&nWin, &dwTime, &bFive, &bOne);
+	return nWin;
+}
+
+DWORD SoccerMatchGetTimeLimitMs(void)
+{
+	int nWin;
+	DWORD dwTime;
+	BOOL bFive, bOne;
+
+	if (g_Match.nState != SOCCERSTATE_IDLE) {
+		return g_Match.dwTimeLimitMs;
+	}
+	SoccerConfigGetRules (&nWin, &dwTime, &bFive, &bOne);
+	return dwTime;
+}
+
+std::string SoccerMatchGetTeamName(int nTeam)
+{
+	return ((nTeam >= 0) && (nTeam < 2)) ? g_Match.aTeam[nTeam].strName : std::string ();
+}
+
+int SoccerMatchGetTacticID(int nTeam)
+{
+	return ((nTeam >= 0) && (nTeam < 2)) ? g_Match.aTeam[nTeam].nTacticID : -1;
+}
 
 int SoccerMatchGetState(void)
 {

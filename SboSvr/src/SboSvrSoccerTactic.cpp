@@ -177,6 +177,60 @@ const SOCCERTACTIC *SoccerTacticGet(int nID)
 	return NULL;
 }
 
+const SOCCERTACTIC *SoccerTacticFirst(void)
+{
+	if (!s_bTacticInit) {
+		SoccerTacticGet (1);									/* 既定を入れる */
+	}
+	return s_aTactic.empty () ? NULL : &s_aTactic[0];
+}
+
+/* ========================================================================= */
+/* 部品の名前（SCOND_*・SACT_* の並びと同じ）									 */
+/* ========================================================================= */
+
+static const char *s_apszCondName[SCOND_MAX] = {
+	"ballOwn", "ballEnemy", "ballWall", "ballCenter", "pusherOwn", "pusherEnemy", "pusherNone",
+	"nearest", "remainLe", "remainGe", "diffGe", "diffLe"
+};
+static const char *s_apszActName[SACT_MAX] = {
+	"wait", "pushAround", "tap", "receive", "switchPush", "waitReturn", "hold", "cutBack"
+};
+
+const char *SoccerCondName(int nType)
+{
+	return ((nType >= 0) && (nType < SCOND_MAX)) ? s_apszCondName[nType] : NULL;
+}
+
+int SoccerCondFromName(const char *pszName)
+{
+	int i;
+
+	for (i = 0; pszName && (i < SCOND_MAX); i ++) {
+		if (strcmp (pszName, s_apszCondName[i]) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+const char *SoccerActName(int nType)
+{
+	return ((nType >= 0) && (nType < SACT_MAX)) ? s_apszActName[nType] : NULL;
+}
+
+int SoccerActFromName(const char *pszName)
+{
+	int i;
+
+	for (i = 0; pszName && (i < SACT_MAX); i ++) {
+		if (strcmp (pszName, s_apszActName[i]) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 /* ========================================================================= */
 /* 持ち場																	 */
 /* ========================================================================= */

@@ -39,6 +39,7 @@
 #include "CharProcSOCCER.h"
 #include "SboSvrSoccer.h"
 #include "SboSvrSoccerTactic.h"
+#include "SboSvrSoccerConfig.h"
 /* 傭兵の道さがしを中から確かめるため、protected も見えるようにして読み込む */
 #define protected public
 #include "CharProcMERCENARY.h"
@@ -1115,6 +1116,255 @@ static void TestSoccerTactic(void)
 	SoccerTacticLoad(aDef);
 }
 
+/* ========================================================================= */
+/* 関数名：	TestSoccerConfig												 */
+/* 内容：	サッカーの設定（サブゲーム情報 byType 9）。TestSoccerMatch の環境（作り物のコート）の中で流す */
+/* ========================================================================= */
+extern "C" const char *SboWebDataApply(const char *, int, const char *, int, const char *);
+extern "C" const char *SboWebDataGet(const char *, int);
+static std::string FlagGroupApi(const char *pszKind, int nID, const char *pszJson);
+extern void RecvDataProcSUBGAMEINFO(PBYTE, DWORD);
+extern BOOL SaveSubGameInfo(void);
+extern BOOL LoadSubGameInfo(void);
+
+static std::string TestSoccerCfgTactic(int nID, const char *pszName, const char *pszDo, const char *pszParams)
+{
+	char sz[1024];
+	sprintf(sz, "{\"id\":%d,\"name\":\"%s\",\"desc\":\"テスト\",\"roles\":[\"a\",\"b\",\"c\"],\"params\":{%s},\"rules\":[{\"name\":\"r\",\"when\":[],\"do\":[%s]}]}", nID, pszName, pszParams, pszDo);
+	return sz;
+}
+
+static void TestSoccerConfig(TestSoccerEnv &E)
+{
+	const char *pszChase = "\"pushAround\",\"hold\",\"hold\"";
+	const char *pszWait = "\"wait\",\"wait\",\"wait\"";
+	const char *pszParamsA = "\"aX\":4,\"aY\":65,\"bX\":2,\"bY\":63,\"cX\":2,\"cY\":67";
+	const char *pszParamsB = "\"aX\":3,\"aY\":63,\"bX\":2,\"bY\":67,\"cX\":1,\"cY\":64";
+	std::string strT7 = TestSoccerCfgTactic(7, "追う型", pszChase, pszParamsA);
+	std::string strT8 = TestSoccerCfgTactic(8, "待つ型", pszWait, pszParamsB);
+	std::string strTactics = "[" + strT7 + "," + strT8 + "]";
+	std::string strTeams = "[{\"name\":\"ほし\",\"wGrpID\":5,\"tacticId\":8},{\"name\":\"つき\",\"wGrpID\":6,\"tacticId\":7}]";
+	std::string strDetail = "{\"byType\":9,\"detail\":{\"rules\":{\"byWinScore\":2,\"timeSec\":120},\"teams\":" + strTeams + ",\"tactics\":" + strTactics + "}}";
+	int nSub = g_aSubaGameInfo.GetSize();
+	int nSubSoccerBefore = 0;
+	for (int i = 0; i < nSub; i ++) if (g_aSubaGameInfo[i]->byType == SUBGAMEID_SOCCER) nSubSoccerBefore ++;
+	SoccerTacticLoad(std::vector<SOCCERTACTIC>());		/* 何も入っていない状態から（設定が表を入れ替えることを見る） */
+
+	/* 設定が無い：組み込みの既定（コート・勝ち点 5・10 分・既定の 2 チーム・作戦 1・2） */
+	printf("soccercfg none soccer-infos=%d active=%d win=%d time=%u teams=%d court-scoreY=%d\n", nSubSoccerBefore, SoccerConfigIsActive(), SoccerMatchGetWinScore(), (unsigned)SoccerMatchGetTimeLimitMs(),
+		SoccerConfigGetTeamCount(), SoccerGetCourt().nScoreY);
+
+	/* 不正な設定は断る（書き込まない・表も変えない） */
+	std::string strRules33;
+	for (int i = 0; i < 33; i ++) strRules33 += std::string(i ? "," : "") + "{\"do\":[\"wait\"]}";
+	std::string strRules32;
+	for (int i = 0; i < 32; i ++) strRules32 += std::string(i ? "," : "") + "{\"do\":[\"wait\"]}";
+	struct { const char *pszLabel; std::string strJson; const char *pszWant; } aBad[] = {
+		{ "unknown-cond", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"rules\":[{\"when\":[{\"type\":\"ballMid\"}],\"do\":[\"wait\"]}]}]}}", "知らない条件" },
+		{ "unknown-act", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"rules\":[{\"do\":[\"kick\"]}]}]}}", "知らない行動" },
+		{ "rules-33", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"rules\":[" + strRules33 + "]}]}}", "最大 32" },
+		{ "nearest-role", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"rules\":[{\"when\":[{\"type\":\"nearest\",\"role\":\"z\"}],\"do\":[\"wait\"]}]}]}}", "roles にありません" },
+		{ "too-many-acts", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"rules\":[{\"do\":[\"wait\",\"wait\"]}]}]}}", "roles の数" },
+		{ "no-roles", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[],\"rules\":[]}]}}", "roles" },
+		{ "dup-id", "{\"byType\":9,\"detail\":{\"tactics\":[" + strT7 + "," + strT7 + "]}}", "重なって" },
+		{ "win-zero", "{\"byType\":9,\"detail\":{\"rules\":{\"byWinScore\":0}}}", "byWinScore" },
+		{ "time-short", "{\"byType\":9,\"detail\":{\"rules\":{\"timeSec\":10}}}", "timeSec" },
+		{ "team-tactic-missing", "{\"byType\":9,\"detail\":{\"teams\":[{\"name\":\"a\",\"tacticId\":99},{\"name\":\"b\",\"tacticId\":1}]}}", "tacticId" },
+		{ "team-one", "{\"byType\":9,\"detail\":{\"teams\":[{\"name\":\"a\"}]}}", "チーム" },
+		{ "gate-inside", "{\"byType\":9,\"detail\":{\"court\":{\"gateX\":37,\"gateY\":66}}}", "gateX" },
+		{ "unknown-key", "{\"byType\":9,\"detail\":{\"court\":{\"foo\":1}}}", "foo" },
+		{ "unknown-top", "{\"byType\":9,\"detail\":{\"bar\":1}}", "bar" },
+	};
+	int nNg = 0, nNgText = 0;
+	std::string strFirstErr;
+	for (size_t i = 0; i < sizeof(aBad) / sizeof(aBad[0]); i ++) {
+		std::string strRes = FlagGroupApi("subGame", nSub, aBad[i].strJson.c_str());
+		bool bNg = strRes.find("\"ok\":false") != std::string::npos;
+		bool bText = strRes.find(aBad[i].pszWant) != std::string::npos;
+		nNg += bNg; nNgText += bText;
+		printf("soccercfg bad %s ng=%d reason=%d\n", aBad[i].pszLabel, bNg, bText);
+		if (i == 0) strFirstErr = strRes;
+	}
+	printf("soccercfg bad total ng=%d reason=%d count-same=%d tactic7=%d first=%s\n", nNg, nNgText, g_aSubaGameInfo.GetSize() == nSub, SoccerTacticGet(7) != NULL, strFirstErr.c_str());
+	if (nNg != (int)(sizeof(aBad) / sizeof(aBad[0])) || nNgText != nNg || g_aSubaGameInfo.GetSize() != nSub || SoccerTacticGet(7)) abort();
+
+	/* 下見（確定しない）：何も変わらず、変更後の姿だけ返る */
+	{
+		std::string strPreview = SboWebDataApply("subGame", nSub, strDetail.c_str(), 0, "test");
+		printf("soccercfg preview ok=%d count-same=%d tactic7=%d win=%d\n", strPreview.find("\"ok\":true") != std::string::npos, g_aSubaGameInfo.GetSize() == nSub, SoccerTacticGet(7) != NULL, SoccerMatchGetWinScore());
+		if (g_aSubaGameInfo.GetSize() != nSub || SoccerTacticGet(7) || SoccerMatchGetWinScore() != 5) abort();
+	}
+	/* 32 ルールちょうどは通る（確かめだけ） */
+	{
+		std::string strOk32 = SboWebDataApply("subGame", nSub, ("{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":9,\"roles\":[\"a\"],\"rules\":[" + strRules32 + "]}]}}").c_str(), 0, "test");
+		printf("soccercfg rules-32 ok=%d\n", strOk32.find("\"ok\":true") != std::string::npos);
+		if (strOk32.find("\"ok\":true") == std::string::npos) abort();
+	}
+
+	/* 足す */
+	std::string strAdd = FlagGroupApi("subGame", nSub, strDetail.c_str());
+	PSUBGAMEINFO pSub = (g_aSubaGameInfo.GetSize() == nSub + 1) ? g_aSubaGameInfo[nSub] : NULL;
+	PSUBGAME_SOCCERINFO pSoc = (pSub && pSub->byType == SUBGAMEID_SOCCER) ? (PSUBGAME_SOCCERINFO)pSub->pInfo : NULL;
+	printf("soccercfg add ok=%d info=%d win=%d time=%d court-map=%u gate=%d,%d tactic7=%d tactic8=%d tactic1=%d teams=%d active=%d\n", strAdd.find("\"ok\":true") != std::string::npos, pSoc != NULL,
+		pSoc ? pSoc->byWinScore : -1, pSoc ? pSoc->wTimeSec : -1, pSoc ? (unsigned)pSoc->dwMapID : 0, pSoc ? pSoc->wGateX : -1, pSoc ? pSoc->wGateY : -1,
+		SoccerTacticGet(7) != NULL, SoccerTacticGet(8) != NULL, SoccerTacticGet(1) != NULL, SoccerConfigGetTeamCount(), SoccerConfigIsActive());
+	if (!pSoc || SoccerTacticGet(7) == NULL || SoccerTacticGet(1) != NULL || SoccerConfigGetTeamCount() != 2) abort();
+	{
+		std::string strGet = SboWebDataGet("subGame", nSub);
+		printf("soccercfg get typeName=%d teams=%d tactics=%d rules=%d\n", strGet.find("\"typeName\":\"サッカー\"") != std::string::npos, strGet.find("\"name\":\"ほし\"") != std::string::npos,
+			strGet.find("\"name\":\"待つ型\"") != std::string::npos, strGet.find("\"byWinScore\":2") != std::string::npos);
+	}
+	/* 管理者ウィンドウには種別だけ送り（設定は送らない）、管理者ウィンドウからの変更は受けない */
+	{
+		std::vector<BYTE> aCap;
+		SvrSendCaptureBegin();
+		SendCmdSUBGAMEINFO(1, nSub);
+		BOOL bCap = SvrSendCaptureEnd(aCap);
+		BYTE abyRecv[sizeof(CMDPARA_DATA1)];
+		PCMDPARA_DATA1 pRecv = (PCMDPARA_DATA1)abyRecv;
+		ZeroMemory(abyRecv, sizeof(abyRecv));
+		pRecv->byCmd = CMD_SUBGAMEINFO;
+		pRecv->byData = SUBGAMEID_NONE;
+		pRecv->dwTblID = nSub;
+		RecvDataProcSUBGAMEINFO(abyRecv, sizeof(abyRecv));
+		int nStill = (g_aSubaGameInfo[nSub]->byType == SUBGAMEID_SOCCER) && g_aSubaGameInfo[nSub]->pInfo != NULL;
+		pRecv->byData = SUBGAMEID_SOCCER;
+		pRecv->dwTblID = nSub;
+		RecvDataProcSUBGAMEINFO(abyRecv, sizeof(abyRecv));
+		nStill = nStill && g_aSubaGameInfo[nSub]->byType == SUBGAMEID_SOCCER && ((PSUBGAME_SOCCERINFO)g_aSubaGameInfo[nSub]->pInfo)->byWinScore == 2;
+		printf("soccercfg admin-window sent=%d size=%d type=%d still=%d\n", bCap, (int)aCap.size() == (int)sizeof(CMDPARA_DATA1), aCap.size() >= 2 ? aCap[1] : -1, nStill);
+		if (!bCap || (int)aCap.size() != (int)sizeof(CMDPARA_DATA1) || !nStill) abort();
+	}
+
+	/* 受付 @s1,0 で始める：チーム番号 1・0 が左・右。設定の勝ち点 2・試合時間 120 秒・チーム名・作戦で始まる */
+	PCHARINFO pNpc = TestSoccerNewChar(NPCTYPE_SCORE, GAMESTATE_NPC, 50, 71);
+	pNpc->pszNpcSpeech = new char[8];
+	strcpy(pNpc->pszNpcSpeech, "@s1,0");
+	{
+		int n0 = -2, n1 = -2;
+		int a = SoccerReceptionParse("@s1,0", &n0, &n1), b0 = n0, b1 = n1;
+		int c = SoccerReceptionParse("@s", &n0, &n1), d0 = n0;
+		int e = SoccerReceptionParse("@s12,x", &n0, &n1);
+		printf("soccercfg parse a=%d(%d,%d) none=%d(%d) bad=%d is-reception=%d\n", a, b0, b1, c, d0, e, SoccerIsReceptionNpc(pNpc));
+	}
+	SoccerReceptionTalk(E.pHuman, pNpc);
+	printf("soccercfg match state=%d teams=%s/%s tactics=%d/%d win=%d time=%u court-scoreY=%d\n", SoccerMatchGetState(), SoccerMatchGetTeamName(0).c_str(), SoccerMatchGetTeamName(1).c_str(),
+		SoccerMatchGetTacticID(0), SoccerMatchGetTacticID(1), SoccerMatchGetWinScore(), (unsigned)SoccerMatchGetTimeLimitMs(), SoccerGetCourt().nScoreY);
+	if (SoccerMatchGetState() != SOCCERSTATE_ENTER || SoccerMatchGetTeamName(0) != "つき" || SoccerMatchGetTeamName(1) != "ほし" || SoccerMatchGetTacticID(0) != 7 || SoccerMatchGetWinScore() != 2 ||
+		SoccerMatchGetTimeLimitMs() != 120000) abort();
+	{
+		PCHARINFO p0 = SoccerMatchGetPlayer(0, 0), p1 = SoccerMatchGetPlayer(1, 2);
+		printf("soccercfg players %s grp=%d / %s grp=%d\n", p0 ? p0->szName : "-", p0 ? p0->wGrpID : -1, p1 ? p1->szName : "-", p1 ? p1->wGrpID : -1);
+	}
+	/* 試合中に設定を変える：試合の勝ち点・コートは今の試合のまま、作戦の表はすぐ入れ替わる */
+	{
+		std::string strChg = FlagGroupApi("subGame", nSub, ("{\"detail\":{\"rules\":{\"byWinScore\":3},\"court\":{\"scoreY\":61},\"tactics\":[" + TestSoccerCfgTactic(7, "追う型2", pszChase, pszParamsA) + "," + strT8 + "]}}").c_str());
+		printf("soccercfg change-in-match ok=%d win=%d court-scoreY=%d tactic7-name=%s config-win=%d\n", strChg.find("\"ok\":true") != std::string::npos, SoccerMatchGetWinScore(), SoccerGetCourt().nScoreY,
+			SoccerTacticGet(7) ? SoccerTacticGet(7)->strName.c_str() : "-", ((PSUBGAME_SOCCERINFO)g_aSubaGameInfo[nSub]->pInfo)->byWinScore);
+		if (SoccerMatchGetWinScore() != 2 || SoccerGetCourt().nScoreY != 62 || !SoccerTacticGet(7) || SoccerTacticGet(7)->strName != "追う型2") abort();
+	}
+	int nTick = 0;
+	for (; nTick < 3000 && SoccerMatchGetState() != SOCCERSTATE_FINISH; nTick ++) TestSoccerTick(500);
+	printf("soccercfg finish ticks=%d state=%d score=%d-%d\n", nTick, SoccerMatchGetState(), SoccerMatchGetScore(0), SoccerMatchGetScore(1));
+	if (SoccerMatchGetState() != SOCCERSTATE_FINISH || SoccerMatchGetScore(0) != 2 || SoccerMatchGetScore(1) != 0) abort();
+	for (nTick = 0; nTick < 600 && SoccerMatchGetState() != SOCCERSTATE_IDLE; nTick ++) TestSoccerTick(500);
+	printf("soccercfg after-match state=%d win=%d court-scoreY=%d\n", SoccerMatchGetState(), SoccerMatchGetWinScore(), SoccerGetCourt().nScoreY);
+	if (SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerMatchGetWinScore() != 3 || SoccerGetCourt().nScoreY != 61) abort();
+
+	/* 受付 @s（番号なし）は最初の 2 件：ほし対つき */
+	strcpy(pNpc->pszNpcSpeech, "@s");
+	SoccerReceptionTalk(E.pHuman, pNpc);
+	printf("soccercfg match2 state=%d teams=%s/%s win=%d\n", SoccerMatchGetState(), SoccerMatchGetTeamName(0).c_str(), SoccerMatchGetTeamName(1).c_str(), SoccerMatchGetWinScore());
+	if (SoccerMatchGetState() != SOCCERSTATE_ENTER || SoccerMatchGetTeamName(0) != "ほし") abort();
+	SoccerMatchAbort();
+	/* 範囲外・同じ番号の指定は最初の 2 件 */
+	strcpy(pNpc->pszNpcSpeech, "@s5,5");
+	SoccerReceptionTalk(E.pHuman, pNpc);
+	printf("soccercfg match3 state=%d teams=%s/%s\n", SoccerMatchGetState(), SoccerMatchGetTeamName(0).c_str(), SoccerMatchGetTeamName(1).c_str());
+	SoccerMatchAbort();
+
+	/* 保存して読み直しても同じ（読み込みは空の表に入れる作りなので、今の表を退避して空にしてから読む） */
+	{
+		SaveSubGameInfo();
+		std::vector<PSUBGAMEINFO> aOrig;
+		for (int i = 0; i < g_aSubaGameInfo.GetSize(); i ++) aOrig.push_back(g_aSubaGameInfo[i]);
+		int nBase = (int)aOrig.size();
+		g_aSubaGameInfo.RemoveAll();
+		LoadSubGameInfo();
+		PSUBGAMEINFO pLoad = (g_aSubaGameInfo.GetSize() == nBase) ? g_aSubaGameInfo[nBase - 1] : NULL;
+		PSUBGAME_SOCCERINFO pL = (pLoad && pLoad->byType == SUBGAMEID_SOCCER) ? (PSUBGAME_SOCCERINFO)pLoad->pInfo : NULL;
+		printf("soccercfg load ok=%d win=%d time=%d scoreY=%d teams=%s tactic7-name=%s tactic8=%d rules7=%d refreshed-teams=%d\n", pL != NULL, pL ? pL->byWinScore : -1, pL ? pL->wTimeSec : -1, pL ? pL->wScoreY : -1,
+			pL ? SoccerConfigToJson(pL).substr(SoccerConfigToJson(pL).find("\"teams\":"), 40).c_str() : "-", SoccerTacticGet(7) ? SoccerTacticGet(7)->strName.c_str() : "-", SoccerTacticGet(8) != NULL,
+			SoccerTacticGet(7) ? (int)SoccerTacticGet(7)->aRule.size() : -1, SoccerConfigGetTeamCount());
+		for (int i = 0; i < g_aSubaGameInfo.GetSize(); i ++) {
+			PSUBGAMEINFO pDel = g_aSubaGameInfo[i];
+			SAFE_DELETE_ARRAY(pDel->pInfo);
+			delete pDel;
+		}
+		g_aSubaGameInfo.RemoveAll();
+		for (int i = 0; i < nBase; i ++) g_aSubaGameInfo.Add(aOrig[i]);
+		SoccerConfigRefresh();
+		if (!pL) abort();
+	}
+
+	/* 設定を消す（byType 0）と、組み込みの既定（コート・勝ち点 5・10 分・既定の 2 チーム・作戦 1・2）に戻る */
+	{
+		std::string strStop = FlagGroupApi("subGame", nSub, "{\"byType\":0}");
+		printf("soccercfg stop ok=%d type=%d info=%d active=%d win=%d time=%u scoreY=%d teams=%d tactic7=%d tactic1=%d tactic2=%d\n", strStop.find("\"ok\":true") != std::string::npos, g_aSubaGameInfo[nSub]->byType,
+			g_aSubaGameInfo[nSub]->pInfo != NULL, SoccerConfigIsActive(), SoccerMatchGetWinScore(), (unsigned)SoccerMatchGetTimeLimitMs(), SoccerGetCourt().nScoreY, SoccerConfigGetTeamCount(),
+			SoccerTacticGet(7) != NULL, SoccerTacticGet(1) != NULL, SoccerTacticGet(2) != NULL);
+		strcpy(pNpc->pszNpcSpeech, "@s");
+		SoccerReceptionTalk(E.pHuman, pNpc);
+		printf("soccercfg match-default state=%d teams=%s/%s tactics=%d/%d win=%d\n", SoccerMatchGetState(), SoccerMatchGetTeamName(0).c_str(), SoccerMatchGetTeamName(1).c_str(),
+			SoccerMatchGetTacticID(0), SoccerMatchGetTacticID(1), SoccerMatchGetWinScore());
+		if (SoccerMatchGetState() != SOCCERSTATE_ENTER || SoccerMatchGetTeamName(0) != "あか" || SoccerMatchGetWinScore() != 5 || SoccerGetCourt().nScoreY != 62 || SoccerTacticGet(7)) abort();
+		SoccerMatchAbort();
+	}
+	/* 止めた枠は、もう一度サッカーにして使い回せる（省いた項目は既定値）。止めてから消す */
+	{
+		std::string strReuse = FlagGroupApi("subGame", nSub, "{\"byType\":9}");
+		PSUBGAME_SOCCERINFO pR = (g_aSubaGameInfo[nSub]->byType == SUBGAMEID_SOCCER) ? (PSUBGAME_SOCCERINFO)g_aSubaGameInfo[nSub]->pInfo : NULL;
+		printf("soccercfg reuse ok=%d info=%d win=%d teams=%d tactic1=%d\n", strReuse.find("\"ok\":true") != std::string::npos, pR != NULL, pR ? pR->byWinScore : -1, SoccerConfigGetTeamCount(), SoccerTacticGet(1) != NULL);
+		/* docs/soccer.md に載せた「既定の作戦 2 種」の JSON が、組み込みの既定（SoccerTacticDefaults）と同じ表になる */
+		{
+			const char *pszDefJson = R"JSONEND([{"id":1,"name":"押し継ぎ型","desc":"追い手と受け手の2人で押し継ぎ、守りの1人はゴール前に残る","roles":["chaser","relay","keeper"],"params":{"chaserX":4,"chaserY":65,"relayX":6,"relayY":64,"backX":3,"backY":66,"keeperX":1,"keeperY":65},"rules":[{"name":"敵が押している自陣","when":[{"type":"pusherEnemy"},{"type":"ballOwn"}],"do":[{"act":"pushAround"},{"act":"waitReturn","param":"back"},{"act":"hold"}]},{"name":"敵陣の壁際で押し継ぎ","when":[{"type":"ballEnemy"},{"type":"ballWall","value":1},{"type":"pusherOwn"}],"do":[{"act":"pushAround"},{"act":"receive"},{"act":"hold"}]},{"name":"受け手が近い","when":[{"type":"nearest","role":"relay"},{"type":"ballEnemy"}],"do":[{"act":"tap"},{"act":"pushAround"},{"act":"hold"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"switchPush","param":"relay"},{"act":"hold"}]}]},{"id":2,"name":"守り重視型","desc":"1人が追い、2人はゴール前と中央に残る","roles":["chaser","keeper","mid"],"params":{"chaserX":4,"chaserY":65,"keeperX":1,"keeperY":64,"midX":4,"midY":66,"waitX":5,"waitY":65},"rules":[{"name":"負けていて残りわずか","when":[{"type":"remainLe","value":60},{"type":"diffLe","value":-1}],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"pushAround"}]},{"name":"壁際で戻り球","when":[{"type":"ballWall"},{"type":"pusherEnemy"}],"do":[{"act":"waitReturn","param":"wait"},{"act":"hold"},{"act":"hold"}]},{"name":"敵に押されている自陣","when":[{"type":"ballOwn"},{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"cutBack"}]},{"name":"中央","when":[{"type":"ballCenter","value":1}],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"tap"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"hold"}]}]}])JSONEND";
+			std::string strDef = FlagGroupApi("subGame", nSub, (std::string("{\"detail\":{\"tactics\":") + pszDefJson + "}}").c_str());
+			std::vector<SOCCERTACTIC> aDef;
+			SoccerTacticDefaults(aDef);
+			int nSame = strDef.find("\"ok\":true") != std::string::npos;
+			for (size_t i = 0; i < aDef.size(); i ++) {
+				const SOCCERTACTIC *pG = SoccerTacticGet(aDef[i].nID);
+				if (!pG || pG->strName != aDef[i].strName || pG->aRole != aDef[i].aRole || pG->mapParam != aDef[i].mapParam || pG->aRule.size() != aDef[i].aRule.size()) { nSame = 0; continue; }
+				for (size_t j = 0; j < pG->aRule.size(); j ++) {
+					const SOCCERRULE &A = pG->aRule[j], &B = aDef[i].aRule[j];
+					if (A.strName != B.strName || A.aCond.size() != B.aCond.size() || A.aAct.size() != B.aAct.size()) { nSame = 0; continue; }
+					for (size_t k = 0; k < A.aCond.size(); k ++) if (A.aCond[k].nType != B.aCond[k].nType || A.aCond[k].nValue != B.aCond[k].nValue || A.aCond[k].strRole != B.aCond[k].strRole || A.aCond[k].bNot != B.aCond[k].bNot) nSame = 0;
+					for (size_t k = 0; k < A.aAct.size(); k ++) if (A.aAct[k].nType != B.aAct[k].nType || A.aAct[k].strParam != B.aAct[k].strParam) nSame = 0;
+				}
+			}
+			printf("soccercfg doc-default-tactics same=%d\n", nSame);
+			if (!nSame) abort();
+		}
+		FlagGroupApi("subGame", nSub, "{\"byType\":0}");
+		printf("soccercfg reuse stop type=%d active=%d\n", g_aSubaGameInfo[nSub]->byType, SoccerConfigIsActive());
+	}
+	/* 後始末：枠（種別なし）を表から外して、元の個数に戻す */
+	{
+		PSUBGAMEINFO pDel = g_aSubaGameInfo[nSub];
+		g_aSubaGameInfo.RemoveAt(nSub);
+		SAFE_DELETE_ARRAY(pDel->pInfo);
+		delete pDel;
+		SaveSubGameInfo();
+		SoccerConfigRefresh();
+		printf("soccercfg cleanup count-same=%d\n", g_aSubaGameInfo.GetSize() == nSub);
+	}
+	delete [] pNpc->pszNpcSpeech;
+	pNpc->pszNpcSpeech = NULL;
+	std::vector<SOCCERTACTIC> aDefBack;
+	SoccerTacticDefaults(aDefBack);
+	SoccerTacticLoad(aDefBack);
+}
+
 static void TestSoccerMatch(void)
 {
 	printf("== SOCCER MATCH ==\n");
@@ -1392,6 +1642,11 @@ static void TestSoccerMatch(void)
 		if (SoccerMatchGetState() != SOCCERSTATE_GREET || nLined != 6 || nTick < 59) abort();
 		SoccerMatchAbort();
 		E.awMap[Court.nGateX + Court.nGateY * 57] = wWallSave;
+	}
+
+	/* サブゲーム情報のサッカー設定（byType 9）：データ API で足す→次の試合から新しい設定（勝ち点・チーム名・作戦）・不正は断る・止めると既定に戻る */
+	{
+		TestSoccerConfig(E);
 	}
 
 	TestSoccerEnvEnd(E);

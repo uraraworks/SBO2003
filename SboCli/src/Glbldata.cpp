@@ -598,6 +598,7 @@ const char *aSubGameNameTbl[] = {
 	"ピンボール",
 	"迷路対戦の台",					/* 7 SUBGAMEID_MAZETABLE */
 	"SBOじゃん",					/* 8 SUBGAMEID_JANJAN */
+	"サッカー",						/* 9 SUBGAMEID_SOCCER（設定はデータ API で編集。この窓には種別だけ出る） */
 	"z"
 };
 

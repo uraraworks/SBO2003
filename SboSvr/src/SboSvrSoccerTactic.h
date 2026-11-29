@@ -90,6 +90,7 @@ typedef struct _SOCCERRULE {
 typedef struct _SOCCERTACTIC {
 	int							nID;							/* 作戦の番号 */
 	std::string					strName;						/* 作戦の名前 */
+	std::string					strDesc;						/* 説明（管理用。判断には使わない） */
 	std::vector<std::string>	aRole;							/* 役割名のリスト（選手 i が aRole[i]。選手が多ければ最後の役割） */
 	std::map<std::string, int>	mapParam;						/* 数値（名前→値） */
 	std::vector<SOCCERRULE>		aRule;							/* 上から評価 */
@@ -100,6 +101,13 @@ typedef struct _SOCCERTACTIC {
 extern void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic);			/* 組み込みの既定 2 種（id1 押し継ぎ型・id2 守り重視型）を返す */
 extern int  SoccerTacticLoad(const std::vector<SOCCERTACTIC> &aTactic);			/* 表を丸ごと入れ替える（役割の無い作戦・番号が負の作戦は捨てる。戻り値＝読めた数）。読み込み前は既定が入っている */
 extern const SOCCERTACTIC *SoccerTacticGet(int nID);							/* 最新の表から引く（無ければ NULL。次に Load するまで有効） */
+extern const SOCCERTACTIC *SoccerTacticFirst(void);								/* 表の先頭（空なら NULL。引く番号が表に無い時の代わり） */
+
+/* 部品の名前（データ API・設定の JSON で使う名前。未知の名前は -1 / NULL） */
+extern const char *SoccerCondName(int nType);									/* SCOND_* → 名前（範囲外は NULL） */
+extern int  SoccerCondFromName(const char *pszName);							/* 名前 → SCOND_*（無ければ -1） */
+extern const char *SoccerActName(int nType);									/* SACT_* → 名前 */
+extern int  SoccerActFromName(const char *pszName);								/* 名前 → SACT_* */
 
 /* 指揮役の判断 */
 class SoccerField

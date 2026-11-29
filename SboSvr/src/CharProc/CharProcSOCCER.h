@@ -26,13 +26,18 @@ typedef struct _SOCCERCOURT {
 	int		nGoalY1, nGoalY2;											/* ゴールの縦の範囲（左端 nX1 と右端 nX2 のこの行がゴール） */
 	int		nBallX, nBallY;												/* ボールの定位置（ゴール後に戻す） */
 	int		nGateX, nGateY;												/* 入口のマス（床の外の、床に隣り合うマス。選手が出入りする） */
+	int		nScoreY;													/* 得点板 NPC の行（この行の ±1 行を探す） */
 } SOCCERCOURT, *PSOCCERCOURT;
 
-inline const SOCCERCOURT &SoccerGetCourt(void)
+/* 組み込みの既定のコート（サブゲーム情報にサッカーの設定が無い時に使う） */
+inline const SOCCERCOURT &SoccerGetCourtDefault(void)
 {
-	static const SOCCERCOURT Court = {7, 32, 63, 42, 67, 64, 66, 37, 65, 37, 62};
+	static const SOCCERCOURT Court = {7, 32, 63, 42, 67, 64, 66, 37, 65, 37, 62, 62};
 	return Court;
 }
+
+/* 今のコート（サブゲーム情報のサッカーの設定があればそれ。試合の間は変わらず、次の試合開始から新しい値。SboSvrSoccerConfig.cpp） */
+extern const SOCCERCOURT &SoccerGetCourt(void);
 
 /* ========================================================================= */
 /* クラス宣言																 */

@@ -11,6 +11,10 @@
  *   NPC発生から出る敵と同じく dwParentTblID を「親あり」にして（自分自身の番号）、保存の対象から外す（CheckSaveChar）。
  *   試合中の選手は CCharProcSOCCER の個別の判断をやめ、指揮役（SoccerMatchProc → SoccerTacticDecide）に従う。
  *
+ * 設定：コート・登場場所・ルール（勝ち点・試合時間・案内）・チーム・作戦の表は、サブゲーム情報（SUBGAMEID_SOCCER。SboSvrSoccerConfig.h・docs/soccer.md）から読む。
+ *   無ければ組み込みの既定（SoccerGetCourtDefault・SoccerGetEntryDefault・SOCCER_WIN_SCORE・SOCCER_TIME_LIMIT_MS・SoccerTeamDefault・SoccerTacticDefaults）。
+ *   作戦の表は設定を変えるとすぐ入れ替わり、そのほかは次の試合開始（試合が終わった時）から切り替わる。
+ *
  * きっかけ：台詞が "@s" の NPC（サッカー受付）に話しかけると SoccerReceptionTalk が試合を始める。
  *   受付 NPC の配置は管理者ウィンドウ・データ API から（台詞を "@s" にするだけ）。
  *   コートに人間のプレイヤーがいる間は始めない。試合中にマップから人がいなくなったら、すぐ片付ける。
@@ -34,13 +38,17 @@ typedef struct _SOCCERENTRY {
 	int		anSpawnStep[2];										/* 2 人目以降が並ぶ向き（-1=左・+1=右） */
 } SOCCERENTRY;
 
-inline const SOCCERENTRY &SoccerGetEntry(void)
+/* 組み込みの既定（サブゲーム情報にサッカーの設定が無い時に使う） */
+inline const SOCCERENTRY &SoccerGetEntryDefault(void)
 {
 	static const SOCCERENTRY Entry = {69, {36, 38}, {-1, 1}};
 	return Entry;
 }
 
-/* 試合の長さ・勝ち点 */
+/* 今の登場場所（サブゲーム情報のサッカーの設定があればそれ。SoccerGetCourt と同じく、次の試合開始から新しい値。SboSvrSoccerConfig.cpp） */
+extern const SOCCERENTRY &SoccerGetEntry(void);
+
+/* 試合の長さ・勝ち点（組み込みの既定。設定があればサブゲーム情報の値を試合開始時に使う） */
 #define SOCCER_TIME_LIMIT_MS	(10 * 60 * 1000)				/* 試合時間（あいさつの後の最初のプレイから数える） */
 #define SOCCER_WIN_SCORE		(5)								/* 先取で終わる点 */
 #define SOCCER_JUDGE_MS			(500)							/* 指揮役の判断の間隔 */
@@ -79,14 +87,15 @@ enum {
 };
 
 extern SoccerTeam SoccerTeamDefault(int nTeam);									/* 既定のチーム（0=あか・1=あお） */
-extern int  SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1);	/* 試合を始める（SOCCER_START_*）。チーム 0 は左のゴールを守って右へ攻める */
+extern int  SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1);	/* 試合を始める（SOCCER_START_*）。チーム 0 は左のゴールを守って右へ攻める。始める時に、保留中のコート・ルールの設定へ切り替える */
 extern void SoccerMatchProc(void);												/* 周期処理（メインループから毎回呼ぶ。判断は SOCCER_JUDGE_MS ごと） */
 extern void SoccerMatchAbort(void);												/* 試合を今すぐ片付ける（選手を消してボールを定位置へ） */
 extern BOOL SoccerMatchIsPlayer(PCHARINFO pChar);								/* 試合中の選手か（試合中の選手は指揮役に従う） */
 
 /* 受付（台詞が "@s" の NPC） */
 extern BOOL SoccerIsReceptionNpc(PCHARINFO pNpc);								/* サッカー受付か */
-extern void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc);				/* 話しかけられた：既定の 2 チームで試合を始める（始められなければ理由を伝える） */
+extern void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc);				/* 話しかけられた：設定のチームから 2 つ選んで試合を始める（始められなければ理由を伝える）。台詞 "@s<左チーム番号>,<右チーム番号>" で指定、無ければ最初の 2 件（設定が無ければ既定の 2 チーム） */
+extern BOOL SoccerReceptionParse(const char *pszSpeech, int *pnTeam0, int *pnTeam1);	/* 台詞を読む（"@s" だけ=FALSE・番号は -1。"@s1,2"=TRUE・番号） */
 
 /* コートのマスの判定（CCharProcSOCCER の単体練習と、指揮役が共有する） */
 extern BOOL SoccerInCourt(int x, int y);										/* コートの床の範囲内か */
@@ -96,6 +105,12 @@ extern BOOL SoccerCellFree(PCHARINFO pMover, int x, int y);						/* 歩けて、
 extern BOOL SoccerBallCellFree(PCHARINFO pBall, int x, int y);					/* ボールが入れて（ゴールの「隠れる」マスも含む）、イベント・ほかのキャラが重なっていないか */
 extern BOOL SoccerTryStep(PCHARINFO pChar, int nDirection, BOOL bCourtOnly);	/* 指定の向きへ 1 歩（進めなければ FALSE）。bCourtOnly=TRUE ならコートの外へは出ない */
 extern BOOL SoccerResetBall(PCHARINFO pBall, BOOL bCheckBlock);					/* ボールを定位置へ戻す（bCheckBlock=TRUE で、定位置にほかの NPC がいれば戻さず FALSE） */
+
+/* ルール（試合開始時に決まる。テスト用にも使う） */
+extern int  SoccerMatchGetWinScore(void);										/* 先取で終わる点（試合中はその試合の値、待機中は今の設定の値） */
+extern DWORD SoccerMatchGetTimeLimitMs(void);									/* 試合時間（ミリ秒。同上） */
+extern std::string SoccerMatchGetTeamName(int nTeam);							/* 試合中のチーム名 */
+extern int  SoccerMatchGetTacticID(int nTeam);									/* 試合中のチームの作戦番号 */
 
 /* テスト用 */
 extern int  SoccerMatchGetState(void);											/* SOCCERSTATE_* */

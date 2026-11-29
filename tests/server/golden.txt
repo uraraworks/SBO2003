@@ -334,6 +334,42 @@ alone case=1 before-state=3 players=6 save-mid-same=1 -> state=0 players=0 ball=
 top-gate enter ticks=54 state=2 min-y=61 first-via-gate=6
 top-gate leave ticks=38 state=0 players=0 via-gate=1
 closed-gate ticks=60 state=2 in-court=6
+soccercfg none soccer-infos=0 active=0 win=5 time=600000 teams=0 court-scoreY=62
+soccercfg bad unknown-cond ng=1 reason=1
+soccercfg bad unknown-act ng=1 reason=1
+soccercfg bad rules-33 ng=1 reason=1
+soccercfg bad nearest-role ng=1 reason=1
+soccercfg bad too-many-acts ng=1 reason=1
+soccercfg bad no-roles ng=1 reason=1
+soccercfg bad dup-id ng=1 reason=1
+soccercfg bad win-zero ng=1 reason=1
+soccercfg bad time-short ng=1 reason=1
+soccercfg bad team-tactic-missing ng=1 reason=1
+soccercfg bad team-one ng=1 reason=1
+soccercfg bad gate-inside ng=1 reason=1
+soccercfg bad unknown-key ng=1 reason=1
+soccercfg bad unknown-top ng=1 reason=1
+soccercfg bad total ng=14 reason=14 count-same=1 tactic7=0 first={"ok":false,"error":"tactics[0].rules[0].when[0].type の「ballMid」は知らない条件です（使えるのは ballOwn, ballEnemy, ballWall, ballCenter, pusherOwn, pusherEnemy, pusherNone, nearest, remainLe, remainGe, diffGe, diffLe）"}
+soccercfg preview ok=1 count-same=1 tactic7=0 win=5
+soccercfg rules-32 ok=1
+soccercfg add ok=1 info=1 win=2 time=120 court-map=7 gate=37,62 tactic7=1 tactic8=1 tactic1=0 teams=2 active=1
+soccercfg get typeName=1 teams=1 tactics=1 rules=1
+soccercfg admin-window sent=1 size=1 type=9 still=1
+soccercfg parse a=1(1,0) none=0(-1) bad=0 is-reception=1
+soccercfg match state=1 teams=つき/ほし tactics=7/8 win=2 time=120000 court-scoreY=62
+soccercfg players つきA grp=6 / ほしC grp=5
+soccercfg change-in-match ok=1 win=2 court-scoreY=62 tactic7-name=追う型2 config-win=3
+soccercfg finish ticks=94 state=7 score=2-0
+soccercfg after-match state=0 win=3 court-scoreY=61
+soccercfg match2 state=1 teams=ほし/つき win=3
+soccercfg match3 state=1 teams=ほし/つき
+soccercfg load ok=1 win=3 time=120 scoreY=61 teams="teams":[{"name":"ほし","wGrpID":5,"ta tactic7-name=追う型2 tactic8=1 rules7=1 refreshed-teams=2
+soccercfg stop ok=1 type=0 info=0 active=0 win=5 time=600000 scoreY=62 teams=0 tactic7=0 tactic1=1 tactic2=1
+soccercfg match-default state=1 teams=あか/あお tactics=1/2 win=5
+soccercfg reuse ok=1 info=1 win=5 teams=0 tactic1=1
+soccercfg doc-default-tactics same=1
+soccercfg reuse stop type=0 active=0
+soccercfg cleanup count-same=1
 env restored chars=1 save=1
 == world chars=884 pc=0 npc=884 maps=116 ==
 npctype 1 count 501
