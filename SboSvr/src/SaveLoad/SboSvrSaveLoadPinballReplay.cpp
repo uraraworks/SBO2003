@@ -6,10 +6,10 @@
 /* ========================================================================= */
 /*
  * 保存先は SBODATA/SboDataPinballReplay.dat。ハイスコアの記録と同じ「カラム単位」の形式（SboSvrSaveLoadPinballRecord.cpp と同じ作り）。
- * 1 件＝ランキング上位の 1 回のゲームのリプレイ。物理の版（dwPhysVer。common/Pinball.h の PB_PHYSICS_VER）・ゲーム種別・名前・日時・得点・
+ * 1 件＝1 回のゲームのリプレイ（リプレイ自身の得点上位 10 件。台全体で 1 つの枠）。物理の版（dwPhysVer。common/Pinball.h の PB_PHYSICS_VER）・ゲーム種別・名前・日時・得点・
  * 乱数の種・盤の種類（盤番号・絵・設定 Cfg・形 Shape）・入力の記録（dwKeyCount 個。1 個＝6 バイト：ステップ数 4 ＋ キー 3 ビット・溜め時間 10 ビットの 2）。
  * 読み込み時、版が今と違うものは PinballReplayConvert で直せれば直し、直せなければそのまま持つ（再生の一覧には出ない。ファイルは消さない＝次の保存でも書き戻す）。
- * 読み込んだ後、ランキングに載っていないものは捨てる（ランキングは先に読み込む）。ファイルが無い時は 0 件（1 件も無く、ファイルも無い時は保存しても作らない）。
+ * 読み込んだ後、得点の高い順（同点は読んだ順）に整えて 10 件までにする。ファイルが無い時は 0 件（1 件も無く、ファイルも無い時は保存しても作らない）。
  * 知らないカラムは読み飛ばし、無いカラムは 0 のまま読める。
  */
 #include "include.h"
@@ -338,7 +338,6 @@ BOOL SavePinballReplay(void)
 	std::vector<PINBALLREPFILE> aData;
 	int i, j, nCount;
 
-	PinballReplaySync ();		/* ランキングから落ちたものは保存しない */
 	nCount = (int)g_aPinballReplay.size ();
 	MakeFileName (szFile, "SboDataPinballReplay.dat");
 	/* 1 件も無く、ファイルも無い時は作らない（公開リポジトリにはデータを置かない） */
@@ -396,7 +395,7 @@ BOOL SavePinballReplay(void)
 
 /* ========================================================================= */
 /* 関数名：LoadPinballReplay													 */
-/* 内容：ピンボールのリプレイの読み込み（ファイルが無い時は 0 件）。ランキングを先に読み込んでおくこと	 */
+/* 内容：ピンボールのリプレイの読み込み（ファイルが無い時は 0 件）。	 */
 /* ========================================================================= */
 BOOL LoadPinballReplay(void)
 {
@@ -458,7 +457,7 @@ BOOL LoadPinballReplay(void)
 		PinballReplayConvert (D);	/* 古い版を今の版に直せるなら直す（今は変換なし。直せなくても持つ＝再生の一覧に出ないだけ） */
 		g_aPinballReplay.push_back (D);
 	}
-	PinballReplaySync ();
+	PinballReplayNormalize (g_aPinballReplay);	/* 得点順・10 件まで */
 	return TRUE;
 }
 

@@ -4,9 +4,9 @@
 /* ========================================================================= */
 /*
  * 仕様は docs/pinball.md の「リプレイ」。入力の記録と再生の中身は common/PinballReplay.h。
- * ランキング（ハイスコア g_PinballScoreRec）の上位 10 件のうち、ひとり用のゲームで出た得点のリプレイだけを持つ。
- * 名前と得点がランキングの 1 件と同じものだけが残る（ランキングから落ちる・同じ名前の良い記録で上書きされると消える）。
- * 再生の順番：順番（既定。1 位から順に、最後まで行ったら 1 位へ）・ランダム・順位指定。
+ * ひとり用のゲームで出た得点のリプレイを、リプレイ自身の上位 10 件（台全体で 1 つの枠。得点の高い順、同点は古い方が上）だけ持つ。
+ * 10 件未満なら必ず保存、10 件いっぱいなら最下位より高い得点の時だけ保存して最下位を押し出す。ランキング（記録）の判定とは独立。
+ * 再生の順番：順番（既定。1 位から順に、最後まで行ったら 1 位へ）・ランダム・順位指定（順位はリプレイ内の順位）。
  */
 #include "include.h"
 #include "Glbldata.h"
@@ -49,70 +49,38 @@ void PinballReplayDateString(char *pszOut, int nSize)
 	pszOut[nSize - 1] = 0;
 }
 
-/* ランキング（ハイスコア）の何位か（0=載っていない）。名前と得点が同じもの */
-static int RankOf(const PinballReplayData &D)
-{
-	int i;
-
-	for (i = 0; i < g_PinballScoreRec.nCount; i ++) {
-		if (PuzzleRecordList::SameName (g_PinballScoreRec.aRec[i].szName, D.szName) && (g_PinballScoreRec.aRec[i].dwValue == D.dwScore)) {
-			return i + 1;
-		}
-	}
-	return 0;
-}
-
-void PinballReplaySync(void)
-{
-	int i;
-
-	for (i = (int)g_aPinballReplay.size () - 1; i >= 0; i --) {
-		if (RankOf (g_aPinballReplay[i]) == 0) {
-			g_aPinballReplay.erase (g_aPinballReplay.begin () + i);
-		}
-	}
-}
-
 int PinballReplayAdd(PinballReplayData &D)
 {
-	int i;
-
-	if ((D.aKey.empty ()) || ((int)D.aKey.size () > PBR_KEY_MAX) || (RankOf (D) == 0)) {
+	if ((D.aKey.empty ()) || ((int)D.aKey.size () > PBR_KEY_MAX)) {
 		return 0;
+	}
+	/* リプレイ自身の上位 10 件に入らない得点は、再生する前に捨てる */
+	{
+		std::vector<PinballReplayData> aTry = g_aPinballReplay;
+
+		if (PinballReplayInsert (aTry, D) == 0) {
+			return 0;
+		}
 	}
 	/* 再生して、得点が合うものだけ残す（記録に漏れがあるリプレイを出さない） */
 	if (!PinballReplayVerify (D)) {
 		return 0;
 	}
-	/* 同じ名前の古い記録は、ランキング側で置き換わっているので消える（Sync）。念のため同じ名前を先に外す */
-	for (i = (int)g_aPinballReplay.size () - 1; i >= 0; i --) {
-		if (PuzzleRecordList::SameName (g_aPinballReplay[i].szName, D.szName)) {
-			g_aPinballReplay.erase (g_aPinballReplay.begin () + i);
-		}
-	}
-	g_aPinballReplay.push_back (D);
-	PinballReplaySync ();
-	return 1;
+	return PinballReplayInsert (g_aPinballReplay, D);
 }
 
 int PinballReplayPlaylist(int *panIdx, int *panRank, int nMax)
 {
-	int nRank, i, n = 0;
+	int i, n = 0;
 
-	for (nRank = 1; nRank <= g_PinballScoreRec.nCount; nRank ++) {
-		for (i = 0; i < (int)g_aPinballReplay.size (); i ++) {
-			const PinballReplayData &D = g_aPinballReplay[i];
-
-			if (!D.Playable () || (RankOf (D) != nRank)) {
-				continue;
-			}
-			if (n < nMax) {
-				if (panIdx) panIdx[n] = i;
-				if (panRank) panRank[n] = nRank;
-				n ++;
-			}
-			break;
+	/* 一覧は得点の高い順なので、添字 + 1 がリプレイ内の順位 */
+	for (i = 0; (i < (int)g_aPinballReplay.size ()) && (n < nMax); i ++) {
+		if (!g_aPinballReplay[i].Playable ()) {
+			continue;
 		}
+		if (panIdx) panIdx[n] = i;
+		if (panRank) panRank[n] = i + 1;
+		n ++;
 	}
 	return n;
 }

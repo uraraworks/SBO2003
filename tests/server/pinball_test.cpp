@@ -935,6 +935,40 @@ int main()
 				CHECK (memcmp (&E.Cfg, &D.Cfg, sizeof (E.Cfg)) == 0 && memcmp (&E.Shape, &D.Shape, sizeof (E.Shape)) == 0);
 			}
 		}
+		/* リプレイ自身の上位 10 件：10 件未満は必ず入る・いっぱいなら最下位より高い時だけ入って押し出す・同点は古い方を残す */
+		{
+			std::vector<PinballReplayData> aList;
+			PinballReplayData R;
+			int i;
+
+			for (i = 0; i < PBR_KEEP_MAX; i ++) {
+				R.dwScore = (i == 0) ? 5 : 100 + i * 10;		/* 5 点でも 10 件未満なら入る */
+				R.nBoard = i;
+				CHECK (PinballReplayInsert (aList, R) > 0);
+			}
+			CHECK ((int)aList.size () == PBR_KEEP_MAX && aList.back ().dwScore == 5 && aList[0].dwScore == 190);
+			R.dwScore = 5; R.nBoard = 99;
+			CHECK (PinballReplayInsert (aList, R) == 0);		/* 最下位と同点は入らない */
+			R.dwScore = 4;
+			CHECK (PinballReplayInsert (aList, R) == 0);		/* 最下位より低い */
+			R.dwScore = 6; R.nBoard = 98;
+			CHECK (PinballReplayInsert (aList, R) == PBR_KEEP_MAX);		/* 最下位より高い：入って最下位（5 点）を押し出す */
+			CHECK ((int)aList.size () == PBR_KEEP_MAX && aList.back ().nBoard == 98 && aList.back ().dwScore == 6);
+			R.dwScore = 190; R.nBoard = 97;
+			CHECK (PinballReplayInsert (aList, R) == 2 && aList[0].nBoard == 9 && aList[1].nBoard == 97);		/* 同点は古い方が上 */
+			CHECK ((int)aList.size () == PBR_KEEP_MAX);
+			/* 読み込み後の整え方：順不同・多すぎても、得点順・10 件まで */
+			{
+				std::vector<PinballReplayData> aRaw;
+
+				for (i = 0; i < 14; i ++) {
+					R.dwScore = (unsigned int)((i * 5) % 14);
+					aRaw.push_back (R);
+				}
+				PinballReplayNormalize (aRaw);
+				CHECK ((int)aRaw.size () == PBR_KEEP_MAX && aRaw[0].dwScore == 13 && aRaw.back ().dwScore == 4);
+			}
+		}
 		/* 記録の上限：超えたら保存しない印 */
 		{
 			PinballReplayRec Rec;

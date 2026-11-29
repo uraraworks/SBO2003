@@ -28,7 +28,7 @@
  *   勝った側は席に残ってひとり用に戻り（次の乱入を受け付ける）、負けた側は席を立つ。連勝は台（席）ごと。
  *   両方の盤は、対戦相手と近くの人の全員に届く（相手の盤は後追い補間で描く）。
  *   ゲームの結果（得点・勝敗・連勝）は FinishResult の 1 か所に集めてある（記録＝ランキングはそこで足す）。
- * リプレイ（ひとり用のゲームでランキング TOP10 に入った時だけ。docs/pinball.md の「リプレイ」）：
+ * リプレイ（ひとり用のゲームで、リプレイ自身の上位 10 件に入った時だけ。docs/pinball.md の「リプレイ」）：
  *   遊んでいる間、入力（何ステップ目に何のキーか）を台の Rec に記録し、ゲームオーバーでハイスコアに載ったら FinishResult から保存する
  *   （SboSvrPinballReplay.cpp）。席が空いている台（待機中）の近くに人がいる間だけ、見えない仮想のゲーム（PinballReplayPlay）で
  *   記録した盤の入力を流し、遊んでいる台と同じ CMD_PINBALLSTATE で配信する（byIdle に PINBALLIDLE_REPLAY を付け、末尾に CMDPARA_PINBALLREPLAY）。
@@ -233,9 +233,8 @@ static void ReplaySave(const PINBALLRESULT &R);
 static void FinishResult(const PINBALLRESULT &R)
 {
 	if (R.nKind == PBRESULT_SOLO) {
-		if (PinballRecordScore (R.szName, R.dwScore) > 0) {
-			ReplaySave (R);		/* ランキングに入った時だけリプレイを保存する */
-		}
+		PinballRecordScore (R.szName, R.dwScore);
+		ReplaySave (R);			/* リプレイは、ランキングとは別に、リプレイ自身の上位 10 件に入るかで保存する */
 	} else if (R.nKind == PBRESULT_WIN) {
 		PinballRecordStreak (R.szName, (DWORD)R.nStreak);
 	}
@@ -260,7 +259,7 @@ static void ReportResult(const PINBALLTABLE &Table, PCHARINFO pChar, int nKind, 
 	FinishResult (R);
 }
 
-/* ひとり用のゲームのリプレイを保存する（ランキングに入った時）。盤の種類（盤番号・絵・設定・形）と物理の版も記録する。
+/* ひとり用のゲームのリプレイを保存する（リプレイの上位 10 件に入る時）。盤の種類（盤番号・絵・設定・形）と物理の版も記録する。
    入力が多すぎる・再生して得点が合わない記録は保存しない（PinballReplayAdd が確かめる） */
 static void ReplaySave(const PINBALLRESULT &R)
 {
@@ -1561,7 +1560,7 @@ void PinballRecordClear(void)
 {
 	g_PinballScoreRec.Clear ();
 	g_PinballStreakRec.Clear ();
-	PinballReplayClear ();		/* リプレイも（ランキングに載っていないものは持たない） */
+	PinballReplayClear ();		/* リプレイも空にする（読み込みで入れ直す） */
 }
 
 int PinballRecordScore(LPCSTR pszName, DWORD dwScore)

@@ -383,7 +383,7 @@ BOOL LoadPinballRecord(void)
 			g_PinballStreakRec.Add (szName, p->dwValue, p->dwDate);
 		}
 	}
-	LoadPinballReplay ();		/* リプレイは、ランキングを読み込んだ後に読む（載っていないものは捨てる） */
+	LoadPinballReplay ();		/* リプレイも読む（ランキングとは独立） */
 	return TRUE;
 }
 

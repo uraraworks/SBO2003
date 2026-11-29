@@ -26,6 +26,7 @@
 #define PBR_DATE_BUF		(24)		/* 日時の欄（"2026/11/29 12:34" 終端込み） */
 #define PBR_STEP_MAX		(PB_STEP_HZ * 3600)		/* 再生・検証で回すステップの上限（1 時間。これを超えたら壊れた記録とみなす） */
 #define PBR_SHAPE_INTS		(10 + PB_SHAPE_BUMPERS * 2 + PB_SHAPE_TARGETS * 3)	/* Shape を並べた整数の数 */
+#define PBR_KEEP_MAX		(10)		/* 保存するリプレイの数（得点の高い順に 10 件。台全体で 1 つの枠） */
 #define PBR_CFG_INTS		(6)			/* Cfg を並べた整数の数 */
 
 /* 記録する入力 */
@@ -74,7 +75,7 @@ struct PinballReplayData {
 	int				nGame;							/* ゲーム種別（PBR_GAME_*） */
 	char			szName[PBR_NAME_BUF];			/* プレイヤー名（記録した時点の文字列） */
 	char			szDate[PBR_DATE_BUF];			/* 日時（記録した時点の文字列） */
-	unsigned int	dwScore;						/* 得点（ランキングに載った値） */
+	unsigned int	dwScore;						/* 得点 */
 	unsigned int	dwSeed;							/* 乱数の種（ひとり用は 0。再生の盤に渡す） */
 	int				nBoard;							/* 盤番号（台のサブゲーム情報の番号。盤を選べる仕組みの番号が入る） */
 	int				nArt;							/* 絵のセット番号 */
@@ -128,6 +129,37 @@ struct PinballReplayData {
 		return (nPhysVer == PB_PHYSICS_VER) && (nGame == PBR_GAME_PINBALL) && !aKey.empty ();
 	}
 };
+
+/* リプレイの一覧（得点の高い順。同点は古い方が上）に 1 件足す：10 件未満なら必ず入り、10 件いっぱいなら最下位より高い時だけ
+   入って最下位を押し出す（同点は古い方を残すので入らない）。入った順位（1〜）を返し、入らなければ 0。ランキング（記録）とは無関係 */
+static inline int PinballReplayInsert(std::vector<PinballReplayData> &aList, const PinballReplayData &D)
+{
+	int nPos = 0;
+
+	while ((nPos < (int)aList.size ()) && (aList[nPos].dwScore >= D.dwScore)) {
+		nPos ++;
+	}
+	if (nPos >= PBR_KEEP_MAX) {
+		return 0;
+	}
+	aList.insert (aList.begin () + nPos, D);
+	if ((int)aList.size () > PBR_KEEP_MAX) {
+		aList.resize (PBR_KEEP_MAX);
+	}
+	return nPos + 1;
+}
+
+/* 読み込んだ一覧を整える（得点の高い順・同点は読んだ順＝古い方が上・10 件まで） */
+static inline void PinballReplayNormalize(std::vector<PinballReplayData> &aList)
+{
+	std::vector<PinballReplayData> aNew;
+	size_t i;
+
+	for (i = 0; i < aList.size (); i ++) {
+		PinballReplayInsert (aNew, aList[i]);
+	}
+	aList.swap (aNew);
+}
 
 /* 古い版の記録を今の版に直す枠。直せたら 1。今は変換が無いので、版が合うものだけ 1。
    物理を変えて版を上げる時、古い版の入力をそのまま今の物理で再生して同じ結果になる（＝変換不要）と確かめられたものは、
