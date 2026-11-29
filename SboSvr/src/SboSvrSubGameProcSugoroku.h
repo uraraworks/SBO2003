@@ -37,6 +37,7 @@ extern void SubLand_Buy(PSUBGAME_SUGOROKUINFO, DWORD, BOOL);					/* 空き地を
 extern void SubLand_OnLeave(PSUBGAME_SUGOROKUINFO, DWORD);						/* 参加者が抜けた（脱落） */
 extern void SubLand_SendTo(PSUBGAME_SUGOROKUINFO, DWORD);						/* 1 人へ盤の状態を送る */
 extern void SubLand_SendNone(PCHARINFO);										/* 盤の重ね描きを消させる */
+extern void SubLand_Watch(PSUBGAME_SUGOROKUINFO, DWORD);							/* 盤の近くにいる人（参加していない人）に、開始前の盤・遊んでいる盤を見せる */
 extern LandGame *SubLand_GetGame(PSUBGAME_SUGOROKUINFO);						/* ルールの状態（テスト・調べる用。進行が無ければ NULL） */
 
 /* Copyright(C)URARA-works 2003-2005 */

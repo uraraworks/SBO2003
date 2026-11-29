@@ -85,6 +85,12 @@ typedef struct _PINBALLPARAM {
 	int		nArt;							/* 絵のセット番号（0〜PBI_ART_MAX。クライアントの描画だけが使う） */
 	int		nPair;							/* ペア番号（0=ペアなし。同じマップ・同じ番号の台 2 台が対戦できる） */
 	int		nVsSec;							/* 対戦の時間（秒） */
+	int		nBoard;							/* 今遊んでいる盤のサブゲーム情報の番号（盤を選んだ時。-1=盤を選ばない＝この台自身の設定。待機中の台は常に -1） */
+	int		nBoards;						/* 選べる盤の件数（有効な盤だけ詰めた数。0=メニューなし） */
+	struct {
+		int		nInfo;						/* その盤の設定が入っているサブゲーム情報の番号 */
+		char	szName[PINBALLINFO_BOARDNAME];	/* メニューに出す名前（空なら「盤N」） */
+	}		aBoard[PINBALLINFO_BOARDS];
 } PINBALLPARAM;
 
 /* 盤面を送ってある人 */
@@ -154,6 +160,9 @@ typedef struct _PINBALLASK {
 	DWORD	dwTime;							/* 問いを出した時刻 */
 	BOOL	bCoinUsed;						/* 道具のコインから座ろうとしたか */
 	BOOL	bAllowAsk;						/* TRUE=「乱入されてもよいか」の問い、FALSE=「乱入するか」の問い */
+	BOOL	bBoardAsk;						/* TRUE=盤のメニューの問い（nBoardIdx 番目の盤で遊ぶか。いいえなら次の盤）。この時 bAllowAsk は使わない */
+	int		nBoardIdx;						/* 盤のメニューで今聞いている盤（選べる盤の並びの添字） */
+	int		nBoard;							/* 乱入・乱入されてもよいかの問いの時：選んだ盤（選べる盤の並びの添字。-1=盤を選んでいない） */
 } PINBALLASK;
 static std::map<DWORD, PINBALLASK> s_mapAsk;
 
@@ -164,11 +173,12 @@ static std::vector<PINBALLTABLE> s_aTable;
 /* ========================================================================= */
 
 /* 台NPC（台詞 "@i<番号>"）の設定をサブゲーム情報から読む。台でない（番号が無い・情報が無い・種別が違う）なら FALSE */
+static BOOL BoardInfoOK(int nNo);
 static BOOL LoadParam(PCHARINFO pNpc, PINBALLPARAM *pParam)
 {
 	SUBGAME_PINBALLINFO Info;
 	PSUBGAMEINFO pSub;
-	int nNo;
+	int nNo, i;
 
 	if ((pNpc == NULL) || (pNpc->byNpcType == NPCTYPE_INIT) || (pNpc->pszNpcSpeech == NULL)) {
 		return FALSE;
@@ -198,7 +208,43 @@ static BOOL LoadParam(PCHARINFO pNpc, PINBALLPARAM *pParam)
 		pParam->nArt		= Info.byArt;
 		pParam->nPair		= Info.byPair;
 		pParam->nVsSec		= Info.wVsSec;
+		pParam->nBoard		= -1;
+		/* 選べる盤：サブゲーム情報が無い・ピンボールでない欄は飛ばして詰める */
+		for (i = 0; i < Info.byBoardCount; i ++) {
+			if (BoardInfoOK ((int)Info.awBoardInfo[i])) {
+				pParam->aBoard[pParam->nBoards].nInfo = (int)Info.awBoardInfo[i];
+				strncpy (pParam->aBoard[pParam->nBoards].szName, Info.aszBoardName[i], PINBALLINFO_BOARDNAME - 1);
+				pParam->nBoards ++;
+			}
+		}
 	}
+	return TRUE;
+}
+
+/* 盤の設定のサブゲーム情報（byType 6）として使える番号か */
+static BOOL BoardInfoOK(int nNo)
+{
+	PSUBGAMEINFO pSub;
+
+	if ((nNo < 0) || (nNo >= g_aSubaGameInfo.GetSize ())) {
+		return FALSE;
+	}
+	pSub = g_aSubaGameInfo[nNo];
+	return (pSub != NULL) && (pSub->byType == SUBGAMEID_PINBALL) && (pSub->pInfo != NULL);
+}
+
+/* 盤 nNo の形・物理と絵のセット番号を読む（範囲に丸めた値）。使えない番号なら FALSE */
+static BOOL LoadBoard(int nNo, PinballShape *pShape, int *pnArt)
+{
+	SUBGAME_PINBALLINFO Info;
+
+	if (!BoardInfoOK (nNo)) {
+		return FALSE;
+	}
+	memcpy (&Info, g_aSubaGameInfo[nNo]->pInfo, sizeof (Info));
+	PinballInfoClamp (&Info);
+	PinballInfoToShape (&Info, pShape);
+	*pnArt = Info.byArt;
 	return TRUE;
 }
 
@@ -276,7 +322,7 @@ static void ReplaySave(const PINBALLRESULT &R)
 	PinballReplayDateString (D.szDate, sizeof (D.szDate));
 	D.dwScore = R.dwScore;
 	D.dwSeed = pT->Game.nSeed;
-	D.nBoard = R.nInfo;
+	D.nBoard = PinballBoardKey (pT->Param.nBoard, R.nInfo);		/* 選んで確定した盤の番号（盤を選んでいなければ台自身） */
 	D.nArt = pT->Param.nArt;
 	D.Cfg = pT->Game.Cfg;
 	D.Shape = pT->Game.Tbl.Shape;
@@ -354,6 +400,10 @@ static int CountRemain(const PINBALLTABLE &Table)
 }
 
 static DWORD FindPartnerNpc(PCHARINFO pNpc, const PINBALLPARAM &Param);
+static void AskBoard(PCHARINFO pChar, PCHARINFO pNpc, const PINBALLPARAM &Param, BOOL bCoinUsed, int nIdx);
+static void BoardRestoreOwn(PINBALLTABLE &Table);
+static void BoardAnswer(PCHARINFO pChar, PCHARINFO pNpc, const PINBALLASK &Ask, BOOL bYes);
+static BOOL ResolveBoardInfo(PCHARINFO pChar, PCHARINFO pNpc, PINBALLPARAM *pParam, BOOL bCoinUsed, int *pnBoard);
 
 /* 得点の帯を出す側。ペアの台は、隣の台の盤に重ならないよう、左の台は左・右の台は右に出す（台の設定の帯の側より優先）。ペアが無ければ台の設定どおり */
 static int BandSide(const PINBALLTABLE &Table, PCHARINFO pNpc)
@@ -695,6 +745,7 @@ static void ToIdle(int nTable, BOOL bOver)
 	Table.Rec.Clear ();
 	Table.Rep.Stop ();
 	Table.bRepWant = TRUE;		/* 席を立った後は、見ている人がいればリプレイを始める（字を出している間は待つ） */
+	BoardRestoreOwn (Table);		/* 待機中の台は、選んだ盤ではなく台自身の形・絵に戻す */
 	Table.Game.Start (&Table.Param.Cfg, &Table.Param.Shape);
 }
 
@@ -934,6 +985,107 @@ int PinballIdleCount(void)
 	return (int)s_aTable.size () - PinballSeatCount ();
 }
 
+/* ペアの台（先に遊んでいる人がいて、乱入を受けられる状態）が遊んでいる盤の見分け（PinballBoardKey）。いなければ -1 */
+static int PartnerPlayingBoard(PCHARINFO pNpc, const PINBALLPARAM &Param)
+{
+	DWORD dwPartnerNpc = FindPartnerNpc (pNpc, Param);
+	int nPartner;
+
+	if (dwPartnerNpc == PINBALL_NOCHAR) {
+		return -1;
+	}
+	nPartner = FindTable (dwPartnerNpc, pNpc->dwMapID);
+	if ((nPartner < 0) || s_aTable[nPartner].bVs || s_aTable[nPartner].bIdle || (SeatChar (s_aTable[nPartner]) == NULL)) {
+		return -1;
+	}
+	return PinballBoardKey (s_aTable[nPartner].Param.nBoard, s_aTable[nPartner].Param.nInfo);
+}
+
+/* 盤のメニューの問い（nIdx 番目の盤で遊ぶか。「はい・いいえ」を順に聞く。いいえで次の盤）。ペアの台の先客が遊んでいる盤には目印を付ける */
+static void AskBoard(PCHARINFO pChar, PCHARINFO pNpc, const PINBALLPARAM &Param, BOOL bCoinUsed, int nIdx)
+{
+	PINBALLASK Ask;
+	char szLabel[PINBALLINFO_BOARDNAME + 8];
+	char szAsk[240];
+	BOOL bLast = (nIdx + 1 >= Param.nBoards);
+
+	memset (&Ask, 0, sizeof (Ask));
+	Ask.dwNpc = pNpc->dwTblID;
+	Ask.dwTime = g_dwTime;
+	Ask.bCoinUsed = bCoinUsed;
+	Ask.bBoardAsk = TRUE;
+	Ask.nBoardIdx = nIdx;
+	Ask.nBoard = -1;
+	s_mapAsk[pChar->dwTblID] = Ask;
+	PinballBoardLabel (Param.aBoard[nIdx].szName, nIdx, szLabel, sizeof (szLabel));
+	sprintf (szAsk, "盤を選びます（%d/%d）。「%s」%sで遊びますか？（「いいえ」で%s）@y", nIdx + 1, Param.nBoards, szLabel,
+		(PartnerPlayingBoard (pNpc, Param) == Param.aBoard[nIdx].nInfo) ? "（遊んでいる盤）" : "",
+		bLast ? "座るのをやめます" : "次の盤");
+	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szAsk);
+}
+
+/* 選べる盤の確定（座る時に PinballSit が 1 か所だけ呼ぶ。盤の選択はここに集めてある）。
+   *pnBoard は選んだ盤（選べる盤の並びの添字。-1=まだ選んでいない）。
+   ・選べる盤が 2 件以上で未選択：盤のメニューの最初の問いを出して FALSE（呼んだ側は座るのをやめる。答えは PinballAnswer→BoardAnswer が PinballSit をやり直す）
+   ・1 件なら自動でその盤。0 件なら何もしない（今まで通り、台自身の設定）
+   ・選んだ盤が決まったら、台の設定 *pParam の盤の見分け（nBoard＝盤のサブゲーム情報の番号）・形（Shape）・絵（nArt）をその盤のものにして TRUE。
+     この 1 ゲームがどの盤の設定で始まったかは、始まった台の Table.Param（nBoard・Shape・nArt）を見ればよい */
+static BOOL ResolveBoardInfo(PCHARINFO pChar, PCHARINFO pNpc, PINBALLPARAM *pParam, BOOL bCoinUsed, int *pnBoard)
+{
+	PinballShape BoardShape;
+	int nBoardArt;
+
+	if ((*pnBoard < 0) || (*pnBoard >= pParam->nBoards)) {
+		*pnBoard = -1;
+		if (pParam->nBoards >= 2) {
+			AskBoard (pChar, pNpc, *pParam, bCoinUsed, 0);
+			return FALSE;
+		}
+		if (pParam->nBoards == 1) {
+			*pnBoard = 0;
+		}
+	}
+	if (*pnBoard >= 0) {
+		if (LoadBoard (pParam->aBoard[*pnBoard].nInfo, &BoardShape, &nBoardArt)) {
+			pParam->nBoard = pParam->aBoard[*pnBoard].nInfo;
+			pParam->Shape = BoardShape;
+			pParam->nArt = nBoardArt;
+		} else {
+			*pnBoard = -1;		/* 盤の情報が消えていた：この台自身の設定で始める */
+		}
+	}
+	return TRUE;
+}
+
+/* 盤のメニューへの答え（PinballAnswer から）。はい=その盤で座る（このあと乱入の問いなどが続くことがある）、いいえ=次の盤。最後の盤でもいいえなら座らない */
+static void BoardAnswer(PCHARINFO pChar, PCHARINFO pNpc, const PINBALLASK &Ask, BOOL bYes)
+{
+	PINBALLPARAM Param;
+
+	if (!LoadParam (pNpc, &Param) || (Ask.nBoardIdx < 0) || (Ask.nBoardIdx >= Param.nBoards)) {
+		return;
+	}
+	if (bYes) {
+		PinballSit (pChar, pNpc, Ask.bCoinUsed, 0, Ask.nBoardIdx);
+	} else if (Ask.nBoardIdx + 1 < Param.nBoards) {
+		AskBoard (pChar, pNpc, Param, Ask.bCoinUsed, Ask.nBoardIdx + 1);
+	} else {
+		SendCmdSYSMSG (pChar->pID, "盤を選ばなかったので、座りませんでした。");
+	}
+}
+
+/* 席が空いた台を、台自身の設定（形・絵）に戻す（遊んでいる間だけ選んだ盤の設定が入っている） */
+static void BoardRestoreOwn(PINBALLTABLE &Table)
+{
+	PINBALLPARAM Np;
+
+	if (LoadParam (NpcOf (Table), &Np)) {
+		Table.Param = Np;
+	} else {
+		Table.Param.nBoard = -1;
+	}
+}
+
 /* 「乱入しますか？」「乱入されてもよいですか？」への答え（CMD_TALKANSWER から。問いを出していなければ FALSE） */
 BOOL PinballAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
 {
@@ -954,9 +1106,13 @@ BOOL PinballAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
 		return TRUE;
 	}
 	pNpc = g_aCharInfo[dwNpcTblID];
+	if (Ask.bBoardAsk) {
+		BoardAnswer (pChar, pNpc, Ask, bYes);		/* 盤のメニューへの答え */
+		return TRUE;
+	}
 	/* 座る条件は PinballSit が改めて確かめる（その間に台が使われた・立つ場所を離れた時は座らない）。
 	   乱入の問い：はい=乱入、いいえ=ひとりで。乱入されてもよいかの問い：はい=乱入OK、いいえ=乱入NG */
-	PinballSit (pChar, pNpc, Ask.bCoinUsed, Ask.bAllowAsk ? (bYes ? 3 : 4) : (bYes ? 1 : 2));
+	PinballSit (pChar, pNpc, Ask.bCoinUsed, Ask.bAllowAsk ? (bYes ? 3 : 4) : (bYes ? 1 : 2), Ask.nBoard);
 	return TRUE;
 }
 
@@ -1023,7 +1179,7 @@ BOOL PinballUseItem(PCHARINFO pChar, WORD wItem)
 	return FALSE;
 }
 
-void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
+void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice, int nBoard)
 {
 	PINBALLPARAM Param;
 	int i, nTable, nPartner = -1;
@@ -1053,6 +1209,10 @@ void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
 		SendCmdSYSMSG (pChar->pID, "コインを使って始めます。コマンドの道具からコインを使ってください。");
 		return;
 	}
+	/* 選べる盤の確定（メニューを出した時は、答えが来てからやり直す） */
+	if (!ResolveBoardInfo (pChar, pNpc, &Param, bCoinUsed, &nBoard)) {
+		return;
+	}
 	/* ペアの台でひとりが遊んでいれば、対戦になる */
 	dwPartnerNpc = FindPartnerNpc (pNpc, Param);
 	if (dwPartnerNpc != PINBALL_NOCHAR) {
@@ -1060,6 +1220,10 @@ void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
 		if ((nPartner >= 0) && (s_aTable[nPartner].bVs || s_aTable[nPartner].bIdle || (SeatChar (s_aTable[nPartner]) == NULL))) {
 			nPartner = -1;
 		}
+	}
+	/* 先に遊んでいる人と違う盤を選んだ時は、乱入の問いは出さず、それぞれの台でひとり用に遊ぶ */
+	if ((nPartner >= 0) && !PinballBoardMatch (Param.nBoard, Param.nInfo, s_aTable[nPartner].Param.nBoard, s_aTable[nPartner].Param.nInfo)) {
+		nPartner = -1;
 	}
 	/* ペアの台があるのに乱入できない（ひとりで遊んでいる人が乱入NGを選んでいる）時は、対戦にならない */
 	if ((nPartner >= 0) && !s_aTable[nPartner].bAllowVs) {
@@ -1074,10 +1238,12 @@ void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
 		char szAsk[160];
 		PCHARINFO pOther = SeatChar (s_aTable[nPartner]);
 
+		memset (&Ask, 0, sizeof (Ask));
 		Ask.dwNpc = pNpc->dwTblID;
 		Ask.dwTime = g_dwTime;
 		Ask.bCoinUsed = bCoinUsed;
 		Ask.bAllowAsk = FALSE;
+		Ask.nBoard = nBoard;
 		s_mapAsk[pChar->dwTblID] = Ask;
 		sprintf (szAsk, "%sさんが遊んでいます。乱入して対戦しますか？（「いいえ」でひとりで遊びます）@y", pOther ? pOther->szName : "だれか");
 		SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szAsk);
@@ -1087,10 +1253,12 @@ void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
 	if ((nPartner < 0) && (nChoice == 0) && (Param.nPair > 0) && (FindPartnerNpc (pNpc, Param) != PINBALL_NOCHAR)) {
 		PINBALLASK Ask;
 
+		memset (&Ask, 0, sizeof (Ask));
 		Ask.dwNpc = pNpc->dwTblID;
 		Ask.dwTime = g_dwTime;
 		Ask.bCoinUsed = bCoinUsed;
 		Ask.bAllowAsk = TRUE;
+		Ask.nBoard = nBoard;
 		s_mapAsk[pChar->dwTblID] = Ask;
 		SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, "遊んでいる途中で乱入されてもよいですか？（「いいえ」だと乱入されずにひとりで遊べます）@y");
 		return;

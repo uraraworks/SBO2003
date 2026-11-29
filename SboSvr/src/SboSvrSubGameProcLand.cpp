@@ -34,12 +34,16 @@
 #include <string.h>
 #include <string>
 #include <vector>
+#include <map>
 
 /* ========================================================================= */
 /* 定数定義																	 */
 /* ========================================================================= */
 #define LAND_RESULT_MS		(8000)				/* 終わってから全員を受付へ戻すまで（結果を読む時間）(ms) */
 #define LAND_BOARD_FILE		"SboDataLandBoard.tsv"	/* 土地表の差し替えファイル（SBODATA の中） */
+#define LAND_WATCH_MS		(500)				/* 盤の近くにいる人（参加していない人）を見直す間隔(ms) */
+#define LAND_WATCH_ENTER	(10)				/* 盤の外枠からこの距離（マス）以内に来たら盤を見せる（画面は半径 7.5 マスなので、見え始める前に届く） */
+#define LAND_WATCH_LEAVE	(13)				/* 盤の外枠からこの距離より離れたら盤を消す（ENTER より外。境目で送る・消すを繰り返さない） */
 
 /* ========================================================================= */
 /* 構造体定義																 */
@@ -62,6 +66,21 @@ typedef struct _LANDSVR {
 	std::vector<int>	aWalkY[LAND_MAX_PLAYERS];
 } LANDSVR, *PLANDSVR;
 
+/* 盤の近くにいる人（参加者・観戦者ではない人）へ送ってある盤の種類（開始前は待機中の盤 IDLE、遊んでいる間は本物の状態 LIVE） */
+enum {
+	LANDWATCH_NONE = 0,												/* 送っていない */
+	LANDWATCH_IDLE,													/* 待機中の盤（LANDSTATE_IDLE）を送ってある */
+	LANDWATCH_LIVE,													/* 遊んでいる盤の状態（LANDSTATE_FULL。観戦者と同じ）を送ってある */
+};
+typedef struct _LANDWATCH {
+	PSUBGAME_SUGOROKUINFO	pSugoroku;									/* どの盤か（比べるだけ。中身は触らない） */
+	DWORD		dwChar;												/* キャラのテーブルID */
+	DWORD		dwPID;												/* 接続の ID（ログアウト・再ログインで別人になったら無効にする） */
+	BYTE		byKind;												/* LANDWATCH_* */
+} LANDWATCH;
+static std::vector<LANDWATCH> s_aLandWatch;							/* 送ってある人（全ての盤ぶん） */
+static std::map<PSUBGAME_SUGOROKUINFO, DWORD> s_mapLandWatchTime;	/* 盤ごとの、最後に見直した時刻 */
+
 /* ========================================================================= */
 /* 関数プロトタイプ宣言														 */
 /* ========================================================================= */
@@ -72,7 +91,7 @@ static void LandPathAdd(PLANDSVR pL, int nIdx, int nToX, int nToY);							/* 今
 static void LandPump(PLANDSVR pL, DWORD dwTime);
 static void LandBeginLeg(PLANDSVR pL, int nTurn, DWORD dwTime);								/* 次のコマへの 3 歩を予定に入れる */											/* 歩く予定のマスを、時刻が来た人から 1 歩ずつ進める */
 static void LandBuildState(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nMe, CMDPARA_LANDSTATE *pSt);	/* 通信の構造体を作る */
-static void LandBroadcast(PSUBGAME_SUGOROKUINFO pSugoroku);									/* 遊んでいる人・観戦者全員へ盤の状態を送る */
+static void LandBroadcast(PSUBGAME_SUGOROKUINFO pSugoroku);									/* 遊んでいる人・観戦者・盤の近くの人全員へ盤の状態を送る */
 static void LandWalkTile(PLANDSVR pL, int nIdx, int nX, int nY);							/* 駒を隣のマップのマスへ 1 歩歩かせる */
 static void LandJump(PLANDSVR pL, int nIdx, int nCell, int nSlot);							/* 駒を指定のコマへフェードで移す */
 
@@ -350,11 +369,18 @@ void SubLand_SendTo(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTblID)
 void SubLand_SendNone(PCHARINFO pChar)
 {
 	CMDPARA_LANDSTATE St;
+	int i;
 
 	ZeroMemory (&St, sizeof (St));
 	St.byCmd = CMD_LANDSTATE;
 	St.byKind = LANDSTATE_NONE;
 	SendCmdLANDSTATE (pChar->pID, &St);
+	/* 近くの人として覚えてあれば忘れる（クライアントの盤を消したので、近くにいればまた待機中の盤を送り直す） */
+	for (i = (int)s_aLandWatch.size () - 1; i >= 0; i --) {
+		if ((s_aLandWatch[i].dwChar == pChar->dwTblID) && (s_aLandWatch[i].dwPID == pChar->pID)) {
+			s_aLandWatch.erase (s_aLandWatch.begin () + i);
+		}
+	}
 }
 
 /* ========================================================================= */
@@ -371,6 +397,194 @@ static void LandBroadcast(PSUBGAME_SUGOROKUINFO pSugoroku)
 	nCount = pSugoroku->adwViewerTblID.GetSize ();
 	for (i = 0; i < nCount; i ++) {
 		SubLand_SendTo (pSugoroku, pSugoroku->adwViewerTblID[i]);
+	}
+	/* 盤の近くにいる人（参加していない人）にも、観戦者と同じ状態を送る（開始前に待機中の盤を見ていた人が、そのまま遊びを見られる） */
+	for (i = 0; i < (int)s_aLandWatch.size (); i ++) {
+		LANDWATCH &W = s_aLandWatch[i];
+		PCHARINFO pChar;
+
+		if ((W.pSugoroku != pSugoroku) || (W.dwChar >= (DWORD)g_aCharInfo.GetSize ())) {
+			continue;
+		}
+		pChar = g_aCharInfo[W.dwChar];
+		if ((pChar == NULL) || (pChar->pID != W.dwPID) || (SubSugoroku_CheckJoin (pSugoroku, W.dwChar) >= 0)) {
+			continue;
+		}
+		SubLand_SendTo (pSugoroku, W.dwChar);
+		W.byKind = LANDWATCH_LIVE;
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：LandBuildIdle													 */
+/* 内容：開始前（待機中）の盤の状態を作る（全部未購入・参加者 0。土地表は差し替えファイルも読む）	 */
+/* ========================================================================= */
+static void LandBuildIdle(DWORD dwOriginX, DWORD dwOriginY, CMDPARA_LANDSTATE *pSt)
+{
+	LandBoard Board;
+	int i;
+
+	LandLoadBoard (&Board);
+	ZeroMemory (pSt, sizeof (CMDPARA_LANDSTATE));
+	pSt->byCmd = CMD_LANDSTATE;
+	pSt->byKind = LANDSTATE_IDLE;
+	pSt->byPlayers = 0;
+	pSt->byMe = LANDSTATE_ME_VIEWER;
+	pSt->wOriginX = (WORD)dwOriginX;
+	pSt->wOriginY = (WORD)dwOriginY;
+	pSt->wMaxLaps = (WORD)LAND_LAPS;
+	for (i = 0; i < LAND_CELLS; i ++) {
+		const LandCellDef &C = Board.aCell[i];
+		pSt->aCell[i].byKind = (BYTE)C.nKind;
+		pSt->aCell[i].byOwner = LANDSTATE_OWNER_NONE;
+		pSt->aCell[i].wPrice = (WORD)C.nPrice;
+		SboTextCopy (pSt->aCell[i].szShort, sizeof (pSt->aCell[i].szShort), C.szShort);
+		SboTextCopy (pSt->aCell[i].szName, sizeof (pSt->aCell[i].szName), C.szName);
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：LandWatchNear													 */
+/* 内容：盤（左上 dwOriginX,Y から 24×24 マス）の外枠から nMargin マス以内に居るか（同じマップの PC だけ）	 */
+/* ========================================================================= */
+static BOOL LandWatchNear(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwOriginX, DWORD dwOriginY, PCHARINFO pChar, int nMargin)
+{
+	const int nSize = LAND_CELL_TILES * 8;
+	int nDx, nDy;
+	BOOL bRet = FALSE;
+
+	if ((pChar->byNpcType != NPCTYPE_INIT) || (pChar->byGameState < GAMESTATE_MOVE) || (pChar->dwMapID != pSugoroku->dwMapID)) {
+		return bRet;
+	}
+	nDx = max ((int)dwOriginX - (int)pChar->dwX, (int)pChar->dwX - ((int)dwOriginX + nSize - 1));
+	nDy = max ((int)dwOriginY - (int)pChar->dwY, (int)pChar->dwY - ((int)dwOriginY + nSize - 1));
+	bRet = (nDx <= nMargin) && (nDy <= nMargin);
+	return bRet;
+}
+
+/* ========================================================================= */
+/* 関数名：SubLand_Watch													 */
+/* 内容：盤の近くにいる人（参加者・観戦者ではない人）に盤を見せる。LAND_WATCH_MS ごとに見直し、	 */
+/*		 近づいた人へ 1 通だけ送り（開始前は待機中の盤 IDLE、遊んでいる間は観戦者と同じ状態）、	 */
+/*		 離れた人へ NONE を送る。始まる・終わる時は LandBroadcast／ここの見直しで送り直す。	 */
+/*		 変化がなければ何も送らない（毎回は送らない）								 */
+/* ========================================================================= */
+void SubLand_Watch(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
+{
+	PLANDSVR pL = (PLANDSVR)pSugoroku->pLand;
+	PMAPINFO pMap;
+	std::vector<LANDWATCH> aNew;
+	CMDPARA_LANDSTATE Idle;
+	BOOL bIdleBuilt = FALSE;
+	BOOL bActive;
+	DWORD dwOriginX = 0, dwOriginY = 0;
+	std::map<PSUBGAME_SUGOROKUINFO, DWORD>::iterator itTime;
+	int i, j, nCount;
+
+	if (pSugoroku->byRule != SUBGAME_SUGOROKU_RULE_LAND) {
+		return;
+	}
+	itTime = s_mapLandWatchTime.find (pSugoroku);
+	if ((itTime != s_mapLandWatchTime.end ()) && ((int)(dwTime - itTime->second) < LAND_WATCH_MS)) {
+		return;
+	}
+	s_mapLandWatchTime[pSugoroku] = dwTime;
+
+	/* 盤の左上（遊んでいる間は進行が持つ。開始前はスタートのイベントの座標。0 は未設定で盤が無い） */
+	bActive = SubLand_Active (pSugoroku);
+	if (bActive) {
+		dwOriginX = pL->dwOriginX;
+		dwOriginY = pL->dwOriginY;
+	} else {
+		SubSugoroku_GetStartPos (pSugoroku, &dwOriginX, &dwOriginY);
+	}
+	if ((dwOriginX == 0) || (dwOriginY == 0) || (pSugoroku->dwMapID >= (DWORD)g_aMapInfo.GetSize ())) {
+		return;
+	}
+	pMap = g_aMapInfo[pSugoroku->dwMapID];
+	if ((pMap == NULL) || (pMap->paTblNoPC == NULL)) {
+		return;
+	}
+
+	/* 近くにいる人。新しい人へ盤を送り、種類が変わった人（開始・終了）へ送り直す */
+	for (i = 0; i < (int)pMap->dwCountTblNoPC; i ++) {
+		PCHARINFO pChar;
+		LANDWATCH W;
+		BYTE byWant = bActive ? LANDWATCH_LIVE : LANDWATCH_IDLE;
+		BOOL bOld = FALSE;
+
+		if (pMap->paTblNoPC[i] == (DWORD)-1) {
+			break;
+		}
+		if (pMap->paTblNoPC[i] >= (DWORD)g_aCharInfo.GetSize ()) {
+			continue;
+		}
+		pChar = g_aCharInfo[pMap->paTblNoPC[i]];
+		if ((pChar == NULL) || (SubSugoroku_CheckJoin (pSugoroku, pChar->dwTblID) >= 0)) {
+			continue;		/* 参加者・観戦者は参加・開始・状態の変化の時に送られている */
+		}
+		W.pSugoroku = pSugoroku;
+		W.dwChar = pChar->dwTblID;
+		W.dwPID = pChar->pID;
+		W.byKind = LANDWATCH_NONE;
+		for (j = 0; j < (int)s_aLandWatch.size (); j ++) {
+			if ((s_aLandWatch[j].pSugoroku == pSugoroku) && (s_aLandWatch[j].dwChar == W.dwChar) && (s_aLandWatch[j].dwPID == W.dwPID)) {
+				W.byKind = s_aLandWatch[j].byKind;
+				bOld = TRUE;
+				break;
+			}
+		}
+		/* すでに送ってある人は遠い距離（LEAVE）まで、新しい人は近い距離（ENTER）から */
+		if (!LandWatchNear (pSugoroku, dwOriginX, dwOriginY, pChar, bOld ? LAND_WATCH_LEAVE : LAND_WATCH_ENTER)) {
+			continue;
+		}
+		if (W.byKind != byWant) {
+			if (bActive) {
+				SubLand_SendTo (pSugoroku, W.dwChar);
+			} else {
+				if (!bIdleBuilt) {
+					LandBuildIdle (dwOriginX, dwOriginY, &Idle);
+					bIdleBuilt = TRUE;
+				}
+				SendCmdLANDSTATE (pChar->pID, &Idle);
+			}
+			W.byKind = byWant;
+		}
+		aNew.push_back (W);
+	}
+
+	/* 離れた人（近くの人の表に残っているのに今回入らなかった人）へ NONE。同じマップに居て参加もしていない人にだけ送る */
+	for (i = (int)s_aLandWatch.size () - 1; i >= 0; i --) {
+		LANDWATCH &Old = s_aLandWatch[i];
+		BOOL bKeep = FALSE;
+		PCHARINFO pChar;
+
+		if (Old.pSugoroku != pSugoroku) {
+			continue;
+		}
+		nCount = (int)aNew.size ();
+		for (j = 0; j < nCount; j ++) {
+			if ((aNew[j].dwChar == Old.dwChar) && (aNew[j].dwPID == Old.dwPID)) {
+				bKeep = TRUE;
+				break;
+			}
+		}
+		if (!bKeep && (Old.dwChar < (DWORD)g_aCharInfo.GetSize ())) {
+			pChar = g_aCharInfo[Old.dwChar];
+			if ((pChar != NULL) && (pChar->pID == Old.dwPID) && (pChar->byGameState >= GAMESTATE_MOVE) &&
+				(pChar->dwMapID == pSugoroku->dwMapID) && (SubSugoroku_CheckJoin (pSugoroku, Old.dwChar) < 0)) {
+				CMDPARA_LANDSTATE None;
+
+				ZeroMemory (&None, sizeof (None));
+				None.byCmd = CMD_LANDSTATE;
+				None.byKind = LANDSTATE_NONE;
+				SendCmdLANDSTATE (pChar->pID, &None);
+			}
+		}
+		s_aLandWatch.erase (s_aLandWatch.begin () + i);
+	}
+	for (i = 0; i < (int)aNew.size (); i ++) {
+		s_aLandWatch.push_back (aNew[i]);
 	}
 }
 

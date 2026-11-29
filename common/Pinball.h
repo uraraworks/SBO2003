@@ -66,10 +66,14 @@
 #define PB_SCORE_TARGET		(300)		/* 既定：ターゲットの得点 */
 #define PB_SCORE_BONUS		(1000)		/* 既定：ターゲットを全部倒した時のボーナス */
 #define PB_BALLS_MAX		(9)			/* 球数の上限（帯に並べて描ける数） */
-#define PB_PHYSICS_VER		(1)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
+#define PB_PHYSICS_VER		(2)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
 #define PB_CFG_MS_MAX		(60000)		/* ボールセーブ・コンボの時間の上限(ミリ秒) */
 #define PB_CFG_SCORE_MAX	(60000)		/* 得点の設定の上限 */
 #define PB_STALL_MS			(5000)		/* 球がほとんど動かないままこの時間たつと、軽く弾いて救う */
+#define PB_TRAP_MS			(8000)		/* 球の動いた範囲の縦か横のどちらかが PB_TRAP_BOX 未満のまま、フリッパーで打ち返されもせずこの時間たつと「はまり」とみて、決まった向きに弾いて抜けさせる */
+#define PB_TRAP_BOX			(40 * PB_FP)	/* はまりとみる範囲（球が通った外接四角の縦か横がこれ未満。横に長く往復していても、高さがこれ未満なら止まり扱い。縦も同じ） */
+#define PB_TRAP_VX			(240)		/* はまりを抜けさせる弾きの横の速さ（盤の真ん中へ向かう向き。1 ステップあたり） */
+#define PB_TRAP_VY			(520)		/* 同じく上向きの速さ */
 #define PB_TARGETS			(PB_UPPER ? 6 : 3)	/* 0〜2 が下側、3〜5 が上側 */
 #define PB_BUMPERS			(PB_UPPER ? 9 : 4)	/* 0〜2 が下側、3〜5 が上側（アーチの下）、6・7 が中ほど。最後の 1 つ（8。盤が低い時は 3）はフリッパーの上の真ん中（真ん中へ真っすぐ落ちるのを横へ散らす） */
 #define PB_TRIG				(1024)		/* sin/cos の表の 1.0 */
@@ -500,6 +504,8 @@ struct PinballGame {
 	int				nSaveSteps;			/* ボールセーブの残りステップ（0=なし） */
 	int				bSaved;				/* この球はボールセーブを使った */
 	int				nStall;				/* 球がほとんど動かない状態が続いたステップ数 */
+	int				nTrapSteps;			/* 球が小さな範囲から出ず、打ち返されもしない状態が続いたステップ数（0=数えていない） */
+	int				nTrapMinX, nTrapMaxX, nTrapMinY, nTrapMaxY;	/* その間に球が通った範囲 */
 	int				bPredict;			/* 先読み用（穴に落ちても球を減らさず、サーバーの返事を待つ） */
 	unsigned int	dwStep;				/* 開始からの固定ステップ数 */
 	unsigned int	nAcc;				/* Update の端数（ミリ秒×PB_STEP_HZ。1000 で 1 ステップ） */
@@ -546,6 +552,7 @@ struct PinballGame {
 		nVx = nVy = 0;
 		nSaveSteps = 0;
 		nStall = 0;
+		nTrapSteps = 0;
 	}
 	void SetFlipper(int bRight, int bHold)
 	{
@@ -569,6 +576,7 @@ struct PinballGame {
 		/* ボールセーブ：対戦では最初の球だけ */
 		nSaveSteps = (bSaved || (bVs && (nBallNo > 0))) ? 0 : (Cfg.nSaveMs * PB_STEP_HZ / 1000);
 		nStall = 0;
+		nTrapSteps = 0;
 		return 1;
 	}
 	/* 打ち出しの強さ（0〜100 ％。見た目の目盛り用） */
@@ -848,6 +856,32 @@ inline int PinballGame::Step(void)
 			}
 		} else {
 			nStall = 0;
+		}
+		/* はまり：バンパーと壁の間などで、動いてはいるのに範囲（縦か横のどちらか）が狭いままの状態が続いたら、決まった向きに弾いて抜けさせる。
+		   フリッパーで打ち返された・縦も横も広く動いた・フリッパーのある下側（斜め壁の上の端より下）・レーンの中なら数え直す。
+		   得点が入り続けていても数えるので、はまったままの得点稼ぎにならない */
+		if ((nX < T.nLaneL) && (nY < PbY (PB_DIAG_TOP)) && !(nEv & (PB_EV_FLIPHIT | PB_EV_STALL))) {
+			if (nTrapSteps > 0) {
+				if (nX < nTrapMinX) nTrapMinX = nX;
+				if (nX > nTrapMaxX) nTrapMaxX = nX;
+				if (nY < nTrapMinY) nTrapMinY = nY;
+				if (nY > nTrapMaxY) nTrapMaxY = nY;
+			}
+			if ((nTrapSteps == 0) || ((nTrapMaxX - nTrapMinX >= PB_TRAP_BOX) && (nTrapMaxY - nTrapMinY >= PB_TRAP_BOX))) {
+				nTrapMinX = nTrapMaxX = nX;
+				nTrapMinY = nTrapMaxY = nY;
+				nTrapSteps = 1;
+			} else {
+				nTrapSteps ++;
+				if (nTrapSteps >= PB_TRAP_MS * PB_STEP_HZ / 1000) {
+					nTrapSteps = 0;
+					nVy = -PB_TRAP_VY;
+					nVx = (nX < PbX (PB_W) / 2) ? PB_TRAP_VX : -PB_TRAP_VX;
+					nEv |= PB_EV_STALL;
+				}
+			}
+		} else {
+			nTrapSteps = 0;
 		}
 		/* 打ち出しレーンの床で止まった（弱い打ち出しで戻ってきた）：また打ち出せるようにする */
 		if ((nX > T.nLaneL) && (v2 < 24 * 24) && (nY >= T.nStartY - 2 * PB_FP)) {
