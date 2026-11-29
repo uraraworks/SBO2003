@@ -1819,31 +1819,36 @@ static void JanBoxOrigin(int nSeat, int *pnX, int *pnY)
 	*pnY = ((nSeat == 1) || (nSeat == 2)) ? JAN_BAND : (JAN_TBL - JAN_BAND - nH);
 }
 
-/* 席名を幅に収まるように縮める（全角の途中で切らない） */
+/* 席名を幅に収まるように縮める（文字列は UTF-8。1 文字ずつ落とし、縮めた時は末尾に「…」を付ける） */
 static void JanFitText(HDC hDC, const char *pszSrc, int nMaxW, char *pszOut, int nOutSize)
 {
 	int nLen = (int)strlen (pszSrc);
+	BOOL bCut = FALSE;
 	SIZE size;
 
-	if (nLen > nOutSize - 1) {
-		nLen = nOutSize - 1;
+	if (nLen > nOutSize - 4) {
+		nLen = nOutSize - 4;		/* 「…」（3 バイト）と終端のぶんを残す */
+		while ((nLen > 0) && ((((BYTE)pszSrc[nLen]) & 0xC0) == 0x80)) {
+			nLen --;				/* 文字の途中なら手前の文字の切れ目まで戻る */
+		}
+		bCut = TRUE;
 	}
 	for (;;) {
 		memcpy (pszOut, pszSrc, nLen);
 		pszOut[nLen] = '\0';
-		GetTextExtentPoint32 (hDC, pszOut, nLen, &size);
+		if (bCut) {
+			strcat (pszOut, "\xE2\x80\xA6");
+		}
+		GetTextExtentPoint32 (hDC, pszOut, strlen (pszOut), &size);
 		if ((size.cx <= nMaxW) || (nLen <= 0)) {
 			break;
 		}
-		/* 末尾を 1 文字（全角なら 2 バイト）落とす */
-		{
-			int i = 0, nLast = 0;
-			while (i < nLen) {
-				nLast = i;
-				i += (((BYTE)pszOut[i] >= 0x81 && (BYTE)pszOut[i] <= 0x9F) || ((BYTE)pszOut[i] >= 0xE0 && (BYTE)pszOut[i] <= 0xFC)) ? 2 : 1;
-			}
-			nLen = nLast;
+		/* 末尾を 1 文字（UTF-8 の続きバイトごと）落とす */
+		nLen --;
+		while ((nLen > 0) && ((((BYTE)pszSrc[nLen]) & 0xC0) == 0x80)) {
+			nLen --;
 		}
+		bCut = TRUE;
 	}
 }
 
@@ -1955,9 +1960,11 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 				JanTileSmall (hDC, tx, ty, Seat.abyRiver[i], clSeat);		/* 素材の台の時、席の色は箱の色で見せる */
 				/* 最後の捨て牌（ロン・鳴きの対象。ロンで終わった時は上がり牌）を目立たせる */
 				if ((i == nRiver - 1) && (St.byLastTile < JANJAN_KINDS) && (St.byLastSeat == s) && (Seat.abyRiver[i] == St.byLastTile)) {
-					COLORREF clHi = bBlink ? RGB (255, 245, 90) : RGB (255, 255, 255);
-					JanEdge (hDC, tx, ty, JAN_T, JAN_T, clHi);
-					JanEdge (hDC, tx + 1, ty + 1, JAN_T - 2, JAN_T - 2, clHi);
+					/* 申し出の対象の間だけ点滅（点いている時は黄色の太枠・消えている時は細い白枠） */
+					JanEdge (hDC, tx, ty, JAN_T, JAN_T, bBlink ? RGB (255, 245, 90) : RGB (255, 255, 255));
+					if (bBlink) {
+						JanEdge (hDC, tx + 1, ty + 1, JAN_T - 2, JAN_T - 2, RGB (255, 245, 90));
+					}
 					g_bDraw = TRUE;
 				}
 			}
@@ -2122,7 +2129,7 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 {
 	const CMDPARA_JANSTATE &St = D.St;
 	const JANSEATWIRE &Seat = St.aSeat[St.byMySeat];
-	int px = nX + (SCRSIZEX - JAN_PANEL_W) / 2, py = nY + SCRSIZEY - JAN_PANEL_H - 6;
+	int px = nX + (SCRSIZEX - JAN_PANEL_W) / 2, py, nPanelH = JAN_PANEL_H, nExtra = 0;
 	int nHand = min ((int)Seat.byHandNum, JAN_HAND_WIRE), nMeld = min ((int)Seat.byMeldNum, JAN_MELD_WIRE);
 	int i, nLen, nStartX, nTileY, aHandOff[JAN_HAND_WIRE + 1], aMeldOff[JAN_MELD_WIRE * JANJAN_SET_SIZE + 1];
 	BOOL bGap = (!(St.byPhase == JANPHASE_IDLE) && (St.byLogicPhase == JANJAN_PHASE_DISCARD) && (St.byTurn == St.byMySeat) && (nHand % 3 == 0)) ? TRUE : FALSE;
@@ -2130,26 +2137,63 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 	char szTmp[96], szFit[JAN_NAME_LEN + 4];
 	const char *pszMsg;
 	SIZE size;
+	/* 操作の行の並び：他人の捨て牌への申し出の待ちなら、左端に「○○が捨てた［牌］」。ボタンは読める言葉で（組そろいが何通りもあって横に収まらない時だけ「組」に縮める）。
+	   全部が 1 行に収まらなければ 2 行（上段＝捨てられた牌・下段＝ボタン）にして、別枠を 24 ドット高くする */
+	static const char *s_apszOp[] = { "離席", "捨てる", "ツモ上がり", "ロン", "そろい", "組そろい", "見送り", "開始" };
+	int anW[JAN_OP_MAX], nOpTotal = 0, nPreW = 0, nNameW = 0;
+	const int nOpInner = JAN_PANEL_W - 20 - (((s_aJanImg[JIMG_PANEL].pRgba != NULL) ? 4 : 0) + ((s_aJanImg[JIMG_PANEL].pRgba != NULL) ? 3 : 0)) * 2;
+	BOOL bShort = FALSE, bShowLast = FALSE;
+	char szLastName[JAN_NAME_LEN + 4];
+
+	bShowLast = ((St.byPhase == JANPHASE_PLAY) && (D.nOpNum > 0) && (St.byLastTile < JANJAN_KINDS) && (St.byLastSeat < JANJAN_SEATS) && (St.byCanAct & JAN_CAN_PASS)) ? TRUE : FALSE;
+	if (bShowLast) {
+		JanFitText (hDC, D.aszName[St.byLastSeat], 90, szLastName, sizeof (szLastName));
+		GetTextExtentPoint32 (hDC, szLastName, strlen (szLastName), &size);
+		nNameW = size.cx;
+		GetTextExtentPoint32 (hDC, "が捨てた", strlen ("が捨てた"), &size);
+		nPreW = nNameW + size.cx + 4 + JAN_T + 10;
+	}
+	/* 全部の言葉で 1 行に収まればそのまま。収まらなければ 2 行（捨てた牌が上段）。ボタンだけでも 1 行に収まらなければ組そろいを「組」に縮める */
+	for (int nPass = 0; nPass < 2; nPass ++) {
+		nOpTotal = 0;
+		for (i = 0; i < D.nOpNum; i ++) {
+			const JANOP &Op = D.aOp[i];
+			const char *pszT = ((Op.byAct == JAN_ACT_GUMI) && bShort) ? "組" : s_apszOp[Op.byAct <= JAN_ACT_START ? Op.byAct : 0];
+
+			GetTextExtentPoint32 (hDC, pszT, strlen (pszT), &size);
+			anW[i] = size.cx + 16 + (((Op.byAct == JAN_ACT_GUMI) || (Op.byAct == JAN_ACT_SOROI)) ? (JAN_T * 2 + 2 + 4) : 0);
+			nOpTotal += anW[i] + ((i > 0) ? 6 : 0);
+		}
+		if ((nOpTotal <= nOpInner) || bShort) {
+			break;
+		}
+		bShort = TRUE;
+	}
+	if (bShowLast && (nOpTotal + nPreW > nOpInner)) {
+		nExtra = JAN_OP_H;
+	}
+	nPanelH += nExtra;
+	py = nY + SCRSIZEY - nPanelH - 6;
 
 	/* 別枠の素材（448×96。枠の厚みは 7）。素材がある時は、中身を枠の内側に収まるよう少しずらす */
 	BOOL bPnl = (s_aJanImg[JIMG_PANEL].pRgba != NULL) ? TRUE : FALSE;
 	int nPadX = bPnl ? 4 : 0;
 	/* 縦の並び（枠の内側は py+8 から py+H-8。各段のあいだは 6 ドット以上あける）：
 	   案内文 py+14〜28／残り時間バー py+34〜38／操作行 py+44〜68／牌 py+76〜108（カーソルは上下 2 はみ出す） */
-	const int nYMsg = 14, nYBar = 34, nYOp = 44, nYTile = 76;
+	const int nYMsg = 14, nYBar = 34, nYOp = 44, nYTile = 76 + nExtra;
 
 	if (bPnl) {
 		/* 席の色を乗算で薄く掛け、内側に席の色の細い線も足す（4 席を見分けるため） */
 		/* 素材は高さ 96。上半分と下半分を上下に置き、あいだは真ん中の 1 行を繰り返して伸ばす */
 		JanArtEx (JIMG_PANEL, px, py, 0, 0, 448, 48, 448, 0, s_aclJanSeat[St.byMySeat], 120, 255);
-		JanArtEx (JIMG_PANEL, px, py + JAN_PANEL_H - 48, 0, 48, 448, 48, 448, 0, s_aclJanSeat[St.byMySeat], 120, 255);
-		for (i = 48; i < JAN_PANEL_H - 48; i ++) {
+		JanArtEx (JIMG_PANEL, px, py + nPanelH - 48, 0, 48, 448, 48, 448, 0, s_aclJanSeat[St.byMySeat], 120, 255);
+		for (i = 48; i < nPanelH - 48; i ++) {
 			JanArtEx (JIMG_PANEL, px, py + i, 0, 47, 448, 1, 448, 0, s_aclJanSeat[St.byMySeat], 120, 255);
 		}
-		JanEdge (hDC, px + 7, py + 7, JAN_PANEL_W - 14, JAN_PANEL_H - 14, s_aclJanSeat[St.byMySeat]);
+		JanEdge (hDC, px + 7, py + 7, JAN_PANEL_W - 14, nPanelH - 14, s_aclJanSeat[St.byMySeat]);
 		nPadX += 3;
 	} else {
-		PuzFrame (hDC, px, py, JAN_PANEL_W, JAN_PANEL_H, s_aclJanSeat[St.byMySeat], 200);
+		PuzFrame (hDC, px, py, JAN_PANEL_W, nPanelH, s_aclJanSeat[St.byMySeat], 200);
 	}
 
 	/* 1 行目：状況の案内（左）と待ち時間の残り（右） */
@@ -2166,7 +2210,7 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 	} else if (D.nOpNum > 0) {
 		pszMsg = "どうしますか？";
 	} else if (St.byPhase == JANPHASE_RECRUIT) {
-		pszMsg = "参加者を募集中（ESCで席を立つ）";
+		pszMsg = (St.byCanAct & JAN_CAN_START) ? "決定で今すぐ開始（空席はCPU）" : "参加者を募集中（ESCで席を立つ）";
 	} else if (nHand <= 0) {
 		pszMsg = "配牌をまっています";
 	} else {
@@ -2188,22 +2232,32 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 	/* 操作の行（ある時だけ。手牌の上） */
 	if (D.nOpNum > 0) {
 		int bx = px + 10 + nPadX, by = py + nYOp, bw, nTextW;
-		static const char *s_apszOp[] = { "離席", "捨てる", "ツモ上がり", "ロン", "そろい", "組", "見送り" };	/* JAN_ACT_* の順 */
 
+		if (bShowLast) {
+			/* 「○○が捨てた［牌］」（捨てられた牌が分かるように。2 行の時は上段） */
+			int ty = by + (JAN_OP_H - JAN_T) / 2;
+			PuzText (hDC, bx, by + 5, szLastName, RGB (255, 255, 255), 14, FALSE);
+			PuzText (hDC, bx + nNameW, by + 5, (LPSTR)"が捨てた", RGB (255, 255, 255), 14, FALSE);
+			GetTextExtentPoint32 (hDC, "が捨てた", strlen ("が捨てた"), &size);
+			JanTileSmall (hDC, bx + nNameW + size.cx + 4, ty, St.byLastTile, bBlink ? RGB (255, 245, 90) : RGB (255, 255, 255), TRUE);
+			g_bDraw = TRUE;
+			if (nExtra > 0) {
+				by += JAN_OP_H;
+			} else {
+				bx += nPreW;
+			}
+		}
 		for (i = 0; i < D.nOpNum; i ++) {
 			const JANOP &Op = D.aOp[i];
 			BOOL bSel = ((D.nFocus == 1) && (D.nOpSel == i)) ? TRUE : FALSE;
-			const char *pszText = s_apszOp[Op.byAct <= JAN_ACT_PASS ? Op.byAct : 0];
+			const char *pszText = ((Op.byAct == JAN_ACT_GUMI) && bShort) ? "組" : s_apszOp[Op.byAct <= JAN_ACT_START ? Op.byAct : 0];
 
 			GetTextExtentPoint32 (hDC, pszText, strlen (pszText), &size);
 			nTextW = size.cx;
-			bw = nTextW + 16;
-			if (Op.byAct == JAN_ACT_GUMI) {
-				bw += JAN_T * 2 + 6;
-			}
+			bw = anW[i];
 			if (s_aJanImg[JIMG_BTN].pRgba != NULL) {
 				/* ボタンの素材（左=ふつう 中=選択中 右=選べない。各 64×24）を、左右 8 ドットを残して横に伸ばす */
-				JanArtEx (JIMG_BTN, bx, by, bSel ? 64 : 0, 0, 64, JAN_OP_H, bw, 8, JAN_NOTINT, 0, 255);
+				JanArtEx (JIMG_BTN, bx, by, bSel ? 64 : 0, 0, 64, JAN_OP_H, bw, 8, (Op.byAct == JAN_ACT_RON) ? RGB (255, 90, 60) : JAN_NOTINT, (Op.byAct == JAN_ACT_RON) ? 110 : 0, 255);	/* ロンは赤みを掛けて目立たせる */
 			} else {
 				PuzFrame (hDC, bx, by, bw, JAN_OP_H, bSel ? RGB (255, 240, 120) : RGB (150, 150, 150), bSel ? 235 : 170);
 				if (bSel) {
@@ -2212,11 +2266,15 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 				}
 			}
 			PuzText (hDC, bx + 8, by + 5, (LPSTR)pszText, (s_aJanImg[JIMG_BTN].pRgba != NULL) ? (bSel ? RGB (255, 255, 255) : RGB (60, 40, 25)) : (bSel ? RGB (255, 255, 255) : RGB (210, 210, 210)), 14, FALSE);
+			/* 使う手牌を小さく並べて見せる（文字の右。縦はボタンの真ん中。そろい＝同じ絵 2 枚・組そろい＝選んだ 2 枚） */
 			if ((Op.byAct == JAN_ACT_GUMI) && (Op.byParam < JAN_GUMI_WIRE)) {
-				/* 組そろいは、手牌から出す 2 枚を並べて見せる */
 				int tx = bx + 8 + nTextW + 4;
-				JanTileSmall (hDC, tx, by + 4, St.abyGumi[Op.byParam][0], RGB (70, 110, 220), TRUE);
-				JanTileSmall (hDC, tx + JAN_T + 2, by + 4, St.abyGumi[Op.byParam][1], RGB (70, 110, 220), TRUE);
+				JanTileSmall (hDC, tx, by + (JAN_OP_H - JAN_T) / 2, St.abyGumi[Op.byParam][0], RGB (70, 110, 220), TRUE);
+				JanTileSmall (hDC, tx + JAN_T + 2, by + (JAN_OP_H - JAN_T) / 2, St.abyGumi[Op.byParam][1], RGB (70, 110, 220), TRUE);
+			} else if ((Op.byAct == JAN_ACT_SOROI) && (St.byLastTile < JANJAN_KINDS)) {
+				int tx = bx + 8 + nTextW + 4;
+				JanTileSmall (hDC, tx, by + (JAN_OP_H - JAN_T) / 2, St.byLastTile, RGB (60, 160, 70), TRUE);
+				JanTileSmall (hDC, tx + JAN_T + 2, by + (JAN_OP_H - JAN_T) / 2, St.byLastTile, RGB (60, 160, 70), TRUE);
 			}
 			bx += bw + 6;
 		}

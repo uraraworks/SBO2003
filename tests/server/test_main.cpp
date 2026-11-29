@@ -23025,6 +23025,52 @@ static void TestJan(const std::vector<int> &aLogin)
 		JanLast(anConn[2], pF->dwTblID, &sD);
 		printf("jan multi recruit empty tables=%d phaseB=%d phaseC=%d\n", JanSeatCount(), sB.byPhase, sD.byPhase);
 
+		/* (a2) 開始役（最初に座った人）の決定で待たずに開始：開始役でない人の START・募集中でない時の START は捨てる。開始役が立つと次の人が開始役 */
+		JAN_MULTI_RESET();
+		JanSitFree(pB, pF, 3);			/* B が先 → 開始役（席番号が大きくても最初に座った人） */
+		JanSitFree(pA, pF, 1);
+		JanLast(anConn[0], pF->dwTblID, &sA);
+		JanLast(anConn[1], pF->dwTblID, &sB);
+		printf("jan multi start can A=%d B=%d\n", sA.byCanAct, sB.byCanAct);
+		JanKeySend(pA, JAN_ACT_START);	/* 開始役でない人：始まらない */
+		JanLast(anConn[0], pF->dwTblID, &sA);
+		printf("jan multi start nonhost phase=%d\n", sA.byPhase);
+		JanKeySend(pB, JAN_ACT_LEAVE);	/* 開始役が立つ：A が次の開始役（byCanAct のビットが移る） */
+		JanLast(anConn[0], pF->dwTblID, &sA);
+		printf("jan multi start handover phase=%d can=%d\n", sA.byPhase, sA.byCanAct);
+		JanSitFree(pB, pF, 3);			/* B が座り直す（A のほうが先なので A が開始役のまま） */
+		JanLast(anConn[0], pF->dwTblID, &sA);
+		JanLast(anConn[1], pF->dwTblID, &sB);
+		printf("jan multi start resit can A=%d B=%d\n", sA.byCanAct, sB.byCanAct);
+		JanKeySend(pA, JAN_ACT_START);	/* 開始役：すぐ開始（空席は CPU） */
+		JanLast(anConn[0], pF->dwTblID, &sA);
+		JanLast(anConn[1], pF->dwTblID, &sB);
+		printf("jan multi start now phase=%d,%d states=%d%d%d%d hand=%d seated=%d%d\n", sA.byPhase, sB.byPhase, sA.aSeat[0].byState, sA.aSeat[1].byState, sA.aSeat[2].byState, sA.aSeat[3].byState,
+			sA.aSeat[1].byHandNum, JanIsSeated(pA), JanIsSeated(pB));
+		JanKeySend(pA, JAN_ACT_START);	/* 開始後の START は無視（配り直さない） */
+		JanLast(anConn[0], pF->dwTblID, &sD);
+		printf("jan multi start ignored after phase=%d same=%d\n", sD.byPhase, memcmp(sD.aSeat, sA.aSeat, sizeof(sA.aSeat)) == 0);
+		/* 1 人だけで座っていても開始役の決定で開始。終局中の START も無視 */
+		JAN_MULTI_RESET();
+		JanSitFree(pA, pF, 1);
+		JanLast(anConn[0], pF->dwTblID, &sA);
+		printf("jan multi start solo can=%d\n", sA.byCanAct);
+		JanKeySend(pA, JAN_ACT_START);
+		JanLast(anConn[0], pF->dwTblID, &sA);
+		printf("jan multi start solo phase=%d states=%d%d%d%d can=%d\n", sA.byPhase, sA.aSeat[0].byState, sA.aSeat[1].byState, sA.aSeat[2].byState, sA.aSeat[3].byState, sA.byCanAct & JAN_CAN_START);
+		for (int nT_ = 0; nT_ < 3000; nT_ ++) {
+			JanTick(JAN_CPU_MS);			/* CPU だけで進めて局を終わらせる */
+			JanLast(anConn[0], pF->dwTblID, &sA);
+			if (sA.byPhase == JANPHASE_OVER) break;
+		}
+		JanLast(anConn[0], pF->dwTblID, &sA);
+		if (sA.byPhase == JANPHASE_OVER) {
+			JanKeySend(pA, JAN_ACT_START);
+			JanLast(anConn[0], pF->dwTblID, &sD);
+			printf("jan multi start over ignored phase=%d\n", sD.byPhase);
+		}
+		JAN_MULTI_RESET();
+
 		/* (b) 待ち時間で開始：座っている 2 人＋CPU 2 人。待つ間は牌なし。お互いの手牌は裏・観戦者には全員表。開始後は座れない */
 		JAN_MULTI_RESET();
 		JanSitFree(pA, pF, 1);

@@ -4960,6 +4960,7 @@ typedef struct _CMDPARA_MAZEKEY {
 #define JAN_ACT_SOROI		(4)										/* そろいで鳴く */
 #define JAN_ACT_GUMI		(5)										/* 組そろいで鳴く（byParam=CMDPARA_JANSTATE の abyGumi の添字） */
 #define JAN_ACT_PASS		(6)										/* 見送る（鳴き・ロンの待ちを飛ばす） */
+#define JAN_ACT_START		(7)										/* 募集中に今すぐ開始する（開始役だけ。空席は CPU） */
 /* CMDPARA_JANSTATE の byKind */
 #define JANSTATE_NONE		(0)										/* 消す（席を立った・片付いた・離れた。クライアントは卓の絵を消す） */
 #define JANSTATE_STATE		(1)										/* 卓の状態（全体。毎回これで上書きする） */
@@ -4978,6 +4979,7 @@ typedef struct _CMDPARA_MAZEKEY {
 #define JAN_CAN_SOROI		(0x04)
 #define JAN_CAN_GUMI		(0x08)
 #define JAN_CAN_PASS		(0x10)
+#define JAN_CAN_START		(0x20)									/* 募集中の開始役（その卓で最初に座った人）本人にだけ立つ。決定で JAN_ACT_START を送れる */
 /* JANSEATWIRE の byState */
 #define JANSEAT_EMPTY		(0)										/* 空席 */
 #define JANSEAT_HUMAN		(1)										/* 人間 */

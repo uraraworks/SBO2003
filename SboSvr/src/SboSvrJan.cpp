@@ -81,6 +81,8 @@ typedef struct _JANTABLE {
 	JANPARAM	Param;
 	DWORD		adwChar[JANJAN_SEATS];		/* 席に座っている人のテーブルID（人間がいない席は JAN_NOCHAR） */
 	DWORD		adwPID[JANJAN_SEATS];		/* そのキャラのプレイヤーID（テーブルIDの使い回しを見分ける） */
+	DWORD		adwSitSeq[JANJAN_SEATS];	/* 座った順の通し番号（小さいほど先。募集中の開始役＝人間のうち最小）。席が空けば無効 */
+	DWORD		dwSitSeq;					/* 次に配る通し番号 */
 	int			anTimeout[JANJAN_SEATS];	/* 手番の時間切れの連続回数（3 回で CPU に戻す。自分で操作すれば 0） */
 	int			nMode;						/* JANMODE_* */
 	int			nStep;						/* JANSTEP_*（JANMODE_PLAY の時） */
@@ -311,12 +313,14 @@ static void ToIdle(int nTable)
 	for (s = 0; s < JANJAN_SEATS; s ++) {
 		Table.adwChar[s] = JAN_NOCHAR;
 		Table.adwPID[s] = 0;
+		Table.adwSitSeq[s] = 0;
 		Table.anTimeout[s] = 0;
 		Table.abClaimAsk[s] = FALSE;
 		Table.abClaimDone[s] = FALSE;
 		Table.anClaim[s] = JANJAN_CLAIM_NONE;
 		Table.anClaimA[s] = Table.anClaimB[s] = 0;
 	}
+	Table.dwSitSeq = 0;
 	Table.nMode = JANMODE_IDLE;
 	Table.nStep = JANSTEP_DRAW;
 	Table.dwNext = 0;
@@ -344,6 +348,22 @@ static BYTE SeatFlag(const JANTABLE &Table, PCHARINFO pChar)
 	return (BYTE)(JANIDLE_SEAT | (((Table.Param.wCoinItem == 0) || (Table.Param.nCoinCount <= 0)) ? JANIDLE_FREE : 0));
 }
 
+/* 募集中の開始役の席（その卓で最初に座った人。その人が立てば、残っている人間のうち座った順で次の人）。募集中でなければ -1 */
+static int HostSeat(const JANTABLE &Table)
+{
+	int s, nBest = -1;
+
+	if (Table.nMode != JANMODE_RECRUIT) {
+		return -1;
+	}
+	for (s = 0; s < JANJAN_SEATS; s ++) {
+		if ((Table.adwChar[s] != JAN_NOCHAR) && ((nBest < 0) || (Table.adwSitSeq[s] < Table.adwSitSeq[nBest]))) {
+			nBest = s;
+		}
+	}
+	return nBest;
+}
+
 /* 席 s の人間が今、できる操作（JAN_CAN_*）と、組そろいの選び方（aGumi。最大 JAN_GUMI_WIRE）を調べる */
 static BYTE CanAct(const JANTABLE &Table, int s, int *pnGumi, BYTE aGumi[JAN_GUMI_WIRE][2])
 {
@@ -352,6 +372,9 @@ static BYTE CanAct(const JANTABLE &Table, int s, int *pnGumi, BYTE aGumi[JAN_GUM
 	BYTE by = 0;
 
 	*pnGumi = 0;
+	if ((s >= 0) && (s == HostSeat (Table))) {
+		return JAN_CAN_START;		/* 募集中の開始役の本人だけ */
+	}
 	if ((Table.nMode != JANMODE_PLAY) || (s < 0)) {
 		return 0;
 	}
@@ -484,6 +507,9 @@ static void BuildState(const JANTABLE &Table, PCHARINFO pRecv, BOOL bNone, CMDPA
 		if (bRecruit) {
 			int nMs = (int)(Table.dwLimit - g_dwTime);
 			pOut->dwLimitMs = (DWORD)((nMs < 0) ? 0 : nMs);
+		}
+		if (bRecruit && bMine) {
+			pOut->byCanAct = CanAct (Table, nMy, &nGumi, aGumi);		/* 募集中の開始役の本人だけ JAN_CAN_START */
 		}
 		for (s = 0; s < JANJAN_SEATS; s ++) {
 			FillSeat (Table, s, FALSE, &pOut->aSeat[s]);
@@ -1057,6 +1083,7 @@ void JanSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed)
 		}
 		Table.adwChar[nSeat] = pChar->dwTblID;
 		Table.adwPID[nSeat] = pChar->pID;
+		Table.adwSitSeq[nSeat] = ++ Table.dwSitSeq;
 		Table.anTimeout[nSeat] = 0;
 		CopyName (Table.aszName[nSeat], JAN_NAME_LEN, pChar->szName);
 		/* 先に座っている人・観戦者へ知らせる（座った本人へは出さない） */
@@ -1167,6 +1194,13 @@ void JanKey(PCHARINFO pChar, BYTE byAct, BYTE byParam)
 
 	if (byAct == JAN_ACT_LEAVE) {
 		RemoveHuman (nTable, s, TRUE);
+		return;
+	}
+	if (byAct == JAN_ACT_START) {
+		/* 募集中で、送った人が開始役の時だけ待たずに開始（待ち時間満了と同じ）。それ以外は黙って捨てる */
+		if ((HostSeat (Table) == s) && (Table.nMode == JANMODE_RECRUIT)) {
+			StartGame (nTable);
+		}
 		return;
 	}
 	if (Table.nMode != JANMODE_PLAY) {
