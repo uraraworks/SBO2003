@@ -2,6 +2,7 @@
    g++ -std=c++11 -O1 -I. tests/server/falling_puzzle_test.cpp -o /tmp/falling_puzzle_test && /tmp/falling_puzzle_test */
 #include <stdio.h>
 #include "common/FallingPuzzle.h"
+#include "common/PuzzleReplay.h"
 
 static int g_nNg = 0;
 #define CHECK(c) do { if (!(c)) { printf ("NG %d: %s\n", __LINE__, #c); g_nNg ++; } } while (0)
@@ -519,6 +520,277 @@ int main()
 			CHECK (L.Add (szLong, 10, 1) == 1);
 			CHECK (strlen (L.aRec[0].szName) == PUZZLE_RECORD_NAMEBUF - 1);
 			CHECK (L.Add (szLong, 20, 1) == 1 && L.nCount == 1);		/* 同じ名前とみなす */
+		}
+	}
+
+	/* ---- リプレイ（common/PuzzleReplay.h）：記録→再生で同じパケット列が出る ----
+	   サーバーの SendChanged と同じ分け方（盤面・次・得点・お邪魔が変わった→FULL、位置だけ→MOVE、ゲームオーバー→OVER）で、
+	   不規則な経過時間で遊んだパケットを記録し、保存用の並びにして戻したものを、別の不規則な間隔で取り出して比べる */
+	{
+		struct Sent { PuzzleReplayPkt P; std::vector<unsigned char> aBoard; };
+		std::vector<Sent> aSent;
+		PuzzleReplayRec Rec;
+		PuzzleGame g;
+		unsigned int dwNow = 5000, dwSeed = 777, dwRnd = 99;
+		int nLoop, nCols = 10, nRows = 14;
+		bool bOver = false;
+
+		g.Start (nCols, nRows, dwSeed, dwNow);
+		/* パケット 1 つを作って、送った一覧と記録の両方へ（サーバーの SendTable とそこから呼ぶ記録に当たる） */
+		struct Maker {
+			static void Make(const PuzzleGame &g, int nKind, unsigned int dwNow, PuzzleReplayRec &Rec, std::vector<Sent> &aSent, int nCols, int nRows)
+			{
+				Sent S;
+				S.P.byKind = (unsigned char)nKind;
+				S.P.byPiece = (unsigned char)g.nKind;
+				S.P.byRot = (unsigned char)g.nRot;
+				S.P.byNext = (unsigned char)g.nNext;
+				S.P.byLevel = (unsigned char)g.nLevel;
+				S.P.cX = (signed char)g.nX;
+				S.P.cY = (signed char)g.nY;
+				S.P.wLines = (unsigned short)g.nLines;
+				S.P.dwScore = g.dwScore;
+				if (nKind != PZR_KIND_MOVE) {
+					S.aBoard.assign (g.Board.abyCell, g.Board.abyCell + nCols * nRows);
+				}
+				Rec.Add (dwNow, S.P, S.aBoard.empty () ? NULL : &S.aBoard[0], nCols, nRows);
+				if (!Rec.bStarted) {
+					return;
+				}
+				S.P.dwMs = (unsigned int)(dwNow - Rec.dwStart);
+				aSent.push_back (S);
+			}
+		};
+		Maker::Make (g, PZR_KIND_FULL, dwNow, Rec, aSent, nCols, nRows);
+		for (nLoop = 0; nLoop < 400000 && !bOver; nLoop ++) {
+			int nChg = 0, nKey;
+
+			dwRnd = dwRnd * 1664525u + 1013904223u;
+			dwNow += 3 + (dwRnd >> 8) % 400;			/* 呼ばれる間隔は不定（3〜402 ms） */
+			nKey = (int)((dwRnd >> 20) % 6);
+			if (nKey == 0) nChg = g.Move (-1, dwNow);
+			else if (nKey == 1) nChg = g.Move (1, dwNow);
+			else if (nKey == 2) nChg = g.Rotate (1, dwNow);
+			else if (nKey == 3 || nKey == 4) nChg = g.Step (true, dwNow);
+			else nChg = g.Tick (dwNow);
+			if (nChg == 0) {
+				continue;
+			}
+			if (nChg & PUZZLE_CHG_OVER) {
+				Maker::Make (g, PZR_KIND_OVER, dwNow, Rec, aSent, nCols, nRows);
+				bOver = true;
+			} else if (nChg & (PUZZLE_CHG_BOARD | PUZZLE_CHG_NEXT | PUZZLE_CHG_SCORE | PUZZLE_CHG_GARBAGE)) {
+				Maker::Make (g, PZR_KIND_FULL, dwNow, Rec, aSent, nCols, nRows);
+			} else if (nChg & PUZZLE_CHG_PIECE) {
+				Maker::Make (g, PZR_KIND_MOVE, dwNow, Rec, aSent, nCols, nRows);
+			}
+		}
+		CHECK (bOver);
+		CHECK (Rec.bStarted && !Rec.bOverflow && !Rec.bInvalid);
+		CHECK (aSent.size () == Rec.Log.aPkt.size () && aSent.size () > 50);
+		CHECK (Rec.Log.aPkt[0].dwMs == 0 && Rec.Log.aPkt[0].byKind == PZR_KIND_FULL);
+
+		PuzzleReplayData D;
+		D.nVer = PZR_REPLAY_VER;
+		strcpy (D.szName, "Tester");
+		strcpy (D.szDate, "2026/11/29 12:34");
+		D.dwScore = g.dwScore;
+		D.Log = Rec.Log;
+		CHECK (PuzzleReplayVerify (D));
+		CHECK (D.Playable ());
+		CHECK (D.Log.nBytes <= (size_t)PZR_STREAM_MAX);
+
+		/* 保存用の並びにして戻しても同じ（大きさの計算も一致） */
+		{
+			std::vector<unsigned char> aEnc;
+			PuzzleReplayLog L2;
+
+			D.Log.Encode (aEnc);
+			CHECK (aEnc.size () == D.Log.nBytes);
+			L2.nCols = D.Log.nCols;
+			L2.nRows = D.Log.nRows;
+			CHECK (L2.Decode (&aEnc[0], aEnc.size ()));
+			CHECK (L2.nBytes == D.Log.nBytes && L2.aPkt.size () == D.Log.aPkt.size () && L2.aBoard == D.Log.aBoard);
+			for (size_t i = 0; i < L2.aPkt.size (); i ++) {
+				CHECK (L2.aPkt[i].SameFields (D.Log.aPkt[i]) && L2.aPkt[i].nBoard == D.Log.aPkt[i].nBoard);
+			}
+			/* 壊れた並び：途中で切れている・知らない種類・最後に余りがある */
+			{
+				PuzzleReplayLog L3;
+				L3.nCols = nCols; L3.nRows = nRows;
+				CHECK (!L3.Decode (&aEnc[0], aEnc.size () - 1));
+				CHECK (L3.aPkt.empty ());
+				std::vector<unsigned char> aBad = aEnc;
+				aBad[0] = 9;
+				CHECK (!L3.Decode (&aBad[0], aBad.size ()));
+				aBad = aEnc;
+				aBad.push_back (PZR_KIND_FULL);
+				CHECK (!L3.Decode (&aBad[0], aBad.size ()));
+				CHECK (L3.Decode (NULL, 0) && L3.aPkt.empty ());
+				L3.nCols = 3;
+				CHECK (!L3.Decode (&aEnc[0], aEnc.size ()));
+			}
+			D.Log = L2;			/* 以降は、保存して読み直したものを再生する */
+		}
+
+		/* 再生：別の不規則な間隔で取り出して、送ったものと毎回同じ（時刻・中身・盤面） */
+		{
+			PuzzleReplayPlay P;
+			unsigned int dwPlay = 123456, dwStart = dwPlay;
+			size_t nPop = 0;
+			int nGuard;
+
+			P.Start (D, 3, dwStart);
+			CHECK (P.bOn && !P.bDone && P.nRank == 3 && strcmp (P.szName, "Tester") == 0);
+			CHECK (P.Pop (dwPlay) != NULL);			/* 0 ms のパケットは、始めてすぐ出る */
+			nPop = 1;
+			CHECK (P.Cur.SameFields (aSent[0].P) && P.aCur == aSent[0].aBoard);
+			dwRnd = 4242;
+			for (nGuard = 0; nGuard < 400000 && !P.bDone; nGuard ++) {
+				const PuzzleReplayPkt *pP;
+
+				dwRnd = dwRnd * 1664525u + 1013904223u;
+				dwPlay += 1 + (dwRnd >> 8) % 250;
+				while ((pP = P.Pop (dwPlay)) != NULL) {
+					CHECK (nPop < aSent.size ());
+					if (nPop >= aSent.size ()) {
+						break;
+					}
+					/* 取り出してよい時刻になってから出る・内容と盤面が送ったものと同じ */
+					CHECK ((unsigned int)(dwPlay - dwStart) >= pP->dwMs);
+					CHECK (pP->SameFields (aSent[nPop].P));
+					CHECK (P.Cur.SameFields (aSent[nPop].P));
+					if (aSent[nPop].P.byKind != PZR_KIND_MOVE) {
+						CHECK (P.aCur == aSent[nPop].aBoard);
+					}
+					nPop ++;
+				}
+			}
+			CHECK (P.bDone && nPop == aSent.size ());
+			CHECK (P.Pop (dwPlay + 100000) == NULL);		/* 最後まで行ったら、もう出ない */
+			CHECK (P.Cur.byKind == PZR_KIND_OVER && P.Cur.dwScore == D.dwScore);
+			/* 止めたら何も出ない */
+			P.Stop ();
+			CHECK (!P.bOn && P.Pop (dwPlay + 100000) == NULL);
+		}
+
+		/* 検証が通らないもの：得点の食い違い・最後が OVER でない・時刻が戻る・盤面の値が範囲外・MOVE から始まる・大きさがおかしい */
+		{
+			PuzzleReplayData B = D;
+			B.dwScore ++;
+			CHECK (!PuzzleReplayVerify (B));
+			B = D;
+			B.Log.aPkt.pop_back ();
+			CHECK (!PuzzleReplayVerify (B));
+			B = D;
+			B.Log.aPkt[2].dwMs = B.Log.aPkt[1].dwMs - 1;
+			if (B.Log.aPkt[1].dwMs > 0) CHECK (!PuzzleReplayVerify (B));
+			B = D;
+			B.Log.aBoard[B.Log.aPkt[0].nBoard] = PUZZLE_CELL_GARBAGE + 1;
+			CHECK (!PuzzleReplayVerify (B));
+			B = D;
+			B.Log.aPkt[0].byKind = PZR_KIND_MOVE;
+			CHECK (!PuzzleReplayVerify (B));
+			B = D;
+			B.Log.nCols = 3;
+			CHECK (!PuzzleReplayVerify (B));
+			B = D;
+			B.Log.aPkt[1].byKind = PZR_KIND_OVER;			/* 途中に OVER */
+			CHECK (!PuzzleReplayVerify (B));
+		}
+
+		/* 版違いは再生の一覧に出ない（Playable）。今は変換が無いので版が合うものだけ通る */
+		{
+			PuzzleReplayData B = D;
+			CHECK (PuzzleReplayConvert (B));
+			B.nVer = PZR_REPLAY_VER + 1;
+			CHECK (!B.Playable () && !PuzzleReplayConvert (B));
+			B = D;
+			B.nGame = PZR_GAME_PUZZLE + 1;
+			CHECK (!B.Playable ());
+			B = D;
+			B.Log.aPkt.clear ();
+			CHECK (!B.Playable ());
+		}
+
+		/* 記録のほう：途中で盤面の大きさが変わった・最初が FULL でない→保存しない。上限を超えたら溢れの印 */
+		{
+			PuzzleReplayRec R2;
+			unsigned char abyBoard[16 * 24];
+			PuzzleReplayPkt P;
+
+			memset (abyBoard, 0, sizeof (abyBoard));
+			P.byKind = PZR_KIND_MOVE;
+			R2.Add (10, P, NULL, 10, 14);
+			CHECK (R2.bInvalid && !R2.bStarted);
+			R2.Clear ();
+			P.byKind = PZR_KIND_FULL;
+			R2.Add (10, P, abyBoard, 10, 14);
+			CHECK (R2.bStarted && !R2.bInvalid && R2.Log.aPkt.size () == 1);
+			R2.Add (20, P, abyBoard, 10, 18);
+			CHECK (R2.bInvalid);
+			R2.Clear ();
+			R2.Add (10, P, abyBoard, 16, 24);
+			P.byKind = PZR_KIND_MOVE;
+			for (int i = 0; i < PZR_PKT_MAX + 5 && !R2.bOverflow; i ++) {
+				P.cX = (signed char)(i & 7);
+				R2.Add (10 + i, P, NULL, 16, 24);
+			}
+			CHECK (R2.bOverflow && R2.Log.nBytes <= (size_t)PZR_STREAM_MAX && (int)R2.Log.aPkt.size () <= PZR_PKT_MAX);
+		}
+	}
+
+	/* ---- リプレイの一覧：10 件未満は必ず入る・いっぱいなら最下位より高い時だけ入って押し出す・同点は古い方が上 ---- */
+	{
+		std::vector<PuzzleReplayData> aList;
+		PuzzleReplayData D;
+		int i;
+
+		for (i = 0; i < PZR_KEEP_MAX; i ++) {
+			D.dwScore = (unsigned int)(i + 1) * 100;		/* 低い順に入れても得点順に並ぶ */
+			sprintf (D.szName, "P%d", i);
+			CHECK (PuzzleReplayInsert (aList, D) >= 1);
+		}
+		CHECK ((int)aList.size () == PZR_KEEP_MAX && aList[0].dwScore == 1000 && aList[PZR_KEEP_MAX - 1].dwScore == 100);
+		D.dwScore = 100;
+		strcpy (D.szName, "late-tie");
+		CHECK (PuzzleReplayInsert (aList, D) == 0);						/* 最下位と同点の新しいものは入らない */
+		D.dwScore = 50;
+		CHECK (PuzzleReplayInsert (aList, D) == 0);
+		D.dwScore = 101;
+		CHECK (PuzzleReplayInsert (aList, D) == PZR_KEEP_MAX);				/* 最下位より高いと入って、最下位（100）が押し出される */
+		CHECK ((int)aList.size () == PZR_KEEP_MAX && aList[PZR_KEEP_MAX - 1].dwScore == 101 && aList[PZR_KEEP_MAX - 2].dwScore == 200);
+		D.dwScore = 500;
+		strcpy (D.szName, "tie500");
+		CHECK (PuzzleReplayInsert (aList, D) == 7);						/* 同点（P4=500）の後ろ */
+		CHECK (strcmp (aList[5].szName, "P4") == 0 && strcmp (aList[6].szName, "tie500") == 0);
+		/* 整え直し：乱れた並びを得点順・同点は先のものが上・10 件まで */
+		{
+			std::vector<PuzzleReplayData> aMess;
+			for (i = 0; i < 14; i ++) {
+				D.dwScore = (unsigned int)((i * 7) % 5) * 10;
+				sprintf (D.szName, "M%d", i);
+				aMess.push_back (D);
+			}
+			PuzzleReplayNormalize (aMess);
+			CHECK ((int)aMess.size () == PZR_KEEP_MAX);
+			for (i = 1; i < (int)aMess.size (); i ++) {
+				CHECK (aMess[i - 1].dwScore >= aMess[i].dwScore);
+			}
+		}
+		/* 選び方：順番（続きを進めて、最後は 1 位へ戻る）・ランダム・順位指定・停止・0 件 */
+		{
+			int anRank[3] = { 1, 2, 4 }, nCur = 0;
+
+			CHECK (PuzzleReplayChoose (PZREPLAY_MODE_ORDER, 0, &nCur, anRank, 3, 0) == 0);
+			CHECK (PuzzleReplayChoose (PZREPLAY_MODE_ORDER, 0, &nCur, anRank, 3, 0) == 1);
+			CHECK (PuzzleReplayChoose (PZREPLAY_MODE_ORDER, 0, &nCur, anRank, 3, 0) == 2);
+			CHECK (PuzzleReplayChoose (PZREPLAY_MODE_ORDER, 0, &nCur, anRank, 3, 0) == 0);
+			CHECK (PuzzleReplayChoose (PZREPLAY_MODE_RANDOM, 0, &nCur, anRank, 3, 7) == 1);
+			CHECK (PuzzleReplayChoose (PZREPLAY_MODE_RANK, 4, &nCur, anRank, 3, 0) == 2);
+			CHECK (PuzzleReplayChoose (PZREPLAY_MODE_RANK, 3, &nCur, anRank, 3, 0) == -1);		/* その順位が無ければ流さない */
+			CHECK (PuzzleReplayChoose (PZREPLAY_MODE_STOP, 0, &nCur, anRank, 3, 0) == -1);
+			CHECK (PuzzleReplayChoose (PZREPLAY_MODE_ORDER, 0, &nCur, anRank, 0, 0) == -1);
 		}
 	}
 

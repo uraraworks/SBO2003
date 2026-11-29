@@ -41,6 +41,7 @@ SboSvr/src/SaveLoad/SboSvrSaveLoadRecycle.cpp
 SboSvr/src/SaveLoad/SboSvrSaveLoadPuzzleRecord.cpp
 SboSvr/src/SaveLoad/SboSvrSaveLoadPinballRecord.cpp
 SboSvr/src/SaveLoad/SboSvrSaveLoadPinballReplay.cpp
+SboSvr/src/SaveLoad/SboSvrSaveLoadPuzzleReplay.cpp
 SboSvr/src/SaveLoad/SboSvrSaveLoadTalkInfo.cpp
 SboSvr/src/SaveLoad/SboSvrSaveLoadStTmpInfo.cpp
 SboSvr/src/SaveLoad/SboSvrSaveLoadSubGameInfo.cpp
@@ -74,6 +75,7 @@ SboSvr/src/SboSvrPuzzle.cpp
 SboSvr/src/SboSvrSubGameProcLand.cpp
 SboSvr/src/SboSvrPinball.cpp
 SboSvr/src/SboSvrPinballReplay.cpp
+SboSvr/src/SboSvrPuzzleReplay.cpp
 SboSvr/src/SboSvrMaze.cpp
 SboSvr/src/SboSvrSoccer.cpp
 SboSvr/src/SboSvrSoccerTactic.cpp

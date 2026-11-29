@@ -26,6 +26,11 @@ struct PuzzleGame;
 extern PuzzleGame *PuzzleGetGame(PCHARINFO pChar);							/* 座っている人のゲーム（座っていなければ NULL。テスト用） */
 extern int  PuzzleWinStreak(PCHARINFO pChar);								/* 座っている人の連勝数（座っていなければ 0。テスト用） */
 
+/* リプレイ（ひとり用のゲームのハイスコアの再生。保存・順番の選び方は SboSvrPuzzleReplay.h。再生は待機中の台の近くに人がいる間だけ） */
+extern BOOL PuzzleReplayStartAt(DWORD dwNpc, DWORD dwMapID, int nMode, int nRank);	/* その台の再生の順番（PZREPLAY_MODE_*。nRank は順位指定の時の順位）を決め、待機中の台ならすぐ流し始める（流し始めたら TRUE。席に誰かいる・台が表に無い・停止・流せるリプレイが無い時は FALSE） */
+extern BOOL PuzzleReplayTalk(PCHARINFO pChar, PCHARINFO pNpc);			/* 台NPCに話しかけた時、座る場所のマス以外ならリプレイの順番のメニュー（「はい・いいえ」）を出して TRUE（座らない）。座る場所のマス・台でないNPCは FALSE（今まで通り座る） */
+extern int  PuzzleReplayTableState(DWORD dwNpc, DWORD dwMapID, BOOL *pbDone, int *pnPackets);	/* 台のリプレイの様子（テスト用。再生中か最後の盤面を残している間は順位（1〜）、そうでなければ 0。pbDone に終わったか、pnPackets に流したパケットの数） */
+
 /* ハイスコア・連勝記録（落ち物パズル全体で 1 つずつ。上位 PUZZLE_RECORD_MAX 件・1 キャラ 1 件・同点は先着。保存は SaveLoad/SboSvrSaveLoadPuzzleRecord.cpp） */
 struct PuzzleRecordList;
 extern PuzzleRecordList g_PuzzleScoreRec;									/* ハイスコア */

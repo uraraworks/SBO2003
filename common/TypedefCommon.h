@@ -4668,6 +4668,7 @@ enum {
 #define PUZZLEIDLE_ON		(0x01)									/* 待機中（席が空） */
 #define PUZZLEIDLE_SEAT		(0x02)									/* 受け取った本人が座る場所のマスに立っている（盤面の中央に「INSERT COIN」「道具→コイン」を点滅。本人にだけ付く） */
 #define PUZZLEIDLE_FREE		(0x04)									/* この台は必要な枚数が 0（SEAT と一緒に付く。「PUSH START（Sキー）」を出す） */
+#define PUZZLEIDLE_REPLAY	(0x08)									/* リプレイ再生中の台（ON と一緒に付く。盤面全体 FULL の末尾に CMDPARA_PUZZLEREPLAY が付く。盤は遊んでいる台と同じに描く） */
 /* 台の帯（次の落ち物・得点）をフィールドのどちら側に出すか（台詞 @p の 7 番目の値） */
 #define PUZZLESIDE_RIGHT	(0)										/* 帯はフィールドの右 */
 #define PUZZLESIDE_LEFT		(1)										/* 帯はフィールドの左 */
@@ -4699,6 +4700,19 @@ typedef struct _CMDPARA_PUZZLESTATE {
 	BYTE		byOver;												/* 1=ゲームオーバーの「GAME OVER」を盤面の上に出す間（待機中の最後の盤面に付く。本人以外にも見える。消える時にサーバーが 0 の FULL を送る） */
 	DWORD		dwAck;												/* この台の席の人のキーを、ここまで処理した（CMDPARA_PUZZLEKEY の dwSerial）。座っている本人が先読みの差し引きに使う */
 } CMDPARA_PUZZLESTATE, *PCMDPARA_PUZZLESTATE;
+/* リプレイ再生中の台（byIdle に PUZZLEIDLE_REPLAY が付いている時だけ）の、盤面全体（FULL）のパケットの一番末尾に付ける再生の情報。
+   CMDPARA_PUZZLESTATE ＋ 盤面（byCols*byRows バイト）＋ これ。位置だけの MOVE には付かない。
+   新しいクライアントは、REPLAY の印がある FULL だけ、大きさが「状態＋盤面＋これ」の時に末尾から読む。
+   古いクライアントは、FULL の大きさが「状態＋盤面」でないと受け取らず捨てる（その台の盤面が出ない。落ちはしない）ので、更新を促すこと */
+#define PUZZLEREPLAY_VERSION	(1)
+#define PUZZLEREPLAY_NAME		(40)								/* 名前の欄（終端込み。長ければ切る） */
+#define PUZZLEREPLAY_DATE		(20)								/* 日時の欄（"2026/11/29 12:34"） */
+typedef struct _CMDPARA_PUZZLEREPLAY {
+	BYTE		byVersion;											/* PUZZLEREPLAY_VERSION */
+	BYTE		byRank;												/* リプレイ内の順位（1〜） */
+	char		szName[PUZZLEREPLAY_NAME];							/* 記録したプレイヤー名（UTF-8） */
+	char		szDate[PUZZLEREPLAY_DATE];							/* 記録した日時 */
+} CMDPARA_PUZZLEREPLAY, *PCMDPARA_PUZZLEREPLAY;
 #pragma pack(pop)
 
 /* CMD_PUZZLEKEY の中身（CMDPARA_DATA1 と同じ並び（pack しない）の後ろに連番を足したもの。連番なしの古い送り方も受ける） */

@@ -13,6 +13,7 @@ out/
 /Release/SBODATA/SboDataPuzzleRecord.dat
 /Release/SBODATA/SboDataPinballRecord.dat
 /Release/SBODATA/SboDataPinballReplay.dat
+/Release/SBODATA/SboDataPuzzleReplay.dat
 
 # 本番用の配布 zip（deploy/production/make-zip.sh の出力）
 publish/
