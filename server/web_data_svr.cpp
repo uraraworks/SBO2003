@@ -1111,7 +1111,7 @@ static const char *s_apszKindNote[] = {
 	"エフェクト情報（特技の byTargetEfectID などから参照される）。anime は配列で丸ごと置き換え。追加できる（消せない・255 番まで）",
 	"吹き出しの種類（番号 0 から、ゲーム内の吹き出し番号は 1 から。99 個で固定）。anime はコマごとの待ち時間（×10ミリ秒）と画像ID で、配列で丸ごと置き換え",
 	"読むだけ。プレイヤーごとの預かり所（キャラの dwLeaveID がこの番号）。items は item の番号と個数",
-	"爆弾ゲーム・迷路・ダンジョン・戦場ゲーム・すごろく・SBOじゃんの設定。detail は byType ごとに項目が違う（省いた項目は前の値のまま）。種別（byType）の変更・追加・すごろくのマス（events・parts）は管理者ウィンドウで",
+	"爆弾ゲーム・迷路・ダンジョン・戦場ゲーム・すごろく・SBOじゃんの設定。detail は byType ごとに項目が違う（省いた項目は前の値のまま）。種別（byType）の変更・追加・すごろくのマス（events・parts）は管理者ウィンドウで。ただしルールが土地取り（byRule 2）なら detail.events に START を 1 件（盤の左上の角。x・y は 0 でなく、24×24 マスがマップに収まること）書ける（parts は土地取りでは使わず無視）",
 	"読むだけ。付与が付いた装備のアイテム番号の表（番号 = 16384 + id）。{元のアイテム wBase・前の付与 wPre・後ろの付与 wSuf（affix の wID。0=なし）・未鑑定 byUnknown}。同じ組み合わせは同じ番号で、ドロップや鑑定で初めて出た組み合わせが自動で足される（SBODATA/SboDataItemDerive.dat）。プレイヤーの持ち物・預かり所・取引所などはこの番号で持つ"
 };
 static const int s_anKindMax[] = { 256, 256, 256, 256, 65535, 65535, MAX_MAKER, MAX_RECIPE, MAX_QUEST - 1, MAX_FLAGNAMEINFO, MAX_TALK - 1, MAX_STORY - 1, MAX_FLAGGROUP - 1, MAX_AFFIX, MAX_TRIALROOM, 0, 0, 65535, 255, MAX_COMEFC, 0, 0, MAX_ITEMDERIVE };
@@ -2308,7 +2308,7 @@ static const DATAFIELD *SubGameFields(int nType, int *pnCount)
 	return NULL;
 }
 
-static std::string SubGameJson(PSUBGAMEINFO pInfo)
+static std::string SubGameJson(PSUBGAMEINFO pInfo, const std::vector<SUGOROKUEVENTINFO> *pEvOverride = NULL)
 {
 	std::string out = "\"byType\":" + JsonNum(pInfo->byType);
 	out += std::string(",\"typeName\":\"") + SubGameTypeName(pInfo->byType) + "\"";
@@ -2320,8 +2320,9 @@ static std::string SubGameJson(PSUBGAMEINFO pInfo)
 		if (pInfo->byType == SUBGAMEID_SUGOROKU) {
 			PSUBGAME_SUGOROKUINFO pSg = (PSUBGAME_SUGOROKUINFO)pInfo->pInfo;
 			out += ",\"events\":[";
-			for (int i = 0; i < pSg->aEventInfo.GetSize(); i ++) {
-				SUGOROKUEVENTINFO &Ev = pSg->aEventInfo[i];
+			int nEv = pEvOverride ? (int)pEvOverride->size() : pSg->aEventInfo.GetSize();		/* 土地取りの下見・記録は、まだ書いていない新しい events で作る */
+			for (int i = 0; i < nEv; i ++) {
+				SUGOROKUEVENTINFO &Ev = pEvOverride ? const_cast<SUGOROKUEVENTINFO &>((*pEvOverride)[i]) : pSg->aEventInfo[i];
 				if (i) out += ",";
 				out += "{\"x\":" + JsonNum(Ev.byX) + ",\"y\":" + JsonNum(Ev.byY) + ",\"byEventType\":" + JsonNum(Ev.byEventType) + ",\"byPara1\":" + JsonNum(Ev.byPara1) + "}";
 			}
@@ -4466,6 +4467,83 @@ static void SubGameRenewIfEmpty(int nID)
 	MakeMazeProc((BYTE)nID);
 }
 
+/*
+ * 土地取りすごろく（byRule=2）の events の確かめと読み取り。
+ *   START イベントがちょうど 1 件。x・y は 0 でなく、盤の左上＋24×24 マス（LAND_SIDE×LAND_CELL_TILES）がマップに収まること。
+ *   （盤の考え方は common/LandSugoroku.h・docs/land-sugoroku.md）
+ */
+static bool ParseLandEvents(const JVal &ev, DWORD dwMapID, std::vector<SUGOROKUEVENTINFO> &aOut, std::string &strErr)
+{
+	static const char *apszKey[] = { "x", "y", "byEventType", "byPara1", "no", NULL };
+	const int nBoard = 8 * 3;		/* LAND_SIDE × LAND_CELL_TILES */
+	if (ev.t != JVal::ARR) {
+		strErr = "detail.events は配列で指定してください";
+		return false;
+	}
+	aOut.clear();
+	for (size_t i = 0; i < ev.a.size(); i ++) {
+		const JVal &e = ev.a[i];
+		std::string strP = "detail.events[" + JsonNum((long long)i) + "]";
+		long long n = 0;
+		if (e.t != JVal::OBJ) {
+			strErr = strP + " はオブジェクトで指定してください";
+			return false;
+		}
+		for (size_t k = 0; k < e.o.size(); k ++) {
+			bool bOk = false;
+			for (int m = 0; apszKey[m]; m ++) if (e.o[k].first == apszKey[m]) bOk = true;
+			if (!bOk) {
+				strErr = strP + ": 知らない項目です: " + e.o[k].first;
+				return false;
+			}
+		}
+		const JVal *px = e.Get("x"), *py = e.Get("y"), *pt = e.Get("byEventType"), *pp = e.Get("byPara1");
+		if (!px || !py || !pt) {
+			strErr = strP + " には x・y・byEventType が要ります";
+			return false;
+		}
+		SUGOROKUEVENTINFO Info;
+		ZeroMemory(&Info, sizeof(Info));
+		if (!GetInt(*px, 0, 255, n, strErr, strP + ".x")) return false;
+		Info.byX = (BYTE)n;
+		if (!GetInt(*py, 0, 255, n, strErr, strP + ".y")) return false;
+		Info.byY = (BYTE)n;
+		if (!GetInt(*pt, 0, 255, n, strErr, strP + ".byEventType")) return false;
+		Info.byEventType = (BYTE)n;
+		if (pp) {
+			if (!GetInt(*pp, 0, 255, n, strErr, strP + ".byPara1")) return false;
+			Info.byPara1 = (BYTE)n;
+		}
+		aOut.push_back(Info);
+	}
+	int nStart = 0;
+	for (size_t i = 0; i < aOut.size(); i ++) {
+		if (aOut[i].byEventType != SUBGAME_SUGOROKU_EVENT_START) {
+			strErr = "土地取りの events は START（byEventType " + JsonNum(SUBGAME_SUGOROKU_EVENT_START) + "）だけです";
+			return false;
+		}
+		nStart ++;
+	}
+	if (nStart != 1) {
+		strErr = "土地取りの events は START（盤の左上の角）をちょうど 1 件指定してください";
+		return false;
+	}
+	if (aOut[0].byX == 0 || aOut[0].byY == 0) {
+		strErr = "START の x・y は 0 にできません（盤の左上のマス座標を指定してください）";
+		return false;
+	}
+	if (dwMapID >= (DWORD)g_aMapInfo.GetSize() || g_aMapInfo[dwMapID] == NULL) {
+		strErr = "detail.dwMapID のマップが見つかりません";
+		return false;
+	}
+	PMAPINFO pMap = g_aMapInfo[dwMapID];
+	if ((int)aOut[0].byX + nBoard > pMap->nCX || (int)aOut[0].byY + nBoard > pMap->nCY) {
+		strErr = "START の位置では盤（24×24 マス）がマップ（" + JsonNum(pMap->nCX) + "×" + JsonNum(pMap->nCY) + "）に収まりません";
+		return false;
+	}
+	return true;
+}
+
 /* 番外編ダンジョンの設定の確かめ（テンプレートの数は 0〜MAX_DGTMPL） */
 static bool CheckDungeonDetail(const SUBGAME_DUNGEONINFO *p, std::string &strErr)
 {
@@ -4717,10 +4795,7 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 		if (!CheckKnownKeys(*pDetail, paField, nCount, (nTypeNew == SUBGAMEID_SUGOROKU) ? apszSgExtra : NULL, strErr)) {
 			return false;
 		}
-		if (pDetail->Get("events") || pDetail->Get("parts")) {
-			strErr = "すごろくのマス（events・parts）は管理者ウィンドウで変えてください";
-			return false;
-		}
+		/* events・parts は土地取り（byRule=2）の時だけ（events は START 1 件。判定は更新後の byRule で下で行う） */
 	} else if (bNew && nTypeNew == SUBGAMEID_MAZE) {
 		strErr = "迷路の設定（detail）を指定してください";
 		return false;
@@ -4741,6 +4816,26 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 	}
 	if (pDetail && !ApplyFields(&aWork[0], paField, nCount, *pDetail, strErr, "detail.")) {
 		return false;
+	}
+	std::vector<SUGOROKUEVENTINFO> aLandEv;
+	bool bLandEv = false;		/* 土地取りの events を書く */
+	if (nTypeNew == SUBGAMEID_SUGOROKU && pDetail && (pDetail->Get("events") || pDetail->Get("parts"))) {
+		if (((const SUBGAME_SUGOROKUINFO *)&aWork[0])->byRule != SUBGAME_SUGOROKU_RULE_LAND) {
+			strErr = "すごろくのマス（events・parts）は、ルールが土地取り（byRule 2）の時だけ変えられます。ほかのルールは管理者ウィンドウで変えてください";
+			return false;
+		}
+		const JVal *pPt = pDetail->Get("parts");
+		if (pPt && pPt->t != JVal::ARR) {
+			strErr = "detail.parts は配列で指定してください";		/* 土地取りでは使わないので中身は見ない・書かない */
+			return false;
+		}
+		const JVal *pEv = pDetail->Get("events");
+		if (pEv) {
+			if (!ParseLandEvents(*pEv, ((const SUBGAME_SUGOROKUINFO *)&aWork[0])->dwMapID, aLandEv, strErr)) {
+				return false;
+			}
+			bLandEv = true;
+		}
 	}
 	if (nTypeNew == SUBGAMEID_MAZE && pDetail && !CheckMazeDetail((const SUBGAME_MAZEINFO *)&aWork[0], strErr)) {
 		return false;
@@ -4769,7 +4864,7 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 			if (pDetail) {
 				std::vector<BYTE> aBack((BYTE *)pInfo->pInfo, (BYTE *)pInfo->pInfo + nSize);
 				CopyMemory(pInfo->pInfo, &aWork[0], nSize);
-				strRecord = SubGameJson(&Tmp);
+				strRecord = SubGameJson(&Tmp, bLandEv ? &aLandEv : NULL);
 				CopyMemory(pInfo->pInfo, &aBack[0], nSize);
 			} else {
 				strRecord = SubGameJson(&Tmp);
@@ -4825,6 +4920,14 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 			default:		n = 1;								break;
 			}
 			CopyMemory(pDst + paField[i].nOffset, &aWork[paField[i].nOffset], n);
+		}
+		/* 土地取りの events（管理者ウィンドウと同じ aEventInfo に書く。parts は土地取りでは使わないので触らない） */
+		if (bLandEv) {
+			PSUBGAME_SUGOROKUINFO pSg = (PSUBGAME_SUGOROKUINFO)pInfo->pInfo;
+			pSg->aEventInfo.RemoveAll();
+			for (size_t i = 0; i < aLandEv.size(); i ++) {
+				pSg->aEventInfo.Add(aLandEv[i]);
+			}
 		}
 	}
 	SaveSubGameInfo();
