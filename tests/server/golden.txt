@@ -308,7 +308,7 @@ soccer ball after goal=37,65
 soccer start=38,64 ball=37,65 goal=2 ticks=27 out=0 ballout=0
 soccer ball after goal=37,65
 == SOCCER MATCH ==
-tactic defaults=2 id1 roles=3 rules=4 id2 roles=3 rules=5
+tactic defaults=2 id1 roles=3 rules=6 id2 roles=3 rules=7
 tactic load=1 get7=1 name7=y get1=0 get8=0
 tactic cond cases=23 ok
 tactic nearest q-near=0 q-far=1 tie=1
@@ -320,19 +320,19 @@ tactic ball-blocked=step0
 tactic sidestep down=push other-lane=push
 start nohuman=3 human-in-court=4 state=0 players=0 chars=0
 match start=0 state=1 players=6 spawn-row=6 names=6 parent=6 nosave=1 save-same=1
-match enter ticks=32 state=2 in-court=6 via-gate=1 kick-chaser=36,65 other-chaser=39,63
+match enter ticks=29 state=2 in-court=6 via-gate=1 kick-chaser=36,65 other-chaser=39,63
 match greet ticks=6 state=3 elapsed=0
 match goal1 ticks=10 state=4 score=1-0 board=1,0 kickoff=1 out=0 ballout=0
 match restart ticks=29 ball-at-spot=1 play=1 kickoff=1 team0-chaser=35,65 team1-chaser=39,63
 match finish ticks=137 state=7 score=5-0 boards=5,0
-match leave ticks=38 state=0 players=0 walked-out=1 ball=37,65 boards=0,0 save-same=1
+match leave ticks=36 state=0 players=0 walked-out=1 ball=37,65 boards=0,0 save-same=1
 timeup notice5=300 notice1=540 finish=610 state=7 score=0-0 stall>0=1
 timeup leave ticks=33 state=0 players=0 ball=37,65
-default tactics end-state=0 play>0=1 out=0 goals=1 ticks=1304
+default tactics end-state=0 play>0=1 out=0 goals=9 ticks=487
 alone case=0 before-state=1 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
 alone case=1 before-state=3 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
-top-gate enter ticks=54 state=2 min-y=61 first-via-gate=6
-top-gate leave ticks=38 state=0 players=0 via-gate=1
+top-gate enter ticks=29 state=2 min-y=61 first-via-gate=6
+top-gate leave ticks=36 state=0 players=0 via-gate=1
 closed-gate ticks=60 state=2 in-court=6
 soccercfg none soccer-infos=0 active=0 win=5 time=600000 teams=0 court-scoreY=62
 soccercfg bad unknown-cond ng=1 reason=1
@@ -349,7 +349,7 @@ soccercfg bad team-one ng=1 reason=1
 soccercfg bad gate-inside ng=1 reason=1
 soccercfg bad unknown-key ng=1 reason=1
 soccercfg bad unknown-top ng=1 reason=1
-soccercfg bad total ng=14 reason=14 count-same=1 tactic7=0 first={"ok":false,"error":"tactics[0].rules[0].when[0].type の「ballMid」は知らない条件です（使えるのは ballOwn, ballEnemy, ballWall, ballCenter, pusherOwn, pusherEnemy, pusherNone, nearest, remainLe, remainGe, diffGe, diffLe）"}
+soccercfg bad total ng=14 reason=14 count-same=1 tactic7=0 first={"ok":false,"error":"tactics[0].rules[0].when[0].type の「ballMid」は知らない条件です（使えるのは ballOwn, ballEnemy, ballWall, ballCenter, pusherOwn, pusherEnemy, pusherNone, nearest, remainLe, remainGe, diffGe, diffLe, stalemate）"}
 soccercfg preview ok=1 count-same=1 tactic7=0 win=5
 soccercfg rules-32 ok=1
 soccercfg add ok=1 info=1 win=2 time=120 court-map=7 gate=37,62 tactic7=1 tactic8=1 tactic1=0 teams=2 active=1
@@ -359,7 +359,7 @@ soccercfg parse a=1(1,0) none=0(-1) bad=0 is-reception=1
 soccercfg match state=1 teams=つき/ほし tactics=7/8 win=2 time=120000 court-scoreY=62
 soccercfg players つきA grp=6 / ほしC grp=5
 soccercfg change-in-match ok=1 win=2 court-scoreY=62 tactic7-name=追う型2 config-win=3
-soccercfg finish ticks=94 state=7 score=2-0
+soccercfg finish ticks=91 state=7 score=2-0
 soccercfg after-match state=0 win=3 court-scoreY=61
 soccercfg match2 state=1 teams=ほし/つき win=3
 soccercfg match3 state=1 teams=ほし/つき
@@ -371,6 +371,22 @@ soccercfg doc-default-tactics same=1
 soccercfg reuse stop type=0 active=0
 soccercfg cleanup count-same=1
 env restored chars=1 save=1
+== SOCCER REAL MAP ==
+real enter reception-on-path start=0 ticks=33 state=2 via-gate=1 on-reception=0 natural=1
+real enter reception-on-path abort state=0 players=0 ball=37,65 save-same=1
+real enter no-reception start=0 ticks=28 state=2 via-gate=1 on-reception=0 natural=1
+real enter no-reception abort state=0 players=0 ball=37,65 save-same=1
+real play kickoff state=4 score=1-0 stall=0 ball-moves=15 ball-cells=6 player-moves=14 bad=0
+real play ball-in-corner state=4 score=0-1 stall=0 ball-moves=2 ball-cells=3 player-moves=22 bad=0
+real overlap pushed=1 ball=38,65 overlap-with-first=1
+real overlap step player=1 reception=0 ball=0
+real stalemate stale-seen=0 out-tick=4 state=4 score=1-0 stall=0 forced=0
+real stalemate corner stale-seen=1 left-corner-tick=17 stall=0 count=1
+real tune default=1 set=1 refused=1 json=1 back=1
+real safety total-time ticks=120 forced=1 clean=1
+real safety restarts ticks=77 forced=2 run-max=2 clean=1
+real safety reset early-refused=1 in-court-refused=1 can=1 forced=3 clean=1
+real safety reset restart=0
 == world chars=884 pc=0 npc=884 maps=116 ==
 npctype 1 count 501
 npctype 2 count 35

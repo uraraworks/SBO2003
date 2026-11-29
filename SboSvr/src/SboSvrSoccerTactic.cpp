@@ -78,6 +78,11 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	T.mapParam["relayX"]	= 6;	T.mapParam["relayY"]	= 64;
 	T.mapParam["backX"]		= 3;	T.mapParam["backY"]		= 66;
 	T.mapParam["keeperX"]	= 1;	T.mapParam["keeperY"]	= 65;
+	/* 膠着（ボールが狭い範囲から出ない）：片方の追い手は押す手を引いて待ち（拍数は設定の yieldBeats。過ぎると入れ替わる）、もう片方の追い手がボールを横へ逃がす（横が詰まっていれば前へ押し出す） */
+	aC[0] = MakeCond (SCOND_STALEMATE, 1);
+	T.aRule.push_back (MakeRule ("膠着で押し手を引く", aC, 1, MakeAct (SACT_WAIT), MakeAct (SACT_HOLD), MakeAct (SACT_HOLD)));
+	aC[0] = MakeCond (SCOND_STALEMATE, 2);
+	T.aRule.push_back (MakeRule ("膠着で横へ逃がす", aC, 1, MakeAct (SACT_SIDE_PUSH), MakeAct (SACT_HOLD), MakeAct (SACT_HOLD)));
 	/* 敵がボールを押している自陣では、受け手は下がって戻り球を待つ */
 	aC[0] = MakeCond (SCOND_PUSHER_ENEMY);
 	aC[1] = MakeCond (SCOND_BALL_OWN);
@@ -106,6 +111,11 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	T.mapParam["keeperX"]	= 1;	T.mapParam["keeperY"]	= 64;
 	T.mapParam["midX"]		= 4;	T.mapParam["midY"]		= 66;
 	T.mapParam["waitX"]		= 5;	T.mapParam["waitY"]		= 65;
+	/* 膠着（ボールが狭い範囲から出ない）：片方の追い手は押す手を引いて待ち（拍数は設定の yieldBeats。過ぎると入れ替わる）、もう片方の追い手がボールを横へ逃がす（横が詰まっていれば前へ押し出す） */
+	aC[0] = MakeCond (SCOND_STALEMATE, 1);
+	T.aRule.push_back (MakeRule ("膠着で押し手を引く", aC, 1, MakeAct (SACT_WAIT), MakeAct (SACT_HOLD), MakeAct (SACT_HOLD)));
+	aC[0] = MakeCond (SCOND_STALEMATE, 2);
+	T.aRule.push_back (MakeRule ("膠着で横へ逃がす", aC, 1, MakeAct (SACT_SIDE_PUSH), MakeAct (SACT_HOLD), MakeAct (SACT_HOLD)));
 	/* 負けていて残りわずかなら、中央の人も押しにいく */
 	aC[0] = MakeCond (SCOND_REMAIN_LE, 60);
 	aC[1] = MakeCond (SCOND_DIFF_LE, -1);
@@ -191,10 +201,10 @@ const SOCCERTACTIC *SoccerTacticFirst(void)
 
 static const char *s_apszCondName[SCOND_MAX] = {
 	"ballOwn", "ballEnemy", "ballWall", "ballCenter", "pusherOwn", "pusherEnemy", "pusherNone",
-	"nearest", "remainLe", "remainGe", "diffGe", "diffLe"
+	"nearest", "remainLe", "remainGe", "diffGe", "diffLe", "stalemate"
 };
 static const char *s_apszActName[SACT_MAX] = {
-	"wait", "pushAround", "tap", "receive", "switchPush", "waitReturn", "hold", "cutBack"
+	"wait", "pushAround", "tap", "receive", "switchPush", "waitReturn", "hold", "cutBack", "sidePush"
 };
 
 const char *SoccerCondName(int nType)
@@ -444,6 +454,15 @@ struct Mover {
 				M = GoTo (nX, nY);
 			}
 			break;
+		case SACT_SIDE_PUSH:
+			/* 縦から押して、ボールを中央の行の方へずらす（押し合いの行から外す）。ずらせない形なら、ふつうに回り込んで押す
+			   （押し手を引いた相手が前をあけているので、そのまま前へ押し出せる） */
+			/* ボールが中央の行なら、横へずらさず（ゴールの口は中央の行）そのまま前へ押す */
+			M = (C.nBallY == nCY) ? Wait () : Sidestep ();
+			if (M.nKind == SMOVE_WAIT) {
+				M = PushAround ();
+			}
+			break;
 		case SACT_HOLD:
 			Home (Act, nX, nY);
 			M = GoTo (nX, nY);
@@ -516,6 +535,9 @@ bool CondMet(const SOCCERTACTIC &T, const SOCCERCOND &Cond, const SOCCERCTX &C, 
 		break;
 	case SCOND_DIFF_LE:
 		bMet = (C.nDiff <= Cond.nValue);
+		break;
+	case SCOND_STALEMATE:
+		bMet = (Cond.nValue == 1 || Cond.nValue == 2) ? (C.nStalemate == Cond.nValue) : (C.nStalemate != 0);
 		break;
 	}
 	return Cond.bNot ? !bMet : bMet;

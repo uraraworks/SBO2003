@@ -1914,6 +1914,7 @@ typedef SUBGAME_JANJANINFO SUBGAME_JANJANINFOSAVE, *PSUBGAME_JANJANINFOSAVE;
  *   読み書きと既定値は SboSvr/src/SboSvrSoccerConfig.cpp。座標は SboSvrSoccer.h / CharProcSOCCER.h の SOCCERCOURT・SOCCERENTRY と同じ意味。 */
 #define SOCCERCFG_TEAMS_JSON		(1024)							/* チームの JSON（終端含む） */
 #define SOCCERCFG_TACTICS_JSON		(65536)							/* 作戦の表の JSON（終端含む） */
+#define SOCCERCFG_TUNE_MAX			(16)								/* 調整値（rules の judgeMs・stalemateSec など。SboSvrSoccerConfig.h の SOCCERTUNE_*）の枠の数 */
 typedef struct _SUBGAME_SOCCERINFO {
 	DWORD		dwMapID;										/* コートのマップ（map の dwID） */
 	WORD		wX1, wY1, wX2, wY2;								/* 床の範囲（両端を含む） */
@@ -1927,6 +1928,7 @@ typedef struct _SUBGAME_SOCCERINFO {
 	BYTE		byWinScore;										/* 先取で終わる点 */
 	BYTE		byNoticeFive;									/* 残り 5 分の案内（1=出す） */
 	BYTE		byNoticeOne;									/* 残り 1 分の案内（1=出す） */
+	WORD		wTune[SOCCERCFG_TUNE_MAX];					/* 調整値（SOCCERTUNE_* の並び。単位・範囲・既定は SboSvrSoccerConfig.cpp の表） */
 	char		szTeams[SOCCERCFG_TEAMS_JSON];					/* チームの配列（JSON。空 = 既定） */
 	char		szTactics[SOCCERCFG_TACTICS_JSON];				/* 作戦の配列（JSON。空 = 既定） */
 } SUBGAME_SOCCERINFO, *PSUBGAME_SOCCERINFO;
