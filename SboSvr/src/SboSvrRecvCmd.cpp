@@ -5179,6 +5179,7 @@ void RecvDataProcMAPPARTSADD(PBYTE pData, DWORD dwDataSize)
 		pPartsTmp1->byLevel = pPartsTmp2->byLevel;
 		pPartsTmp1->byLight = pPartsTmp2->byLight;
 		pPartsTmp1->byLow = pPartsTmp2->byLow;
+		pPartsTmp1->byAmbient = pPartsTmp2->byAmbient;
 		pPartsTmp1->byDamage = pPartsTmp2->byDamage;
 		pPartsTmp1->byPoison = pPartsTmp2->byPoison;
 		pPartsTmp1->wGrpID = pPartsTmp2->wGrpID;
@@ -5278,6 +5279,7 @@ void RecvDataProcMAPPARTS(PBYTE pData, DWORD dwDataSize)
 	pPartsTmp->byLevel = pRecv->byLevel;
 	pPartsTmp->byLight = MAPPARTS_SAVE_LIGHT (pRecv);
 	pPartsTmp->byLow = MAPPARTS_SAVE_LOW (pRecv);
+	pPartsTmp->byAmbient = MAPPARTS_SAVE_AMBIENT (pRecv);
 	pPartsTmp->byDamage = pRecv->byDamage;
 	pPartsTmp->byPoison = pRecv->byPoison;
 	pPartsTmp->wGrpID = pRecv->wGrpID;
@@ -5715,9 +5717,61 @@ void RecvDataProcMAPINFOCHG(PBYTE pData, DWORD dwDataSize)
 		pOut->wFrom = pIn->wFrom;
 		pOut->wTo = pIn->wTo;
 	}
+	/* 環境音（パーツの音の上書きは存在するパーツ・同じパーツは最初の行だけ・種類 0〜AMBIENT_MAX。
+	   音源は種類 0〜AMBIENT_MAX・範囲 1〜16・音量 0〜100・マップの中だけ。薄い音は種類 0〜AMBIENT_MAX・音量 0〜100に丸める） */
+	BYTE byPartsAmbientCountOld = pMap->byPartsAmbientCount;
+	MAPPARTSAMBIENT aPartsAmbientOld[MAX_MAPPARTSAMBIENT];
+	CopyMemory (aPartsAmbientOld, pMap->aPartsAmbient, sizeof (aPartsAmbientOld));
+	BYTE byAmbientSrcCountOld = pMap->byAmbientSrcCount;
+	MAPAMBIENTSRC aAmbientSrcOld[MAX_MAPAMBIENTSRC];
+	CopyMemory (aAmbientSrcOld, pMap->aAmbientSrc, sizeof (aAmbientSrcOld));
+	BYTE byAmbientBaseOld = pMap->byAmbientBase;
+	BYTE byAmbientBaseVolOld = pMap->byAmbientBaseVol;
+	ZeroMemory (pMap->aPartsAmbient, sizeof (pMap->aPartsAmbient));
+	pMap->byPartsAmbientCount = 0;
+	for (int nPA = 0; nPA < (int)pPara->byPartsAmbientCount && nPA < MAX_MAPPARTSAMBIENT; nPA ++) {
+		const MAPPARTSAMBIENT *pIn = &pPara->aPartsAmbient[nPA];
+		if ((pIn->wParts >= g_wCountMapParts) || (pIn->byAmbient > AMBIENT_MAX)) {
+			continue;
+		}
+		BOOL bDup = FALSE;
+		for (int nDup = 0; nDup < (int)pMap->byPartsAmbientCount; nDup ++) {
+			if (pMap->aPartsAmbient[nDup].wParts == pIn->wParts) {
+				bDup = TRUE;
+				break;
+			}
+		}
+		if (bDup) {
+			continue;
+		}
+		PMAPPARTSAMBIENT pOut = &pMap->aPartsAmbient[pMap->byPartsAmbientCount ++];
+		pOut->wParts = pIn->wParts;
+		pOut->byAmbient = pIn->byAmbient;
+	}
+	ZeroMemory (pMap->aAmbientSrc, sizeof (pMap->aAmbientSrc));
+	pMap->byAmbientSrcCount = 0;
+	for (int nAS = 0; nAS < (int)pPara->byAmbientSrcCount && nAS < MAX_MAPAMBIENTSRC; nAS ++) {
+		const MAPAMBIENTSRC *pIn = &pPara->aAmbientSrc[nAS];
+		if ((pIn->wX >= pMap->nCX) || (pIn->wY >= pMap->nCY)) {
+			continue;
+		}
+		PMAPAMBIENTSRC pOut = &pMap->aAmbientSrc[pMap->byAmbientSrcCount ++];
+		pOut->wX = pIn->wX;
+		pOut->wY = pIn->wY;
+		pOut->byKind = (pIn->byKind <= AMBIENT_MAX) ? pIn->byKind : (BYTE)AMBIENT_NONE;
+		pOut->byRange = (BYTE)max (1, min ((int)pIn->byRange, 16));
+		pOut->byVolume = min (pIn->byVolume, (BYTE)100);
+	}
+	pMap->byAmbientBase = (pPara->byAmbientBase <= AMBIENT_MAX) ? pPara->byAmbientBase : (BYTE)AMBIENT_NONE;
+	pMap->byAmbientBaseVol = min (pPara->byAmbientBaseVol, (BYTE)100);
 	BOOL bChgLook = ((byTimeZoneOld != pMap->byTimeZone) || (bySeasonOld != pMap->bySeason) ||
 			(bySeasonPartsCountOld != pMap->bySeasonPartsCount) ||
-			(memcmp (aSeasonPartsOld, pMap->aSeasonParts, sizeof (aSeasonPartsOld)) != 0));
+			(memcmp (aSeasonPartsOld, pMap->aSeasonParts, sizeof (aSeasonPartsOld)) != 0) ||
+			(byPartsAmbientCountOld != pMap->byPartsAmbientCount) ||
+			(memcmp (aPartsAmbientOld, pMap->aPartsAmbient, sizeof (aPartsAmbientOld)) != 0) ||
+			(byAmbientSrcCountOld != pMap->byAmbientSrcCount) ||
+			(memcmp (aAmbientSrcOld, pMap->aAmbientSrc, sizeof (aAmbientSrcOld)) != 0) ||
+			(byAmbientBaseOld != pMap->byAmbientBase) || (byAmbientBaseVolOld != pMap->byAmbientBaseVol));
 
 	/* BGMが変更された？ */
 	if (wBGMOld != pPara->wBGM) {
@@ -5727,7 +5781,7 @@ void RecvDataProcMAPINFOCHG(PBYTE pData, DWORD dwDataSize)
 	if (bChgColor) {
 		SendCmdCHGCOLOR (nNo);
 	}
-	/* 時間帯・季節が変わった？（変わった時だけ、そのマップの全員へ小さい通知を送る） */
+	/* 時間帯・季節・環境音が変わった？（変わった時だけ、そのマップの全員へ小さい通知を送る） */
 	if (bChgLook) {
 		SendCmdMAPLOOK ((DWORD)nNo);
 	}

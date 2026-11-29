@@ -2921,7 +2921,7 @@ void SendCmdCHGCOLOR(DWORD dwMapID)
 
 /* ========================================================================= */
 /* 関数名：SendCmdMAPLOOK													 */
-/* 内容：コマンド送信(マップの時間帯・季節。そのマップにいる全員へ)			 */
+/* 内容：コマンド送信(マップの時間帯・季節・環境音。そのマップにいる全員へ)			 */
 /* ========================================================================= */
 void SendCmdMAPLOOK(DWORD dwMapNo)
 {
@@ -2936,6 +2936,12 @@ void SendCmdMAPLOOK(DWORD dwMapNo)
 	pSendData->bySeason = pMap->bySeason;
 	pSendData->bySeasonPartsCount = pMap->bySeasonPartsCount;
 	CopyMemory (pSendData->aSeasonParts, pMap->aSeasonParts, sizeof (pSendData->aSeasonParts));
+	pSendData->byPartsAmbientCount = pMap->byPartsAmbientCount;
+	CopyMemory (pSendData->aPartsAmbient, pMap->aPartsAmbient, sizeof (pSendData->aPartsAmbient));
+	pSendData->byAmbientSrcCount = pMap->byAmbientSrcCount;
+	CopyMemory (pSendData->aAmbientSrc, pMap->aAmbientSrc, sizeof (pSendData->aAmbientSrc));
+	pSendData->byAmbientBase = pMap->byAmbientBase;
+	pSendData->byAmbientBaseVol = pMap->byAmbientBaseVol;
 
 	SendCmdInsideMap (dwMapNo, (LPBYTE)pSendData, sizeof (CMDPARA_MAPLOOK));
 	delete pSendData;

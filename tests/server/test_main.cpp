@@ -1346,6 +1346,7 @@ static void TestAdminSwap(const std::vector<int> &aLogin);
 static void TestMapSwapSave(const std::vector<int> &aLogin);
 static void TestMapPartsLight(void);
 static void TestMapSeason(const std::vector<int> &aLogin);
+static void TestMapAmbient(const std::vector<int> &aLogin);
 static void TestJobMagicKey(const std::vector<int> &aLogin);
 static void TestAffix(const std::vector<int> &aLogin);
 static void TestAffixForge(const std::vector<int> &aLogin);
@@ -1957,6 +1958,7 @@ static void TestWorld(void)
 	TestMapSwapSave(aLogin);
 	TestMapPartsLight();
 	TestMapSeason(aLogin);
+	TestMapAmbient(aLogin);
 	/* N. 道具欄・預かり所の並べ替え */
 	TestSortItem(aLogin);
 	/* O. 押せるNPCを押す向き */
@@ -13379,6 +13381,338 @@ static void TestMapSeason(const std::vector<int> &aLogin)
 	pMap->bySeason = bySeBak;
 	pMap->bySeasonPartsCount = byCntBak;
 	memcpy(pMap->aSeasonParts, aBak, sizeof(aBak));
+	QuestMovePC(pA, (int)dwMapBak, (int)dwXBak, (int)dwYBak);
+}
+
+/* ------------------------------------------------------------------------- */
+/* AG5. マップの環境音（パーツの ambient・map の partsAmbient / ambientSrc /		 */
+/*      ambientBase / ambientBaseVol）											 */
+/*    パーツの保存形式（byLight のビット）・データAPI の入出力・拒否・丸め、		 */
+/*    管理者ウィンドウの更新、変わった時だけ同じマップの全員へ CMD_MAPLOOK、		 */
+/*    保存して読み直す、入室時の MAPINFO に新しい欄が入る						 */
+/* ------------------------------------------------------------------------- */
+static void AmbientHex(const void *p, size_t n, std::string &strOut)
+{
+	static const char *pszHex = "0123456789abcdef";
+	strOut.clear();
+	for (size_t i = 0; i < n; i ++) {
+		strOut += pszHex[((const BYTE *)p)[i] >> 4];
+		strOut += pszHex[((const BYTE *)p)[i] & 15];
+	}
+}
+
+static void TestMapAmbient(const std::vector<int> &aLogin)
+{
+	printf("== AG5. MapAmbient ==\n");
+	if (g_aMapInfo.GetSize() < 1 || g_wCountMapParts < 3 || aLogin.size() < 1) {
+		printf("ambient no map/parts/login\n");
+		return;
+	}
+	int nMaps = g_aMapInfo.GetSize();
+	PMAPINFO pMap = g_aMapInfo[0];
+	PCHARINFO pA = g_aCharInfo[aLogin[0]];
+	const int nConn = 1000;
+	/* 戻すためのバックアップ */
+	MAPINFO Bak = *pMap;
+	DWORD dwMapBak = pA->dwMapID, dwXBak = pA->dwX, dwYBak = pA->dwY;
+	QuestMovePC(pA, 0, pMap->nStartX, pMap->nStartY);		/* 0 番のマップに 1 人いる状態にする */
+	auto ok = [](const std::string &s) { return (int)(s.find("\"ok\":true") != std::string::npos); };
+	auto look = [&]() { return MockCmdCount(nConn, CMD_MAPLOOK); };
+	char sz[1024];
+	const int nLast = (int)g_wCountMapParts - 1;
+	const int nCX = pMap->nCX, nCY = pMap->nCY;
+
+	/* パーツの保存形式：灯り(下位3ビット)・環境音(次の4ビット)・低い(最上位)が重ならず、古いデータはそのまま読める */
+	{
+		MAPPARTSINFO Parts;
+		MAPPARTSINFOSAVE Save;
+		ZeroMemory(&Parts, sizeof(Parts));
+		ZeroMemory(&Save, sizeof(Save));
+		Parts.byLight = 5; Parts.byLow = 1; Parts.byAmbient = AMBIENT_TAVERN;
+		Save.byLight = MAPPARTS_MAKE_SAVELIGHT(&Parts);
+		printf("ambient parts save light=%d low=%d ambient=%d size=%d\n", MAPPARTS_SAVE_LIGHT(&Save), MAPPARTS_SAVE_LOW(&Save), MAPPARTS_SAVE_AMBIENT(&Save), (int)sizeof(Save));
+		Save.byLight = 0x83;		/* 灯り 3・低い・環境音なし（今のデータ） */
+		printf("ambient parts old data light=%d low=%d ambient=%d\n", MAPPARTS_SAVE_LIGHT(&Save), MAPPARTS_SAVE_LOW(&Save), MAPPARTS_SAVE_AMBIENT(&Save));
+		Save.byLight = (BYTE)(2 | (15 << 3));		/* 環境音が上限を超える：なし */
+		printf("ambient parts bad data light=%d ambient=%d\n", MAPPARTS_SAVE_LIGHT(&Save), MAPPARTS_SAVE_AMBIENT(&Save));
+		Parts.byAmbient = 200;		/* 範囲外は保存しない */
+		Save.byLight = MAPPARTS_MAKE_SAVELIGHT(&Parts);
+		printf("ambient parts save bad ambient=%d light=%d low=%d\n", MAPPARTS_SAVE_AMBIENT(&Save), MAPPARTS_SAVE_LIGHT(&Save), MAPPARTS_SAVE_LOW(&Save));
+	}
+
+	/* パーツ API：ambient（0〜10）を書く・範囲外は断る・byLight は 0〜7・保存して読み直す・クライアントへ届く */
+	{
+		PMAPPARTSINFO pParts = &g_aMapPartsInfo[1];
+		BYTE byAmbBak = pParts->byAmbient, byLightBak = pParts->byLight, byLowBak = pParts->byLow;
+		pParts->byLight = 4; pParts->byLow = 1;
+		int nParts0 = MockCmdCount(nConn, CMD_MAPPARTS);
+		std::string strRes = FlagGroupApi("mapParts", 1, "{\"ambient\":5}");
+		printf("ambient parts api ok=%d ambient=%d sent=%d\n", ok(strRes), (int)pParts->byAmbient, MockCmdCount(nConn, CMD_MAPPARTS) - nParts0);
+		std::string strGet = SboWebDataGet("mapParts", 1);
+		printf("ambient parts api get has=%d\n", (int)(strGet.find("\"ambient\":5") != std::string::npos));
+		printf("ambient parts api range ok=%d ambient=%d\n", ok(FlagGroupApi("mapParts", 1, "{\"ambient\":11}")), (int)pParts->byAmbient);
+		printf("ambient parts api neg ok=%d\n", ok(FlagGroupApi("mapParts", 1, "{\"ambient\":-1}")));
+		printf("ambient parts api light range ok=%d light=%d\n", ok(FlagGroupApi("mapParts", 1, "{\"byLight\":8}")), (int)pParts->byLight);
+		printf("ambient parts api max ok=%d ambient=%d\n", ok(FlagGroupApi("mapParts", 1, "{\"ambient\":10}")), (int)pParts->byAmbient);
+		extern BOOL SaveMapPartsInfo(void);
+		extern BOOL LoadMapPartsInfo(void);
+		BOOL bSaved = SaveMapPartsInfo();
+		BOOL bLoaded = LoadMapPartsInfo();
+		pParts = &g_aMapPartsInfo[1];
+		printf("ambient parts file save=%d load=%d ambient=%d light=%d low=%d\n", (int)bSaved, (int)bLoaded, (int)pParts->byAmbient, (int)pParts->byLight, (int)pParts->byLow);
+		pParts->byAmbient = byAmbBak; pParts->byLight = byLightBak; pParts->byLow = byLowBak;
+		SaveMapPartsInfo();
+	}
+
+	/* 空から始める */
+	SwapApi(0, "{\"partsAmbient\":[],\"ambientSrc\":[],\"ambientBase\":0,\"ambientBaseVol\":0}");
+	MockTrace(1);
+
+	/* API で書く→同じマップの人に CMD_MAPLOOK が 1 回だけ届き、中身が今の値と同じ */
+	int nLook0 = look();
+	snprintf(sz, sizeof(sz), "{\"partsAmbient\":[{\"parts\":1,\"ambient\":%d},{\"parts\":%d,\"ambient\":0}],"
+		"\"ambientSrc\":[{\"x\":0,\"y\":0,\"kind\":%d,\"range\":16,\"volume\":100},{\"x\":%d,\"y\":%d,\"kind\":0,\"range\":1,\"volume\":0}],"
+		"\"ambientBase\":%d,\"ambientBaseVol\":40}", AMBIENT_FIRE, nLast, AMBIENT_WAVE, nCX - 1, nCY - 1, AMBIENT_WIND);
+	std::string strRes = SwapApi(0, sz);
+	printf("ambient api ok=%d pa=%d row0=%d,%d row1=%d,%d src=%d s0=%d,%d,%d,%d,%d s1=%d,%d,%d,%d,%d base=%d vol=%d look=%d\n", ok(strRes),
+		(int)pMap->byPartsAmbientCount, (int)pMap->aPartsAmbient[0].wParts, (int)pMap->aPartsAmbient[0].byAmbient,
+		(int)(pMap->aPartsAmbient[1].wParts == nLast), (int)pMap->aPartsAmbient[1].byAmbient, (int)pMap->byAmbientSrcCount,
+		(int)pMap->aAmbientSrc[0].wX, (int)pMap->aAmbientSrc[0].wY, (int)pMap->aAmbientSrc[0].byKind, (int)pMap->aAmbientSrc[0].byRange, (int)pMap->aAmbientSrc[0].byVolume,
+		(int)(pMap->aAmbientSrc[1].wX == nCX - 1), (int)(pMap->aAmbientSrc[1].wY == nCY - 1), (int)pMap->aAmbientSrc[1].byKind, (int)pMap->aAmbientSrc[1].byRange, (int)pMap->aAmbientSrc[1].byVolume,
+		(int)pMap->byAmbientBase, (int)pMap->byAmbientBaseVol, look() - nLook0);
+	{
+		CMDPARA_MAPLOOK Exp;
+		ZeroMemory(&Exp, sizeof(Exp));
+		Exp.byCmd = CMD_MAPLOOK; Exp.dwMapID = pMap->dwID;
+		Exp.byTimeZone = pMap->byTimeZone; Exp.bySeason = pMap->bySeason; Exp.bySeasonPartsCount = pMap->bySeasonPartsCount;
+		memcpy(Exp.aSeasonParts, pMap->aSeasonParts, sizeof(Exp.aSeasonParts));
+		Exp.byPartsAmbientCount = 2;
+		Exp.aPartsAmbient[0].wParts = 1; Exp.aPartsAmbient[0].byAmbient = AMBIENT_FIRE;
+		Exp.aPartsAmbient[1].wParts = (WORD)nLast; Exp.aPartsAmbient[1].byAmbient = 0;
+		Exp.byAmbientSrcCount = 2;
+		Exp.aAmbientSrc[0].wX = 0; Exp.aAmbientSrc[0].wY = 0; Exp.aAmbientSrc[0].byKind = AMBIENT_WAVE; Exp.aAmbientSrc[0].byRange = 16; Exp.aAmbientSrc[0].byVolume = 100;
+		Exp.aAmbientSrc[1].wX = (WORD)(nCX - 1); Exp.aAmbientSrc[1].wY = (WORD)(nCY - 1); Exp.aAmbientSrc[1].byKind = 0; Exp.aAmbientSrc[1].byRange = 1; Exp.aAmbientSrc[1].byVolume = 0;
+		Exp.byAmbientBase = AMBIENT_WIND; Exp.byAmbientBaseVol = 40;
+		std::string strHex;
+		AmbientHex(&Exp, sizeof(Exp), strHex);
+		char *pszAll = MockSeasonAll(nConn, CMD_MAPLOOK);
+		printf("ambient notify body same=%d size=%d\n", (int)(strHex == pszAll), (int)sizeof(Exp));
+		free(pszAll);
+	}
+	std::string strGet = SboWebDataGet("map", 0);
+	snprintf(sz, sizeof(sz), "\"partsAmbient\":[{\"parts\":1,\"ambient\":%d},{\"parts\":%d,\"ambient\":0}]", AMBIENT_FIRE, nLast);
+	printf("ambient api get parts=%d", (int)(strGet.find(sz) != std::string::npos));
+	snprintf(sz, sizeof(sz), "\"ambientSrc\":[{\"x\":0,\"y\":0,\"kind\":%d,\"range\":16,\"volume\":100},{\"x\":%d,\"y\":%d,\"kind\":0,\"range\":1,\"volume\":0}]", AMBIENT_WAVE, nCX - 1, nCY - 1);
+	printf(" src=%d base=%d vol=%d\n", (int)(strGet.find(sz) != std::string::npos),
+		(int)(strGet.find("\"ambientBase\":3") != std::string::npos), (int)(strGet.find("\"ambientBaseVol\":40") != std::string::npos));
+
+	/* 同じ値をもう一度書いても通知しない／薄い音の音量だけ変えると 1 回届く／他の項目だけ書いても環境音は変わらない */
+	nLook0 = look();
+	SwapApi(0, "{\"ambientBase\":3,\"ambientBaseVol\":40}");
+	printf("ambient api same look=%d\n", look() - nLook0);
+	SwapApi(0, "{\"ambientBaseVol\":55}");
+	printf("ambient api vol only vol=%d count=%d,%d look=%d\n", (int)pMap->byAmbientBaseVol, (int)pMap->byPartsAmbientCount, (int)pMap->byAmbientSrcCount, look() - nLook0);
+	nLook0 = look();
+	SwapApi(0, "{\"byViewRange\":0}");
+	printf("ambient api other field base=%d count=%d,%d look=%d\n", (int)pMap->byAmbientBase, (int)pMap->byPartsAmbientCount, (int)pMap->byAmbientSrcCount, look() - nLook0);
+
+	/* 拒否：範囲・重複・上限・知らない項目・足りない項目・マップの外。拒否したら中身も通知も変わらない */
+	MAPPARTSAMBIENT aSavedPA[MAX_MAPPARTSAMBIENT];
+	MAPAMBIENTSRC aSavedAS[MAX_MAPAMBIENTSRC];
+	BYTE byPAc = pMap->byPartsAmbientCount, byASc = pMap->byAmbientSrcCount, byBase = pMap->byAmbientBase, byVol = pMap->byAmbientBaseVol;
+	memcpy(aSavedPA, pMap->aPartsAmbient, sizeof(aSavedPA));
+	memcpy(aSavedAS, pMap->aAmbientSrc, sizeof(aSavedAS));
+	nLook0 = look();
+	printf("ambient api dup ok=%d\n", ok(SwapApi(0, "{\"partsAmbient\":[{\"parts\":1,\"ambient\":2},{\"parts\":1,\"ambient\":3}]}")));
+	printf("ambient api ambient range ok=%d\n", ok(SwapApi(0, "{\"partsAmbient\":[{\"parts\":1,\"ambient\":11}]}")));
+	printf("ambient api ambient neg ok=%d\n", ok(SwapApi(0, "{\"partsAmbient\":[{\"parts\":1,\"ambient\":-1}]}")));
+	snprintf(sz, sizeof(sz), "{\"partsAmbient\":[{\"parts\":%d,\"ambient\":2}]}", (int)g_wCountMapParts);
+	printf("ambient api parts range ok=%d\n", ok(SwapApi(0, sz)));
+	printf("ambient api parts unknown key ok=%d\n", ok(SwapApi(0, "{\"partsAmbient\":[{\"parts\":1,\"ambient\":2,\"x\":1}]}")));
+	printf("ambient api parts missing key ok=%d\n", ok(SwapApi(0, "{\"partsAmbient\":[{\"parts\":1}]}")));
+	printf("ambient api parts not array ok=%d\n", ok(SwapApi(0, "{\"partsAmbient\":{}}")));
+	{
+		std::string strMany = "{\"partsAmbient\":[";
+		for (int i = 0; i < MAX_MAPPARTSAMBIENT + 1; i ++) {
+			char szOne[96];
+			snprintf(szOne, sizeof(szOne), "%s{\"parts\":%d,\"ambient\":1}", i ? "," : "", i % (int)g_wCountMapParts);
+			strMany += szOne;
+		}
+		strMany += "]}";
+		printf("ambient api parts over limit ok=%d\n", ok(SwapApi(0, strMany.c_str())));
+		/* 上限ちょうど（重複しない番号が足りない小さなデータでは、番号の数だけ）は入る */
+		std::string strMax = "{\"partsAmbient\":[";
+		int nMax = min((int)MAX_MAPPARTSAMBIENT, (int)g_wCountMapParts);
+		for (int i = 0; i < nMax; i ++) {
+			char szOne[96];
+			snprintf(szOne, sizeof(szOne), "%s{\"parts\":%d,\"ambient\":%d}", i ? "," : "", i, 1 + i % AMBIENT_MAX);
+			strMax += szOne;
+		}
+		strMax += "]}";
+		std::string strMaxRes = SwapApi(0, strMax.c_str());
+		printf("ambient api parts max ok=%d count=%d\n", ok(strMaxRes), (int)pMap->byPartsAmbientCount - nMax);
+		/* 元の表に戻す */
+		memcpy(pMap->aPartsAmbient, aSavedPA, sizeof(aSavedPA));
+		pMap->byPartsAmbientCount = byPAc;
+		nLook0 = look();
+	}
+	printf("ambient api src kind range ok=%d\n", ok(SwapApi(0, "{\"ambientSrc\":[{\"x\":0,\"y\":0,\"kind\":11,\"range\":4,\"volume\":50}]}")));
+	printf("ambient api src range 0 ok=%d\n", ok(SwapApi(0, "{\"ambientSrc\":[{\"x\":0,\"y\":0,\"kind\":1,\"range\":0,\"volume\":50}]}")));
+	printf("ambient api src range 17 ok=%d\n", ok(SwapApi(0, "{\"ambientSrc\":[{\"x\":0,\"y\":0,\"kind\":1,\"range\":17,\"volume\":50}]}")));
+	printf("ambient api src volume ok=%d\n", ok(SwapApi(0, "{\"ambientSrc\":[{\"x\":0,\"y\":0,\"kind\":1,\"range\":4,\"volume\":101}]}")));
+	snprintf(sz, sizeof(sz), "{\"ambientSrc\":[{\"x\":%d,\"y\":0,\"kind\":1,\"range\":4,\"volume\":50}]}", nCX);
+	printf("ambient api src x out ok=%d\n", ok(SwapApi(0, sz)));
+	snprintf(sz, sizeof(sz), "{\"ambientSrc\":[{\"x\":0,\"y\":%d,\"kind\":1,\"range\":4,\"volume\":50}]}", nCY);
+	printf("ambient api src y out ok=%d\n", ok(SwapApi(0, sz)));
+	printf("ambient api src unknown key ok=%d\n", ok(SwapApi(0, "{\"ambientSrc\":[{\"x\":0,\"y\":0,\"kind\":1,\"range\":4,\"volume\":50,\"z\":1}]}")));
+	printf("ambient api src missing key ok=%d\n", ok(SwapApi(0, "{\"ambientSrc\":[{\"x\":0,\"y\":0,\"kind\":1,\"range\":4}]}")));
+	printf("ambient api src not array ok=%d\n", ok(SwapApi(0, "{\"ambientSrc\":3}")));
+	{
+		std::string strMany = "{\"ambientSrc\":[";
+		for (int i = 0; i < MAX_MAPAMBIENTSRC + 1; i ++) {
+			strMany += std::string(i ? "," : "") + "{\"x\":0,\"y\":0,\"kind\":1,\"range\":4,\"volume\":50}";
+		}
+		strMany += "]}";
+		printf("ambient api src over limit ok=%d\n", ok(SwapApi(0, strMany.c_str())));
+	}
+	printf("ambient api base range ok=%d\n", ok(SwapApi(0, "{\"ambientBase\":11}")));
+	printf("ambient api base vol range ok=%d\n", ok(SwapApi(0, "{\"ambientBaseVol\":101}")));
+	printf("ambient api base neg ok=%d\n", ok(SwapApi(0, "{\"ambientBase\":-1}")));
+	printf("ambient api after bad same=%d look=%d\n", (int)(pMap->byPartsAmbientCount == byPAc && pMap->byAmbientSrcCount == byASc && pMap->byAmbientBase == byBase &&
+		pMap->byAmbientBaseVol == byVol && memcmp(aSavedPA, pMap->aPartsAmbient, sizeof(aSavedPA)) == 0 && memcmp(aSavedAS, pMap->aAmbientSrc, sizeof(aSavedAS)) == 0), look() - nLook0);
+
+	/* 管理者ウィンドウの「更新」：範囲外は丸める（パーツの音は存在するパーツ・種類 0〜10・同じパーツは最初の行だけ、
+	   音源は種類 0〜10・範囲 1〜16・音量 0〜100・マップの中だけ、薄い音は種類 0〜10・音量 0〜100） */
+	{
+		std::vector<BYTE> aPkt = SeasonChgPacket(pMap, pMap->byTimeZone, pMap->bySeason, std::vector<MAPSEASONPARTS>());
+		PCMDPARA_CHGMAPINFO p = (PCMDPARA_CHGMAPINFO)&aPkt[0];
+		p->byPartsAmbientCount = 6;
+		p->aPartsAmbient[0].wParts = 1; p->aPartsAmbient[0].byAmbient = AMBIENT_RAIN;
+		p->aPartsAmbient[1].wParts = 1; p->aPartsAmbient[1].byAmbient = AMBIENT_CAVE;			/* 同じパーツ：弾く */
+		p->aPartsAmbient[2].wParts = (WORD)g_wCountMapParts; p->aPartsAmbient[2].byAmbient = 1;	/* パーツが範囲外：弾く */
+		p->aPartsAmbient[3].wParts = 2; p->aPartsAmbient[3].byAmbient = AMBIENT_MAX + 1;		/* 種類が範囲外：弾く */
+		p->aPartsAmbient[4].wParts = 2; p->aPartsAmbient[4].byAmbient = 0;						/* このマップでは鳴らさない：入る */
+		p->aPartsAmbient[5].wParts = 0; p->aPartsAmbient[5].byAmbient = AMBIENT_BIRD;
+		p->byAmbientSrcCount = 5;
+		p->aAmbientSrc[0].wX = 1; p->aAmbientSrc[0].wY = 1; p->aAmbientSrc[0].byKind = AMBIENT_INSECT; p->aAmbientSrc[0].byRange = 0; p->aAmbientSrc[0].byVolume = 255;		/* 範囲 0→1・音量→100 */
+		p->aAmbientSrc[1].wX = 2; p->aAmbientSrc[1].wY = 2; p->aAmbientSrc[1].byKind = AMBIENT_FORGE; p->aAmbientSrc[1].byRange = 200; p->aAmbientSrc[1].byVolume = 30;		/* 範囲→16 */
+		p->aAmbientSrc[2].wX = 3; p->aAmbientSrc[2].wY = 3; p->aAmbientSrc[2].byKind = 99; p->aAmbientSrc[2].byRange = 5; p->aAmbientSrc[2].byVolume = 60;						/* 種類→0 */
+		p->aAmbientSrc[3].wX = (WORD)nCX; p->aAmbientSrc[3].wY = 0; p->aAmbientSrc[3].byKind = 1; p->aAmbientSrc[3].byRange = 5; p->aAmbientSrc[3].byVolume = 60;				/* マップの外：弾く */
+		p->aAmbientSrc[4].wX = 4; p->aAmbientSrc[4].wY = 4; p->aAmbientSrc[4].byKind = AMBIENT_TAVERN; p->aAmbientSrc[4].byRange = 8; p->aAmbientSrc[4].byVolume = 70;
+		p->byAmbientBase = 77; p->byAmbientBaseVol = 250;
+		nLook0 = look();
+		RecvDataProcMAPINFOCHG(&aPkt[0], (DWORD)aPkt.size());
+		printf("ambient chg round pa=%d r0=%d,%d r1=%d,%d r2=%d,%d src=%d s0=%d,%d,%d s1=%d,%d,%d s2=%d,%d,%d s3=%d,%d,%d base=%d vol=%d look=%d\n",
+			(int)pMap->byPartsAmbientCount, (int)pMap->aPartsAmbient[0].wParts, (int)pMap->aPartsAmbient[0].byAmbient,
+			(int)pMap->aPartsAmbient[1].wParts, (int)pMap->aPartsAmbient[1].byAmbient, (int)pMap->aPartsAmbient[2].wParts, (int)pMap->aPartsAmbient[2].byAmbient,
+			(int)pMap->byAmbientSrcCount,
+			(int)pMap->aAmbientSrc[0].byKind, (int)pMap->aAmbientSrc[0].byRange, (int)pMap->aAmbientSrc[0].byVolume,
+			(int)pMap->aAmbientSrc[1].byKind, (int)pMap->aAmbientSrc[1].byRange, (int)pMap->aAmbientSrc[1].byVolume,
+			(int)pMap->aAmbientSrc[2].byKind, (int)pMap->aAmbientSrc[2].byRange, (int)pMap->aAmbientSrc[2].byVolume,
+			(int)pMap->aAmbientSrc[3].byKind, (int)pMap->aAmbientSrc[3].byRange, (int)pMap->aAmbientSrc[3].byVolume,
+			(int)pMap->byAmbientBase, (int)pMap->byAmbientBaseVol, look() - nLook0);
+		/* 同じ内容をもう一度送っても通知しない */
+		nLook0 = look();
+		RecvDataProcMAPINFOCHG(&aPkt[0], (DWORD)aPkt.size());
+		printf("ambient chg same look=%d pa=%d src=%d\n", look() - nLook0, (int)pMap->byPartsAmbientCount, (int)pMap->byAmbientSrcCount);
+		/* 件数が上限を超えていても上限で止まる */
+		p->byPartsAmbientCount = 255; p->byAmbientSrcCount = 255;
+		for (int i = 0; i < MAX_MAPPARTSAMBIENT; i ++) { p->aPartsAmbient[i].wParts = (WORD)(i % (int)g_wCountMapParts); p->aPartsAmbient[i].byAmbient = 1; }
+		for (int i = 0; i < MAX_MAPAMBIENTSRC; i ++) { p->aAmbientSrc[i].wX = 0; p->aAmbientSrc[i].wY = 0; p->aAmbientSrc[i].byKind = 1; p->aAmbientSrc[i].byRange = 2; p->aAmbientSrc[i].byVolume = 10; }
+		nLook0 = look();
+		RecvDataProcMAPINFOCHG(&aPkt[0], (DWORD)aPkt.size());
+		printf("ambient chg full pa<=%d src=%d look=%d\n", (int)(pMap->byPartsAmbientCount <= MAX_MAPPARTSAMBIENT), (int)pMap->byAmbientSrcCount, look() - nLook0);
+	}
+
+	/* 保存して読み直す（足された分のマップで確かめる）。無い値は書かない／範囲外の値は丸めて読む */
+	{
+		SwapApi(0, "{\"partsAmbient\":[{\"parts\":2,\"ambient\":7},{\"parts\":1,\"ambient\":0}],"
+			"\"ambientSrc\":[{\"x\":1,\"y\":2,\"kind\":9,\"range\":3,\"volume\":65}],\"ambientBase\":4,\"ambientBaseVol\":22}");
+		extern BOOL SaveMapInfo(void);
+		extern BOOL LoadMapInfo(void);
+		DWORD dwNewMapIDBak = g_dwNewMapID;
+		BOOL bSaved = SaveMapInfo();
+		BOOL bLoaded = LoadMapInfo();
+		int nAdded = g_aMapInfo.GetSize() - nMaps;
+		if (nAdded >= 1) {
+			PMAPINFO pL = g_aMapInfo[nMaps];
+			printf("ambient map save=%d load=%d pa=%d r0=%d,%d r1=%d,%d src=%d s0=%d,%d,%d,%d,%d base=%d vol=%d\n", (int)bSaved, (int)bLoaded,
+				(int)pL->byPartsAmbientCount, (int)pL->aPartsAmbient[0].wParts, (int)pL->aPartsAmbient[0].byAmbient, (int)pL->aPartsAmbient[1].wParts, (int)pL->aPartsAmbient[1].byAmbient,
+				(int)pL->byAmbientSrcCount, (int)pL->aAmbientSrc[0].wX, (int)pL->aAmbientSrc[0].wY, (int)pL->aAmbientSrc[0].byKind, (int)pL->aAmbientSrc[0].byRange, (int)pL->aAmbientSrc[0].byVolume,
+				(int)pL->byAmbientBase, (int)pL->byAmbientBaseVol);
+		} else {
+			printf("ambient map save=%d load=%d added=%d\n", (int)bSaved, (int)bLoaded, nAdded);
+		}
+		for (int i = g_aMapInfo.GetSize() - 1; i >= nMaps; i --) {
+			g_aMapInfo.RemoveAt(i);
+		}
+		/* 0 件・なしは書かない（古いデータと同じ形で、読み直しても 0） */
+		SwapApi(0, "{\"partsAmbient\":[],\"ambientSrc\":[],\"ambientBase\":0,\"ambientBaseVol\":0}");
+		SaveMapInfo();
+		LoadMapInfo();
+		if (g_aMapInfo.GetSize() > nMaps) {
+			PMAPINFO pL = g_aMapInfo[nMaps];
+			printf("ambient map empty pa=%d src=%d base=%d vol=%d\n", (int)pL->byPartsAmbientCount, (int)pL->byAmbientSrcCount, (int)pL->byAmbientBase, (int)pL->byAmbientBaseVol);
+		} else {
+			printf("ambient map empty added=0\n");
+		}
+		for (int i = g_aMapInfo.GetSize() - 1; i >= nMaps; i --) {
+			g_aMapInfo.RemoveAt(i);
+		}
+		/* 壊れたデータ（範囲外の種類・範囲・音量）は丸めて読む */
+		pMap->byPartsAmbientCount = 1; pMap->aPartsAmbient[0].wParts = 1; pMap->aPartsAmbient[0].byAmbient = 99;
+		pMap->byAmbientSrcCount = 1; pMap->aAmbientSrc[0].wX = 0; pMap->aAmbientSrc[0].wY = 0;
+		pMap->aAmbientSrc[0].byKind = 50; pMap->aAmbientSrc[0].byRange = 0; pMap->aAmbientSrc[0].byVolume = 200;
+		pMap->byAmbientBase = 40; pMap->byAmbientBaseVol = 180;
+		SaveMapInfo();
+		LoadMapInfo();
+		if (g_aMapInfo.GetSize() > nMaps) {
+			PMAPINFO pL = g_aMapInfo[nMaps];
+			printf("ambient map bad pa=%d r0=%d src=%d s0=%d,%d,%d base=%d vol=%d\n", (int)pL->byPartsAmbientCount, (int)pL->aPartsAmbient[0].byAmbient,
+				(int)pL->byAmbientSrcCount, (int)pL->aAmbientSrc[0].byKind, (int)pL->aAmbientSrc[0].byRange, (int)pL->aAmbientSrc[0].byVolume,
+				(int)pL->byAmbientBase, (int)pL->byAmbientBaseVol);
+		} else {
+			printf("ambient map bad added=0\n");
+		}
+		for (int i = g_aMapInfo.GetSize() - 1; i >= nMaps; i --) {
+			g_aMapInfo.RemoveAt(i);
+		}
+		g_dwNewMapID = dwNewMapIDBak;
+	}
+
+	/* マップに入った時の MAPINFO にも新しい欄が入って届く */
+	pMap->byPartsAmbientCount = 1; pMap->aPartsAmbient[0].wParts = 2; pMap->aPartsAmbient[0].byAmbient = 6;
+	pMap->byAmbientSrcCount = 1; pMap->aAmbientSrc[0].wX = 1; pMap->aAmbientSrc[0].wY = 1;
+	pMap->aAmbientSrc[0].byKind = 5; pMap->aAmbientSrc[0].byRange = 4; pMap->aAmbientSrc[0].byVolume = 80;
+	pMap->byAmbientBase = 3; pMap->byAmbientBaseVol = 25;
+	{
+		int nInfo0 = MockCmdCount(nConn, CMD_MAPINFO);
+		SendCmdMAPINFO(pA->pID, pMap->dwID);
+		char *pszAll = MockSeasonAll(nConn, CMD_MAPINFO);
+		std::string strAll = pszAll;
+		free(pszAll);
+		/* 最後に届いた MAPINFO の本文（16 進）から、新しい欄の位置の値を取り出す */
+		size_t nLastComma = strAll.rfind(',');
+		std::string strLast = (nLastComma == std::string::npos) ? strAll : strAll.substr(nLastComma + 1);
+		size_t nBase = offsetof(CMDPARA_MAPINFO, MapInfo);
+		auto got = [&](size_t nOff, size_t nLen) -> std::string {
+			size_t nPos = (nBase + nOff) * 2;
+			return (strLast.size() >= nPos + nLen * 2) ? strLast.substr(nPos, nLen * 2) : std::string("short");
+		};
+		printf("ambient mapinfo sent=%d count=%s part=%s count=%s src=%s base=%s\n", MockCmdCount(nConn, CMD_MAPINFO) - nInfo0,
+			got(offsetof(MAPINFO, byPartsAmbientCount), 1).c_str(), got(offsetof(MAPINFO, aPartsAmbient), 4).c_str(),
+			got(offsetof(MAPINFO, byAmbientSrcCount), 1).c_str(), got(offsetof(MAPINFO, aAmbientSrc), 8).c_str(),
+			got(offsetof(MAPINFO, byAmbientBase), 2).c_str());
+	}
+
+	MockTrace(0);
+	/* 元に戻す */
+	pMap->byPartsAmbientCount = Bak.byPartsAmbientCount;
+	memcpy(pMap->aPartsAmbient, Bak.aPartsAmbient, sizeof(Bak.aPartsAmbient));
+	pMap->byAmbientSrcCount = Bak.byAmbientSrcCount;
+	memcpy(pMap->aAmbientSrc, Bak.aAmbientSrc, sizeof(Bak.aAmbientSrc));
+	pMap->byAmbientBase = Bak.byAmbientBase;
+	pMap->byAmbientBaseVol = Bak.byAmbientBaseVol;
 	QuestMovePC(pA, (int)dwMapBak, (int)dwXBak, (int)dwYBak);
 }
 

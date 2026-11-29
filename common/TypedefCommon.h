@@ -1989,15 +1989,19 @@ typedef struct _MAPPARTSINFO {
 	BYTE		byDamage;											/* ダメージ床：1歩ごとのダメージ(0ならダメージ床ではない。HPは1で止まり倒れない) */
 	BYTE		byPoison;											/* ダメージ床：踏むと毒になる秒数(0なら毒にならない。毒の強さは byDamage) */
 	BYTE		byLow;												/* 低い：1なら、ぶつかるが灯り・矢・飛ぶ特技・見通しは越える(水面・柵など。カウンターと同じ) */
+	BYTE		byAmbient;											/* 環境音の種類(AMBIENT_。0=なし。全マップ共通。マップごとの上書きは MAPINFO の aPartsAmbient) */
 	DWORD		dwLastAnime;										/* 最後にアニメーションした時間 */
 	ANIMEINFO	*pAnimeInfo;										/* アニメーション情報 */
 } MAPPARTSINFO, *PMAPPARTSINFO;
 
-/* 「低い」は保存形式の大きさを変えないよう、保存用の byLight の最上位ビットに入れる(灯りは 0〜7 なので今のデータはそのまま読める) */
+/* 「低い」「環境音」は保存形式の大きさを変えないよう、保存用の byLight の空きビットに入れる。
+   灯りは 0〜7 なので下位 3 ビット(0x07)、環境音(0〜AMBIENT_MAX=10)は次の 4 ビット(0x78)、「低い」は最上位ビット(0x80)。
+   今のデータ(灯りだけ・低いだけ)はそのまま読める。環境音が AMBIENT_MAX を超える値で読めた時は 0(なし)にする */
 #define MAPPARTS_SAVE_LOWBIT		0x80
-#define MAPPARTS_SAVE_LIGHT(p)		((BYTE)((p)->byLight & 0x7F))
+#define MAPPARTS_SAVE_LIGHT(p)		((BYTE)((p)->byLight & 0x07))
 #define MAPPARTS_SAVE_LOW(p)		((BYTE)(((p)->byLight & MAPPARTS_SAVE_LOWBIT) ? 1 : 0))
-#define MAPPARTS_MAKE_SAVELIGHT(p)	((BYTE)(((p)->byLight & 0x7F) | ((p)->byLow ? MAPPARTS_SAVE_LOWBIT : 0)))
+#define MAPPARTS_SAVE_AMBIENT(p)	((BYTE)(((((p)->byLight >> 3) & 0x0F) <= AMBIENT_MAX) ? (((p)->byLight >> 3) & 0x0F) : 0))
+#define MAPPARTS_MAKE_SAVELIGHT(p)	((BYTE)(((p)->byLight & 0x07) | ((((p)->byAmbient <= AMBIENT_MAX) ? (p)->byAmbient : 0) << 3) | ((p)->byLow ? MAPPARTS_SAVE_LOWBIT : 0)))
 
 /* マップパーツ情報保存用 */
 typedef struct _MAPPARTSINFOSAVE {
@@ -2306,6 +2310,37 @@ typedef struct _MAPSEASONPARTS {
 	WORD			wTo;											/* 置き換え後のパーツ番号 */
 } MAPSEASONPARTS, *PMAPSEASONPARTS;
 
+/* 環境音（マスの近くで鳴る音。同じ種類は画面まわりで 1 本にまとめ、一番近い音源までの距離で音量を決める。時間帯で鳴る/鳴らないが変わる） */
+#define AMBIENT_NONE		0										/* 鳴らさない */
+#define AMBIENT_WAVE		1										/* 波 */
+#define AMBIENT_RIVER		2										/* 川 */
+#define AMBIENT_WIND		3										/* 風 */
+#define AMBIENT_RAIN		4										/* 雨 */
+#define AMBIENT_FIRE		5										/* 焚き火 */
+#define AMBIENT_CAVE		6										/* 洞窟の水滴 */
+#define AMBIENT_INSECT		7										/* 虫 */
+#define AMBIENT_FORGE		8										/* 鍛冶の槌 */
+#define AMBIENT_BIRD		9										/* 鳥 */
+#define AMBIENT_TAVERN		10										/* 酒場のざわめき */
+#define AMBIENT_MAX			10										/* 種類の最大 */
+/* マップごとのパーツの音の上書き（パーツの byAmbient は全マップ共通。このマップだけ別の種類にする。0=このマップでは鳴らさない） */
+#define MAX_MAPPARTSAMBIENT	8										/* 1マップに置けるパーツの音の上書きの数 */
+typedef struct _MAPPARTSAMBIENT {
+	WORD			wParts;											/* パーツ番号 */
+	BYTE			byAmbient;										/* このマップでの音の種類(AMBIENT_) */
+	BYTE			byReserve;										/* 予備 */
+} MAPPARTSAMBIENT, *PMAPPARTSAMBIENT;
+/* マスに置く音源（パーツと関係なく、そのマスから鳴る） */
+#define MAX_MAPAMBIENTSRC	16										/* 1マップに置ける音源の数 */
+typedef struct _MAPAMBIENTSRC {
+	WORD			wX;												/* X */
+	WORD			wY;												/* Y */
+	BYTE			byKind;											/* 音の種類(AMBIENT_) */
+	BYTE			byRange;										/* 届く範囲(マス。1〜16) */
+	BYTE			byVolume;										/* 音量(0〜100) */
+	BYTE			byReserve;										/* 予備 */
+} MAPAMBIENTSRC, *PMAPAMBIENTSRC;
+
 /* 印で変わるマス（その人の記録を見て、マスのパーツをその人の画面だけ別のパーツに差し替える。サーバーだけが持つ。
    差し替えるのはパーツの 1 層（pwMap）だけ）。種類が 3 つある。
    (a) MAPSWAPKIND_FLAG 印で変わる（物語のしかけ用。依頼を終えた人にだけ橋がかかる、崩れた壁が通れる、など）：
@@ -2394,6 +2429,12 @@ typedef struct _MAPINFO {
 	BYTE			bySeason;										/* 季節(MAPSEASON_)。手動で切り替え */
 	BYTE			bySeasonPartsCount;								/* 季節のパーツ置き換えの数 */
 	MAPSEASONPARTS	aSeasonParts[MAX_MAPSEASONPARTS];				/* 季節のパーツ置き換え表 */
+	BYTE			byPartsAmbientCount;							/* パーツの音の上書きの数 */
+	MAPPARTSAMBIENT	aPartsAmbient[MAX_MAPPARTSAMBIENT];				/* パーツの音の上書き（このマップだけ） */
+	BYTE			byAmbientSrcCount;								/* 音源の数 */
+	MAPAMBIENTSRC	aAmbientSrc[MAX_MAPAMBIENTSRC];					/* マスに置く音源 */
+	BYTE			byAmbientBase;									/* マップ全体の薄い音の種類(AMBIENT_。0=なし) */
+	BYTE			byAmbientBaseVol;								/* その音量(0〜100) */
 	WORD			wChestHigh;										/* このマップで今までに使った宝箱の番号の最大+1（0=まだ無し。消した宝箱の番号を使い回さないための覚え。サーバーだけ。保存する） */
 } MAPINFO, *PMAPINFO;
 
@@ -5196,6 +5237,12 @@ typedef struct _CMDPARA_CHGMAPINFO {
 	BYTE		bySeason;											/* 季節(MAPSEASON_) */
 	BYTE		bySeasonPartsCount;									/* 季節のパーツ置き換えの数 */
 	MAPSEASONPARTS	aSeasonParts[MAX_MAPSEASONPARTS];				/* 季節のパーツ置き換え表 */
+	BYTE		byPartsAmbientCount;								/* パーツの音の上書きの数 */
+	MAPPARTSAMBIENT	aPartsAmbient[MAX_MAPPARTSAMBIENT];				/* パーツの音の上書き */
+	BYTE		byAmbientSrcCount;									/* 音源の数 */
+	MAPAMBIENTSRC	aAmbientSrc[MAX_MAPAMBIENTSRC];					/* マスに置く音源 */
+	BYTE		byAmbientBase;										/* マップ全体の薄い音の種類 */
+	BYTE		byAmbientBaseVol;									/* その音量 */
 } CMDPARA_CHGMAPINFO, *PCMDPARA_CHGMAPINFO;
 
 /* イベント座標通知 */
@@ -5379,7 +5426,7 @@ typedef struct _CMDPARA_ADDCHAREFC {
 	char		szMsg[MAX_LENCHAREFC];								/* 表示文字列 */
 } CMDPARA_ADDCHAREFC, *PCMDPARA_ADDCHAREFC;
 
-/* マップの時間帯・季節の切り替え通知（手動で切り替えた時に、そのマップにいる全員へ。MAPINFO の送り直しは画面が固まるので使わない） */
+/* マップの時間帯・季節・環境音の切り替え通知（手動で切り替えた時に、そのマップにいる全員へ。MAPINFO の送り直しは画面が固まるので使わない） */
 typedef struct _CMDPARA_MAPLOOK {
 	BYTE		byCmd;												/* コマンドID */
 	DWORD		dwMapID;											/* マップID */
@@ -5387,6 +5434,12 @@ typedef struct _CMDPARA_MAPLOOK {
 	BYTE		bySeason;											/* 季節(MAPSEASON_) */
 	BYTE		bySeasonPartsCount;									/* 季節のパーツ置き換えの数 */
 	MAPSEASONPARTS	aSeasonParts[MAX_MAPSEASONPARTS];				/* 季節のパーツ置き換え表 */
+	BYTE		byPartsAmbientCount;								/* パーツの音の上書きの数（環境音。時間帯・季節と同じ通知に載せる） */
+	MAPPARTSAMBIENT	aPartsAmbient[MAX_MAPPARTSAMBIENT];				/* パーツの音の上書き */
+	BYTE		byAmbientSrcCount;									/* 音源の数 */
+	MAPAMBIENTSRC	aAmbientSrc[MAX_MAPAMBIENTSRC];					/* マスに置く音源 */
+	BYTE		byAmbientBase;										/* マップ全体の薄い音の種類 */
+	BYTE		byAmbientBaseVol;									/* その音量 */
 } CMDPARA_MAPLOOK, *PCMDPARA_MAPLOOK;
 
 /* マップ色変換 */

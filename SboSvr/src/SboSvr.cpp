@@ -1447,6 +1447,7 @@ BOOL LoadMapPartsInfo(void)
 		pParts->byLevel = pLoad->byLevel;
 		pParts->byLight = MAPPARTS_SAVE_LIGHT (pLoad);
 		pParts->byLow = MAPPARTS_SAVE_LOW (pLoad);
+		pParts->byAmbient = MAPPARTS_SAVE_AMBIENT (pLoad);
 		pParts->byDamage = pLoad->byDamage;
 		pParts->byPoison = pLoad->byPoison;
 		pParts->wGrpID = pLoad->wGrpID;
@@ -1595,6 +1596,17 @@ BOOL SaveMapInfo(void)
 		}
 		if (pMap->bySeasonPartsCount) {
 			WriteData (hFile, "aSeasonParts", sizeof (MAPSEASONPARTS) * pMap->bySeasonPartsCount, (PBYTE)pMap->aSeasonParts);
+		}
+		/* 環境音（無いマップは書かない。古いデータはそのまま読め、古いサーバーも読み飛ばせる） */
+		if (pMap->byPartsAmbientCount) {
+			WriteData (hFile, "aPartsAmbient", sizeof (MAPPARTSAMBIENT) * pMap->byPartsAmbientCount, (PBYTE)pMap->aPartsAmbient);
+		}
+		if (pMap->byAmbientSrcCount) {
+			WriteData (hFile, "aAmbientSrc", sizeof (MAPAMBIENTSRC) * pMap->byAmbientSrcCount, (PBYTE)pMap->aAmbientSrc);
+		}
+		if (pMap->byAmbientBase || pMap->byAmbientBaseVol) {
+			WriteData (hFile, "byAmbientBase", sizeof (pMap->byAmbientBase), (PBYTE)&pMap->byAmbientBase);
+			WriteData (hFile, "byAmbientBaseVol", sizeof (pMap->byAmbientBaseVol), (PBYTE)&pMap->byAmbientBaseVol);
 		}
 		if (pMap->pszName) {
 			WriteData (hFile, "pszName", strlen ((LPSTR)pMap->pszName) + 1, (PBYTE)pMap->pszName);	/* マップ名 */
@@ -1856,6 +1868,37 @@ BOOL LoadMapInfo(void)
 				} else if (strcmp (pszTmp, "aSeasonParts") == 0) {			/* 季節のパーツ置き換え表 */
 					pMap->bySeasonPartsCount = (BYTE)min (dwSize / sizeof (MAPSEASONPARTS), (DWORD)MAX_MAPSEASONPARTS);
 					CopyMemory (pMap->aSeasonParts, &pData[dwFilePtr], sizeof (MAPSEASONPARTS) * pMap->bySeasonPartsCount);
+					dwFilePtr += dwSize;	continue;
+				} else if (strcmp (pszTmp, "aPartsAmbient") == 0) {			/* パーツの音の上書き */
+					pMap->byPartsAmbientCount = (BYTE)min (dwSize / sizeof (MAPPARTSAMBIENT), (DWORD)MAX_MAPPARTSAMBIENT);
+					CopyMemory (pMap->aPartsAmbient, &pData[dwFilePtr], sizeof (MAPPARTSAMBIENT) * pMap->byPartsAmbientCount);
+					for (int nAm = 0; nAm < (int)pMap->byPartsAmbientCount; nAm ++) {
+						if (pMap->aPartsAmbient[nAm].byAmbient > AMBIENT_MAX) {
+							pMap->aPartsAmbient[nAm].byAmbient = AMBIENT_NONE;
+						}
+					}
+					dwFilePtr += dwSize;	continue;
+				} else if (strcmp (pszTmp, "aAmbientSrc") == 0) {			/* マスに置く音源 */
+					pMap->byAmbientSrcCount = (BYTE)min (dwSize / sizeof (MAPAMBIENTSRC), (DWORD)MAX_MAPAMBIENTSRC);
+					CopyMemory (pMap->aAmbientSrc, &pData[dwFilePtr], sizeof (MAPAMBIENTSRC) * pMap->byAmbientSrcCount);
+					for (int nAm = 0; nAm < (int)pMap->byAmbientSrcCount; nAm ++) {
+						PMAPAMBIENTSRC pSrc = &pMap->aAmbientSrc[nAm];
+						if (pSrc->byKind > AMBIENT_MAX) {
+							pSrc->byKind = AMBIENT_NONE;
+						}
+						pSrc->byRange = (BYTE)max (1, min ((int)pSrc->byRange, 16));
+						pSrc->byVolume = min (pSrc->byVolume, (BYTE)100);
+					}
+					dwFilePtr += dwSize;	continue;
+				} else if (strcmp (pszTmp, "byAmbientBase") == 0) {			/* マップ全体の薄い音の種類 */
+					CopyMemory (&pMap->byAmbientBase, &pData[dwFilePtr], min (dwSize, (DWORD)sizeof (pMap->byAmbientBase)));
+					if (pMap->byAmbientBase > AMBIENT_MAX) {
+						pMap->byAmbientBase = AMBIENT_NONE;
+					}
+					dwFilePtr += dwSize;	continue;
+				} else if (strcmp (pszTmp, "byAmbientBaseVol") == 0) {		/* その音量 */
+					CopyMemory (&pMap->byAmbientBaseVol, &pData[dwFilePtr], min (dwSize, (DWORD)sizeof (pMap->byAmbientBaseVol)));
+					pMap->byAmbientBaseVol = min (pMap->byAmbientBaseVol, (BYTE)100);
 					dwFilePtr += dwSize;	continue;
 				} else if (strcmp (pszTmp, "aDarkArea") == 0) {				/* 暗くする範囲 */
 					pMap->byDarkAreaCount = (BYTE)min (dwSize / sizeof (MAPDARKAREA), (DWORD)MAX_MAPDARKAREA);

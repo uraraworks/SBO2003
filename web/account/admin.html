@@ -510,6 +510,8 @@
 	.mv-swrow.sel { border-color: var(--accent); }
 	.mv-tsrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
 	.mv-tsrow select, .mv-tsrow input { max-width: 100%; }
+	.mv-tsrow input[type=number] { width: 5.5em; }
+	.mv-tsrow.pick { border-color: var(--accent); }
 	.mv-sw-chest[hidden], .mv-sw-flag[hidden], .mv-sw-recycle[hidden] { display: none; }
 	.mv-snaplist { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 	.mv-snap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
@@ -1074,6 +1076,31 @@
 				<p class="sub-text">
 					時間帯は画面全体に色味がかかります（朝=あたたかい色、夕=橙、夜=濃い青。「なし」と「昼」は変わりません）。置き換えは 1 マップ 64 行までです。保存するとすぐそのマップにいる全員に反映されます。
 				</p>
+			</details>
+			<details class="mv-sizebox" id="mv-ambbox" hidden>
+				<summary>環境音</summary>
+				<p class="sub-text">マップ全体の薄い音（そのマップにいる間ずっと小さく鳴る）</p>
+				<div class="mv-sizerow">
+					<label>音の種類<select id="mv-am-base"></select></label>
+					<label>音量（0〜100）<input type="number" id="mv-am-basevol" min="0" max="100" value="50" style="width:5em"></label>
+				</div>
+				<p class="sub-text">このマップのパーツの音の上書き（パーツ共通の音を、このマップだけ変える。「なし」はこのマップでは鳴らさない。8 行まで）</p>
+				<div class="mv-swaplist" id="mv-am-plist"></div>
+				<div class="mv-sizerow"><button type="button" class="sub" id="mv-am-padd">パーツの音を足す</button></div>
+				<p class="sub-text">音源（マスに置く音。近いほど大きく聞こえる。16 個まで）</p>
+				<div class="mv-swaplist" id="mv-am-slist"></div>
+				<div class="mv-sizerow">
+					<button type="button" class="sub" id="mv-am-sadd">音源を足す</button>
+					<button type="button" id="mv-am-save">環境音を保存</button>
+				</div>
+				<p class="sub-text">保存するとこのマップの環境音をまるごと置き換えます（すぐ反映）。</p>
+				<p class="sub-text">パーツ共通の音の種類（全マップに効く。マップごとの上書きとは別に保存）</p>
+				<div class="mv-sizerow">
+					<label>パーツ番号<input type="number" id="mv-am-pno" min="0" style="width:6em"></label>
+					<label>音の種類<select id="mv-am-pkind"></select></label>
+					<button type="button" class="sub" id="mv-am-pload">今の値を読む</button>
+					<button type="button" id="mv-am-psave">パーツの音を保存</button>
+				</div>
 			</details>
 			<details class="mv-sizebox" id="mv-swapbox" hidden>
 				<summary>印で変わるマス・宝箱・リサイクル箱</summary>

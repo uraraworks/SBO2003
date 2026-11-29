@@ -165,6 +165,17 @@
 			]
 		},
 		{
+			"id": "ambient", "title": "環境音", "lead": "マップの波・川・風・雨などの環境音です。",
+			"groups": [
+				{
+					"author": "SBO2003（自作合成）",
+					"items": [
+						{"title": "環境音（自作の合成）", "file": "ambient/*.ogg"}
+					]
+				}
+			]
+		},
+		{
 			"id": "se", "title": "効果音", "lead": "",
 			"groups": [
 				{

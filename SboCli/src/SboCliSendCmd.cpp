@@ -816,6 +816,12 @@ void SendCmdCHGMAPINFO(void)
 	pSendData->bySeason = g_pMapInfo->bySeason;
 	pSendData->bySeasonPartsCount = g_pMapInfo->bySeasonPartsCount;
 	CopyMemory (pSendData->aSeasonParts, g_pMapInfo->aSeasonParts, sizeof (pSendData->aSeasonParts));
+	pSendData->byPartsAmbientCount = g_pMapInfo->byPartsAmbientCount;
+	CopyMemory (pSendData->aPartsAmbient, g_pMapInfo->aPartsAmbient, sizeof (pSendData->aPartsAmbient));
+	pSendData->byAmbientSrcCount = g_pMapInfo->byAmbientSrcCount;
+	CopyMemory (pSendData->aAmbientSrc, g_pMapInfo->aAmbientSrc, sizeof (pSendData->aAmbientSrc));
+	pSendData->byAmbientBase = g_pMapInfo->byAmbientBase;
+	pSendData->byAmbientBaseVol = g_pMapInfo->byAmbientBaseVol;
 
 	pSendData ++;
 	strcat ((LPSTR)pSendData, (LPSTR)g_pMapInfo->pszName);

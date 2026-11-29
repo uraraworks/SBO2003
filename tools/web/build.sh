@@ -178,6 +178,10 @@ cp "$ROOT/web/bgm/sbo_bgm.js" \
 	"$ROOT/web/soundfont/GeneralUserGS.sf3" \
 	"$DIST/bgm/"
 
+# 環境音（web/ambient/*.ogg。SboCliAmbient.cpp が最初に必要になった時に読む。版付き URL で配る）
+mkdir -p "$DIST/ambient"
+cp "$ROOT"/web/ambient/*.ogg "$DIST/ambient/"
+
 # 音声ファイル(.m4a)の BGM（非公開側の SboSoundData/Audio/。無ければ何もしない）
 if compgen -G "$ROOT/SboSoundData/Audio/*.m4a" >/dev/null; then
 	mkdir -p "$DIST/bgm/audio"

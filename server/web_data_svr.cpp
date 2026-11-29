@@ -1642,6 +1642,8 @@ static const DATAFIELD s_aFieldMap[] = {
 	FLD (MAPINFO, wViewHideParts,		"見えない所のパーツ",	FT_U16, 0, "見える範囲（byViewRange）の外に描く mapParts の番号。0 なら黒。森なら草原・木のパーツにすると、暗い洞窟ではなく見通しの悪い森のようになる（一度見た所は本当の地形を少し暗く描く）"),
 	FLD (MAPINFO, byViewRange,			"見える範囲",			FT_U8, 0, "0 なら制限なし。1〜10 にすると、暗くはならないが自分から見える範囲（マス）の外と壁の向こうが見えなくなる（一度見た所は薄暗く残る）。暗くしない範囲（darkAreas）では効かない"),
 	FLDK(MAPINFO, byTimeZone, "timeZone",	"時間帯",				FT_U8, 0, "0=設定なし（ふだんの見た目） 1=朝 2=昼 3=夕 4=夜。管理者が手で切り替える。変えるとそのマップにいる全員の画面にすぐ反映される（マップ全体の送り直しはしない）"),
+	FLDK(MAPINFO, byAmbientBase, "ambientBase",	"マップ全体の薄い音",	FT_U8, 0, "0=なし 1=波 2=川 3=風 4=雨 5=焚き火 6=洞窟の水滴 7=虫 8=鍛冶の槌 9=鳥 10=酒場のざわめき。マップ全体に薄く鳴る環境音の種類。音量は ambientBaseVol。パーツ・音源の音は partsAmbient・ambientSrc"),
+	FLDK(MAPINFO, byAmbientBaseVol, "ambientBaseVol",	"薄い音の音量",	FT_U8, 0, "0〜100。ambientBase の音量"),
 	FLDK(MAPINFO, bySeason, "season",	"季節",					FT_U8, 0, "0=設定なし（ふだんの見た目） 1=春 2=夏 3=秋 4=冬。管理者が手で切り替える。seasonParts の置き換えは今の季節の行だけ効く"),
 };
 
@@ -1655,6 +1657,7 @@ static const DATAFIELD s_aFieldMapParts[] = {
 	FLD (MAPPARTSINFO, byDamage,		"ダメージ床",			FT_U8, 0, "このパーツのマスに1歩入るたびに減るHP。0 ならダメージ床ではない。HPは1で止まり倒れない（毒沼・溶岩など）"),
 	FLD (MAPPARTSINFO, byPoison,		"毒になる秒数",			FT_U8, 0, "ダメージ床を踏むと毒になる秒数。0 なら毒にならない。毒は2秒ごとに byDamage ずつ減る（毒・眠りの効きにくさで防げる）"),
 	FLD (MAPPARTSINFO, byLow,			"低い",					FT_U8, 0, "1 なら低い物（水面・柵など）。ぶつかって通れないが、灯り・矢・飛ぶ特技・見通しは越える（カウンターと同じ）。0 なら普通"),
+	FLDK(MAPPARTSINFO, byAmbient, "ambient",	"環境音",				FT_U8, 0, "このパーツのマスの近くで鳴る音。0=なし 1=波 2=川 3=風 4=雨 5=焚き火 6=洞窟の水滴 7=虫 8=鍛冶の槌 9=鳥 10=酒場のざわめき。全マップ共通（マップごとの上書きは map の partsAmbient）。0〜10"),
 	FLD (MAPPARTSINFO, wGrpID,			"画像ID",				FT_U16, 0, NULL),
 	FLD (MAPPARTSINFO, wBackID,			"重ねる時の背景ID",		FT_U16, 0, NULL),
 };
@@ -1995,6 +1998,25 @@ static std::string MapJson(PMAPINFO pMap)
 		const MAPSEASONPARTS *pSP = &pMap->aSeasonParts[i];
 		if (i) out += ",";
 		out += "{\"season\":" + JsonNum(pSP->bySeason) + ",\"from\":" + JsonNum(pSP->wFrom) + ",\"to\":" + JsonNum(pSP->wTo) + "}";
+	}
+	out += "]";
+
+	/* 環境音：パーツの音の上書き（全マップ共通のパーツの ambient を、このマップだけ変える。ambient 0=このマップでは鳴らさない） */
+	out += ",\"partsAmbient\":[";
+	for (i = 0; i < pMap->byPartsAmbientCount && i < MAX_MAPPARTSAMBIENT; i ++) {
+		const MAPPARTSAMBIENT *pPA = &pMap->aPartsAmbient[i];
+		if (i) out += ",";
+		out += "{\"parts\":" + JsonNum(pPA->wParts) + ",\"ambient\":" + JsonNum(pPA->byAmbient) + "}";
+	}
+	out += "]";
+
+	/* 環境音：マスに置く音源（kind 音の種類・range 届く範囲 1〜16 マス・volume 0〜100） */
+	out += ",\"ambientSrc\":[";
+	for (i = 0; i < pMap->byAmbientSrcCount && i < MAX_MAPAMBIENTSRC; i ++) {
+		const MAPAMBIENTSRC *pAS = &pMap->aAmbientSrc[i];
+		if (i) out += ",";
+		out += "{\"x\":" + JsonNum(pAS->wX) + ",\"y\":" + JsonNum(pAS->wY) + ",\"kind\":" + JsonNum(pAS->byKind) +
+				",\"range\":" + JsonNum(pAS->byRange) + ",\"volume\":" + JsonNum(pAS->byVolume) + "}";
 	}
 	out += "]";
 
@@ -3554,7 +3576,7 @@ static bool ParseMapSwaps(const JVal &sw, int nID, MAPINFO &w, std::string &strE
 /* マップの変更（設定・イベント・店・メッセージ。配列は丸ごと置き換え） */
 static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr, std::string &strRecord)
 {
-	static const char *apszExtra[] = { "szName", "darkAreas", "lights", "partsLights", "seasonParts", "swaps", "events", "shops", "messages", "items", NULL };
+	static const char *apszExtra[] = { "szName", "darkAreas", "lights", "partsLights", "seasonParts", "partsAmbient", "ambientSrc", "swaps", "events", "shops", "messages", "items", NULL };
 	PMAPINFO pMap = g_aMapInfo[nID];
 	long long n;
 
@@ -3584,6 +3606,14 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 	}
 	if (w.bySeason > MAPSEASON_WINTER) {
 		strErr = "season は 0〜" + JsonNum(MAPSEASON_WINTER) + " で指定してください（0=設定なし 1=春 2=夏 3=秋 4=冬）";
+		return false;
+	}
+	if (w.byAmbientBase > AMBIENT_MAX) {
+		strErr = "ambientBase は 0〜" + JsonNum(AMBIENT_MAX) + " で指定してください（0=なし 1=波 2=川 3=風 4=雨 5=焚き火 6=洞窟の水滴 7=虫 8=鍛冶の槌 9=鳥 10=酒場のざわめき）";
+		return false;
+	}
+	if (w.byAmbientBaseVol > 100) {
+		strErr = "ambientBaseVol は 0〜100 で指定してください";
 		return false;
 	}
 	if (!IsValidBgmNo(w.wBGM)) {
@@ -3814,6 +3844,104 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 		}
 	}
 
+	/* 環境音：パーツの音の上書き（丸ごと置き換え。同じパーツを 2 回書くとエラー） */
+	const JVal *pPartsAmbient = chg.Get("partsAmbient");
+	if (pPartsAmbient) {
+		static const char *apszPAKey[] = { "parts", "ambient", NULL };
+		if (pPartsAmbient->t != JVal::ARR) {
+			strErr = "partsAmbient は配列で指定してください";
+			return false;
+		}
+		if (pPartsAmbient->a.size() > MAX_MAPPARTSAMBIENT) {
+			strErr = "partsAmbient は " + JsonNum(MAX_MAPPARTSAMBIENT) + " 件までです";
+			return false;
+		}
+		ZeroMemory(w.aPartsAmbient, sizeof(w.aPartsAmbient));
+		w.byPartsAmbientCount = (BYTE)pPartsAmbient->a.size();
+		for (size_t i = 0; i < pPartsAmbient->a.size(); i ++) {
+			const JVal &e = pPartsAmbient->a[i];
+			std::string strP = "partsAmbient[" + JsonNum((long long)i) + "]";
+			if (e.t != JVal::OBJ) {
+				strErr = strP + " はオブジェクトで指定してください";
+				return false;
+			}
+			for (size_t k = 0; k < e.o.size(); k ++) {
+				bool bOk = false;
+				for (int m = 0; apszPAKey[m]; m ++) if (e.o[k].first == apszPAKey[m]) bOk = true;
+				if (!bOk) {
+					strErr = strP + ": 知らない項目です: " + e.o[k].first;
+					return false;
+				}
+			}
+			const JVal *ppa = e.Get("parts"), *pam = e.Get("ambient");
+			if (!ppa || !pam) {
+				strErr = strP + " には parts・ambient が要ります";
+				return false;
+			}
+			if (g_wCountMapParts <= 0) {
+				strErr = "パーツがありません";
+				return false;
+			}
+			if (!GetInt(*ppa, 0, g_wCountMapParts - 1, n, strErr, strP + ".parts")) return false;
+			w.aPartsAmbient[i].wParts = (WORD)n;
+			if (!GetInt(*pam, 0, AMBIENT_MAX, n, strErr, strP + ".ambient")) return false;
+			w.aPartsAmbient[i].byAmbient = (BYTE)n;
+			for (size_t j = 0; j < i; j ++) {
+				if (w.aPartsAmbient[j].wParts == w.aPartsAmbient[i].wParts) {
+					strErr = strP + ".parts: パーツ " + JsonNum(w.aPartsAmbient[i].wParts) + " が重複しています";
+					return false;
+				}
+			}
+		}
+	}
+
+	/* 環境音：マスに置く音源（丸ごと置き換え） */
+	const JVal *pAmbientSrc = chg.Get("ambientSrc");
+	if (pAmbientSrc) {
+		static const char *apszASKey[] = { "x", "y", "kind", "range", "volume", NULL };
+		if (pAmbientSrc->t != JVal::ARR) {
+			strErr = "ambientSrc は配列で指定してください";
+			return false;
+		}
+		if (pAmbientSrc->a.size() > MAX_MAPAMBIENTSRC) {
+			strErr = "ambientSrc は " + JsonNum(MAX_MAPAMBIENTSRC) + " 件までです";
+			return false;
+		}
+		ZeroMemory(w.aAmbientSrc, sizeof(w.aAmbientSrc));
+		w.byAmbientSrcCount = (BYTE)pAmbientSrc->a.size();
+		for (size_t i = 0; i < pAmbientSrc->a.size(); i ++) {
+			const JVal &e = pAmbientSrc->a[i];
+			std::string strP = "ambientSrc[" + JsonNum((long long)i) + "]";
+			if (e.t != JVal::OBJ) {
+				strErr = strP + " はオブジェクトで指定してください";
+				return false;
+			}
+			for (size_t k = 0; k < e.o.size(); k ++) {
+				bool bOk = false;
+				for (int m = 0; apszASKey[m]; m ++) if (e.o[k].first == apszASKey[m]) bOk = true;
+				if (!bOk) {
+					strErr = strP + ": 知らない項目です: " + e.o[k].first;
+					return false;
+				}
+			}
+			const JVal *pax = e.Get("x"), *pay = e.Get("y"), *pak = e.Get("kind"), *par = e.Get("range"), *pav = e.Get("volume");
+			if (!pax || !pay || !pak || !par || !pav) {
+				strErr = strP + " には x・y・kind・range・volume が要ります";
+				return false;
+			}
+			if (!GetInt(*pax, 0, w.nCX - 1, n, strErr, strP + ".x")) return false;
+			w.aAmbientSrc[i].wX = (WORD)n;
+			if (!GetInt(*pay, 0, w.nCY - 1, n, strErr, strP + ".y")) return false;
+			w.aAmbientSrc[i].wY = (WORD)n;
+			if (!GetInt(*pak, 0, AMBIENT_MAX, n, strErr, strP + ".kind")) return false;
+			w.aAmbientSrc[i].byKind = (BYTE)n;
+			if (!GetInt(*par, 1, 16, n, strErr, strP + ".range")) return false;
+			w.aAmbientSrc[i].byRange = (BYTE)n;
+			if (!GetInt(*pav, 0, 100, n, strErr, strP + ".volume")) return false;
+			w.aAmbientSrc[i].byVolume = (BYTE)n;
+		}
+	}
+
 	/* 印で変わるマス（丸ごと置き換え） */
 	const JVal *pSwaps = chg.Get("swaps");
 	if (pSwaps && !ParseMapSwaps(*pSwaps, nID, w, strErr)) {
@@ -4020,11 +4148,16 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 		pMap->byPartsLightCount != w.byPartsLightCount ||
 		memcmp(pMap->aPartsLight, w.aPartsLight, sizeof(pMap->aPartsLight)) != 0 ||
 		strName != std::string(pMap->pszName ? (const char *)pMap->pszName : "");
-	/* 時間帯・季節が変わるか（マップ全体の送り直しはせず、小さい通知 CMD_MAPLOOK だけ送る） */
+	/* 時間帯・季節・環境音が変わるか（マップ全体の送り直しはせず、小さい通知 CMD_MAPLOOK だけ送る） */
 	bool bLookChg =
 		pMap->byTimeZone != w.byTimeZone || pMap->bySeason != w.bySeason ||
 		pMap->bySeasonPartsCount != w.bySeasonPartsCount ||
-		memcmp(pMap->aSeasonParts, w.aSeasonParts, sizeof(pMap->aSeasonParts)) != 0;
+		memcmp(pMap->aSeasonParts, w.aSeasonParts, sizeof(pMap->aSeasonParts)) != 0 ||
+		pMap->byPartsAmbientCount != w.byPartsAmbientCount ||
+		memcmp(pMap->aPartsAmbient, w.aPartsAmbient, sizeof(pMap->aPartsAmbient)) != 0 ||
+		pMap->byAmbientSrcCount != w.byAmbientSrcCount ||
+		memcmp(pMap->aAmbientSrc, w.aAmbientSrc, sizeof(pMap->aAmbientSrc)) != 0 ||
+		pMap->byAmbientBase != w.byAmbientBase || pMap->byAmbientBaseVol != w.byAmbientBaseVol;
 	/* 店が減る時はクライアントの店の数を減らす手段が無いので、マップ情報ごと送り直す */
 	if (pShops && aShop.size() < (size_t)pMap->byCountShop) {
 		bMapWide = true;
@@ -4049,6 +4182,12 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 	pMap->bySeason			= w.bySeason;
 	pMap->bySeasonPartsCount	= w.bySeasonPartsCount;
 	CopyMemory(pMap->aSeasonParts, w.aSeasonParts, sizeof(pMap->aSeasonParts));
+	pMap->byPartsAmbientCount	= w.byPartsAmbientCount;
+	CopyMemory(pMap->aPartsAmbient, w.aPartsAmbient, sizeof(pMap->aPartsAmbient));
+	pMap->byAmbientSrcCount		= w.byAmbientSrcCount;
+	CopyMemory(pMap->aAmbientSrc, w.aAmbientSrc, sizeof(pMap->aAmbientSrc));
+	pMap->byAmbientBase			= w.byAmbientBase;
+	pMap->byAmbientBaseVol		= w.byAmbientBaseVol;
 	/* 印で変わるマスが変わったら、マップ全体の送り直しは要らず、いるプレイヤーに差し替え一覧だけ送る */
 	bool bSwapChg = MapSwapChanged(*pMap, w) ? true : false;
 	MapSwapSet(pMap, w);
@@ -4344,6 +4483,15 @@ static bool MapPartsApply(int nID, bool bAdd, const JVal &chg, bool bApply, std:
 		w = g_aMapPartsInfo[nID];
 	}
 	if (!ApplyFields((BYTE *)&w, s_aFieldMapParts, COUNTOF(s_aFieldMapParts), chg, strErr, "")) {
+		return false;
+	}
+	if (w.byAmbient > AMBIENT_MAX) {
+		strErr = "ambient は 0〜" + JsonNum(AMBIENT_MAX) + " で指定してください（0=なし 1=波 2=川 3=風 4=雨 5=焚き火 6=洞窟の水滴 7=虫 8=鍛冶の槌 9=鳥 10=酒場のざわめき）";
+		return false;
+	}
+	/* byLight は保存の都合で 0〜7 まで（上位のビットは環境音・低いの保存に使う）。今の値を変えない時は見ない */
+	if (chg.Get("byLight") && w.byLight > MAPLIGHT_RANGE_MAX) {
+		strErr = "byLight は 0〜" + JsonNum(MAPLIGHT_RANGE_MAX) + " で指定してください";
 		return false;
 	}
 	/* anime は作業用の配列で持つ（ポインタは反映する時に作り直す） */

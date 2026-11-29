@@ -62,9 +62,11 @@
  *   /api/admin/ai/bookmark・bookmarks・rollback {session, ...} → 上のしおりと同じ
  *   /api/admin/data/list   {session, kind, offset?, limit?}   → 上の list と同じ（マップ資料の書き出し用。読むだけ）
  *   /api/admin/data/tiles  {session, id, x?, y?, w?, h?}      → 上の tiles と同じ
+ *   /api/admin/mapedit/partsambient/save {session, id(パーツ番号), ambient(0〜10)} → パーツ共通の音の種類を変える（全マップに効く。履歴 1 件、元に戻せる）
  *   /api/admin/mapedit/apply {session, id, cells:[[x, y, 前, 後]], note?, force?} → マップ確認の編集を反映（履歴 1 件）
  *   /api/admin/mapedit/swaps/save {session, id, swaps:[...]} → 印で変わるマス・宝箱・リサイクル箱をそのマップの分だけ置き換える（履歴 1 件。読むのは /api/admin/data/list の fields:["swaps"]、宝箱の一覧は /api/admin/data/chests）
  *   /api/admin/mapedit/timeseason/save {session, id, timeZone, season, seasonParts:[{season,from,to}]} → そのマップの時間帯・季節・季節のパーツ置き換えを丸ごと置き換える（履歴 1 件）
+ *   /api/admin/mapedit/ambient/save {session, id, partsAmbient:[{parts,ambient}], ambientSrc:[{x,y,kind,range,volume}], ambientBase, ambientBaseVol} → そのマップの環境音（パーツの音の上書き・マスに置く音源・マップ全体の薄い音）を丸ごと置き換える（履歴 1 件）
  *   /api/admin/mapedit/draft/get・list・save {session, id?, cells?} → 編集の下書き（SboWebMapDrafts.json）
  *   /api/admin/mapedit/snap/list・save・get・delete {session, id, name?, cells?, snapId?} → 名前を付けたスナップショット（SboWebMapSnapshots.json）
  *   /api/admin/mapedit/resize {session, id, top?, bottom?, left?, right?, fill?, check?} → マップを広げる（履歴に残らない）
@@ -1646,6 +1648,58 @@ Module['sboData'] = (function () {
 		return { ok: true, historyId: e.historyId, timeZone: chg.timeZone, season: chg.season, before: before ? { timeZone: before.timeZone, season: before.season, seasonParts: before.seasonParts } : null };
 	}
 
+	/* 環境音（パーツの音の上書き・音源・マップ全体の薄い音）を丸ごと置き換える（マップ確認から） */
+	function apiAdminMapAmbientSave(body) {
+		var who = adminWho(body);
+		var id = checkId(body.id);
+		if (id >= count('map')) {
+			fail(404, 'not_found', 'map に ' + id + ' 番はありません');
+		}
+		if (!Array.isArray(body.partsAmbient)) {
+			fail(400, 'partsAmbient', 'partsAmbient は配列で指定してください');
+		}
+		if (!Array.isArray(body.ambientSrc)) {
+			fail(400, 'ambientSrc', 'ambientSrc は配列で指定してください');
+		}
+		var chg = {
+			partsAmbient: body.partsAmbient,
+			ambientSrc: body.ambientSrc,
+			ambientBase: Number(body.ambientBase) || 0,
+			ambientBaseVol: Number(body.ambientBaseVol) || 0
+		};
+		var before = getRecord('map', id);
+		var r = applyC('map', id, chg, false);
+		if (!r.ok) {
+			fail(400, 'invalid', r.error);
+		}
+		var aDone = applyAll('map', [{ id: id, changes: chg }], who);
+		var e = addHistory({ op: 'update', kind: 'map', by: who.label, note: 'マップ確認：環境音', items: aDone });
+		log(who.label + ' が map ' + id + ' の環境音を変更（履歴 ' + e.historyId + '）');
+		return {
+			ok: true, historyId: e.historyId,
+			ambientBase: chg.ambientBase, ambientBaseVol: chg.ambientBaseVol,
+			before: before ? { partsAmbient: before.partsAmbient, ambientSrc: before.ambientSrc, ambientBase: before.ambientBase, ambientBaseVol: before.ambientBaseVol } : null
+		};
+	}
+
+	/* マップ確認：パーツ共通の音の種類（mapParts の ambient）を 1 件変える。履歴に 1 件（元に戻せる） */
+	function apiAdminPartsAmbientSave(body) {
+		var who = adminWho(body);
+		var id = checkId(body.id);
+		if (id >= count('mapParts')) {
+			fail(404, 'not_found', 'mapParts に ' + id + ' 番はありません');
+		}
+		var chg = { ambient: Number(body.ambient) || 0 };
+		var r = applyC('mapParts', id, chg, false);
+		if (!r.ok) {
+			fail(400, 'invalid', r.error);
+		}
+		var aDone = applyAll('mapParts', [{ id: id, changes: chg }], who);
+		var e = addHistory({ op: 'update', kind: 'mapParts', by: who.label, note: 'マップ確認：パーツの音', items: aDone });
+		log(who.label + ' が mapParts ' + id + ' の音を ' + chg.ambient + ' に変更（履歴 ' + e.historyId + '）');
+		return { ok: true, historyId: e.historyId };
+	}
+
 	function apiAdminKeys(body) {
 		adminWho(body);
 		return { keys: keys().keys.slice().reverse().map(keyPublic) };
@@ -2105,6 +2159,7 @@ Module['sboData'] = (function () {
 		'/api/admin/data/list': function (body) { adminWho(body); return opList(body); },
 		'/api/admin/data/tiles': function (body) { adminWho(body); return opTiles(body); },
 		'/api/admin/data/chests': function (body) { adminWho(body); return opChests(body); },
+		'/api/admin/mapedit/partsambient/save': apiAdminPartsAmbientSave,
 		'/api/admin/data/dungeon/records': function (body) { adminWho(body); return opDungeonRecords(body); },
 		'/api/admin/data/recycle': function (body) { adminWho(body); return opRecycle(body); },
 		'/api/admin/data/puzzle/records': function (body) { adminWho(body); return opPuzzleRecords(body); },
@@ -2118,6 +2173,7 @@ Module['sboData'] = (function () {
 		'/api/admin/mapedit/apply': apiAdminMapEditApply,
 		'/api/admin/mapedit/swaps/save': apiAdminMapSwapsSave,
 		'/api/admin/mapedit/timeseason/save': apiAdminMapTimeSeasonSave,
+		'/api/admin/mapedit/ambient/save': apiAdminMapAmbientSave,
 		'/api/admin/mapedit/draft/get': apiAdminMapEditDraftGet,
 		'/api/admin/mapedit/draft/list': apiAdminMapEditDraftList,
 		'/api/admin/mapedit/draft/save': apiAdminMapEditDraftSave,

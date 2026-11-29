@@ -219,7 +219,7 @@
 			work.W = t.W;
 			work.H = t.H;
 			work.mapId = t.mapId;
-			return api('/api/admin/data/list', { kind: 'map', match: { id: id }, fields: ['events', 'swaps', 'timeZone', 'season', 'seasonParts'], limit: 1 });
+			return api('/api/admin/data/list', { kind: 'map', match: { id: id }, fields: ['events', 'swaps', 'timeZone', 'season', 'seasonParts', 'partsAmbient', 'ambientSrc', 'ambientBase', 'ambientBaseVol'], limit: 1 });
 		}).then(function (r) {
 			if (my !== seq) throw 'stale';
 			if (!r.records) throw new Error(errText(r));
@@ -228,6 +228,11 @@
 			work.timeZone = (r.records[0] && r.records[0].timeZone) || 0;
 			work.season = (r.records[0] && r.records[0].season) || 0;
 			work.seasonParts = ((r.records[0] && r.records[0].seasonParts) || []).map(function (p) { return { season: p.season, from: p.from, to: p.to }; });
+			/* 環境音（無い古いマップは空） */
+			work.partsAmbient = ((r.records[0] && r.records[0].partsAmbient) || []).map(function (p) { return { parts: p.parts, ambient: p.ambient }; });
+			work.ambientSrc = ((r.records[0] && r.records[0].ambientSrc) || []).map(function (s) { return { x: s.x, y: s.y, kind: s.kind, range: s.range, volume: s.volume }; });
+			work.ambientBase = (r.records[0] && r.records[0].ambientBase) || 0;
+			work.ambientBaseVol = (r.records[0] && r.records[0].ambientBaseVol) || 0;
 			indexSwaps(work);
 			work.evAt = {};
 			work.events.forEach(function (e) {
@@ -241,6 +246,7 @@
 			swSel = -1;
 			swapForm(null);
 			tsForm();
+			amForm();
 			loadSnapList();
 			var msg = restoreDraft(rd && rd.draft);
 			drawAll();
@@ -1064,6 +1070,8 @@
 		$('mv-snapbox').hidden = !bEdit;
 		$('mv-swapbox').hidden = !bEdit;
 		$('mv-tsbox').hidden = !bEdit;
+		$('mv-ambbox').hidden = !bEdit;
+		if (!bEdit) amPickRow = -1;
 		document.body.classList.toggle('mv-editing', bEdit);
 		if (bEdit) {
 			pin = null;
@@ -1178,6 +1186,7 @@
 		$('mv-sw-clear').addEventListener('click', function () { swapForm(null); });
 		$('mv-ts-add').addEventListener('click', tsAdd);
 		$('mv-ts-save').addEventListener('click', tsSave);
+		amInit();
 		$('mv-sw-pick').addEventListener('change', function () { $('mv-scroll').classList.toggle('mv-picking', swapPickOn()); });
 		$('mv-chest-load').addEventListener('click', loadChests);
 		document.addEventListener('keydown', onKey);
@@ -1325,7 +1334,7 @@
 		return '印 ' + s.wFlag + (s.byCmp === 1 ? ' が立っていない人' : ' が立っている人') + 'はパーツ ' + s.wParts;
 	}
 	function swapPickOn() {
-		return bEdit && !!$('mv-sw-pick') && $('mv-sw-pick').checked;
+		return bEdit && (amPickRow >= 0 || (!!$('mv-sw-pick') && $('mv-sw-pick').checked));
 	}
 	function swapKindUi() {
 		var kind = $('mv-sw-kind').value;
@@ -1364,6 +1373,7 @@
 	}
 	/* マスをクリックして選んだ：そのマスに行があればそれを、無ければ座標だけ入れる */
 	function swapPick(p) {
+		if (amPickRow >= 0) { amPick(p); return; }
 		var a = (cur.swAt || {})[p[0] + ',' + p[1]];
 		if (a && a.length) {
 			swapForm(a[0]);
@@ -1503,6 +1513,200 @@
 			setMsg('時間帯・季節を保存しました（すぐゲームに反映されます）。', true);
 		}).then(null, function (err) {
 			setMsg('時間帯・季節を保存できませんでした: ' + (err && err.message || err));
+		});
+	}
+
+	/* ---------------------------------------------------------------- */
+	/* 環境音（map の partsAmbient・ambientSrc・ambientBase・ambientBaseVol。丸ごと置き換えてすぐゲームに反映）	 */
+	/* パーツ共通の音（mapParts の ambient）は別に保存する							 */
+	/* ---------------------------------------------------------------- */
+	var AM_NAME = ['なし', '波', '川', '風', '雨', '焚き火', '洞窟の水滴', '虫', '鍛冶の槌', '鳥', '酒場のざわめき'];
+	var AM_MAXP = 8, AM_MAXS = 16;
+	var amP = [];					/* 入力中の「パーツの音の上書き」 [{parts, ambient}] */
+	var amS = [];					/* 入力中の音源 [{x, y, kind, range, volume}] */
+	var amPickRow = -1;				/* マップのクリックで座標を入れる音源の行（-1 なら選んでいない） */
+
+	function amKindSelect(val, min) {
+		var sel = document.createElement('select');
+		AM_NAME.forEach(function (n, k) {
+			if (k < min) return;
+			var o = document.createElement('option');
+			o.value = String(k);
+			o.textContent = k + ' ' + n;
+			sel.appendChild(o);
+		});
+		sel.value = String(val || 0);
+		return sel;
+	}
+	function amNum(row, key, min, max, w) {
+		var inp = document.createElement('input');
+		inp.type = 'number';
+		inp.min = String(min);
+		if (max != null) inp.max = String(max);
+		inp.style.width = w || '5.5em';
+		inp.value = row[key] == null ? '' : String(row[key]);
+		inp.addEventListener('input', function () { row[key] = inp.value === '' ? null : Math.floor(Number(inp.value)); });
+		return inp;
+	}
+	function amInit() {
+		var f1 = $('mv-am-base'), f2 = $('mv-am-pkind');
+		AM_NAME.forEach(function (n, k) {
+			[f1, f2].forEach(function (s) {
+				var o = document.createElement('option');
+				o.value = String(k);
+				o.textContent = k + ' ' + n;
+				s.appendChild(o);
+			});
+		});
+		$('mv-am-padd').addEventListener('click', function () {
+			if (!cur) return;
+			if (amP.length >= AM_MAXP) { setMsg('パーツの音の上書きは ' + AM_MAXP + ' 行までです。'); return; }
+			amP.push({ parts: null, ambient: 0 });
+			amDraw();
+		});
+		$('mv-am-sadd').addEventListener('click', function () {
+			if (!cur) return;
+			if (amS.length >= AM_MAXS) { setMsg('音源は ' + AM_MAXS + ' 個までです。'); return; }
+			amS.push({ x: null, y: null, kind: 1, range: 6, volume: 70 });
+			amPickRow = amS.length - 1;
+			$('mv-scroll').classList.toggle('mv-picking', swapPickOn());
+			amDraw();
+		});
+		$('mv-am-save').addEventListener('click', amSave);
+		$('mv-am-pload').addEventListener('click', amPartLoad);
+		$('mv-am-psave').addEventListener('click', amPartSave);
+	}
+	/* 画面に今のマップの値を入れる */
+	function amForm() {
+		if (!cur) return;
+		amPickRow = -1;
+		$('mv-scroll').classList.toggle('mv-picking', swapPickOn());
+		$('mv-am-base').value = String(cur.ambientBase || 0);
+		$('mv-am-basevol').value = String(cur.ambientBaseVol == null ? 0 : cur.ambientBaseVol);
+		amP = (cur.partsAmbient || []).map(function (p) { return { parts: p.parts, ambient: p.ambient }; });
+		amS = (cur.ambientSrc || []).map(function (s) { return { x: s.x, y: s.y, kind: s.kind, range: s.range, volume: s.volume }; });
+		amDraw();
+	}
+	function amDraw() {
+		var box = $('mv-am-plist');
+		box.textContent = '';
+		amP.forEach(function (row, i) {
+			var line = el('div', 'mv-tsrow');
+			var sel = amKindSelect(row.ambient, 0);
+			sel.addEventListener('change', function () { row.ambient = Number(sel.value); });
+			var del = el('button', 'sub', '削除');
+			del.type = 'button';
+			del.addEventListener('click', function () { amP.splice(i, 1); amDraw(); });
+			var l1 = el('label', null, 'パーツ番号'); l1.appendChild(amNum(row, 'parts', 0, null, '6em'));
+			var l2 = el('label', null, '音の種類'); l2.appendChild(sel);
+			line.appendChild(l1); line.appendChild(l2); line.appendChild(del);
+			box.appendChild(line);
+		});
+		if (!amP.length) box.appendChild(el('div', 'sub-text', '上書きはありません。'));
+		var sb = $('mv-am-slist');
+		sb.textContent = '';
+		amS.forEach(function (row, i) {
+			var line = el('div', 'mv-tsrow' + (i === amPickRow ? ' pick' : ''));
+			var sel = amKindSelect(row.kind, 1);
+			sel.addEventListener('change', function () { row.kind = Number(sel.value); });
+			var pick = el('button', 'sub', i === amPickRow ? 'マップをクリック…（取消）' : 'マップで選ぶ');
+			pick.type = 'button';
+			pick.addEventListener('click', function () {
+				amPickRow = amPickRow === i ? -1 : i;
+				$('mv-scroll').classList.toggle('mv-picking', swapPickOn());
+				amDraw();
+			});
+			var del = el('button', 'sub', '削除');
+			del.type = 'button';
+			del.addEventListener('click', function () {
+				amS.splice(i, 1);
+				amPickRow = -1;
+				$('mv-scroll').classList.toggle('mv-picking', swapPickOn());
+				amDraw();
+			});
+			var l0 = el('label', null, '種類'); l0.appendChild(sel);
+			var l1 = el('label', null, '音量'); l1.appendChild(amNum(row, 'volume', 0, 100));
+			var l2 = el('label', null, '届く範囲'); l2.appendChild(amNum(row, 'range', 1, 16));
+			var l3 = el('label', null, 'X'); l3.appendChild(amNum(row, 'x', 0, 254, '5em'));
+			var l4 = el('label', null, 'Y'); l4.appendChild(amNum(row, 'y', 0, 254, '5em'));
+			[l0, l1, l2, l3, l4, pick, del].forEach(function (n) { line.appendChild(n); });
+			sb.appendChild(line);
+		});
+		if (!amS.length) sb.appendChild(el('div', 'sub-text', '音源はありません。'));
+	}
+	/* マップのマスをクリックした：選んでいる音源の行に座標を入れる */
+	function amPick(p) {
+		var row = amS[amPickRow];
+		amPickRow = -1;
+		$('mv-scroll').classList.toggle('mv-picking', swapPickOn());
+		if (row) { row.x = p[0]; row.y = p[1]; }
+		pin = p;
+		placeBox(boxPin, pin);
+		amDraw();
+	}
+	function amSave() {
+		if (!cur) return;
+		var my = cur;
+		var pa = [], src = [], i, r;
+		for (i = 0; i < amP.length; i++) {
+			r = amP[i];
+			if (r.parts == null || !isFinite(r.parts) || r.parts < 0) { setMsg('パーツの音の上書き ' + (i + 1) + ' 行目のパーツ番号を入れてください。'); return; }
+			pa.push({ parts: r.parts, ambient: r.ambient || 0 });
+		}
+		for (i = 0; i < amS.length; i++) {
+			r = amS[i];
+			if (r.x == null || r.y == null || !isFinite(r.x) || !isFinite(r.y) || r.x < 0 || r.y < 0) { setMsg('音源 ' + (i + 1) + ' 個目の座標を入れてください（「マップで選ぶ」が使えます）。'); return; }
+			if (r.range == null || r.range < 1 || r.range > 16) { setMsg('音源 ' + (i + 1) + ' 個目の届く範囲は 1〜16 です。'); return; }
+			if (r.volume == null || r.volume < 0 || r.volume > 100) { setMsg('音源 ' + (i + 1) + ' 個目の音量は 0〜100 です。'); return; }
+			src.push({ x: r.x, y: r.y, kind: r.kind, range: r.range, volume: r.volume });
+		}
+		var bv = Math.floor(Number($('mv-am-basevol').value));
+		if (!isFinite(bv) || bv < 0 || bv > 100) { setMsg('全体の音量は 0〜100 です。'); return; }
+		var body = { id: my.id, partsAmbient: pa, ambientSrc: src, ambientBase: Number($('mv-am-base').value), ambientBaseVol: bv };
+		return api('/api/admin/mapedit/ambient/save', body).then(function (r) {
+			if (!r.ok) throw new Error(errText(r));
+			if (cur === my) {
+				my.partsAmbient = pa;
+				my.ambientSrc = src;
+				my.ambientBase = body.ambientBase;
+				my.ambientBaseVol = bv;
+				amForm();
+			}
+			setMsg('環境音を保存しました（すぐゲームに反映されます）。', true);
+		}).then(null, function (err) {
+			setMsg('環境音を保存できませんでした: ' + (err && err.message || err));
+		});
+	}
+	/* パーツ共通の音：番号を入れて今の値を読む */
+	function amPartNo() {
+		var v = $('mv-am-pno').value;
+		var n = Math.floor(Number(v));
+		if (v === '' || !isFinite(n) || n < 0) { setMsg('パーツ番号を入れてください。'); return -1; }
+		return n;
+	}
+	function amPartLoad() {
+		var n = amPartNo();
+		if (n < 0) return;
+		return api('/api/admin/data/list', { kind: 'mapParts', match: { id: n }, fields: ['ambient'], limit: 1 }).then(function (r) {
+			if (!r.records) throw new Error(errText(r));
+			if (!r.records[0]) throw new Error('パーツ ' + n + ' 番はありません');
+			var k = r.records[0].ambient || 0;
+			$('mv-am-pkind').value = String(k);
+			setMsg('パーツ ' + n + ' 番の音：' + AM_NAME[k], true);
+		}).then(null, function (err) {
+			setMsg('パーツの音を読めませんでした: ' + (err && err.message || err));
+		});
+	}
+	function amPartSave() {
+		var n = amPartNo();
+		if (n < 0) return;
+		var k = Number($('mv-am-pkind').value);
+		/* 保存先は管理者用の口（パーツ共通の音を 1 件変え、履歴に残す） */
+		return api('/api/admin/mapedit/partsambient/save', { id: n, ambient: k }).then(function (r) {
+			if (r.ok === false || r.error) throw new Error(errText(r));
+			setMsg('パーツ ' + n + ' 番の音を「' + AM_NAME[k] + '」にしました（全マップに効きます）。', true);
+		}).then(null, function (err) {
+			setMsg('パーツの音を保存できませんでした: ' + (err && err.message || err));
 		});
 	}
 

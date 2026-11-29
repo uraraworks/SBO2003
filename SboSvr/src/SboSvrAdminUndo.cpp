@@ -244,6 +244,12 @@ static BOOL BuildState(const ADMINUNDO_KEY &Key, std::vector<BYTE> &aPacket, std
 			Para.bySeason			= pMap->bySeason;
 			Para.bySeasonPartsCount	= pMap->bySeasonPartsCount;
 			CopyMemory (Para.aSeasonParts, pMap->aSeasonParts, sizeof (Para.aSeasonParts));
+			Para.byPartsAmbientCount	= pMap->byPartsAmbientCount;
+			CopyMemory (Para.aPartsAmbient, pMap->aPartsAmbient, sizeof (Para.aPartsAmbient));
+			Para.byAmbientSrcCount	= pMap->byAmbientSrcCount;
+			CopyMemory (Para.aAmbientSrc, pMap->aAmbientSrc, sizeof (Para.aAmbientSrc));
+			Para.byAmbientBase		= pMap->byAmbientBase;
+			Para.byAmbientBaseVol	= pMap->byAmbientBaseVol;
 			PutBytes (aPacket, &Para, sizeof (Para));
 			PutStr (aPacket, pMap->pszName);
 		}
