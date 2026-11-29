@@ -4726,6 +4726,7 @@ typedef struct _CMDPARA_PUZZLESE {
 
 /* 土地取りすごろく（周回型。ロジックは common/LandSugoroku.h、仕様は docs/land-sugoroku.md）
    CMD_LANDSTATE は、遊んでいる人と観戦者に、状態が変わるたびに盤の全体を 1 通で送る
+   （開始前や参加していない人にも、盤の近くに来た時に待機中の盤 LANDSTATE_IDLE を 1 通だけ送る。離れたら NONE）
    （28 コマの持ち主と名前・値段・各自の所持金と周回・手番・サイコロ・購入の問い合わせ）。
    クライアントは盤の各コマ（マップ 3×3 マス＝96×96 ドット）の上に「土地名・値段・持ち主の色・開発段階の場所」を重ね描きし、
    帯に各自の所持金と 28 コマの一覧を出す。
@@ -4733,6 +4734,7 @@ typedef struct _CMDPARA_PUZZLESE {
 enum {
 	LANDSTATE_NONE = 0,												/* 重ね描きを消す（ゲームが終わった・抜けた） */
 	LANDSTATE_FULL,													/* 盤の全体 */
+	LANDSTATE_IDLE,													/* 開始前（待機中）の盤。全部未購入・参加者 0（byPlayers=0）で、盤の絵・土地名・値段・28 コマの一覧だけ見せる。盤の近くに来た人に入室時 1 回だけ送る */
 };
 #define LANDSTATE_OWNER_NONE	(255)								/* byOwner: 空き地（銀行） */
 #define LANDSTATE_ME_VIEWER		(255)								/* byMe: 観戦者 */

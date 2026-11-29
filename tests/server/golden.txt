@@ -3095,11 +3095,14 @@ maze done seats=0 idleTables=0
 == AY. Land sugoroku ==
 land join players=2 state=3
 land recruiting state=3 land=0
+land idle C got=1 count+1 kind=2 players=0 me=255 origin=0,0 cells=28 owned=0 town=24 named=24 A+0
+land idle not resent C+1
 land start land=1 state=8 turn=0 phase=0 players=2 gold=1500,1500
 land start corners A=0,0 B=2,0
 land start msg=1 turnmsg=1 stateA=1
+land watcher live at start got=1 count+1 kind=1 players=2 viewer=1
 land late join players=2 viewers=0
-land viewer players=2 viewers=1 state+1
+land viewer players=2 viewers=1 state+2
 land B dice phase=0 turn=0
 land A dice phase=1 state=7 steps>0=1 roll msg=1
 land A waits first step phase=1
@@ -3126,6 +3129,10 @@ land B back to reception=1 notNone=1
 land result state=9 land=1
 land closed state=0 land=0 players=0 viewers=0 A=0 C=0
 land A back to reception=1
+land idle again A=1,kind=2,+1 C=1,kind=2,+1 players=0 owned=0
+land leave near+0 far kind=0 +1
+land far silent +0
+land return kind=2 +1
 == AY2. Land sugoroku events API ==
 land api non-land events refused=1 parts refused=1
 land api land events preview=1 write=1 fit=1
