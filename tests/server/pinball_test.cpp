@@ -3,7 +3,9 @@
 #include <stdio.h>
 #include "common/Pinball.h"
 /* サブゲーム情報の既定値・丸めは、SUBGAME_PINBALLINFO と同じ項目名の構造体なら使える（TypedefCommon.h は要らない） */
-#define PINBALLINFO_VERSION		(3)
+#define PINBALLINFO_VERSION		(4)
+#define PINBALLINFO_BOARDS		(8)
+#define PINBALLINFO_BOARDNAME	(32)
 #define PINBALLINFO_RESERVED	(13)
 #include "common/PinballInfo.h"
 struct TestInfo {
@@ -15,6 +17,9 @@ struct TestInfo {
 	unsigned char byArt;
 	unsigned short wGravity, wEWall, wEArch, wETarget, wEBumper, wEFlipper, wBumperKick, wFlipPower, wLaunchPct, wVMax;
 	unsigned short awBumperX[9], awBumperY[9], awTargetX1[6], awTargetX2[6], awTargetY[6];
+	unsigned char byBoardCount, byBoardPad;
+	unsigned short awBoardInfo[PINBALLINFO_BOARDS];
+	char aszBoardName[PINBALLINFO_BOARDS][PINBALLINFO_BOARDNAME];
 };
 
 static int g_nNg = 0;
@@ -393,6 +398,87 @@ int main()
 				CHECK (g.nTargetMask == 0);
 			}
 		}
+	}
+
+	/* はまり（バンパーと壁の間で同じバウンドを続ける）：8 秒ほど狭い範囲（縦か横のどちらか）から出られないと、決まった向きに弾いて抜けさせる */
+	{
+		PinballGame a, b, c;
+		int nKick = 0, nKickAt = -1, nEvAll = 0;
+		unsigned int dwScoreAtKick = 0;
+
+		/* はまりの例（変更前は 2 分たっても抜けなかった）：上のバンパーと壁・アーチの間を、横に長く（縦は狭く）往復し続けて得点が入り続ける。
+		   何も押さなくても、はまって 8 秒たつと弾かれて抜け、穴へ落ちる。2 台で毎ステップ同じ（サーバーと先読み） */
+		{
+			static const int s_anCase[4][4] = { { 10, 63, -400, 0 }, { 16, 63, -500, -300 }, { 60, 58, 300, -200 }, { 25, 63, -100, -300 } };
+			for (int k = 0; k < 4; k ++) {
+				a.Start (); b.Start ();
+				a.nPhase = b.nPhase = PB_PHASE_PLAY;
+				a.nX = b.nX = s_anCase[k][0] * PB_FP; a.nY = b.nY = s_anCase[k][1] * PB_FP; a.nVx = b.nVx = s_anCase[k][2]; a.nVy = b.nVy = s_anCase[k][3];
+				nKick = 0; nKickAt = -1;
+				for (i = 0; i < 120 * 60 && a.nPhase == PB_PHASE_PLAY; i ++) {
+					int nEv = a.Step (), nEvB = b.Step ();
+					CHECK (nEv == nEvB && a.nX == b.nX && a.nY == b.nY && a.nVx == b.nVx && a.nVy == b.nVy && a.dwScore == b.dwScore);
+					if (nEv & PB_EV_STALL) { nKick ++; if (nKickAt < 0) { nKickAt = i; dwScoreAtKick = a.dwScore; } }
+				}
+				CHECK (nKick >= 1 && nKickAt >= PB_TRAP_MS * PB_STEP_HZ / 1000);		/* 8 秒たってから弾く */
+				CHECK (a.nPhase != PB_PHASE_PLAY);										/* 1 分以内に抜けて穴へ落ちた */
+				CHECK (a.dwScore - dwScoreAtKick <= 2000);									/* 抜けたあとは得点が入り続けない */
+			}
+		}
+
+		/* 弾きの向きは、球の位置が盤の左半分なら右へ・右半分なら左へ（乱数ではなく決まった規則）。上向き。数え直しも確かめる */
+		a.Start (); b.Start (); c.Start ();
+		a.nPhase = b.nPhase = c.nPhase = PB_PHASE_PLAY;
+		a.nX = 30 * PB_FP; b.nX = 120 * PB_FP; c.nX = 30 * PB_FP;
+		a.nY = b.nY = c.nY = 150 * PB_FP;
+		a.nTrapSteps = b.nTrapSteps = PB_TRAP_MS * PB_STEP_HZ / 1000 - 1;
+		a.nTrapMinX = a.nTrapMaxX = a.nX; a.nTrapMinY = a.nTrapMaxY = a.nY;
+		b.nTrapMinX = b.nTrapMaxX = b.nX; b.nTrapMinY = b.nTrapMaxY = b.nY;
+		c.nTrapSteps = PB_TRAP_MS * PB_STEP_HZ / 1000 - 1;
+		c.nTrapMinX = c.nTrapMaxX = c.nX - 2 * PB_TRAP_BOX; c.nTrapMinY = c.nTrapMaxY = c.nY - 2 * PB_TRAP_BOX;		/* 縦も横も広く動いていたら数え直し：弾かない */
+		CHECK ((a.Step () & PB_EV_STALL) && a.nVx > 0 && a.nVy < 0 && a.nTrapSteps == 0);
+		CHECK ((b.Step () & PB_EV_STALL) && b.nVx < 0 && b.nVy < 0);
+		CHECK (!(c.Step () & PB_EV_STALL) && c.nTrapSteps == 1);
+		/* フリッパーのある下側（斜め壁の上の端より下）では数えない */
+		a.Start (); a.nPhase = PB_PHASE_PLAY;
+		a.nX = 79 * PB_FP; a.nY = PbY (PB_DIAG_TOP) + 5 * PB_FP;
+		a.nTrapSteps = PB_TRAP_MS * PB_STEP_HZ / 1000 - 1; a.nTrapMinX = a.nTrapMaxX = a.nX; a.nTrapMinY = a.nTrapMaxY = a.nY;
+		CHECK (!(a.Step () & PB_EV_STALL) && a.nTrapSteps == 0);
+		/* 打ち出し・フリッパーで打ち返した時は数え直す */
+		a.Start ();
+		CHECK (a.Launch (0));
+		a.nTrapSteps = 5;
+		a.Launch (0);
+		CHECK (a.nTrapSteps == 5);			/* 打ち出し済みなら何も変わらない */
+		a.nPhase = PB_PHASE_READY; a.Launch (0);
+		CHECK (a.nTrapSteps == 0);
+
+		/* ランダム遊びで見つかった、右の壁ぎわを縦に往復する（横が狭く縦は広い）はまりも、横が狭いので同じように弾かれる */
+		{
+			PinballGame g;
+			int nHold = 0, nVert = 0;
+			s_dwRnd = 781;
+			g.Start ();
+			for (i = 0; i < 120 * 120; i ++) {
+				if ((Rnd () % 90) == 0) g.SetFlipper (0, Rnd () & 1);
+				if ((Rnd () % 90) == 0) g.SetFlipper (1, Rnd () & 1);
+				if (g.nPhase == PB_PHASE_READY) {
+					nHold ++;
+					if (nHold > (int)(Rnd () % 150)) { g.Launch ((int)(Rnd () % 1100)); nHold = 0; }
+				}
+				if ((g.Step () & PB_EV_STALL) && (g.nTrapMaxX - g.nTrapMinX < PB_TRAP_BOX) && (g.nTrapMaxY - g.nTrapMinY >= PB_TRAP_BOX)) nVert ++;
+				if (g.nPhase == PB_PHASE_OVER) g.Start ();
+			}
+			CHECK (nVert >= 1);
+		}
+
+		/* 通常の遊び：打ち出して何もしないで落ちるまでは、はまりの弾きは起きない（ランダム遊びの毎ステップが変更前と同じことは、変更前のヘッダーとのハッシュ比較で確認した） */
+		a.Start ();
+		a.Launch (PB_CHARGE_MS);
+		for (i = 0; i < 120 * 40 && a.nPhase == PB_PHASE_PLAY; i ++) {
+			nEvAll |= a.Step ();
+		}
+		CHECK (!(nEvAll & PB_EV_STALL));
 	}
 
 	/* 縦に長い盤：最大の打ち出しで上のアーチまで届き、盤の中（上のバンパー域）を通って、下の穴まで戻ってくる */
@@ -785,6 +871,47 @@ int main()
 		/* 既定の形かの判定（既定なら通信に付けない） */
 		Sh = Def; CHECK (PinballShapeIsDefault (Sh));
 		Sh.aTargetY[5] ++; CHECK (!PinballShapeIsDefault (Sh));
+	}
+
+	/* 選べる盤（版 4）：既定は 0 件（メニューなし）。件数の丸め・名前の終端と切れた UTF-8・使わない欄の掃除・メニューの名前・乱入できる盤の判定 */
+	{
+		TestInfo Info;
+		char szLabel[PINBALLINFO_BOARDNAME + 8];
+		int k;
+
+		PinballInfoSetDefault (&Info);
+		CHECK (Info.byBoardCount == 0 && Info.awBoardInfo[0] == 0 && Info.aszBoardName[0][0] == 0);
+		/* 件数は 0〜8 に丸める。件数より後ろの欄は 0・空にそろう */
+		memset (&Info, 0, sizeof (Info));
+		Info.byBalls = 3;
+		Info.byBoardCount = 200;
+		for (k = 0; k < PINBALLINFO_BOARDS; k ++) { Info.awBoardInfo[k] = (unsigned short)(10 + k); sprintf (Info.aszBoardName[k], "ban%d", k); }
+		PinballInfoClamp (&Info);
+		CHECK (Info.byBoardCount == PINBALLINFO_BOARDS && Info.awBoardInfo[7] == 17 && strcmp (Info.aszBoardName[7], "ban7") == 0);
+		Info.byBoardCount = 3;
+		PinballInfoClamp (&Info);
+		CHECK (Info.byBoardCount == 3 && Info.awBoardInfo[2] == 12 && Info.awBoardInfo[3] == 0 && Info.aszBoardName[3][0] == 0 && Info.aszBoardName[2][0] == 'b');
+		/* 名前：欄いっぱい（終端なし）でも最後は 0。全角（3 バイト）の途中で切れた末尾は落とす */
+		memset (Info.aszBoardName[0], 'a', PINBALLINFO_BOARDNAME);
+		PinballInfoClamp (&Info);
+		CHECK (Info.aszBoardName[0][PINBALLINFO_BOARDNAME - 1] == 0 && strlen (Info.aszBoardName[0]) == PINBALLINFO_BOARDNAME - 1);
+		memset (Info.aszBoardName[1], 0, PINBALLINFO_BOARDNAME);
+		for (k = 0; k < 10; k ++) memcpy (&Info.aszBoardName[1][k * 3], "\xE3\x81\x82", 3);		/* 「あ」×10＝30 バイト */
+		Info.aszBoardName[1][30] = (char)0xE3;		/* 31 バイト目は全角の頭だけ（欄の 31 バイトで終端が来る前に切れた形） */
+		Info.aszBoardName[1][31] = (char)0x81;
+		PinballInfoClamp (&Info);
+		CHECK (strlen (Info.aszBoardName[1]) == 30 && (unsigned char)Info.aszBoardName[1][29] == 0x82);
+		/* メニューに出す名前：空なら「盤N」 */
+		PinballBoardLabel ("", 0, szLabel, sizeof (szLabel));  CHECK (strcmp (szLabel, "\xE7\x9B\xA4" "1") == 0);
+		PinballBoardLabel (NULL, 2, szLabel, sizeof (szLabel));  CHECK (strcmp (szLabel, "\xE7\x9B\xA4" "3") == 0);
+		PinballBoardLabel ("forest", 5, szLabel, sizeof (szLabel));  CHECK (strcmp (szLabel, "forest") == 0);
+		/* 乱入できる盤：どちらも盤を選んでいない台どうしは今まで通り（台の番号が違っても組める）。盤を選んだら、同じ盤どうしだけ */
+		CHECK (PinballBoardMatch (-1, 4, -1, 5) == 1);
+		CHECK (PinballBoardMatch (7, 4, 7, 5) == 1);
+		CHECK (PinballBoardMatch (7, 4, 8, 5) == 0);
+		CHECK (PinballBoardMatch (-1, 7, 7, 5) == 1);		/* 盤を選んでいない台自身の番号と、選んだ盤が同じ */
+		CHECK (PinballBoardMatch (7, 4, -1, 5) == 0);
+		CHECK (PinballBoardKey (-1, 4) == 4 && PinballBoardKey (9, 4) == 9);
 	}
 
 	printf (g_nNg ? "NG %d 件\n" : "一致\n", g_nNg);
