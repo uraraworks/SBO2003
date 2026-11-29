@@ -9,6 +9,7 @@
 #include "stdafx.h"
 #include "common/BowFlight.h"
 #include "SboCliAutoMap.h"
+#include "SboCliAmbient.h"
 #include <time.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -162,6 +163,7 @@ static int MainLoopStep(void)
 	}
 
 	TimerProc ();
+	AmbientProc ();									/* 環境音 */
 	dwTimeTmp = timeGetTime ();
 	s_dwFpsCount ++;
 	dwTmp = 33;

@@ -5108,6 +5108,7 @@ void RecvDataProcMAPPARTSINFO(PBYTE pData, DWORD dwDataSize)
 		pParts->byLevel = pRecv->byLevel;
 		pParts->byLight = MAPPARTS_SAVE_LIGHT (pRecv);
 		pParts->byLow = MAPPARTS_SAVE_LOW (pRecv);
+		pParts->byAmbient = MAPPARTS_SAVE_AMBIENT (pRecv);
 		pParts->byDamage = pRecv->byDamage;
 		pParts->byPoison = pRecv->byPoison;
 		pRead += sizeof (MAPPARTSINFOSAVE);
@@ -5917,6 +5918,7 @@ void RecvDataProcMAPPARTS(PBYTE pData, DWORD dwDataSize)
 		pPartsTmp->byLevel = pRecv->byLevel;
 		pPartsTmp->byLight = MAPPARTS_SAVE_LIGHT (pRecv);
 		pPartsTmp->byLow = MAPPARTS_SAVE_LOW (pRecv);
+		pPartsTmp->byAmbient = MAPPARTS_SAVE_AMBIENT (pRecv);
 		pPartsTmp->byDamage = pRecv->byDamage;
 		pPartsTmp->byPoison = pRecv->byPoison;
 		pRecv += sizeof (MAPPARTSINFOSAVE);
@@ -5946,6 +5948,7 @@ void RecvDataProcMAPPARTS(PBYTE pData, DWORD dwDataSize)
 		pPartsTmp->byLevel = pRecv->byLevel;
 		pPartsTmp->byLight = MAPPARTS_SAVE_LIGHT (pRecv);
 		pPartsTmp->byLow = MAPPARTS_SAVE_LOW (pRecv);
+		pPartsTmp->byAmbient = MAPPARTS_SAVE_AMBIENT (pRecv);
 		pPartsTmp->byDamage = pRecv->byDamage;
 		pPartsTmp->byPoison = pRecv->byPoison;
 		pRecv ++;
@@ -7489,8 +7492,8 @@ void RecvDataProcADDCHAREFC(BYTE *pData, DWORD dwDataSize)
 
 /* ========================================================================= */
 /* 関数名：RecvDataProcMAPLOOK												 */
-/* 内容：受信データ処理(マップの時間帯・季節)								 */
-/*       MAPINFO は送り直さず、時間帯・季節・置き換え表だけを書き換える。	 */
+/* 内容：受信データ処理(マップの時間帯・季節・環境音)								 */
+/*       MAPINFO は送り直さず、時間帯・季節・置き換え表・環境音だけを書き換える。	 */
 /*       描き直しは描画側の MapSeasonRenew に任せる							 */
 /* ========================================================================= */
 void RecvDataProcMAPLOOK(BYTE *pData, DWORD dwDataSize)
@@ -7509,6 +7512,15 @@ void RecvDataProcMAPLOOK(BYTE *pData, DWORD dwDataSize)
 	g_pMapInfo->bySeasonPartsCount = min (pPara->bySeasonPartsCount, (BYTE)MAX_MAPSEASONPARTS);
 	ZeroMemory (g_pMapInfo->aSeasonParts, sizeof (g_pMapInfo->aSeasonParts));
 	CopyMemory (g_pMapInfo->aSeasonParts, pPara->aSeasonParts, sizeof (MAPSEASONPARTS) * g_pMapInfo->bySeasonPartsCount);
+	/* 環境音（再生は SboCliAmbient が g_pMapInfo を読んで行う。ここでは値を写すだけ） */
+	g_pMapInfo->byPartsAmbientCount = min (pPara->byPartsAmbientCount, (BYTE)MAX_MAPPARTSAMBIENT);
+	ZeroMemory (g_pMapInfo->aPartsAmbient, sizeof (g_pMapInfo->aPartsAmbient));
+	CopyMemory (g_pMapInfo->aPartsAmbient, pPara->aPartsAmbient, sizeof (MAPPARTSAMBIENT) * g_pMapInfo->byPartsAmbientCount);
+	g_pMapInfo->byAmbientSrcCount = min (pPara->byAmbientSrcCount, (BYTE)MAX_MAPAMBIENTSRC);
+	ZeroMemory (g_pMapInfo->aAmbientSrc, sizeof (g_pMapInfo->aAmbientSrc));
+	CopyMemory (g_pMapInfo->aAmbientSrc, pPara->aAmbientSrc, sizeof (MAPAMBIENTSRC) * g_pMapInfo->byAmbientSrcCount);
+	g_pMapInfo->byAmbientBase = (pPara->byAmbientBase <= AMBIENT_MAX) ? pPara->byAmbientBase : (BYTE)AMBIENT_NONE;
+	g_pMapInfo->byAmbientBaseVol = min (pPara->byAmbientBaseVol, (BYTE)100);
 	MapSeasonRenew ();
 }
 

@@ -1244,7 +1244,7 @@ partslight map save=1 load=1 count=2 row0=1783,2 row1=1,0
 partslight map empty count=0
 == AG4. MapSeason ==
 season api ok=1 tz=3 season=2 count=2 row0=2,1,1783 row1=4,1,2 look=1
-season notify body same=1 size=396
+season notify body same=1 size=564
 season api get has tz=1 season=1 parts=1
 season api same look=0
 season api tz only tz=4 count=2 look=1
@@ -1267,6 +1267,54 @@ season map save=1 load=1 tz=2 season=3 count=2 row0=3,2,1 row1=1,1,2
 season map empty tz=0 season=0 count=0
 season map bad tz=0 season=0
 season mapinfo sent=1 tz,season,count=040101
+== AG5. MapAmbient ==
+ambient parts save light=5 low=1 ambient=10 size=16
+ambient parts old data light=3 low=1 ambient=0
+ambient parts bad data light=2 ambient=0
+ambient parts save bad ambient=0 light=5 low=1
+ambient parts api ok=1 ambient=5 sent=1
+ambient parts api get has=1
+ambient parts api range ok=0 ambient=5
+ambient parts api neg ok=0
+ambient parts api light range ok=0 light=4
+ambient parts api max ok=1 ambient=10
+ambient parts file save=1 load=1 ambient=10 light=4 low=1
+ambient api ok=1 pa=2 row0=1,5 row1=1,0 src=2 s0=0,0,1,16,100 s1=1,1,0,1,0 base=3 vol=40 look=1
+ambient notify body same=1 size=564
+ambient api get parts=1 src=1 base=1 vol=1
+ambient api same look=0
+ambient api vol only vol=55 count=2,2 look=1
+ambient api other field base=3 count=2,2 look=0
+ambient api dup ok=0
+ambient api ambient range ok=0
+ambient api ambient neg ok=0
+ambient api parts range ok=0
+ambient api parts unknown key ok=0
+ambient api parts missing key ok=0
+ambient api parts not array ok=0
+ambient api parts over limit ok=0
+ambient api parts max ok=1 count=0
+ambient api src kind range ok=0
+ambient api src range 0 ok=0
+ambient api src range 17 ok=0
+ambient api src volume ok=0
+ambient api src x out ok=0
+ambient api src y out ok=0
+ambient api src unknown key ok=0
+ambient api src missing key ok=0
+ambient api src not array ok=0
+ambient api src over limit ok=0
+ambient api base range ok=0
+ambient api base vol range ok=0
+ambient api base neg ok=0
+ambient api after bad same=1 look=0
+ambient chg round pa=3 r0=1,4 r1=2,0 r2=0,9 src=4 s0=7,1,100 s1=8,16,30 s2=0,5,60 s3=10,8,70 base=0 vol=100 look=1
+ambient chg same look=0 pa=3 src=4
+ambient chg full pa<=1 src=16 look=1
+ambient map save=1 load=1 pa=2 r0=2,7 r1=1,0 src=1 s0=1,2,9,3,65 base=4 vol=22
+ambient map empty pa=0 src=0 base=0 vol=0
+ambient map bad pa=1 r0=0 src=1 s0=0,1,100 base=0 vol=100
+ambient mapinfo sent=1 count=01 part=02000600 count=01 src=0100010005045000 base=0319
 == N. SortItem ==
 sortkey [アイテム] [あいてむ] same=1 len=9,9
 sortkey [アイテム] [ｱｲﾃﾑ] same=1 len=9,9

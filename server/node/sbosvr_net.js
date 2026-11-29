@@ -57,7 +57,8 @@ Module['sboNet'] = (function () {
 		'.webp': 'image/webp',
 		'.ico': 'image/x-icon',
 		'.json': 'application/json',
-		'.m4a': 'audio/mp4'		/* 音声 BGM（bgm/audio/） */
+		'.m4a': 'audio/mp4',		/* 音声 BGM（bgm/audio/） */
+		'.ogg': 'audio/ogg'			/* 環境音（ambient/） */
 	};
 	/* Range リクエストに答えるファイル（Safari の audio 要素は Range が無いと鳴らせない） */
 	var RANGE_EXT = { '.m4a': 1 };
@@ -439,7 +440,7 @@ Module['sboNet'] = (function () {
 	 *   ビルドし直して中身が変わったら版も変わるので、新しい URL として読み直される。
 	 */
 	var aHashCache = {};		/* フルパス → { mtime, size, hash } */
-	var VER_EXT = { '.js': 1, '.wasm': 1, '.data': 1, '.sf3': 1, '.css': 1, '.png': 1, '.webp': 1, '.ico': 1, '.m4a': 1 };
+	var VER_EXT = { '.js': 1, '.wasm': 1, '.data': 1, '.sf3': 1, '.css': 1, '.png': 1, '.webp': 1, '.ico': 1, '.m4a': 1, '.ogg': 1 };
 
 	/*
 	 * 圧縮して配る
