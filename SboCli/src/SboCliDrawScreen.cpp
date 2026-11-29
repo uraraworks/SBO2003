@@ -6902,8 +6902,8 @@ static void DrawMapTimeZone(void)
 		return;
 	}
 	switch (g_pMapInfo->byTimeZone) {
-	case MAPTIMEZONE_MORNING:	cl = RGB (255, 220, 170);	nPercent = 11;	break;	/* 朝 */
-	case MAPTIMEZONE_EVENING:	cl = RGB (255, 150,  70);	nPercent = 22;	break;	/* 夕 */
+	case MAPTIMEZONE_MORNING:	cl = RGB (255, 220, 170);	nPercent = 7;	break;	/* 朝 */
+	case MAPTIMEZONE_EVENING:	cl = RGB (255, 150,  70);	nPercent = 16;	break;	/* 夕 */
 	case MAPTIMEZONE_NIGHT:		cl = RGB ( 20,  30,  90);	nPercent = 37;	break;	/* 夜 */
 	default:					return;												/* 設定なし・昼 */
 	}
