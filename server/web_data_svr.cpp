@@ -1641,6 +1641,8 @@ static const DATAFIELD s_aFieldMap[] = {
 	FLD (MAPINFO, byWeather,			"天候",					FT_U8, 0, NULL),
 	FLD (MAPINFO, wViewHideParts,		"見えない所のパーツ",	FT_U16, 0, "見える範囲（byViewRange）の外に描く mapParts の番号。0 なら黒。森なら草原・木のパーツにすると、暗い洞窟ではなく見通しの悪い森のようになる（一度見た所は本当の地形を少し暗く描く）"),
 	FLD (MAPINFO, byViewRange,			"見える範囲",			FT_U8, 0, "0 なら制限なし。1〜10 にすると、暗くはならないが自分から見える範囲（マス）の外と壁の向こうが見えなくなる（一度見た所は薄暗く残る）。暗くしない範囲（darkAreas）では効かない"),
+	FLDK(MAPINFO, byTimeZone, "timeZone",	"時間帯",				FT_U8, 0, "0=設定なし（ふだんの見た目） 1=朝 2=昼 3=夕 4=夜。管理者が手で切り替える。変えるとそのマップにいる全員の画面にすぐ反映される（マップ全体の送り直しはしない）"),
+	FLDK(MAPINFO, bySeason, "season",	"季節",					FT_U8, 0, "0=設定なし（ふだんの見た目） 1=春 2=夏 3=秋 4=冬。管理者が手で切り替える。seasonParts の置き換えは今の季節の行だけ効く"),
 };
 
 static const DATAFIELD s_aFieldMapParts[] = {
@@ -1984,6 +1986,15 @@ static std::string MapJson(PMAPINFO pMap)
 		const MAPPARTSLIGHT *pPL = &pMap->aPartsLight[i];
 		if (i) out += ",";
 		out += "{\"wParts\":" + JsonNum(pPL->wParts) + ",\"byLight\":" + JsonNum(pPL->byLight) + "}";
+	}
+	out += "]";
+
+	/* 季節ごとのパーツの置き換え表（今の季節 season の行だけ、マップのパーツ from を to で描く。見た目だけで当たり判定は変えない） */
+	out += ",\"seasonParts\":[";
+	for (i = 0; i < pMap->bySeasonPartsCount && i < MAX_MAPSEASONPARTS; i ++) {
+		const MAPSEASONPARTS *pSP = &pMap->aSeasonParts[i];
+		if (i) out += ",";
+		out += "{\"season\":" + JsonNum(pSP->bySeason) + ",\"from\":" + JsonNum(pSP->wFrom) + ",\"to\":" + JsonNum(pSP->wTo) + "}";
 	}
 	out += "]";
 
@@ -3526,7 +3537,7 @@ static bool ParseMapSwaps(const JVal &sw, int nID, MAPINFO &w, std::string &strE
 /* マップの変更（設定・イベント・店・メッセージ。配列は丸ごと置き換え） */
 static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr, std::string &strRecord)
 {
-	static const char *apszExtra[] = { "szName", "darkAreas", "lights", "partsLights", "swaps", "events", "shops", "messages", "items", NULL };
+	static const char *apszExtra[] = { "szName", "darkAreas", "lights", "partsLights", "seasonParts", "swaps", "events", "shops", "messages", "items", NULL };
 	PMAPINFO pMap = g_aMapInfo[nID];
 	long long n;
 
@@ -3548,6 +3559,14 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 	}
 	if (w.byViewRange > 10) {
 		strErr = "byViewRange は 0〜10 で指定してください";
+		return false;
+	}
+	if (w.byTimeZone > MAPTIMEZONE_NIGHT) {
+		strErr = "timeZone は 0〜" + JsonNum(MAPTIMEZONE_NIGHT) + " で指定してください（0=設定なし 1=朝 2=昼 3=夕 4=夜）";
+		return false;
+	}
+	if (w.bySeason > MAPSEASON_WINTER) {
+		strErr = "season は 0〜" + JsonNum(MAPSEASON_WINTER) + " で指定してください（0=設定なし 1=春 2=夏 3=秋 4=冬）";
 		return false;
 	}
 	if (!IsValidBgmNo(w.wBGM)) {
@@ -3719,6 +3738,59 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 			for (size_t j = 0; j < i; j ++) {
 				if (w.aPartsLight[j].wParts == w.aPartsLight[i].wParts) {
 					strErr = strP + ".wParts: パーツ " + JsonNum(w.aPartsLight[i].wParts) + " が重複しています";
+					return false;
+				}
+			}
+		}
+	}
+
+	/* 季節ごとのパーツの置き換え（丸ごと置き換え） */
+	const JVal *pSeasonParts = chg.Get("seasonParts");
+	if (pSeasonParts) {
+		static const char *apszSPKey[] = { "season", "from", "to", NULL };
+		if (pSeasonParts->t != JVal::ARR) {
+			strErr = "seasonParts は配列で指定してください";
+			return false;
+		}
+		if (pSeasonParts->a.size() > MAX_MAPSEASONPARTS) {
+			strErr = "seasonParts は " + JsonNum(MAX_MAPSEASONPARTS) + " 件までです";
+			return false;
+		}
+		ZeroMemory(w.aSeasonParts, sizeof(w.aSeasonParts));
+		w.bySeasonPartsCount = (BYTE)pSeasonParts->a.size();
+		for (size_t i = 0; i < pSeasonParts->a.size(); i ++) {
+			const JVal &e = pSeasonParts->a[i];
+			std::string strP = "seasonParts[" + JsonNum((long long)i) + "]";
+			if (e.t != JVal::OBJ) {
+				strErr = strP + " はオブジェクトで指定してください";
+				return false;
+			}
+			for (size_t k = 0; k < e.o.size(); k ++) {
+				bool bOk = false;
+				for (int m = 0; apszSPKey[m]; m ++) if (e.o[k].first == apszSPKey[m]) bOk = true;
+				if (!bOk) {
+					strErr = strP + ": 知らない項目です: " + e.o[k].first;
+					return false;
+				}
+			}
+			const JVal *pse = e.Get("season"), *pfr = e.Get("from"), *pto = e.Get("to");
+			if (!pse || !pfr || !pto) {
+				strErr = strP + " には season・from・to が要ります";
+				return false;
+			}
+			if (g_wCountMapParts <= 0) {
+				strErr = "パーツがありません";
+				return false;
+			}
+			if (!GetInt(*pse, MAPSEASON_SPRING, MAPSEASON_WINTER, n, strErr, strP + ".season")) return false;
+			w.aSeasonParts[i].bySeason = (BYTE)n;
+			if (!GetInt(*pfr, 0, g_wCountMapParts - 1, n, strErr, strP + ".from")) return false;
+			w.aSeasonParts[i].wFrom = (WORD)n;
+			if (!GetInt(*pto, 0, g_wCountMapParts - 1, n, strErr, strP + ".to")) return false;
+			w.aSeasonParts[i].wTo = (WORD)n;
+			for (size_t j = 0; j < i; j ++) {
+				if (w.aSeasonParts[j].bySeason == w.aSeasonParts[i].bySeason && w.aSeasonParts[j].wFrom == w.aSeasonParts[i].wFrom) {
+					strErr = strP + ": 季節 " + JsonNum(w.aSeasonParts[i].bySeason) + " のパーツ " + JsonNum(w.aSeasonParts[i].wFrom) + " の置き換えが重複しています";
 					return false;
 				}
 			}
@@ -3931,6 +4003,11 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 		pMap->byPartsLightCount != w.byPartsLightCount ||
 		memcmp(pMap->aPartsLight, w.aPartsLight, sizeof(pMap->aPartsLight)) != 0 ||
 		strName != std::string(pMap->pszName ? (const char *)pMap->pszName : "");
+	/* 時間帯・季節が変わるか（マップ全体の送り直しはせず、小さい通知 CMD_MAPLOOK だけ送る） */
+	bool bLookChg =
+		pMap->byTimeZone != w.byTimeZone || pMap->bySeason != w.bySeason ||
+		pMap->bySeasonPartsCount != w.bySeasonPartsCount ||
+		memcmp(pMap->aSeasonParts, w.aSeasonParts, sizeof(pMap->aSeasonParts)) != 0;
 	/* 店が減る時はクライアントの店の数を減らす手段が無いので、マップ情報ごと送り直す */
 	if (pShops && aShop.size() < (size_t)pMap->byCountShop) {
 		bMapWide = true;
@@ -3951,6 +4028,10 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 	CopyMemory(pMap->aLight, w.aLight, sizeof(pMap->aLight));
 	pMap->byPartsLightCount	= w.byPartsLightCount;
 	CopyMemory(pMap->aPartsLight, w.aPartsLight, sizeof(pMap->aPartsLight));
+	pMap->byTimeZone		= w.byTimeZone;
+	pMap->bySeason			= w.bySeason;
+	pMap->bySeasonPartsCount	= w.bySeasonPartsCount;
+	CopyMemory(pMap->aSeasonParts, w.aSeasonParts, sizeof(pMap->aSeasonParts));
 	/* 印で変わるマスが変わったら、マップ全体の送り直しは要らず、いるプレイヤーに差し替え一覧だけ送る */
 	bool bSwapChg = MapSwapChanged(*pMap, w) ? true : false;
 	MapSwapSet(pMap, w);
@@ -4038,6 +4119,9 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 	/* そのマップにいるプレイヤーへ、マップに入った時と同じ情報を送り直す */
 	if (wBGMOld != pMap->wBGM) {
 		SendCmdCHGBGM(URARASOCK_SENDALL, pMap->dwID, pMap->wBGM);
+	}
+	if (bLookChg) {
+		SendCmdMAPLOOK((DWORD)nID);
 	}
 	if (bMapWide) {
 		/* クライアントはマップ情報を受け取るとキャラを全部消すので、

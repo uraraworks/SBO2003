@@ -1586,6 +1586,16 @@ BOOL SaveMapInfo(void)
 		if (pMap->wViewHideParts) {
 			WriteData (hFile, "wViewHideParts", sizeof (pMap->wViewHideParts), (PBYTE)&pMap->wViewHideParts);
 		}
+		/* 時間帯・季節（無いマップは書かない。古いデータはそのまま読め、古いサーバーも読み飛ばせる） */
+		if (pMap->byTimeZone) {
+			WriteData (hFile, "byTimeZone", sizeof (pMap->byTimeZone), (PBYTE)&pMap->byTimeZone);
+		}
+		if (pMap->bySeason) {
+			WriteData (hFile, "bySeason", sizeof (pMap->bySeason), (PBYTE)&pMap->bySeason);
+		}
+		if (pMap->bySeasonPartsCount) {
+			WriteData (hFile, "aSeasonParts", sizeof (MAPSEASONPARTS) * pMap->bySeasonPartsCount, (PBYTE)pMap->aSeasonParts);
+		}
 		if (pMap->pszName) {
 			WriteData (hFile, "pszName", strlen ((LPSTR)pMap->pszName) + 1, (PBYTE)pMap->pszName);	/* マップ名 */
 		}
@@ -1830,6 +1840,22 @@ BOOL LoadMapInfo(void)
 					dwFilePtr += dwSize;	continue;
 				} else if (strcmp (pszTmp, "byViewRange") == 0) {			/* 見える範囲 */
 					CopyMemory (&pMap->byViewRange, &pData[dwFilePtr], min (dwSize, (DWORD)sizeof (pMap->byViewRange)));
+					dwFilePtr += dwSize;	continue;
+				} else if (strcmp (pszTmp, "byTimeZone") == 0) {			/* 時間帯 */
+					CopyMemory (&pMap->byTimeZone, &pData[dwFilePtr], min (dwSize, (DWORD)sizeof (pMap->byTimeZone)));
+					if (pMap->byTimeZone > MAPTIMEZONE_NIGHT) {
+						pMap->byTimeZone = MAPTIMEZONE_NONE;
+					}
+					dwFilePtr += dwSize;	continue;
+				} else if (strcmp (pszTmp, "bySeason") == 0) {				/* 季節 */
+					CopyMemory (&pMap->bySeason, &pData[dwFilePtr], min (dwSize, (DWORD)sizeof (pMap->bySeason)));
+					if (pMap->bySeason > MAPSEASON_WINTER) {
+						pMap->bySeason = MAPSEASON_NONE;
+					}
+					dwFilePtr += dwSize;	continue;
+				} else if (strcmp (pszTmp, "aSeasonParts") == 0) {			/* 季節のパーツ置き換え表 */
+					pMap->bySeasonPartsCount = (BYTE)min (dwSize / sizeof (MAPSEASONPARTS), (DWORD)MAX_MAPSEASONPARTS);
+					CopyMemory (pMap->aSeasonParts, &pData[dwFilePtr], sizeof (MAPSEASONPARTS) * pMap->bySeasonPartsCount);
 					dwFilePtr += dwSize;	continue;
 				} else if (strcmp (pszTmp, "aDarkArea") == 0) {				/* 暗くする範囲 */
 					pMap->byDarkAreaCount = (BYTE)min (dwSize / sizeof (MAPDARKAREA), (DWORD)MAX_MAPDARKAREA);

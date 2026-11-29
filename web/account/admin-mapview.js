@@ -219,12 +219,15 @@
 			work.W = t.W;
 			work.H = t.H;
 			work.mapId = t.mapId;
-			return api('/api/admin/data/list', { kind: 'map', match: { id: id }, fields: ['events', 'swaps'], limit: 1 });
+			return api('/api/admin/data/list', { kind: 'map', match: { id: id }, fields: ['events', 'swaps', 'timeZone', 'season', 'seasonParts'], limit: 1 });
 		}).then(function (r) {
 			if (my !== seq) throw 'stale';
 			if (!r.records) throw new Error(errText(r));
 			work.events = (r.records[0] && r.records[0].events) || [];
 			work.swaps = (r.records[0] && r.records[0].swaps) || [];
+			work.timeZone = (r.records[0] && r.records[0].timeZone) || 0;
+			work.season = (r.records[0] && r.records[0].season) || 0;
+			work.seasonParts = ((r.records[0] && r.records[0].seasonParts) || []).map(function (p) { return { season: p.season, from: p.from, to: p.to }; });
 			indexSwaps(work);
 			work.evAt = {};
 			work.events.forEach(function (e) {
@@ -237,6 +240,7 @@
 			cur = work;
 			swSel = -1;
 			swapForm(null);
+			tsForm();
 			loadSnapList();
 			var msg = restoreDraft(rd && rd.draft);
 			drawAll();
@@ -1059,6 +1063,7 @@
 		$('mv-sizebox').hidden = !bEdit;
 		$('mv-snapbox').hidden = !bEdit;
 		$('mv-swapbox').hidden = !bEdit;
+		$('mv-tsbox').hidden = !bEdit;
 		document.body.classList.toggle('mv-editing', bEdit);
 		if (bEdit) {
 			pin = null;
@@ -1171,6 +1176,8 @@
 		$('mv-sw-save').addEventListener('click', swapSave);
 		$('mv-sw-del').addEventListener('click', swapDelete);
 		$('mv-sw-clear').addEventListener('click', function () { swapForm(null); });
+		$('mv-ts-add').addEventListener('click', tsAdd);
+		$('mv-ts-save').addEventListener('click', tsSave);
 		$('mv-sw-pick').addEventListener('change', function () { $('mv-scroll').classList.toggle('mv-picking', swapPickOn()); });
 		$('mv-chest-load').addEventListener('click', loadChests);
 		document.addEventListener('keydown', onKey);
@@ -1410,6 +1417,95 @@
 		}
 		return row;
 	}
+	/* ---------------------------------------------------------------- */
+	/* 時間帯・季節・季節のパーツ置き換え（map の timeZone・season・seasonParts。丸ごと置き換えてすぐゲームに反映）	 */
+	/* ---------------------------------------------------------------- */
+	var TS_MAXROWS = 64;
+	var tsRows = [];				/* 入力中の置き換え表 [{season, from, to}] */
+	var TS_SEASON = ['なし', '春', '夏', '秋', '冬'];
+
+	/* 画面に今のマップの値を入れる */
+	function tsForm() {
+		if (!cur) return;
+		$('mv-ts-zone').value = String(cur.timeZone || 0);
+		$('mv-ts-season').value = String(cur.season || 0);
+		tsRows = (cur.seasonParts || []).map(function (p) { return { season: p.season, from: p.from, to: p.to }; });
+		tsDraw();
+	}
+	function tsDraw() {
+		var box = $('mv-ts-list');
+		box.textContent = '';
+		tsRows.forEach(function (row, i) {
+			var line = el('div', 'mv-tsrow');
+			var sel = document.createElement('select');
+			[1, 2, 3, 4].forEach(function (n) {
+				var o = document.createElement('option');
+				o.value = String(n);
+				o.textContent = TS_SEASON[n];
+				sel.appendChild(o);
+			});
+			sel.value = String(row.season || 1);
+			sel.addEventListener('change', function () { row.season = Number(sel.value); });
+			var inFrom = tsNum(row, 'from');
+			var inTo = tsNum(row, 'to');
+			var del = el('button', 'sub', '削除');
+			del.type = 'button';
+			del.addEventListener('click', function () { tsRows.splice(i, 1); tsDraw(); });
+			var l0 = el('label', null, '季節'); l0.appendChild(sel);
+			var l1 = el('label', null, '置き換え前のパーツ'); l1.appendChild(inFrom);
+			var l2 = el('label', null, '置き換え後のパーツ'); l2.appendChild(inTo);
+			line.appendChild(l0);
+			line.appendChild(l1);
+			line.appendChild(l2);
+			line.appendChild(del);
+			box.appendChild(line);
+		});
+		if (!tsRows.length) box.appendChild(el('div', 'sub-text', 'パーツの置き換えはありません。'));
+	}
+	function tsNum(row, key) {
+		var inp = document.createElement('input');
+		inp.type = 'number';
+		inp.min = '0';
+		inp.style.width = '6em';
+		inp.value = row[key] == null ? '' : String(row[key]);
+		inp.addEventListener('input', function () { row[key] = inp.value === '' ? null : Math.floor(Number(inp.value)); });
+		return inp;
+	}
+	function tsAdd() {
+		if (!cur) return;
+		if (tsRows.length >= TS_MAXROWS) { setMsg('置き換えは ' + TS_MAXROWS + ' 行までです。'); return; }
+		var cs = Number($('mv-ts-season').value);
+		tsRows.push({ season: cs >= 1 ? cs : 1, from: null, to: null });
+		tsDraw();
+	}
+	function tsSave() {
+		if (!cur) return;
+		var my = cur;
+		var parts = [];
+		for (var i = 0; i < tsRows.length; i++) {
+			var r = tsRows[i];
+			if (r.from == null || r.to == null || !isFinite(r.from) || !isFinite(r.to) || r.from < 0 || r.to < 0) {
+				setMsg((i + 1) + ' 行目のパーツ番号を入れてください。');
+				return;
+			}
+			parts.push({ season: r.season, from: r.from, to: r.to });
+		}
+		var body = { id: my.id, timeZone: Number($('mv-ts-zone').value), season: Number($('mv-ts-season').value), seasonParts: parts };
+		/* 保存先は季節・時間帯用の口（サーバー側は map の timeZone・season・seasonParts を丸ごと置き換える） */
+		return api('/api/admin/mapedit/timeseason/save', body).then(function (r) {
+			if (!r.ok) throw new Error(errText(r));
+			if (cur === my) {
+				my.timeZone = body.timeZone;
+				my.season = body.season;
+				my.seasonParts = parts;
+				tsForm();
+			}
+			setMsg('時間帯・季節を保存しました（すぐゲームに反映されます）。', true);
+		}).then(null, function (err) {
+			setMsg('時間帯・季節を保存できませんでした: ' + (err && err.message || err));
+		});
+	}
+
 	function swapSend(swaps, doneMsg) {
 		var my = cur;
 		return api('/api/admin/mapedit/swaps/save', { id: my.id, swaps: swaps }).then(function (r) {

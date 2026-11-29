@@ -261,6 +261,7 @@ void	RecvDataProcCHARSTATUSGOLD			(PBYTE, DWORD);			/* 受信データ処理(キ
 void	RecvDataProcTARGETCHARPC			(PBYTE, DWORD);			/* 受信データ処理(ついていく通知) */
 void	RecvDataProcADDCHAREFC				(PBYTE, DWORD);			/* 受信データ処理(文字エフェクト追加) */
 void	RecvDataProcCHGMAPCOLOR				(PBYTE, DWORD);			/* 受信データ処理(マップ色変換) */
+void	RecvDataProcMAPLOOK					(PBYTE, DWORD);			/* 受信データ処理(マップの時間帯・季節) */
 void	RecvDataProcSTTMPLATE				(PBYTE, DWORD);			/* 受信データ処理(ステータステンプレート情報) */
 void	RecvDataProcLEAVEITEM				(PBYTE, DWORD);			/* 受信データ処理(預けた結果) */
 static void ShopRedrawItemInfo			(void);					/* お店の買う一覧のアイテム情報を描き直す */
@@ -500,6 +501,7 @@ const RECVDATAPROC RecvDataProcTbl[] = {
 	RecvDataProcADMINTRIALROOM,			/* CMD_ADMINTRIALROOM */
 	RecvDataProcLANDSTATE,				/* CMD_LANDSTATE */
 	NULL,								/* CMD_BOTDECLARE(クライアント→サーバーのみ) */
+	RecvDataProcMAPLOOK,				/* CMD_MAPLOOK */
 	NULL
 };
 /* 番号とテーブルの並びがずれていないか */
@@ -5059,6 +5061,9 @@ void RecvDataProcMAPINFO(PBYTE pData, DWORD dwDataSize)
 	g_dwTimeTextFadeInOut = 0;
 	g_FadeInOutInfo.dwLastTime = timeGetTime ();
 
+	/* 時間帯・季節の見た目を、届いた MAPINFO の値で作り直す（描画側） */
+	MapSeasonRenew ();
+
 	/* 管理者ウィンドウのマップ情報画面を新しい中身で作り直す（古いまま送ると作り直した暗さなどを戻してしまう） */
 	AdminMapInfoOnRecv ();
 }
@@ -7480,6 +7485,31 @@ void RecvDataProcADDCHAREFC(BYTE *pData, DWORD dwDataSize)
 	ZeroMemory (pCharEfc, sizeof (CHAREFCINFO));
 	strcat (pCharEfc->szMsg, pPara->szMsg);
 	pCharEfc->color = pPara->color;
+}
+
+/* ========================================================================= */
+/* 関数名：RecvDataProcMAPLOOK												 */
+/* 内容：受信データ処理(マップの時間帯・季節)								 */
+/*       MAPINFO は送り直さず、時間帯・季節・置き換え表だけを書き換える。	 */
+/*       描き直しは描画側の MapSeasonRenew に任せる							 */
+/* ========================================================================= */
+void RecvDataProcMAPLOOK(BYTE *pData, DWORD dwDataSize)
+{
+	PCMDPARA_MAPLOOK pPara = (PCMDPARA_MAPLOOK)pData;
+
+	if (dwDataSize < sizeof (CMDPARA_MAPLOOK)) {
+		return;
+	}
+	if ((g_pMapInfo == NULL) || (g_nMyCharID < 0) || (g_aCharInfo[g_nMyCharID]->dwMapID != pPara->dwMapID)) {
+		return;
+	}
+
+	g_pMapInfo->byTimeZone = (pPara->byTimeZone <= MAPTIMEZONE_NIGHT) ? pPara->byTimeZone : (BYTE)MAPTIMEZONE_NONE;
+	g_pMapInfo->bySeason = (pPara->bySeason <= MAPSEASON_WINTER) ? pPara->bySeason : (BYTE)MAPSEASON_NONE;
+	g_pMapInfo->bySeasonPartsCount = min (pPara->bySeasonPartsCount, (BYTE)MAX_MAPSEASONPARTS);
+	ZeroMemory (g_pMapInfo->aSeasonParts, sizeof (g_pMapInfo->aSeasonParts));
+	CopyMemory (g_pMapInfo->aSeasonParts, pPara->aSeasonParts, sizeof (MAPSEASONPARTS) * g_pMapInfo->bySeasonPartsCount);
+	MapSeasonRenew ();
 }
 
 /* ========================================================================= */

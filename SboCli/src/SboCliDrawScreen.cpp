@@ -62,6 +62,9 @@ void DrawMapLightEdit	(void);										/* 明るさの範囲・光源の編集�
 static void FillRectClip	(int x, int y, int cx, int cy, COLORREF cl);	/* 画像の外にはみ出さない矩形塗りつぶし */
 static void DrawLineClip	(int x1, int y1, int x2, int y2, int nWidth, COLORREF cl);	/* 線を描く */
 void DrawWeather		(void);										/* 天候の描画 */
+static void DrawMapTimeZone	(void);									/* 時間帯の色味を画面全体に重ねる */
+static void MapSeasonCheck	(void);									/* 季節・置き換え表が変わっていたら表を作り直す */
+void MapSeasonRenew		(void);										/* 季節のパーツ置き換え表の作り直し */
 static void DrawMapLight	(const char *pMapDark);						/* 丸くゆらめく灯りの描画 */
 static void DrawMapViewFog	(void);										/* 見える範囲の外に白い霧をかける */
 static void DrawCharLightGlow	(void);									/* 明かりを使っている人の体をぼんやり光らせる */
@@ -3860,6 +3863,7 @@ BOOL DrawScreenMOVE(void)
 		}
 	}
 
+	MapSeasonCheck ();		/* 季節・置き換え表が変わっていたら表を作り直す(保険) */
 	for (i = 0; i < DRAW_PARTS_Y * 2 + 3; i ++) {
 		DrawMapLine (i, -1);
 	}
@@ -3900,6 +3904,7 @@ BOOL DrawScreenMOVE(void)
 	}
 	s_bDrawCharBridgeUpper = FALSE;
 	DrawWeather ();
+	DrawMapTimeZone ();		/* 時間帯の色味(灯りの暗幕の前に重ねる) */
 	DrawMapViewFog ();		/* 見えない所のパーツを使うマップは、見えない所を白くかすませる */
 	if (bLight) {
 		DrawMapLight (aMapDark);	/* 丸くゆらめく灯りで暗くする */
@@ -4365,6 +4370,73 @@ static void DrawCharLightGlow(void)
 /* 日付：	2004/07/03														 */
 /* ========================================================================= */
 
+/* 季節のパーツ置き換え表(添字=元のパーツ番号、値=描くパーツ番号。置き換えが無い時は NULL) */
+static WORD *s_pwSeasonTbl = NULL;
+static WORD s_wSeasonTblSize = 0;
+static DWORD s_dwSeasonSig = 0;										/* 表を作った時の季節・置き換え内容の目印 */
+
+/* 季節と置き換え表の目印(変わったかどうかを見るだけ) */
+static DWORD MapSeasonSig(void)
+{
+	DWORD dw;
+	int i;
+
+	if (g_pMapInfo == NULL) {
+		return 0;
+	}
+	dw = g_pMapInfo->bySeason * 131 + g_pMapInfo->bySeasonPartsCount + 1;
+	for (i = 0; i < g_pMapInfo->bySeasonPartsCount && i < MAX_MAPSEASONPARTS; i ++) {
+		PMAPSEASONPARTS p = &g_pMapInfo->aSeasonParts[i];
+		dw = dw * 31 + p->bySeason;
+		dw = dw * 31 + p->wFrom;
+		dw = dw * 31 + p->wTo;
+	}
+	return dw ^ ((DWORD)g_wCountMapParts << 16);
+}
+
+/* 季節のパーツ置き換え表を作り直す(bySeason=0・該当行なしなら置き換え無し) */
+void MapSeasonRenew(void)
+{
+	int i;
+	BOOL bAny = FALSE;
+
+	delete [] s_pwSeasonTbl;
+	s_pwSeasonTbl = NULL;
+	s_wSeasonTblSize = 0;
+	s_dwSeasonSig = MapSeasonSig ();
+
+	if ((g_pMapInfo == NULL) || (g_pMapInfo->bySeason == MAPSEASON_NONE) || (g_wCountMapParts == 0)) {
+		return;
+	}
+	for (i = 0; i < g_pMapInfo->bySeasonPartsCount && i < MAX_MAPSEASONPARTS; i ++) {
+		PMAPSEASONPARTS p = &g_pMapInfo->aSeasonParts[i];
+		if (p->bySeason != g_pMapInfo->bySeason) {
+			continue;
+		}
+		if ((p->wFrom >= g_wCountMapParts) || (p->wTo >= g_wCountMapParts)) {
+			continue;
+		}
+		if (!bAny) {
+			/* 使うパーツの数だけの表(最初は自分自身) */
+			s_pwSeasonTbl = new WORD[g_wCountMapParts];
+			for (int k = 0; k < (int)g_wCountMapParts; k ++) {
+				s_pwSeasonTbl[k] = (WORD)k;
+			}
+			s_wSeasonTblSize = (WORD)g_wCountMapParts;
+			bAny = TRUE;
+		}
+		s_pwSeasonTbl[p->wFrom] = p->wTo;
+	}
+}
+
+/* 季節・置き換え表が前回と違っていたら作り直す */
+static void MapSeasonCheck(void)
+{
+	if (MapSeasonSig () != s_dwSeasonSig) {
+		MapSeasonRenew ();
+	}
+}
+
 void DrawMapLine(int nLine, int nType)
 {
 	PMAPPARTSINFO pParts;
@@ -4425,6 +4497,10 @@ void DrawMapLine(int nLine, int nType)
 			wMap = wViewHide;
 		} else {
 			wMap = g_pMapInfo->pwMap[i + j * g_pMapInfo->nCX];
+			/* 季節の置き換え(見た目だけ。当たり判定・イベントは元のまま) */
+			if (s_pwSeasonTbl && (wMap < s_wSeasonTblSize)) {
+				wMap = s_pwSeasonTbl[wMap];
+			}
 		}
 		if (wMap >= g_wCountMapParts) {
 			wMap = 0;
@@ -6810,6 +6886,47 @@ static void DrawRainFall(void)
 /* 内容：天候の描画															 */
 /* 日付：2004/07/19															 */
 /* ========================================================================= */
+/* 時間帯の色味(朝・夕・夜)を画面全体へ半透明で1枚重ねる。1タイルの色画像を敷き詰めて BltAlpha するだけ */
+static void DrawMapTimeZone(void)
+{
+	static CImg32 s_imgTint;
+	static BOOL s_bInit = FALSE;
+	static COLORREF s_clTint = 0;
+	COLORREF cl;
+	int nPercent, x, y, nSX, nSY;
+
+	if (g_pMapInfo == NULL) {
+		return;
+	}
+	if (g_bWeatherDraw == FALSE) {
+		return;
+	}
+	switch (g_pMapInfo->byTimeZone) {
+	case MAPTIMEZONE_MORNING:	cl = RGB (255, 220, 170);	nPercent = 11;	break;	/* 朝 */
+	case MAPTIMEZONE_EVENING:	cl = RGB (255, 150,  70);	nPercent = 22;	break;	/* 夕 */
+	case MAPTIMEZONE_NIGHT:		cl = RGB ( 20,  30,  90);	nPercent = 37;	break;	/* 夜 */
+	default:					return;												/* 設定なし・昼 */
+	}
+	if (!s_bInit) {
+		if (!s_imgTint.Create (32, 32)) {
+			return;
+		}
+		s_bInit = TRUE;
+		s_clTint = (COLORREF)-1;
+	}
+	if (s_clTint != cl) {
+		s_imgTint.FillRect (0, 0, 32, 32, cl);
+		s_clTint = cl;
+	}
+	nSX = 32 - CamOfsX ();
+	nSY = 32 - CamOfsY ();
+	for (y = 0; y < SCRSIZEY; y += 32) {
+		for (x = 0; x < SCRSIZEX; x += 32) {
+			g_pDibDrawMap->BltAlpha (nSX + x, nSY + y, min (32, SCRSIZEX - x), min (32, SCRSIZEY - y), &s_imgTint, 0, 0, (BYTE)nPercent, FALSE);
+		}
+	}
+}
+
 void DrawWeather(void)
 {
 	if (g_nMyCharID < 0) {

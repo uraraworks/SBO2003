@@ -240,6 +240,10 @@ static BOOL BuildState(const ADMINUNDO_KEY &Key, std::vector<BYTE> &aPacket, std
 			CopyMemory (Para.aLight, pMap->aLight, sizeof (Para.aLight));
 			Para.byPartsLightCount	= pMap->byPartsLightCount;
 			CopyMemory (Para.aPartsLight, pMap->aPartsLight, sizeof (Para.aPartsLight));
+			Para.byTimeZone			= pMap->byTimeZone;
+			Para.bySeason			= pMap->bySeason;
+			Para.bySeasonPartsCount	= pMap->bySeasonPartsCount;
+			CopyMemory (Para.aSeasonParts, pMap->aSeasonParts, sizeof (Para.aSeasonParts));
 			PutBytes (aPacket, &Para, sizeof (Para));
 			PutStr (aPacket, pMap->pszName);
 		}

@@ -132,6 +132,7 @@ extern void	RecvDataHoldProc		(void);														/* 保留中の受信デー�
 extern void	RecvDataHoldClear		(void);														/* 保留中の受信データを捨てる */
 extern void	MapSwapRestore			(void);														/* 印で変わるマスの差し替えを元に戻す */
 extern void	MapSwapReset			(void);														/* 印で変わるマスの差し替えの記録を捨てる */
+extern void	MapSeasonRenew			(void);														/* 時間帯・季節が変わった後の再計算（実体は SboCliDrawScreen.cpp。入室時・MAPLOOK 受信後に呼ぶ） */
 extern BOOL	MapSwapIsExamine		(int nX, int nY);											/* 目の前で調べると開くマスか */
 extern BOOL	MapSwapOnChg			(int nX, int nY, WORD wMap);								/* パーツが書き換わった時（差し替え中なら元のパーツだけ覚え直して TRUE） */
 

@@ -64,6 +64,7 @@
  *   /api/admin/data/tiles  {session, id, x?, y?, w?, h?}      → 上の tiles と同じ
  *   /api/admin/mapedit/apply {session, id, cells:[[x, y, 前, 後]], note?, force?} → マップ確認の編集を反映（履歴 1 件）
  *   /api/admin/mapedit/swaps/save {session, id, swaps:[...]} → 印で変わるマス・宝箱・リサイクル箱をそのマップの分だけ置き換える（履歴 1 件。読むのは /api/admin/data/list の fields:["swaps"]、宝箱の一覧は /api/admin/data/chests）
+ *   /api/admin/mapedit/timeseason/save {session, id, timeZone, season, seasonParts:[{season,from,to}]} → そのマップの時間帯・季節・季節のパーツ置き換えを丸ごと置き換える（履歴 1 件）
  *   /api/admin/mapedit/draft/get・list・save {session, id?, cells?} → 編集の下書き（SboWebMapDrafts.json）
  *   /api/admin/mapedit/snap/list・save・get・delete {session, id, name?, cells?, snapId?} → 名前を付けたスナップショット（SboWebMapSnapshots.json）
  *   /api/admin/mapedit/resize {session, id, top?, bottom?, left?, right?, fill?, check?} → マップを広げる（履歴に残らない）
@@ -1613,6 +1614,28 @@ Module['sboData'] = (function () {
 		return { ok: true, historyId: e.historyId, swaps: (aDone[0].after && aDone[0].after.swaps) || [], before: (before && before.swaps) || [] };
 	}
 
+	/* 時間帯・季節・季節のパーツ置き換えを丸ごと置き換える（マップ確認から） */
+	function apiAdminMapTimeSeasonSave(body) {
+		var who = adminWho(body);
+		var id = checkId(body.id);
+		if (id >= count('map')) {
+			fail(404, 'not_found', 'map に ' + id + ' 番はありません');
+		}
+		if (!Array.isArray(body.seasonParts)) {
+			fail(400, 'seasonParts', 'seasonParts は配列で指定してください');
+		}
+		var chg = { timeZone: Number(body.timeZone) || 0, season: Number(body.season) || 0, seasonParts: body.seasonParts };
+		var before = getRecord('map', id);
+		var r = applyC('map', id, chg, false);
+		if (!r.ok) {
+			fail(400, 'invalid', r.error);
+		}
+		var aDone = applyAll('map', [{ id: id, changes: chg }], who);
+		var e = addHistory({ op: 'update', kind: 'map', by: who.label, note: 'マップ確認：時間帯・季節', items: aDone });
+		log(who.label + ' が map ' + id + ' の時間帯・季節を変更（履歴 ' + e.historyId + '）');
+		return { ok: true, historyId: e.historyId, timeZone: chg.timeZone, season: chg.season, before: before ? { timeZone: before.timeZone, season: before.season, seasonParts: before.seasonParts } : null };
+	}
+
 	function apiAdminKeys(body) {
 		adminWho(body);
 		return { keys: keys().keys.slice().reverse().map(keyPublic) };
@@ -2084,6 +2107,7 @@ Module['sboData'] = (function () {
 		/* マップ確認の編集モード（反映・下書き） */
 		'/api/admin/mapedit/apply': apiAdminMapEditApply,
 		'/api/admin/mapedit/swaps/save': apiAdminMapSwapsSave,
+		'/api/admin/mapedit/timeseason/save': apiAdminMapTimeSeasonSave,
 		'/api/admin/mapedit/draft/get': apiAdminMapEditDraftGet,
 		'/api/admin/mapedit/draft/list': apiAdminMapEditDraftList,
 		'/api/admin/mapedit/draft/save': apiAdminMapEditDraftSave,

@@ -1242,6 +1242,31 @@ partslight api over limit ok=0
 partslight api after bad same=1
 partslight map save=1 load=1 count=2 row0=1783,2 row1=1,0
 partslight map empty count=0
+== AG4. MapSeason ==
+season api ok=1 tz=3 season=2 count=2 row0=2,1,1783 row1=4,1,2 look=1
+season notify body same=1 size=396
+season api get has tz=1 season=1 parts=1
+season api same look=0
+season api tz only tz=4 count=2 look=1
+season api tz range ok=0
+season api season range ok=0
+season api dup ok=0
+season api same from other season ok=1
+season api season 0 ok=0
+season api from range ok=0
+season api to range ok=0
+season api unknown key ok=0
+season api missing key ok=0
+season api not array ok=0
+season api over limit ok=0
+season api after bad same=1 look=0
+season chg round tz=0 season=0 count=2 row0=1,1,2 row1=4,2,1 look=1
+season chg same look=0 count=2
+season chg full tz=4 season=4 count=64 look=1
+season map save=1 load=1 tz=2 season=3 count=2 row0=3,2,1 row1=1,1,2
+season map empty tz=0 season=0 count=0
+season map bad tz=0 season=0
+season mapinfo sent=1 tz,season,count=040101
 == N. SortItem ==
 sortkey [アイテム] [あいてむ] same=1 len=9,9
 sortkey [アイテム] [ｱｲﾃﾑ] same=1 len=9,9
