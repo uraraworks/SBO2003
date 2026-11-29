@@ -320,17 +320,19 @@ tactic ball-blocked=step0
 tactic sidestep down=push other-lane=push
 start nohuman=3 human-in-court=4 state=0 players=0 chars=0
 match start=0 state=1 players=6 spawn-row=6 names=6 parent=6 nosave=1 save-same=1
-match enter ticks=15 state=2 in-court=6 via-gate=1 kick-chaser=36,65 other-chaser=39,63
+match enter ticks=32 state=2 in-court=6 via-gate=1 kick-chaser=36,65 other-chaser=39,63
 match greet ticks=6 state=3 elapsed=0
 match goal1 ticks=10 state=4 score=1-0 board=1,0 kickoff=1 out=0 ballout=0
 match restart ticks=29 ball-at-spot=1 play=1 kickoff=1 team0-chaser=35,65 team1-chaser=39,63
 match finish ticks=137 state=7 score=5-0 boards=5,0
-match leave ticks=21 state=0 players=0 walked-out=1 ball=37,65 boards=0,0 save-same=1
+match leave ticks=38 state=0 players=0 walked-out=1 ball=37,65 boards=0,0 save-same=1
 timeup notice5=300 notice1=540 finish=610 state=7 score=0-0 stall>0=1
-timeup leave ticks=18 state=0 players=0 ball=37,65
-default tactics end-state=0 play>0=1 out=0 goals=1 ticks=1239
+timeup leave ticks=33 state=0 players=0 ball=37,65
+default tactics end-state=0 play>0=1 out=0 goals=1 ticks=1304
 alone case=0 before-state=1 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
-alone case=1 before-state=4 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
+alone case=1 before-state=3 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
+top-gate enter ticks=54 state=2 min-y=61 first-via-gate=6
+top-gate leave ticks=38 state=0 players=0 via-gate=1
 closed-gate ticks=60 state=2 in-court=6
 env restored chars=1 save=1
 == world chars=884 pc=0 npc=884 maps=116 ==

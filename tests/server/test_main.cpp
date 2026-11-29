@@ -820,8 +820,12 @@ static void TestSoccerEnvBegin(TestSoccerEnv &E)
 	for (int y = Court.nY1; y <= Court.nY2; y ++) for (int x = Court.nX1; x <= Court.nX2; x ++) E.awMap[x + y * 57] = wFloor;
 	E.awMap[Court.nX1 + Court.nY1 * 57] = E.awMap[Court.nX2 + Court.nY1 * 57] = wWall;
 	E.awMap[Court.nX1 + Court.nY2 * 57] = E.awMap[Court.nX2 + Court.nY2 * 57] = wWall;
-	for (int x = 30; x <= 46; x ++) E.awMap[x + Entry.nSpawnY * 57] = wFloor;		/* 通路 */
-	E.awMap[Entry.nGateX + Entry.nGateY * 57] = wFloor;								/* 入口 */
+	/* 本物のマップ007と同じ配置：コートの下（y68）は壁・入口は上の壁の切れ目・登場場所は下の通路。
+	   通路（y69）→ 左右の縦の通路（x29〜30・x44〜45の2列。床の脇の壁 x31・x43 をはさむ）→ コートの上の通路（y61）→ 入口（y62）と回り込む */
+	for (int x = 29; x <= 46; x ++) E.awMap[x + Entry.nSpawnY * 57] = wFloor;		/* 下の通路 */
+	for (int y = Court.nGateY - 1; y <= Entry.nSpawnY; y ++) E.awMap[29 + y * 57] = E.awMap[30 + y * 57] = E.awMap[44 + y * 57] = E.awMap[45 + y * 57] = wFloor;	/* 左右の縦の通路 */
+	for (int x = 29; x <= 45; x ++) E.awMap[x + (Court.nGateY - 1) * 57] = wFloor;	/* 上の通路 */
+	E.awMap[Court.nGateX + Court.nGateY * 57] = wFloor;								/* 入口（当たり判定なしのすき間） */
 	pMap->nCX = 57;
 	pMap->nCY = 73;
 	pMap->pwMap = E.awMap;
@@ -1163,7 +1167,7 @@ static void TestSoccerMatch(void)
 		printf("start nohuman=%d human-in-court=%d state=%d players=%d chars=%d\n", rNo, rIn, nState, nPlayers, g_aCharInfo.GetSize() - nCharsHuman);
 		if (rNo != SOCCER_START_NOHUMAN || rIn != SOCCER_START_HUMAN_IN_COURT || nState != SOCCERSTATE_IDLE || nPlayers != 0 || g_aCharInfo.GetSize() != nCharsHuman) abort();
 		TestSoccerDelHuman(E);
-		TestSoccerAddHuman(E, 44, SoccerGetEntry().nSpawnY);
+		TestSoccerAddHuman(E, 46, SoccerGetEntry().nSpawnY);
 	}
 
 	/* 2 チーム 3 対 3：開始→登場→あいさつ→プレイ→ゴール→再開→5 点先取で終了→退場 */
@@ -1196,7 +1200,7 @@ static void TestSoccerMatch(void)
 			TestSoccerTick(500);
 			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
 				PCHARINFO p = SoccerMatchGetPlayer(t, i);
-				if (p && (int)p->dwX == SoccerGetEntry().nGateX && (int)p->dwY == SoccerGetEntry().nGateY) nGate ++;
+				if (p && (int)p->dwX == Court.nGateX && (int)p->dwY == Court.nGateY) nGate ++;
 				if (p && SoccerInCourt((int)p->dwX, (int)p->dwY)) nInside ++;
 			}
 		}
@@ -1323,15 +1327,58 @@ static void TestSoccerMatch(void)
 		printf("alone case=%d before-state=%d players=%d save-mid-same=%d -> state=%d players=%d ball=%u,%u boards=%d,%d save-same=%d\n", nCase, nStateBefore, nPlayersBefore, nSaveMid == nSaveEnv,
 			SoccerMatchGetState(), SoccerMatchGetPlayerCount(), (unsigned)E.pBall->dwX, (unsigned)E.pBall->dwY, E.apBoard[0]->byEfect, E.apBoard[1]->byEfect, nSaveAfter == nSaveEnv);
 		if (nPlayersBefore != 6 || nSaveMid != nSaveEnv || SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerMatchGetPlayerCount() != 0 || (int)E.pBall->dwX != Court.nBallX || nSaveAfter != nSaveEnv) abort();
-		TestSoccerAddHuman(E, 44, SoccerGetEntry().nSpawnY);
+		TestSoccerAddHuman(E, 46, SoccerGetEntry().nSpawnY);
 	}
 
-	/* 入口がふさがっていても、時間が来れば整列の位置へ置いて進める（本物のマップ007は入口のマスが壁） */
+	/* 入口が上：登場場所から通路を回り込んで入口へ行き、入口を通って床へ入る。退場は逆で、登場場所に着いたら消える。
+	   途中（左の縦の通路）に人が立ちふさがっても、探し直して間に合う */
+	{
+		SoccerTeam T0 = Def0, T1 = Def1;
+		T0.nTacticID = 91; T1.nTacticID = 91;
+		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
+		int nTick = 0, nMinY = 999, nFirstOK = 0, nBottomIn = 0;
+		bool abSeen[2][3] = {{false, false, false}, {false, false, false}};
+		for (; nTick < 200 && SoccerMatchGetState() == SOCCERSTATE_ENTER; nTick ++) {
+			if (nTick == 6) {
+				TestSoccerDelHuman(E);
+				TestSoccerAddHuman(E, 30, 66);					/* 左の縦の通路をふさぐ */
+			}
+			TestSoccerTick(500);
+			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (!p) continue;
+				if ((int)p->dwY < nMinY) nMinY = (int)p->dwY;
+				if (SoccerInCourt((int)p->dwX, (int)p->dwY) && !abSeen[t][i]) {
+					abSeen[t][i] = true;					/* 床に入った最初のマスは、入口の内側 */
+					if ((int)p->dwX == Court.nGateX && (int)p->dwY == Court.nGateY + 1) nFirstOK ++;
+					if ((int)p->dwY > Court.nY2) nBottomIn ++;
+				}
+			}
+		}
+		printf("top-gate enter ticks=%d state=%d min-y=%d first-via-gate=%d\n", nTick, SoccerMatchGetState(), nMinY, nFirstOK);
+		if (SoccerMatchGetState() != SOCCERSTATE_GREET || nMinY > Court.nGateY - 1 || nFirstOK != 6 || nBottomIn || nTick >= 59) abort();
+		/* 全員待つ作戦：10 分たって終わるまで早送りし、退場を見る */
+		for (nTick = 0; nTick < 120 && SoccerMatchGetState() != SOCCERSTATE_FINISH; nTick ++) TestSoccerTick(10000);
+		TestSoccerDelHuman(E);
+		TestSoccerAddHuman(E, 46, SoccerGetEntry().nSpawnY);
+		int nGate = 0, nLeaveTick = 0;
+		for (; nLeaveTick < 300 && SoccerMatchGetState() != SOCCERSTATE_IDLE; nLeaveTick ++) {
+			TestSoccerTick(500);
+			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (p && (int)p->dwX == Court.nGateX && (int)p->dwY == Court.nGateY) nGate ++;
+			}
+		}
+		printf("top-gate leave ticks=%d state=%d players=%d via-gate=%d\n", nLeaveTick, SoccerMatchGetState(), SoccerMatchGetPlayerCount(), nGate > 0);
+		if (SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerMatchGetPlayerCount() != 0 || !nGate || nLeaveTick >= 59) abort();
+	}
+
+	/* 入口がふさがっていて道が無くても、時間が来れば整列の位置へ置いて進める */
 	{
 		PMAPINFO pMap = g_aMapInfo[Court.dwMapID];
-		WORD wWallSave = E.awMap[SoccerGetEntry().nGateX + SoccerGetEntry().nGateY * 57];
+		WORD wWallSave = E.awMap[Court.nGateX + Court.nGateY * 57];
 		WORD wWall = E.awMap[0];
-		E.awMap[SoccerGetEntry().nGateX + SoccerGetEntry().nGateY * 57] = wWall;
+		E.awMap[Court.nGateX + Court.nGateY * 57] = wWall;
 		(void)pMap;
 		if (SoccerMatchStart(Def0, Def1) != SOCCER_START_OK) abort();
 		int nTick = 0;
@@ -1344,7 +1391,7 @@ static void TestSoccerMatch(void)
 		printf("closed-gate ticks=%d state=%d in-court=%d\n", nTick, SoccerMatchGetState(), nLined);
 		if (SoccerMatchGetState() != SOCCERSTATE_GREET || nLined != 6 || nTick < 59) abort();
 		SoccerMatchAbort();
-		E.awMap[SoccerGetEntry().nGateX + SoccerGetEntry().nGateY * 57] = wWallSave;
+		E.awMap[Court.nGateX + Court.nGateY * 57] = wWallSave;
 	}
 
 	TestSoccerEnvEnd(E);

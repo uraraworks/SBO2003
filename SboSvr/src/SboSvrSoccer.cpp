@@ -15,6 +15,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <vector>
+#include <algorithm>
 
 /* 試合の間（ミリ秒） */
 #define SOCCER_ENTER_TIMEOUT_MS		(30000)						/* 登場：これ以上かかったら残りの選手を整列の位置へ置く（入口がふさがっている時など） */
@@ -28,6 +30,9 @@
 #define SOCCER_PUSHER_HOLD_MS		(2000)						/* 「ボールを押している」を覚えておく時間 */
 #define SOCCER_NOTICE1_SEC			(300)						/* 残り 5 分の案内 */
 #define SOCCER_NOTICE2_SEC			(60)						/* 残り 1 分の案内 */
+
+#define SOCCER_PATH_MARGIN		(3)							/* 経路探索の範囲：出発・目的地・コートを含む四角にこれだけ余白を付ける */
+#define SOCCER_PATH_REPLAN_MAX		(5)							/* ふさがれて探し直す回数の上限（選手 1 人あたり）。超えたら歩くのをやめ、時間が来たら整列の位置へ置く */
 
 /* 得点板（NPCTYPE_SCORE）の探す範囲：コートの上の壁の行 ±1 */
 #define SOCCER_SCORE_ROWSPAN		(1)
@@ -205,6 +210,17 @@ private:
 /* 試合																		 */
 /* ========================================================================= */
 
+/* 選手 1 人の道（入場・退場の経路探索の結果）。向きを 1 歩ずつたどる */
+struct WalkPlan {
+	std::vector<char>	vDir;										/* 道の向き（0〜3）。nPos 番目が次の 1 歩 */
+	size_t				nPos;
+	int					nReplan;									/* 探し直した回数 */
+	bool				bPlanned;									/* 道を作った（作れなかった時も true） */
+	bool				bGiveUp;									/* 道が無い・歩ききれない（歩くのをやめて、時間切れの配置に任せる） */
+	WalkPlan() { Reset (); }
+	void Reset(void) { vDir.clear (); nPos = 0; nReplan = 0; bPlanned = bGiveUp = false; }
+};
+
 struct Match {
 	int			nState;											/* SOCCERSTATE_* */
 	DWORD		dwStateTime;									/* 今の状態になった時刻 */
@@ -213,6 +229,7 @@ struct Match {
 	DWORD		adwTblID[2][SOCCER_TEAM_MAX];					/* 選手のキャラ番号 */
 	int			anLineX[2][SOCCER_TEAM_MAX];					/* 整列の位置 */
 	int			anLineY[2][SOCCER_TEAM_MAX];
+	WalkPlan	aPlan[2][SOCCER_TEAM_MAX];						/* 入場・退場の道 */
 	DWORD		dwBallTblID;
 	DWORD		dwPlayStart;									/* 最初のプレイを始めた時刻（0=まだ） */
 	DWORD		dwLastJudge;									/* 最後に判断した時刻 */
@@ -245,6 +262,7 @@ struct Match {
 				adwTblID[i][j] = (DWORD)-1;
 				anLineX[i][j] = anLineY[i][j] = 0;
 				abTapDone[i][j] = false;
+				aPlan[i][j].Reset ();
 			}
 		}
 	}
@@ -434,8 +452,15 @@ static std::string ElapsedText(DWORD dwNow)
 
 static void SetState(int nState, DWORD dwNow)
 {
+	int t, i;
+
 	g_Match.nState = nState;
 	g_Match.dwStateTime = dwNow;
+	for (t = 0; t < 2; t ++) {
+		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+			g_Match.aPlan[t][i].Reset ();						/* 状態が変わったら、道は作り直す */
+		}
+	}
 }
 
 /* ========================================================================= */
@@ -509,36 +534,13 @@ static void TurnChar(PCHARINFO pChar, int nDir)
 	}
 }
 
-/* 目的のマスへ向けて、入口を通る道順で 1 歩進む。進めた時 TRUE（着いている・進めない時は FALSE）。
-   コートの外（通路）と中の行き来は、必ず入口の列を通る */
+/* 目的のマスへ向けて、コートの中で 1 歩進む（経路探索なし。試合中・整列と同じ動き）。進めた時 TRUE（着いている・進めない時は FALSE） */
 static BOOL RouteStep(PCHARINFO pChar, int tx, int ty)
 {
-	const SOCCERENTRY &Entry = SoccerGetEntry ();
-	int nPX = (int)pChar->dwX, nPY = (int)pChar->dwY, wx, wy, nDX, nDY, nHori, nVert;
-	BOOL bTargetIn = SoccerInCourt (tx, ty), bMeIn = SoccerInCourt (nPX, nPY);
+	int nPX = (int)pChar->dwX, nPY = (int)pChar->dwY, nDX, nDY, nHori, nVert;
 
-	if ((nPX == tx) && (nPY == ty)) {
-		return FALSE;
-	}
-	wx = tx;
-	wy = ty;
-	if (bTargetIn && !bMeIn) {
-		/* 入る：通路を入口の列まで行き、入口を通ってコートの下の行へ */
-		wx = Entry.nGateX;
-		wy = (nPY >= Entry.nSpawnY) ? ((nPX == Entry.nGateX) ? Court ().nY2 : Entry.nSpawnY) : Court ().nY2;
-	} else if (!bTargetIn && bMeIn) {
-		/* 出る：コートの下の行の入口の列へ行き、そこから通路へ */
-		wx = Entry.nGateX;
-		wy = ((nPX == Entry.nGateX) && (nPY == Court ().nY2)) ? Entry.nSpawnY : Court ().nY2;
-	} else if (!bTargetIn && !bMeIn) {
-		/* 通路の中 */
-		if (nPY < Entry.nSpawnY) {
-			wx = Entry.nGateX;
-			wy = Entry.nSpawnY;
-		}
-	}
-	nDX = wx - nPX;
-	nDY = wy - nPY;
+	nDX = tx - nPX;
+	nDY = ty - nPY;
 	if ((nDX == 0) && (nDY == 0)) {
 		return FALSE;
 	}
@@ -554,6 +556,238 @@ static BOOL RouteStep(PCHARINFO pChar, int tx, int ty)
 		return SoccerTryStep (pChar, nHori, FALSE) || SoccerTryStep (pChar, nVert, FALSE);
 	}
 	return SoccerTryStep (pChar, nVert, FALSE) || SoccerTryStep (pChar, nHori, FALSE);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 入場・退場の経路探索（入口のマスまで／登場場所まで。試合中は使わない）	 */
+/* ------------------------------------------------------------------------- */
+
+static int PathMin(int a, int b) { return (a < b) ? a : b; }
+static int PathMax(int a, int b) { return (a > b) ? a : b; }
+
+/* そのマスの扉（無ければ NULL） */
+static PEVENTINFO_DOOR FindDoor(DWORD dwMapID, int x, int y, PEVENTINFO *ppEvent)
+{
+	int i;
+	PMAPINFO pMap = g_aMapInfo[dwMapID];
+
+	for (i = 0; i < pMap->nEventCount; i ++) {
+		PEVENTINFO pEvent = &pMap->pEvent[i];
+		if ((pEvent->dwX == (DWORD)x) && (pEvent->dwY == (DWORD)y) && (pEvent->byType == EVENTTYPE_DOOR)) {
+			if (ppEvent) {
+				*ppEvent = pEvent;
+			}
+			return (PEVENTINFO_DOOR)pEvent->pData;
+		}
+	}
+	return NULL;
+}
+
+/* 道に使えるマスか（地形が歩ける。扉は閉まっていても開けて通れる扱い。「敵を全部倒す」「鍵」の扉は開いている時だけ。ほかのイベントは通れない） */
+static BOOL PathCellOK(PCHARINFO pChar, int x, int y)
+{
+	PEVENTINFO pEvent = NULL;
+	PEVENTINFO_DOOR pDoor = FindDoor (pChar->dwMapID, x, y, &pEvent);
+
+	if (pDoor) {
+		if (((pDoor->byType == EVENTDOOTTYPE_ENEMY) || (pDoor->byType == EVENTDOOTTYPE_KEY)) && !SpaceDoorIsOpen (pChar->dwMapID, pEvent, pDoor, pChar->dwSpaceID)) {
+			return FALSE;
+		}
+		return TRUE;
+	}
+	return SoccerCellTerrain (pChar->dwMapID, x, y) && !CheckEventBlock (pChar->dwMapID, (DWORD)x, (DWORD)y);
+}
+
+/* 今いるマスから目的のマスまでの最短の道（幅優先）。範囲は、出発・目的地・コートを含む四角に余白を付けたところだけ。
+   bAvoidChars=TRUE なら、ほかの人・NPC が立っているマスは通らない（目的地は除く）。道があれば TRUE（vDir に向きを並べる） */
+static BOOL FindPath(PCHARINFO pChar, int gx, int gy, BOOL bAvoidChars, std::vector<char> &vDir)
+{
+	const SOCCERCOURT &C = Court ();
+	PMAPINFO pMap = g_aMapInfo[pChar->dwMapID];
+	int nSX = (int)pChar->dwX, nSY = (int)pChar->dwY, x, y, nDir, nPos, nHead, nW, nH, nX1, nY1, nX2, nY2;
+	std::vector<int> aPrev, aQueue;
+	std::vector<char> aDir;
+
+	vDir.clear ();
+	nX1 = PathMin (PathMin (nSX, gx), C.nX1) - SOCCER_PATH_MARGIN;
+	nY1 = PathMin (PathMin (nSY, gy), C.nY1) - SOCCER_PATH_MARGIN;
+	nX2 = PathMax (PathMax (nSX, gx), C.nX2) + SOCCER_PATH_MARGIN;
+	nY2 = PathMax (PathMax (nSY, gy), C.nY2) + SOCCER_PATH_MARGIN;
+	nX1 = PathMax (nX1, 0);
+	nY1 = PathMax (nY1, 0);
+	nX2 = PathMin (nX2, (int)pMap->nCX - 1);
+	nY2 = PathMin (nY2, (int)pMap->nCY - 1);
+	if ((gx < nX1) || (gx > nX2) || (gy < nY1) || (gy > nY2) || (nSX < nX1) || (nSX > nX2) || (nSY < nY1) || (nSY > nY2)) {
+		return FALSE;
+	}
+	if ((nSX == gx) && (nSY == gy)) {
+		return TRUE;
+	}
+	nW = nX2 - nX1 + 1;
+	nH = nY2 - nY1 + 1;
+	aPrev.assign (nW * nH, -2);									/* -2=未到達 -1=出発 */
+	aDir.assign (nW * nH, 0);
+	aQueue.reserve (nW * nH);
+	nPos = (nSY - nY1) * nW + (nSX - nX1);
+	aPrev[nPos] = -1;
+	aQueue.push_back (nPos);
+	for (nHead = 0; nHead < (int)aQueue.size (); nHead ++) {
+		int nCur = aQueue[nHead];
+
+		for (nDir = 0; nDir < 4; nDir ++) {
+			x = nX1 + (nCur % nW) + anPosAddTblX[nDir];
+			y = nY1 + (nCur / nW) + anPosAddTblY[nDir];
+			if ((x < nX1) || (x > nX2) || (y < nY1) || (y > nY2)) {
+				continue;
+			}
+			nPos = (y - nY1) * nW + (x - nX1);
+			if (aPrev[nPos] != -2) {
+				continue;
+			}
+			if (!PathCellOK (pChar, x, y)) {
+				continue;
+			}
+			if (bAvoidChars && !((x == gx) && (y == gy)) && !SoccerNoChar (pChar, pChar->dwTblID, x, y)) {
+				continue;
+			}
+			aPrev[nPos] = nCur;
+			aDir[nPos] = (char)nDir;
+			aQueue.push_back (nPos);
+			if ((x == gx) && (y == gy)) {
+				/* 着いた：さかのぼって向きを並べる */
+				while (aPrev[nPos] != -1) {
+					vDir.push_back (aDir[nPos]);
+					nPos = aPrev[nPos];
+				}
+				std::reverse (vDir.begin (), vDir.end ());
+				return TRUE;
+			}
+		}
+	}
+	return FALSE;
+}
+
+/* 指定の向きへ 1 歩。1=進んだ・2=閉まった扉を開けた（次の歩みで通る）・3=試合の選手が前にいる（動くので待つ）・0=進めない（人・ほかの NPC がいる・壁など） */
+static int StepDir(PCHARINFO pChar, int nDir)
+{
+	int x = (int)pChar->dwX + anPosAddTblX[nDir], y = (int)pChar->dwY + anPosAddTblY[nDir];
+	PEVENTINFO pEvent = NULL;
+	PEVENTINFO_DOOR pDoor = FindDoor (pChar->dwMapID, x, y, &pEvent);
+
+	if (pDoor) {
+		if (!SpaceDoorIsOpen (pChar->dwMapID, pEvent, pDoor, pChar->dwSpaceID)) {
+			if (!SpaceDoorOpen (pChar->dwMapID, pEvent, pDoor, pChar->dwSpaceID)) {
+				return 0;										/* 手では開かない扉 */
+			}
+			TurnChar (pChar, nDir);
+			pChar->dwLastDotMove = g_dwTime;
+			return 2;
+		}
+		if (!SoccerNoChar (pChar, pChar->dwTblID, x, y)) {
+			return 0;
+		}
+		TurnChar (pChar, nDir);
+		pChar->dwXBack = pChar->dwX;
+		pChar->dwYBack = pChar->dwY;
+		pChar->dwX = (DWORD)x;
+		pChar->dwY = (DWORD)y;
+		pChar->byFlg |= CHARINFOFLG_MOVE;
+		pChar->dwLastDotMove = g_dwTime;
+		return 1;
+	}
+	if (SoccerTryStep (pChar, nDir, FALSE)) {
+		return 1;
+	}
+	{
+		int nTbl = CheckCharBlockNPC2 (pChar->dwTblID, pChar->dwMapID, (DWORD)x, (DWORD)y, pChar->dwSpaceID);
+
+		if ((nTbl != -1) && SoccerCellTerrain (pChar->dwMapID, x, y) && (g_aCharInfo[nTbl]->byNpcType == NPCTYPE_SOCCER)) {
+			return 3;
+		}
+	}
+	return 0;
+}
+
+/* 目的のマスまで道をたどって 1 歩。道は最初に 1 回作り、ふさがれたら探し直す（最大 SOCCER_PATH_REPLAN_MAX 回）。
+   道が無い・探し直しが上限を超えたら bGiveUp にして、以後は歩かない */
+static void PathWalk(PCHARINFO pChar, WalkPlan &Plan, int gx, int gy)
+{
+	int nRet;
+
+	if (Plan.bGiveUp || (((int)pChar->dwX == gx) && ((int)pChar->dwY == gy))) {
+		return;
+	}
+	if (!Plan.bPlanned || (Plan.nPos >= Plan.vDir.size ())) {
+		if (Plan.bPlanned && (++ Plan.nReplan > SOCCER_PATH_REPLAN_MAX)) {
+			Plan.bGiveUp = true;
+			return;
+		}
+		Plan.bPlanned = true;
+		Plan.nPos = 0;
+		if (!FindPath (pChar, gx, gy, TRUE, Plan.vDir) && !FindPath (pChar, gx, gy, FALSE, Plan.vDir)) {
+			Plan.bGiveUp = true;
+			return;
+		}
+	}
+	nRet = StepDir (pChar, Plan.vDir[Plan.nPos]);
+	if (nRet == 1) {
+		Plan.nPos ++;
+	} else if (nRet == 0) {
+		/* 人・ほかの NPC にふさがれた：その時点から探し直す（次の判断で歩く） */
+		Plan.nPos = Plan.vDir.size ();
+	}
+}
+
+/* 入口のマスから床へ入る向き（床の外の入口は、床の辺のどれかに隣り合う） */
+static int GateInDir(void)
+{
+	const SOCCERCOURT &C = Court ();
+
+	if (C.nGateY < C.nY1) {
+		return 1;
+	}
+	if (C.nGateY > C.nY2) {
+		return 0;
+	}
+	return (C.nGateX < C.nX1) ? 3 : 2;
+}
+
+/* 入口の内側の床のマス */
+static void GateInner(int &x, int &y)
+{
+	int nDir = GateInDir ();
+
+	x = Court ().nGateX + anPosAddTblX[nDir];
+	y = Court ().nGateY + anPosAddTblY[nDir];
+}
+
+/* 入場：通路から入口まで道をたどり、入口から床へ入る。床に入ったら、あとは RouteStep で整列の位置へ */
+static void EnterStep(PCHARINFO pChar, WalkPlan &Plan, int tx, int ty)
+{
+	if (SoccerInCourt ((int)pChar->dwX, (int)pChar->dwY)) {
+		RouteStep (pChar, tx, ty);
+	} else if (((int)pChar->dwX == Court ().nGateX) && ((int)pChar->dwY == Court ().nGateY)) {
+		StepDir (pChar, GateInDir ());
+	} else {
+		PathWalk (pChar, Plan, Court ().nGateX, Court ().nGateY);
+	}
+}
+
+/* 退場：床から入口の内側へ歩いて入口を通り、通路の登場場所まで道をたどる */
+static void LeaveStep(PCHARINFO pChar, WalkPlan &Plan, int sx, int sy)
+{
+	int nIX, nIY;
+
+	GateInner (nIX, nIY);
+	if (SoccerInCourt ((int)pChar->dwX, (int)pChar->dwY)) {
+		if (((int)pChar->dwX == nIX) && ((int)pChar->dwY == nIY)) {
+			StepDir (pChar, GateInDir () ^ 1);					/* 0↔1・2↔3 で逆向き */
+		} else {
+			RouteStep (pChar, nIX, nIY);
+		}
+	} else {
+		PathWalk (pChar, Plan, sx, sy);
+	}
 }
 
 /* 登場場所（チーム・番号ごと。ゲートに近い側から並ぶ） */
@@ -651,7 +885,7 @@ static void WalkToLineup(BOOL bForce)
 			if (bForce) {
 				PlaceChar (pChar, g_Match.anLineX[t][i], g_Match.anLineY[t][i]);
 			} else {
-				RouteStep (pChar, g_Match.anLineX[t][i], g_Match.anLineY[t][i]);
+				EnterStep (pChar, g_Match.aPlan[t][i], g_Match.anLineX[t][i], g_Match.anLineY[t][i]);
 			}
 		}
 	}
@@ -1101,7 +1335,7 @@ void SoccerMatchProc(void)
 					RemovePlayer (t, i);
 					continue;
 				}
-				RouteStep (pChar, x, y);
+				LeaveStep (pChar, g_Match.aPlan[t][i], x, y);
 				nLeft ++;
 			}
 		}

@@ -14,6 +14,8 @@
 /* コートの定義（今はマップ007の1面だけ。座標はここだけに置く）				 */
 /*   床は x32〜42・y63〜67（11×5）。四隅は壁。								 */
 /*   ゴールは左右の端（x32 と x42）の y64〜66 のマス。						 */
+/*   入口は床の上の壁の切れ目（x37・y62。パーツ38の扉）。下（y68）は壁。	 */
+/*   選手は入口まで経路探索で歩き、入口を通って床へ入る（SboSvrSoccer.cpp）。 */
 /*   後で管理画面から決められるようにする時は、SoccerGetCourt を				 */
 /*   マップごとの設定を返すものに替える。									 */
 /* ========================================================================= */
@@ -23,11 +25,12 @@ typedef struct _SOCCERCOURT {
 	int		nX1, nY1, nX2, nY2;											/* 床の範囲（左上・右下。両端を含む） */
 	int		nGoalY1, nGoalY2;											/* ゴールの縦の範囲（左端 nX1 と右端 nX2 のこの行がゴール） */
 	int		nBallX, nBallY;												/* ボールの定位置（ゴール後に戻す） */
+	int		nGateX, nGateY;												/* 入口のマス（床の外の、床に隣り合うマス。選手が出入りする） */
 } SOCCERCOURT, *PSOCCERCOURT;
 
 inline const SOCCERCOURT &SoccerGetCourt(void)
 {
-	static const SOCCERCOURT Court = {7, 32, 63, 42, 67, 64, 66, 37, 65};
+	static const SOCCERCOURT Court = {7, 32, 63, 42, 67, 64, 66, 37, 65, 37, 62};
 	return Court;
 }
 
