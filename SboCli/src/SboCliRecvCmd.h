@@ -22,6 +22,14 @@ extern BOOL		IsPuzzleSeated			(void);														/* 落ち物パズルの席�
 extern void		PuzzlePredictKey		(BYTE byKey, DWORD dwSerial);																	/* 落ち物パズルの先読み（キーを送った時に、座っている本人の落ち物を先に動かす） */
 extern BOOL		GetLandState			(PCMDPARA_LANDSTATE pOut, DWORD *pdwRecvTime);												/* 土地取りすごろくの重ね描きの状態（遊んでいる間・観戦中だけ TRUE。pdwRecvTime=届いた時刻） */
 extern BOOL		GetPuzzleState			(int nIdx, PCMDPARA_PUZZLESTATE pOut, const BYTE **ppBoard, BOOL *pbOver);			/* 落ち物パズルの重ね描きの状態（nIdx は 0〜PUZZLE_VIEW_MAX-1。見えている台とゲームオーバー後の少しの間だけ TRUE） */
+typedef struct _PUZZLEREPLAYDRAW {
+	BOOL		bReplay;							/* リプレイ再生中の台（遊んでいる台と同じに描き、右下に再生中の表示を出す） */
+	BYTE		bySeatHint;							/* 自分が座る場所に立っている時の案内（PUZZLEIDLE_SEAT・PUZZLEIDLE_FREE の bit） */
+	int			nRank;								/* リプレイ内の順位 */
+	char		szName[PUZZLEREPLAY_NAME];			/* 記録したプレイヤー名 */
+	char		szDate[PUZZLEREPLAY_DATE];			/* 記録した日時 */
+} PUZZLEREPLAYDRAW, *PPUZZLEREPLAYDRAW;
+extern void		GetPuzzleReplay			(int nIdx, PPUZZLEREPLAYDRAW pOut, BOOL *pbOver);											/* GetPuzzleState で取れた台のリプレイ再生の情報（再生中でなければ bReplay=FALSE。座る場所に立っていれば *pbOver を FALSE にする） */
 /* SBOじゃん（クライアント側の卓の状態・操作） */
 #define JAN_OP_MAX			(8)			/* 操作の行のボタンの最大数（ツモ・ロン・そろい・組そろい3・見送り） */
 #define JANKEY_LEFT			(1)			/* JanKeyInput の引数 */

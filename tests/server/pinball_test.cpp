@@ -2,6 +2,8 @@
    g++ -std=c++11 -O1 -I. tests/server/pinball_test.cpp -o /tmp/pinball_test && /tmp/pinball_test */
 #include <stdio.h>
 #include "common/Pinball.h"
+#include "common/PinballReplay.h"
+#include <map>
 /* サブゲーム情報の既定値・丸めは、SUBGAME_PINBALLINFO と同じ項目名の構造体なら使える（TypedefCommon.h は要らない） */
 #define PINBALLINFO_VERSION		(4)
 #define PINBALLINFO_BOARDS		(8)
@@ -105,6 +107,60 @@ static void RandomPlay(unsigned int dwSeed, int nSteps, int *pnDrains)
 			CHECK (g.nX < T.nLaneL - PB_BALL_R / 2 || g.nX > T.nLaneL + PB_BALL_R / 2);
 		}
 	}
+}
+
+
+/* ゲームの状態の要約（毎ステップ同じかを比べる） */
+static unsigned int PbHash(const PinballGame &g)
+{
+	unsigned int h = 2166136261u;
+	const int an[] = { g.nX, g.nY, g.nVx, g.nVy, g.nAngL, g.nAngR, g.bHoldL, g.bHoldR, (int)g.nTargetMask, (int)g.dwScore,
+		g.nBallsLeft, g.nCombo, g.nSaveSteps, g.nPhase, g.nStall, (int)g.dwStep };
+	for (size_t i = 0; i < sizeof (an) / sizeof (an[0]); i ++) {
+		h = (h ^ (unsigned int)an[i]) * 16777619u;
+	}
+	return h;
+}
+
+/* サーバーと同じやり方で遊ぶ：経過ミリ秒を不規則に分けて Update に渡し、入力は Update の間に反映して PinballReplayRec に記録する
+   （サーバーの PinballKey と同じ：dwStep は反映した時点の Game.dwStep）。Update ごとのステップ数と状態の要約を mapHash に残す */
+static void LivePlay(unsigned int dwSeed, const PinballConfig *pCfg, const PinballShape *pShape, PinballReplayRec *pRec, std::map<unsigned int, unsigned int> *pmapHash, int nMaxMs)
+{
+	PinballGame g;
+	int nChargeMs = 0, bCharging = 0, nWait = 0, nMs;
+
+	s_dwRnd = dwSeed;
+	g.Start (pCfg, pShape);
+	pRec->Clear ();
+	for (nMs = 0; (nMs < nMaxMs) && (g.nPhase != PB_PHASE_OVER); ) {
+		unsigned int dwDt = 1 + Rnd () % 40;
+		nMs += (int)dwDt;
+		g.Update (dwDt);
+		pmapHash->insert (std::make_pair (g.dwStep, PbHash (g)));		/* 同じステップで入力を反映する前の状態（最初の 1 回だけ。再生は入力を次のステップの前に反映する） */
+		if (g.nPhase == PB_PHASE_OVER) {
+			break;
+		}
+		/* 入力（ときどき） */
+		if ((Rnd () % 12) == 0) {
+			int bR = Rnd () & 1, bOn = Rnd () & 1;
+			g.SetFlipper (bR, bOn);
+			pRec->Add (g.dwStep, bR ? (bOn ? PBR_KEY_RIGHT_DOWN : PBR_KEY_RIGHT_UP) : (bOn ? PBR_KEY_LEFT_DOWN : PBR_KEY_LEFT_UP), 0);
+		}
+		if (g.nPhase == PB_PHASE_READY) {
+			if (!bCharging && (++ nWait > (int)(Rnd () % 20))) {
+				bCharging = 1; nChargeMs = 0; nWait = 0;
+				pRec->Add (g.dwStep, PBR_KEY_LAUNCH_DOWN, 0);
+			} else if (bCharging) {
+				nChargeMs += (int)dwDt;
+				if (nChargeMs > 500 + (int)(Rnd () % 700)) {
+					bCharging = 0;
+					pRec->Add (g.dwStep, PBR_KEY_LAUNCH_UP, nChargeMs);
+					g.Launch (nChargeMs);
+				}
+			}
+		}
+	}
+	pmapHash->insert (std::make_pair (g.dwStep, PbHash (g)));
 }
 
 int main()
@@ -871,6 +927,167 @@ int main()
 		/* 既定の形かの判定（既定なら通信に付けない） */
 		Sh = Def; CHECK (PinballShapeIsDefault (Sh));
 		Sh.aTargetY[5] ++; CHECK (!PinballShapeIsDefault (Sh));
+	}
+
+
+	/* リプレイ：入力を記録して再生すると、毎ステップ同じ状態になる（既定の盤と、形・設定を変えた盤。物理の版も記録する） */
+	{
+		PinballConfig Cfg2;
+		PinballShape Sh2;
+		int nCase;
+
+		Cfg2.SetDefault ();
+		Cfg2.nBalls = 2; Cfg2.nSaveMs = 3000; Cfg2.nScoreBumper = 70;
+		Sh2.SetDefault ();
+		Sh2.nGravity = 7; Sh2.nEBumper = 200; Sh2.aBumperX[0] = 40; Sh2.aTargetY[1] += 6;
+		for (nCase = 0; nCase < 6; nCase ++) {
+			PinballReplayRec Rec;
+			PinballReplayData D;
+			std::map<unsigned int, unsigned int> mapHash;
+			PinballGame g2;
+			PinballReplayPlay P, P2;
+			unsigned int dwFinalScore, dwSteps = 0;
+			int bCustom = (nCase >= 3), nOk = 1;
+			std::map<unsigned int, unsigned int>::iterator it;
+
+			/* 録画（Update の区切りごとの要約を残す）。最終の得点は同じ乱数列で、もう一度遊んで取る */
+			LivePlay (1000 + nCase, bCustom ? &Cfg2 : NULL, bCustom ? &Sh2 : NULL, &Rec, &mapHash, 600 * 1000);
+			{
+				PinballReplayRec Rec2;
+				std::map<unsigned int, unsigned int> mapHash2;
+				LivePlay (1000 + nCase, bCustom ? &Cfg2 : NULL, bCustom ? &Sh2 : NULL, &Rec2, &mapHash2, 600 * 1000);
+				CHECK (mapHash2 == mapHash && Rec2.aKey.size () == Rec.aKey.size ());		/* 録画自体が決定的 */
+			}
+			CHECK (!Rec.aKey.empty () && !Rec.bOverflow);
+			D.nPhysVer = PB_PHYSICS_VER;
+			D.Cfg = bCustom ? Cfg2 : PinballConfig ();
+			if (!bCustom) D.Cfg.SetDefault ();
+			D.Shape = bCustom ? Sh2 : PinballShape ();
+			if (!bCustom) D.Shape.SetDefault ();
+			D.Shape.Clamp ();
+			D.aKey = Rec.aKey;
+			D.nBoard = 16; D.nArt = 2; D.dwSeed = 0;
+			strcpy (D.szName, "テスト"); strcpy (D.szDate, "2026/11/29 12:34");
+			/* 録画した最後の状態（最後の Update の後）の得点 */
+			dwFinalScore = 0;
+			{
+				/* 最後の区切りまでをステップで進めて得点を取る */
+				PinballReplayPlay Q;
+				unsigned int dwLast = mapHash.rbegin ()->first;
+				D.dwScore = 0;
+				Q.Start (D, 1);
+				while (Q.Game.dwStep < dwLast && !Q.bDone) Q.StepOnce ();
+				dwFinalScore = Q.Game.dwScore;
+				CHECK (Q.bDone);		/* 録画はゲームオーバーまで遊んだ */
+			}
+			D.dwScore = dwFinalScore;
+			CHECK (D.Playable ());
+			CHECK (PinballReplayVerify (D, &dwSteps));
+			/* 1 ステップずつ回して、録画した区切りごとの要約と一致する */
+			P.Start (D, 3);
+			while (!P.bDone && P.Game.dwStep < (unsigned int)PBR_STEP_MAX) {
+				P.StepOnce ();
+				it = mapHash.find (P.Game.dwStep);
+				if (it != mapHash.end () && it->second != PbHash (P.Game)) nOk = 0;
+			}
+			CHECK (nOk);
+			CHECK (P.Game.dwScore == dwFinalScore && P.Game.dwStep == dwSteps);
+			/* 時計で進める（不規則な経過ミリ秒）でも、同じ最後になる（ステップの数え方が時計に左右されない） */
+			P2.Start (D, 3);
+			s_dwRnd = 77;
+			while (!P2.bDone && P2.Game.dwStep < (unsigned int)PBR_STEP_MAX) P2.Update (1 + Rnd () % 60);
+			CHECK (P2.Game.dwScore == dwFinalScore && PbHash (P2.Game) == PbHash (P.Game));
+			/* 物理の版が違えば再生できない・変換の枠は版が合う時だけ通る */
+			{
+				PinballReplayData Old = D;
+				Old.nPhysVer = PB_PHYSICS_VER + 1;
+				CHECK (!Old.Playable () && !PinballReplayConvert (Old));
+				Old.nPhysVer = PB_PHYSICS_VER;
+				CHECK (Old.Playable () && PinballReplayConvert (Old));
+			}
+			/* 入力を欠くと再生した得点が合わない（記録の漏れを検出できる） */
+			{
+				PinballReplayData Bad = D;
+				Bad.aKey.clear ();
+				Bad.aKey.push_back (D.aKey[0]);
+				CHECK (!PinballReplayVerify (Bad));
+			}
+			/* Cfg・Shape の保存用の整数列の往復 */
+			{
+				PinballReplayData E;
+				int an[PBR_CFG_INTS], as[PBR_SHAPE_INTS];
+				D.CfgToInts (an); D.ShapeToInts (as);
+				E.CfgFromInts (an); E.ShapeFromInts (as);
+				CHECK (memcmp (&E.Cfg, &D.Cfg, sizeof (E.Cfg)) == 0 && memcmp (&E.Shape, &D.Shape, sizeof (E.Shape)) == 0);
+			}
+		}
+		/* リプレイ自身の上位 10 件：10 件未満は必ず入る・いっぱいなら最下位より高い時だけ入って押し出す・同点は古い方を残す */
+		{
+			std::vector<PinballReplayData> aList;
+			PinballReplayData R;
+			int i;
+
+			for (i = 0; i < PBR_KEEP_MAX; i ++) {
+				R.dwScore = (i == 0) ? 5 : 100 + i * 10;		/* 5 点でも 10 件未満なら入る */
+				R.nBoard = i;
+				CHECK (PinballReplayInsert (aList, R) > 0);
+			}
+			CHECK ((int)aList.size () == PBR_KEEP_MAX && aList.back ().dwScore == 5 && aList[0].dwScore == 190);
+			R.dwScore = 5; R.nBoard = 99;
+			CHECK (PinballReplayInsert (aList, R) == 0);		/* 最下位と同点は入らない */
+			R.dwScore = 4;
+			CHECK (PinballReplayInsert (aList, R) == 0);		/* 最下位より低い */
+			R.dwScore = 6; R.nBoard = 98;
+			CHECK (PinballReplayInsert (aList, R) == PBR_KEEP_MAX);		/* 最下位より高い：入って最下位（5 点）を押し出す */
+			CHECK ((int)aList.size () == PBR_KEEP_MAX && aList.back ().nBoard == 98 && aList.back ().dwScore == 6);
+			R.dwScore = 190; R.nBoard = 97;
+			CHECK (PinballReplayInsert (aList, R) == 2 && aList[0].nBoard == 9 && aList[1].nBoard == 97);		/* 同点は古い方が上 */
+			CHECK ((int)aList.size () == PBR_KEEP_MAX);
+			/* 読み込み後の整え方：順不同・多すぎても、得点順・10 件まで */
+			{
+				std::vector<PinballReplayData> aRaw;
+
+				for (i = 0; i < 14; i ++) {
+					R.dwScore = (unsigned int)((i * 5) % 14);
+					aRaw.push_back (R);
+				}
+				PinballReplayNormalize (aRaw);
+				CHECK ((int)aRaw.size () == PBR_KEEP_MAX && aRaw[0].dwScore == 13 && aRaw.back ().dwScore == 4);
+			}
+		}
+		/* 再生の順番（PinballReplayChoose）：順番は 1 位から順に最後まで行ったら 1 位へ・ランダムは範囲内・指定順位はその順位・停止と 0 件は選ばない */
+		{
+			int anRank[4] = { 1, 2, 3, 5 };		/* 版違いで 4 位が抜けた一覧（添字と順位が違ってよい） */
+			int nCur = 0, i, a;
+
+			for (i = 0; i < 9; i ++) {
+				a = PinballReplayChoose (PBREPLAY_MODE_ORDER, 0, &nCur, anRank, 4, 0);
+				CHECK (a == i % 4);
+			}
+			nCur = 99;		/* 一覧が減って続きが範囲外になっても 1 位へ戻る */
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_ORDER, 0, &nCur, anRank, 4, 0) == 0 && nCur == 1);
+			for (i = 0; i < 50; i ++) {
+				a = PinballReplayChoose (PBREPLAY_MODE_RANDOM, 0, &nCur, anRank, 4, (unsigned int)(i * 7919u + 13u));
+				CHECK (a >= 0 && a < 4);
+			}
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANDOM, 0, NULL, anRank, 4, 7) == 3);
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANK, 3, &nCur, anRank, 4, 0) == 2);
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANK, 3, &nCur, anRank, 4, 0) == 2);		/* 繰り返し：何度でも同じ */
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANK, 5, &nCur, anRank, 4, 0) == 3);
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANK, 4, &nCur, anRank, 4, 0) == -1);		/* その順位が無い */
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_STOP, 0, &nCur, anRank, 4, 0) == -1);		/* 停止 */
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_ORDER, 0, &nCur, anRank, 0, 0) == -1);		/* 0 件 */
+			CHECK (PinballReplayChoose (PBREPLAY_MODE_RANDOM, 0, &nCur, anRank, 0, 0) == -1);
+		}
+		/* 記録の上限：超えたら保存しない印 */
+		{
+			PinballReplayRec Rec;
+			int i;
+			for (i = 0; i < PBR_KEY_MAX + 5; i ++) Rec.Add (i, PBR_KEY_LEFT_DOWN, 0);
+			CHECK (Rec.bOverflow && (int)Rec.aKey.size () == PBR_KEY_MAX);
+			Rec.Clear ();
+			CHECK (!Rec.bOverflow && Rec.aKey.empty ());
+		}
 	}
 
 	/* 選べる盤（版 4）：既定は 0 件（メニューなし）。件数の丸め・名前の終端と切れた UTF-8・使わない欄の掃除・メニューの名前・乱入できる盤の判定 */
