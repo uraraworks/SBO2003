@@ -331,6 +331,16 @@ Module['sboData'] = (function () {
 		});
 		if (kind === 'subGame' && out.detail) {
 			out.detail = withoutSubGameVolatile(out.detail);
+			/* すごろくのマス（events・parts）は土地取り（byRule 2）でしか書けない。ほかのルールは変えないので戻す変更から外す */
+			if (out.detail.byRule !== 2 && (out.detail.events || out.detail.parts)) {
+				var d2 = {};
+				Object.keys(out.detail).forEach(function (k) {
+					if (k !== 'events' && k !== 'parts') {
+						d2[k] = out.detail[k];
+					}
+				});
+				out.detail = d2;
+			}
 		}
 		return out;
 	}

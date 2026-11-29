@@ -1370,6 +1370,7 @@ static void TestPinballRecord(const std::vector<int> &aLogin);
 static void TestMaze(const std::vector<int> &aLogin);
 static void TestJan(const std::vector<int> &aLogin);
 static void TestLandSugoroku(const std::vector<int> &aLogin);
+static void TestLandEventsApi(void);
 static void TestBotDeclare(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
@@ -2075,6 +2076,8 @@ static void TestWorld(void)
 	TestMaze(aLogin);
 	/* AY. 土地取りすごろく（参加→開始→サイコロ→購入→通行料→時間切れの自動→観戦→脱落→終了。ルールの単体は land_sugoroku_test.cpp） */
 	TestLandSugoroku(aLogin);
+	/* AY2. 土地取りすごろくの events をデータAPIで書く（byRule=2 だけ・START 1 件・盤が収まる・元に戻せる形） */
+	TestLandEventsApi();
 	/* AZ. BOT宣言（宣言→入場で g_dwBotOnline・ゲーム後の宣言は無視・切断で戻る） */
 	TestBotDeclare(aLogin);
 	g_aItemInfo[1]->byType = byCoinTypeBack;
@@ -22187,6 +22190,83 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	g_dwTime = dwTimeBack;
 	s_dwFakeNow = max(dwFakeBack, s_dwFakeNow);
 	(void)nConnB;
+}
+
+/* ------------------------------------------------------------------------- */
+/* AY2. 土地取りすごろくの events をデータAPI（subGame の detail.events）で書く	 */
+/*   byRule=2 だけ受け付ける・START ちょうど 1 件・x,y が 0 でない・盤（24×24）が収まる	 */
+/*   下見は書かない・parts は無視・events を省けばそのまま・ほかのルールは断る	 */
+/* ------------------------------------------------------------------------- */
+static void TestLandEventsApi(void)
+{
+	printf("== AY2. Land sugoroku events API ==\n");
+	PMAPINFO pMap = g_aMapInfo[0];
+	/* 盤が収まる位置（x,y=1 が収まる広さのマップか。データによって違うので、結果は「期待どおりか」で出す） */
+	bool bFit = (pMap->nCX >= 25 && pMap->nCY >= 25);
+	char szJson[512];
+	PSUBGAME_SUGOROKUINFO pSg = new SUBGAME_SUGOROKUINFO;
+	ZeroMemory(pSg, sizeof(SUBGAME_SUGOROKUINFO));
+	pSg->dwMapID = 0;
+	pSg->byRule = 0;
+	pSg->byMaxCount = 4;
+	PSUBGAMEINFO pInfo = new SUBGAMEINFO;
+	pInfo->byType = SUBGAMEID_SUGOROKU;
+	pInfo->pInfo = pSg;
+	int nID = g_aSubaGameInfo.Add(pInfo);
+
+	/* ルールが土地取りでない時は events・parts を渡すと断られる */
+	std::string strR = FlagGroupApi("subGame", nID, "{\"detail\":{\"events\":[{\"x\":1,\"y\":1,\"byEventType\":1}]}}");
+	bool bNg1 = strR.find("\"ok\":false") != std::string::npos && pSg->aEventInfo.GetSize() == 0;
+	strR = FlagGroupApi("subGame", nID, "{\"detail\":{\"parts\":[]}}");
+	bool bNg2 = strR.find("\"ok\":false") != std::string::npos;
+	printf("land api non-land events refused=%d parts refused=%d\n", (int)bNg1, (int)bNg2);
+
+	/* 土地取り（byRule 2）にして START 1 件。下見（bApply 0）は書かない */
+	snprintf(szJson, sizeof(szJson), "{\"detail\":{\"byRule\":2,\"events\":[{\"x\":1,\"y\":1,\"byEventType\":%d}],\"parts\":[{\"byType\":1,\"wPartsID\":5}]}}", SUBGAME_SUGOROKU_EVENT_START);
+	std::string strPv = SboWebDataApply("subGame", nID, szJson, 0, "test");
+	bool bPv = (strPv.find("\"ok\":true") != std::string::npos) == bFit && pSg->aEventInfo.GetSize() == 0 && pSg->byRule == 0 &&
+		(!bFit || strPv.find("\"x\":1,\"y\":1,\"byEventType\":1") != std::string::npos);
+	strR = FlagGroupApi("subGame", nID, szJson);
+	bool bOk = (strR.find("\"ok\":true") != std::string::npos) == bFit;
+	if (bFit) {
+		bOk = bOk && pSg->byRule == SUBGAME_SUGOROKU_RULE_LAND && pSg->aEventInfo.GetSize() == 1 && pSg->aEventInfo[0].byX == 1 && pSg->aEventInfo[0].byY == 1 &&
+			pSg->aEventInfo[0].byEventType == SUBGAME_SUGOROKU_EVENT_START && pSg->aPartsInfo.GetSize() == 0;
+	}
+	printf("land api land events preview=%d write=%d fit=%d\n", (int)bPv, (int)bOk, (int)bFit);
+	if (!bFit) {
+		/* 小さなマップでは書けない。残りの確認のため、START を直接置いて土地取りにしておく */
+		pSg->byRule = SUBGAME_SUGOROKU_RULE_LAND;
+	}
+
+	/* START が 2 件・START でない・x か y が 0・盤が収まらない・events が配列でない → 断る（events は今のまま） */
+	int nBefore = pSg->aEventInfo.GetSize();
+	const char *apszNg[] = {
+		"{\"detail\":{\"events\":[{\"x\":1,\"y\":1,\"byEventType\":1},{\"x\":2,\"y\":2,\"byEventType\":1}]}}",
+		"{\"detail\":{\"events\":[{\"x\":1,\"y\":1,\"byEventType\":2}]}}",
+		"{\"detail\":{\"events\":[]}}",
+		"{\"detail\":{\"events\":[{\"x\":0,\"y\":1,\"byEventType\":1}]}}",
+		"{\"detail\":{\"events\":[{\"x\":1,\"y\":0,\"byEventType\":1}]}}",
+		"{\"detail\":{\"events\":[{\"x\":250,\"y\":250,\"byEventType\":1}]}}",
+		"{\"detail\":{\"events\":{\"x\":1}}}",
+	};
+	int nNg = 0;
+	for (int i = 0; i < (int)(sizeof(apszNg) / sizeof(apszNg[0])); i ++) {
+		strR = FlagGroupApi("subGame", nID, apszNg[i]);
+		if (strR.find("\"ok\":false") != std::string::npos) nNg ++;
+	}
+	printf("land api refused=%d/%d events unchanged=%d\n", nNg, (int)(sizeof(apszNg) / sizeof(apszNg[0])), (int)(pSg->aEventInfo.GetSize() == nBefore));
+
+	/* events を省けば今のまま（土地取りのまま別の項目だけ変えられる） */
+	strR = FlagGroupApi("subGame", nID, "{\"detail\":{\"byMaxCount\":3}}");
+	printf("land api omit events ok=%d max=%d events=%d\n", (int)(strR.find("\"ok\":true") != std::string::npos), pSg->byMaxCount, (int)(pSg->aEventInfo.GetSize() == nBefore));
+
+	/* 土地取りをやめる（byRule 0）と、また events・parts は断られる */
+	strR = FlagGroupApi("subGame", nID, "{\"detail\":{\"byRule\":0,\"events\":[{\"x\":1,\"y\":1,\"byEventType\":1}]}}");
+	printf("land api back to normal refused=%d rule=%d\n", (int)(strR.find("\"ok\":false") != std::string::npos), pSg->byRule);
+
+	g_aSubaGameInfo.RemoveAt(nID);
+	delete pInfo;
+	delete pSg;
 }
 
 /* ------------------------------------------------------------------------- */
