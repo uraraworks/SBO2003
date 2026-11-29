@@ -18,6 +18,8 @@
  * きっかけ：台詞が "@s" の NPC（サッカー受付）に話しかけると SoccerReceptionTalk が試合を始める。
  *   受付 NPC の配置は管理者ウィンドウ・データ API から（台詞を "@s" にするだけ）。
  *   コートに人間のプレイヤーがいる間は始めない。試合中にマップから人がいなくなったら、すぐ片付ける。
+ *   選手はほかの選手・人間と重なれる（受付・得点板・ボールなどの NPC と壁は障害物）。ボールが狭い範囲から出ない「膠着」は、片方が押し手を引き、もう片方が横へ逃がす。
+ *   終わらない試合の安全装置：試合全体の時間の上限・ゴール無しの仕切り直しの連続・受付でのリセット（SoccerMatchCanReset）。どれも片付けて待機へ戻す。数値は設定の rules の調整値。
  */
 
 #pragma once
@@ -51,7 +53,7 @@ extern const SOCCERENTRY &SoccerGetEntry(void);
 /* 試合の長さ・勝ち点（組み込みの既定。設定があればサブゲーム情報の値を試合開始時に使う） */
 #define SOCCER_TIME_LIMIT_MS	(10 * 60 * 1000)				/* 試合時間（あいさつの後の最初のプレイから数える） */
 #define SOCCER_WIN_SCORE		(5)								/* 先取で終わる点 */
-#define SOCCER_JUDGE_MS			(500)							/* 指揮役の判断の間隔 */
+#define SOCCER_JUDGE_MS			(500)							/* 指揮役の判断の間隔の既定（設定の rules.judgeMs。調整値は SboSvrSoccerConfig.h） */
 
 /* チーム設定（今はコード内の既定 2 チームと、SoccerMatchStart に渡せる形） */
 struct SoccerTeam {
@@ -75,6 +77,14 @@ enum {
 	SOCCERSTATE_LEAVE											/* 退場：登場場所へ歩いて戻って消える */
 };
 
+/* 強制終了の理由（SoccerMatchGetLastForcedEnd） */
+enum {
+	SOCCER_FORCED_NONE = 0,
+	SOCCER_FORCED_TOTALTIME,									/* 試合全体の時間の上限（試合時間＋matchExtraSec）を超えた */
+	SOCCER_FORCED_RESTARTS,										/* ゴール無しの仕切り直しが restartMax 回続いた */
+	SOCCER_FORCED_RESET											/* 受付に話した人がリセットした */
+};
+
 /* SoccerMatchStart の結果 */
 enum {
 	SOCCER_START_OK = 0,										/* 始めた */
@@ -88,7 +98,7 @@ enum {
 
 extern SoccerTeam SoccerTeamDefault(int nTeam);									/* 既定のチーム（0=あか・1=あお） */
 extern int  SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1);	/* 試合を始める（SOCCER_START_*）。チーム 0 は左のゴールを守って右へ攻める。始める時に、保留中のコート・ルールの設定へ切り替える */
-extern void SoccerMatchProc(void);												/* 周期処理（メインループから毎回呼ぶ。判断は SOCCER_JUDGE_MS ごと） */
+extern void SoccerMatchProc(void);												/* 周期処理（メインループから毎回呼ぶ。判断は judgeMs ごと） */
 extern void SoccerMatchAbort(void);												/* 試合を今すぐ片付ける（選手を消してボールを定位置へ） */
 extern BOOL SoccerMatchIsPlayer(PCHARINFO pChar);								/* 試合中の選手か（試合中の選手は指揮役に従う） */
 
@@ -120,4 +130,9 @@ extern int  SoccerMatchGetPlayerCount(void);									/* 今いる選手の数 */
 extern DWORD SoccerMatchGetElapsed(void);										/* プレイを始めてからの経過（ミリ秒。始まる前は 0） */
 extern int  SoccerMatchGetKickoff(void);										/* 次に（今）キックオフするチーム */
 extern int  SoccerMatchGetStallCount(void);										/* ボールが動かず仕切り直した回数 */
+extern int  SoccerMatchGetStalemate(void);										/* 膠着中か（1=膠着中） */
+extern int  SoccerMatchGetStalemateCount(void);									/* 膠着とみなした回数（試合の間の合計） */
+extern int  SoccerMatchGetRestartRun(void);										/* ゴール無しで連続して仕切り直した回数 */
+extern int  SoccerMatchGetLastForcedEnd(void);									/* 最後の強制終了の理由（SOCCER_FORCED_*。始めると 0 に戻る） */
+extern BOOL SoccerMatchCanReset(void);											/* 受付に話してリセットできる状態か（試合中・コートに人間がいない・試合が resetAfterSec 以上続いている） */
 extern int  SoccerMatchGetNoticeFlags(void);									/* 残り時間の案内を済ませたか（1=残り5分 2=残り1分） */

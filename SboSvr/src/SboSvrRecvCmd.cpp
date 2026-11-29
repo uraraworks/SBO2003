@@ -8208,7 +8208,8 @@ BOOL CharPushByChar(PCHARINFO pChar, PCHARINFO pCharPush)
 			if (dwTmp != -1) {
 				PCHARINFO pCharCheck = g_aCharInfo[dwTmp];
 				if (pCharPush->dwTblID != pCharCheck->dwTblID) {
-					if (pCharCheck->byNpcType != NPCTYPE_NOBLOCK) {
+					/* サッカー選手とは重なれる（押されたボールは選手のいるマスにも入る。選手に押し返されて動けなくなるのを避ける） */
+					if ((pCharCheck->byNpcType != NPCTYPE_NOBLOCK) && (pCharCheck->byNpcType != NPCTYPE_SOCCER)) {
 						/* 跳ね返りチェック */
 						pCharPush->byDirection = abyDirectionTbl[pCharPush->byDirection];
 						x = pCharPush->dwX + anPosAddTblX[pCharPush->byDirection];

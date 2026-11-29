@@ -291,10 +291,10 @@ NPC の選手 3 対 3 の自動の試合（`docs/soccer.md`）の設定です。
   元に戻す・しおりで戻すと、足したサッカーは止まります。`byType` 0 の枠はサッカーにして使い回せます。管理者ウィンドウのサブゲーム情報には種別だけ出て、そこでは編集できません（受け付けません）。
 - `detail` の項目（入れ子。書いた項目だけ変わる）
   - `court`: `mapId`（コートのマップ。既定 7）・`x1`・`y1`・`x2`・`y2`（床の範囲。既定 32,63,42,67）・`goalY1`・`goalY2`（左右のゴールの縦の範囲。既定 64,66）・`ballX`・`ballY`（ボールの定位置。既定 37,65）・`gateX`・`gateY`（入口。床の外で床に隣り合うマス。既定 37,62）・`spawnY`・`spawnX0`・`spawnX1`（登場場所。既定 69・36・38）・`scoreY`（得点板 NPC の行。既定 62）
-  - `rules`: `byWinScore`（先取点 1〜99。既定 5）・`timeSec`（試合時間の秒 30〜3600。既定 600）・`noticeFive`・`noticeOne`（残り 5 分・1 分の案内 0/1。既定 1）
+  - `rules`: `byWinScore`（先取点 1〜99。既定 5）・`timeSec`（試合時間の秒 30〜3600。既定 600）・`noticeFive`・`noticeOne`（残り 5 分・1 分の案内 0/1。既定 1）。調整値（省くと既定。次の判断・次の試合から効く）: `judgeMs`（判断の間隔 ms 300〜5000。既定 500）・`enterSec`（登場の待ち秒 5〜600。30）・`lineupSec`（整列の待ち秒 2〜600。10）・`leaveSec`（退場の待ち秒 5〜600。30）・`stallSec`（ボールが動かず仕切り直す秒 5〜600。20）・`stalemateSec`（膠着とみなす秒 2〜300。6）・`stalemateRange`（膠着の狭い範囲 1〜10。2）・`stalemateRestartSec`（膠着から仕切り直す秒 5〜600。20）・`yieldBeats`（押し手を引く拍数 1〜200。8）・`restartMax`（連続の仕切り直しで打ち切る回数 1〜99。5）・`matchExtraSec`（試合全体の上限＝timeSec＋この秒 30〜3600。240）・`resetAfterSec`（受付でリセットできる経過秒 30〜3600。180）
   - `teams`（配列で丸ごと置き換え。2〜4 個。`[]` で既定の 2 チーム）: `name`（31 バイトまで）・`wGrpID`（選手の絵。既定 2）・`tacticId`（作戦の番号。既定 1。`tactics` にあるものだけ）
   - `tactics`（配列で丸ごと置き換え。8 個まで。`[]` で既定の 2 種）: `id`（0〜9999）・`name`・`desc`・`roles`（役割名 1〜3 個）・`params`（持ち場。`<名前>X`・`<名前>Y` の整数）・`rules`（**最大 32 個**。上から見て条件が全部当てはまった最初の 1 つを採る）。ルールは `{"name":…,"when":[{"type":条件の名前,"role":…,"value":…,"not":…}],"do":[役割ごとの行動（行動の名前か {"act":…,"param":…}）]}`。
-    条件は `ballOwn`・`ballEnemy`・`ballWall`・`ballCenter`・`pusherOwn`・`pusherEnemy`・`pusherNone`・`nearest`・`remainLe`・`remainGe`・`diffGe`・`diffLe`、行動は `wait`・`pushAround`・`tap`・`receive`・`switchPush`・`waitReturn`・`hold`・`cutBack` だけ（意味と既定の作戦 2 種は `docs/soccer.md`）。
+    条件は `ballOwn`・`ballEnemy`・`ballWall`・`ballCenter`・`pusherOwn`・`pusherEnemy`・`pusherNone`・`nearest`・`remainLe`・`remainGe`・`diffGe`・`diffLe`・`stalemate`（膠着中。`value` 1=引く側・2=逃がす側）、行動は `wait`・`pushAround`・`tap`・`receive`・`switchPush`・`waitReturn`・`hold`・`cutBack`・`sidePush`（横へ逃がす） だけ（意味と既定の作戦 2 種は `docs/soccer.md`）。
 - 範囲の外・知らない項目名・**知らない条件／行動の名前**・ルール 33 個以上・役割より多い行動・`roles` に無い `nearest` の役割・作戦に無い `tacticId`・コートの組み合わせの矛盾は、書き込む前（下見の時点）に断って理由を返します。
 - 設定を変えると、**作戦の表はすぐ**（試合中でも次の判断から）入れ替わり、コート・登場場所・ルール・チームは **次の試合開始から** 新しい値になります（再起動は要りません）。
 
