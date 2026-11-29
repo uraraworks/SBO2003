@@ -2817,6 +2817,32 @@ pinrec after load addLow=0 addHigh=1
 pinrec api scores=1 streaks=1 max=1 top=1 date=1
 pinrec board empty text=2
 pinrec done
+== AV7. Pinball board select ==
+pinboard infos b=0,1 t=2,3,4,5
+pinboard A menu1 talk=1 seated=0 one=1 name=1 mark=0
+pinboard A menu2 talk=1 seated=0 two=1 name=1 skipped=0
+pinboard A allow-ask talk=1 seated=0 text=1
+pinboard A seated=1 gravity=3 vs=0 seats=1
+pinboard B menu1 seated=0 mark=0
+pinboard B other-board talk=1 join-ask=0 allow-ask=1 seated=0
+pinboard B solo seated=1 gravityA=3 gravityB=7 vsA=0 vsB=0 seats=2
+pinboard B left seated=0 seats=1
+pinboard B2 menu2 mark=1 seated=0
+pinboard B2 join-ask talk=1 text=1 seated=0
+pinboard B2 versus seated=1 gravityA=3 gravityB=3 vsA=1 vsB=1 seats=2
+pinboard all left seats=0
+pinboard A cancel seated=0 seats=0 stray=0 msg=1 sys=1 again=0
+pinboard legacy A ask talk=1 seated=0
+pinboard legacy A yes-once seated=1
+pinboard legacy B ask talk=1 seated=0
+pinboard legacy B yes-once seated=1
+pinboard legacy versus gravityA=4 gravityB=6 vsA=1 vsB=1
+pinboard first-board seated=1 gravity=7
+pinboard load ok=1 count=3 info=0,9999,1 name=もり,ゆうれい,うみ ver=4
+pinboard api add ok=1 get=1,1,1 size=1
+pinboard api bad9=1 ref=1 name=1 self=1
+pinboard api after count=1 info0=0 name=もり
+pinboard done seats=0 idle=0
 == AW. SBO Janjan table ==
 jan subgame add ok=1 info=1 ticket=1 x2 cpu=2
 jan speech no=1 old=-1 none=-1
@@ -3085,11 +3111,14 @@ maze done seats=0 idleTables=0
 == AY. Land sugoroku ==
 land join players=2 state=3
 land recruiting state=3 land=0
+land idle C got=1 count+1 kind=2 players=0 me=255 origin=0,0 cells=28 owned=0 town=24 named=24 A+0
+land idle not resent C+1
 land start land=1 state=8 turn=0 phase=0 players=2 gold=1500,1500
 land start corners A=0,0 B=2,0
 land start msg=1 turnmsg=1 stateA=1
+land watcher live at start got=1 count+1 kind=1 players=2 viewer=1
 land late join players=2 viewers=0
-land viewer players=2 viewers=1 state+1
+land viewer players=2 viewers=1 state+2
 land B dice phase=0 turn=0
 land A dice phase=1 state=7 steps>0=1 roll msg=1
 land A waits first step phase=1
@@ -3116,6 +3145,10 @@ land B back to reception=1 notNone=1
 land result state=9 land=1
 land closed state=0 land=0 players=0 viewers=0 A=0 C=0
 land A back to reception=1
+land idle again A=1,kind=2,+1 C=1,kind=2,+1 players=0 owned=0
+land leave near+0 far kind=0 +1
+land far silent +0
+land return kind=2 +1
 == AY2. Land sugoroku events API ==
 land api non-land events refused=1 parts refused=1
 land api land events preview=1 write=1 fit=1

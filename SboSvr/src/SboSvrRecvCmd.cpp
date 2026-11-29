@@ -10333,6 +10333,9 @@ void RecvDataProcSUBGAMEINFO(PBYTE pData, DWORD dwDataSize)
 
 			if (s_dwRecvSize >= sizeof (CMDPARA_DATA1) + sizeof (SUBGAME_PINBALLINFOSAVE)) {
 				CopyMemory (pPinball, pPinballRecv, sizeof (SUBGAME_PINBALLINFOSAVE));
+			} else if (s_dwRecvSize >= sizeof (CMDPARA_DATA1) + offsetof (SUBGAME_PINBALLINFOSAVE, byBoardCount)) {
+				/* 版 4 より前の管理者ウィンドウ：選べる盤を知らないので、前の項目だけ写し、選べる盤は今のまま残す */
+				CopyMemory (pPinball, pPinballRecv, offsetof (SUBGAME_PINBALLINFOSAVE, byBoardCount));
 			} else if (s_dwRecvSize >= sizeof (CMDPARA_DATA1) + offsetof (SUBGAME_PINBALLINFOSAVE, byArt)) {
 				/* 版 3 より前の管理者ウィンドウ：盤の形・絵のセットを知らないので、前の項目だけ写し、盤の形・絵は今のまま残す */
 				CopyMemory (pPinball, pPinballRecv, offsetof (SUBGAME_PINBALLINFOSAVE, byArt));

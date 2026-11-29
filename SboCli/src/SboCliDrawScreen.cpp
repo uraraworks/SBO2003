@@ -3006,6 +3006,7 @@ static void DrawMaze(int nX, int nY, BOOL bTop)
 /*		 下の層（bTop=FALSE。キャラより前＝地図のパーツの後）がマスの上の重ね描き、					 */
 /*		 上の層（bTop=TRUE。ウィンドウの下）が帯HUD（各自の所持金・周回・手番・残り時間）。		 */
 /*		 切り取りは落ち物パズルと同じ（画面にかかる分だけ描く）。									 */
+/*		 開始前（待機中）の盤（LANDSTATE_IDLE。参加者 0・全部未購入）も同じ描き方。帯は「参加待ち」だけ	 */
 /*		 素材（land_cells.png のコマ絵・land_ui.png の枠・旗・ポインタ・サイコロ）が読めていれば		 */
 /*		 コマの背景に絵、帯HUD に 9 スライス枠・ポインタ・サイコロの目を描く。読めない時は単色と文字だけ	 */
 /* ========================================================================= */
@@ -3083,7 +3084,7 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 	const int nTextW = 336;						/* 文字の欄の幅。その右に 28 コマの一覧（輪）を置く */
 	const int nRing = 9;						/* 一覧の 1 コマの大きさ（8 ドットの四角＋すきま 1） */
 	int nWidth, x0, y0, nPad, nTitleH, nHeight;
-	BOOL bMyTurn;
+	BOOL bMyTurn, bIdle;
 
 	if ((g_nMyCharID < 0) || (g_nMyCharID >= g_aCharInfo.GetSize ()) || !GetLandState (&St, &dwRecv)) {
 		return;
@@ -3099,7 +3100,9 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 	}
 
 	bArt = LandArtReady ();
-	bMyTurn = (St.byMe == St.byTurn) && (St.byPhase == LANDPHASE_ROLL);
+	/* 開始前（待機中）の盤：参加者 0。帯は「参加待ち」の 1 行だけにして、マスの重ね描きと 28 コマの一覧は同じに出す */
+	bIdle = (St.byPlayers == 0);
+	bMyTurn = !bIdle && (St.byMe == St.byTurn) && (St.byPhase == LANDPHASE_ROLL);
 	nPad = bArt ? 6 : 4;
 	nTitleH = bArt ? 24 : 16;
 	nWidth = nTextW + 8 * nRing + 5 + (bArt ? 4 : 0);
@@ -3252,14 +3255,18 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 		if (!bArt) {
 			PuzFrame (hDC, x0, y0, nWidth, nHeight, RGB (230, 200, 120), 150);
 		}
-		if (St.byPhase == LANDPHASE_OVER) {
+		if (bIdle) {
+			_snprintf (szTmp, sizeof (szTmp) - 1, "土地取り　参加待ち（%d周で終了）", (int)St.wMaxLaps);
+		} else if (St.byPhase == LANDPHASE_OVER) {
 			_snprintf (szTmp, sizeof (szTmp) - 1, "土地取り　ゲーム終了！");
 		} else {
 			_snprintf (szTmp, sizeof (szTmp) - 1, "土地取り　%d周で終了　%sの番", (int)St.wMaxLaps, St.aPlayer[St.byTurn].szName);
 		}
 		szTmp[sizeof (szTmp) - 1] = 0;
 		PuzText (hDC, x0 + 8, y0 + nPad + (bArt ? 5 : 0), szTmp, RGB (255, 235, 120), 14, FALSE);
-		if ((St.byPhase == LANDPHASE_ROLL) || (St.byPhase == LANDPHASE_BUY)) {
+		if (bIdle) {
+			/* 待機中は残り時間・出目を出さない */
+		} else if ((St.byPhase == LANDPHASE_ROLL) || (St.byPhase == LANDPHASE_BUY)) {
 			_snprintf (szTmp, sizeof (szTmp) - 1, "残り%d秒", nSec);
 			szTmp[sizeof (szTmp) - 1] = 0;
 			PuzText (hDC, x0 + nTextW - 8 - 60, y0 + nPad + (bArt ? 5 : 0), szTmp, (nSec <= 10) ? RGB (255, 130, 110) : RGB (255, 255, 255), 14, FALSE);
@@ -3350,7 +3357,7 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 		/* 残り秒が減るので、秒が変わったら次も描き直す（毎フレームは描かない） */
 		{
 			static int s_nLandSec = -1;
-			if (((St.byPhase == LANDPHASE_ROLL) || (St.byPhase == LANDPHASE_BUY)) && (nSec != s_nLandSec)) {
+			if (!bIdle && ((St.byPhase == LANDPHASE_ROLL) || (St.byPhase == LANDPHASE_BUY)) && (nSec != s_nLandSec)) {
 				g_bDraw = TRUE;
 			}
 			s_nLandSec = nSec;
