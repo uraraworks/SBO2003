@@ -346,6 +346,9 @@ static void MakeInfo(LPSTR pszInfo)
 					g_nSelectSubGameID);
 		}
 		break;
+	case SUBGAMEID_SOCCER:		/* サッカー（設定は入れ子の配列があるので、この窓には出さない。データ API で編集する） */
+		wsprintf (szTmp, "データ API・MCP で編集します。\n（docs/soccer.md）\n");
+		break;
 	case SUBGAMEID_JANJAN:		/* SBOじゃん */
 		{
 			PSUBGAME_JANJANINFOSAVE pInfo = (PSUBGAME_JANJANINFOSAVE)g_pSubGameInfo->pInfo;

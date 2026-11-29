@@ -1,0 +1,1042 @@
+/* ========================================================================= */
+/* ファイル名：	SboSvrSoccerConfig.cpp										 */
+/* 概要：		サッカーの設定（サブゲーム情報 SUBGAMEID_SOCCER）の検証・保存形式・反映 */
+/* 作成日：		2026/11/29													 */
+/* ========================================================================= */
+/* 仕様は SboSvrSoccerConfig.h と docs/soccer.md を参照 */
+#include "include.h"
+#include "Glbldata.h"
+#include "CharProc/CharProcSOCCER.h"
+#include "SboSvrSoccerTactic.h"
+#include "SboSvrSoccerConfig.h"
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+#include <map>
+
+using DungeonGen::JVal;
+
+/* ========================================================================= */
+/* 実行側の今の値																 */
+/* ========================================================================= */
+
+namespace {
+
+SOCCERCOURT					s_Court;										/* 今のコート（試合の間は変わらない） */
+SOCCERENTRY					s_Entry;										/* 今の登場場所 */
+SOCCERCOURT					s_CourtPending;									/* 保留中（次の試合開始で今の値になる） */
+SOCCERENTRY					s_EntryPending;
+bool						s_bPendingDirty = false;
+bool						s_bInit = false;
+int							s_nWinScore = SOCCER_WIN_SCORE;
+DWORD						s_dwTimeLimitMs = SOCCER_TIME_LIMIT_MS;
+BOOL						s_bNoticeFive = TRUE;
+BOOL						s_bNoticeOne = TRUE;
+std::vector<SoccerTeam>		s_aTeam;										/* 設定のチーム（空 = 既定の 2 チーム） */
+bool						s_bActive = false;								/* サブゲーム情報の設定を使っている */
+
+void Init(void)
+{
+	if (!s_bInit) {
+		s_Court = s_CourtPending = SoccerGetCourtDefault ();
+		s_Entry = s_EntryPending = SoccerGetEntryDefault ();
+		s_bInit = true;
+	}
+}
+
+/* 設定 → コート・登場場所 */
+void InfoToCourt(const SUBGAME_SOCCERINFO *p, SOCCERCOURT &C, SOCCERENTRY &E)
+{
+	C.dwMapID = p->dwMapID;
+	C.nX1 = p->wX1;			C.nY1 = p->wY1;
+	C.nX2 = p->wX2;			C.nY2 = p->wY2;
+	C.nGoalY1 = p->wGoalY1;	C.nGoalY2 = p->wGoalY2;
+	C.nBallX = p->wBallX;	C.nBallY = p->wBallY;
+	C.nGateX = p->wGateX;	C.nGateY = p->wGateY;
+	C.nScoreY = p->wScoreY;
+	E.nSpawnY = p->wSpawnY;
+	E.anSpawnX[0] = p->wSpawnX0;
+	E.anSpawnX[1] = p->wSpawnX1;
+	/* 後ろの選手が並ぶ向きは、チーム 0 が左側なら左へ・右側なら右へ（チーム 1 は逆） */
+	E.anSpawnStep[0] = (p->wSpawnX0 <= p->wSpawnX1) ? -1 : 1;
+	E.anSpawnStep[1] = -E.anSpawnStep[0];
+}
+
+} /* namespace */
+
+const SOCCERCOURT &SoccerGetCourt(void)
+{
+	Init ();
+	return s_Court;
+}
+
+const SOCCERENTRY &SoccerGetEntry(void)
+{
+	Init ();
+	return s_Entry;
+}
+
+/* ========================================================================= */
+/* JSON の部品																	 */
+/* ========================================================================= */
+
+namespace {
+
+JVal MakeNum(double n)
+{
+	JVal v;
+	v.t = JVal::NUM;
+	v.n = n;
+	return v;
+}
+
+JVal MakeStr(const std::string &s)
+{
+	JVal v;
+	v.t = JVal::STR;
+	v.s = s;
+	return v;
+}
+
+JVal MakeBool(bool b)
+{
+	JVal v;
+	v.t = JVal::BOOL_;
+	v.b = b;
+	return v;
+}
+
+JVal MakeArr(void)
+{
+	JVal v;
+	v.t = JVal::ARR;
+	return v;
+}
+
+JVal MakeObj(void)
+{
+	JVal v;
+	v.t = JVal::OBJ;
+	return v;
+}
+
+void Add(JVal &Obj, const char *pszKey, const JVal &v)
+{
+	Obj.o.push_back (std::make_pair (std::string (pszKey), v));
+}
+
+std::string Num(int n)
+{
+	char sz[32];
+
+	snprintf (sz, sizeof (sz), "%d", n);
+	return sz;
+}
+
+/* 項目名の並びに無いキーがあれば断る */
+BOOL CheckKeys(const JVal &Obj, const char *const *apszKey, const std::string &strPath, std::string &strErr)
+{
+	size_t i;
+	int j;
+
+	for (i = 0; i < Obj.o.size (); i ++) {
+		BOOL bFound = FALSE;
+
+		for (j = 0; apszKey[j]; j ++) {
+			if (Obj.o[i].first == apszKey[j]) {
+				bFound = TRUE;
+				break;
+			}
+		}
+		if (!bFound) {
+			strErr = strPath + Obj.o[i].first + " は知らない項目です";
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+/* 整数（範囲つき） */
+BOOL GetInt(const JVal &v, int nMin, int nMax, int &n, const std::string &strPath, std::string &strErr)
+{
+	if ((v.t != JVal::NUM) || (v.n != floor (v.n))) {
+		strErr = strPath + " は整数で指定してください";
+		return FALSE;
+	}
+	if ((v.n < nMin) || (v.n > nMax)) {
+		strErr = strPath + " は " + Num (nMin) + "〜" + Num (nMax) + " にしてください";
+		return FALSE;
+	}
+	n = (int)v.n;
+	return TRUE;
+}
+
+/* 0/1 か true/false */
+BOOL GetFlag(const JVal &v, int &n, const std::string &strPath, std::string &strErr)
+{
+	if (v.t == JVal::BOOL_) {
+		n = v.b ? 1 : 0;
+		return TRUE;
+	}
+	return GetInt (v, 0, 1, n, strPath, strErr);
+}
+
+/* 名前の文字列（空でない・長さの上限・制御文字なし） */
+BOOL GetName(const JVal &v, size_t nMax, BOOL bAllowEmpty, std::string &str, const std::string &strPath, std::string &strErr)
+{
+	size_t i;
+
+	if (v.t != JVal::STR) {
+		strErr = strPath + " は文字列で指定してください";
+		return FALSE;
+	}
+	if (v.s.empty () && !bAllowEmpty) {
+		strErr = strPath + " は空にできません";
+		return FALSE;
+	}
+	if (v.s.size () > nMax) {
+		strErr = strPath + " は " + Num ((int)nMax) + " バイト以内にしてください";
+		return FALSE;
+	}
+	for (i = 0; i < v.s.size (); i ++) {
+		if ((unsigned char)v.s[i] < 0x20) {
+			strErr = strPath + " に制御文字は使えません";
+			return FALSE;
+		}
+	}
+	str = v.s;
+	return TRUE;
+}
+
+} /* namespace */
+
+/* ========================================================================= */
+/* 作戦の表（JSON ⇔ SOCCERTACTIC）											 */
+/* ========================================================================= */
+
+namespace {
+
+/* 使える条件の名前を並べた文字列（断る時の案内） */
+std::string CondNames(void)
+{
+	std::string str;
+	int i;
+
+	for (i = 0; i < SCOND_MAX; i ++) {
+		str += (i ? ", " : "");
+		str += SoccerCondName (i);
+	}
+	return str;
+}
+
+std::string ActNames(void)
+{
+	std::string str;
+	int i;
+
+	for (i = 0; i < SACT_MAX; i ++) {
+		str += (i ? ", " : "");
+		str += SoccerActName (i);
+	}
+	return str;
+}
+
+BOOL ReadCond(const JVal &v, const std::vector<std::string> &aRole, SOCCERCOND &Cond, const std::string &strPath, std::string &strErr)
+{
+	static const char *const apszKey[] = { "type", "role", "value", "not", NULL };
+	const JVal *p;
+	int n;
+
+	if (v.t != JVal::OBJ) {
+		strErr = strPath + " はオブジェクトで指定してください";
+		return FALSE;
+	}
+	if (!CheckKeys (v, apszKey, strPath + ".", strErr)) {
+		return FALSE;
+	}
+	p = v.Get ("type");
+	if ((p == NULL) || (p->t != JVal::STR)) {
+		strErr = strPath + ".type は条件の名前（文字列）で指定してください";
+		return FALSE;
+	}
+	Cond.nType = SoccerCondFromName (p->s.c_str ());
+	if (Cond.nType < 0) {
+		strErr = strPath + ".type の「" + p->s + "」は知らない条件です（使えるのは " + CondNames () + "）";
+		return FALSE;
+	}
+	Cond.strRole.clear ();
+	if ((p = v.Get ("role")) != NULL) {
+		if (!GetName (*p, SOCCERCFG_NAME_MAX, TRUE, Cond.strRole, strPath + ".role", strErr)) {
+			return FALSE;
+		}
+	}
+	if (Cond.nType == SCOND_NEAREST) {
+		size_t i;
+		BOOL bFound = FALSE;
+
+		for (i = 0; i < aRole.size (); i ++) {
+			if (aRole[i] == Cond.strRole) {
+				bFound = TRUE;
+			}
+		}
+		if (!bFound) {
+			strErr = strPath + ".role の「" + Cond.strRole + "」は、この作戦の roles にありません";
+			return FALSE;
+		}
+	}
+	Cond.nValue = 0;
+	if ((p = v.Get ("value")) != NULL) {
+		if (!GetInt (*p, -9999, 9999, Cond.nValue, strPath + ".value", strErr)) {
+			return FALSE;
+		}
+	}
+	Cond.bNot = false;
+	if ((p = v.Get ("not")) != NULL) {
+		if (!GetFlag (*p, n, strPath + ".not", strErr)) {
+			return FALSE;
+		}
+		Cond.bNot = (n != 0);
+	}
+	return TRUE;
+}
+
+BOOL ReadAction(const JVal &v, SOCCERACTION &Act, const std::string &strPath, std::string &strErr)
+{
+	static const char *const apszKey[] = { "act", "param", NULL };
+	const JVal *p;
+	std::string strAct;
+
+	/* 名前だけ（文字列）でも書ける */
+	if (v.t == JVal::STR) {
+		strAct = v.s;
+		Act.strParam.clear ();
+	} else if (v.t == JVal::OBJ) {
+		if (!CheckKeys (v, apszKey, strPath + ".", strErr)) {
+			return FALSE;
+		}
+		p = v.Get ("act");
+		if ((p == NULL) || (p->t != JVal::STR)) {
+			strErr = strPath + ".act は行動の名前（文字列）で指定してください";
+			return FALSE;
+		}
+		strAct = p->s;
+		Act.strParam.clear ();
+		if ((p = v.Get ("param")) != NULL) {
+			if (!GetName (*p, SOCCERCFG_NAME_MAX, TRUE, Act.strParam, strPath + ".param", strErr)) {
+				return FALSE;
+			}
+		}
+	} else {
+		strErr = strPath + " は行動の名前かオブジェクトで指定してください";
+		return FALSE;
+	}
+	Act.nType = SoccerActFromName (strAct.c_str ());
+	if (Act.nType < 0) {
+		strErr = strPath + " の「" + strAct + "」は知らない行動です（使えるのは " + ActNames () + "）";
+		return FALSE;
+	}
+	return TRUE;
+}
+
+BOOL ReadRule(const JVal &v, const std::vector<std::string> &aRole, SOCCERRULE &Rule, const std::string &strPath, std::string &strErr)
+{
+	static const char *const apszKey[] = { "name", "when", "do", NULL };
+	const JVal *p;
+	size_t i;
+
+	if (v.t != JVal::OBJ) {
+		strErr = strPath + " はオブジェクトで指定してください";
+		return FALSE;
+	}
+	if (!CheckKeys (v, apszKey, strPath + ".", strErr)) {
+		return FALSE;
+	}
+	if ((p = v.Get ("name")) != NULL) {
+		if (!GetName (*p, SOCCERCFG_NAME_MAX * 2, TRUE, Rule.strName, strPath + ".name", strErr)) {
+			return FALSE;
+		}
+	}
+	if ((p = v.Get ("when")) != NULL) {
+		if (p->t != JVal::ARR) {
+			strErr = strPath + ".when は配列で指定してください";
+			return FALSE;
+		}
+		if (p->a.size () > (size_t)SOCCERCFG_COND_MAX) {
+			strErr = strPath + ".when の条件は最大 " + Num (SOCCERCFG_COND_MAX) + " 個までです";
+			return FALSE;
+		}
+		for (i = 0; i < p->a.size (); i ++) {
+			SOCCERCOND Cond;
+
+			if (!ReadCond (p->a[i], aRole, Cond, strPath + ".when[" + Num ((int)i) + "]", strErr)) {
+				return FALSE;
+			}
+			Rule.aCond.push_back (Cond);
+		}
+	}
+	p = v.Get ("do");
+	if ((p == NULL) || (p->t != JVal::ARR)) {
+		strErr = strPath + ".do は役割ごとの行動の配列で指定してください";
+		return FALSE;
+	}
+	if (p->a.size () > aRole.size ()) {
+		strErr = strPath + ".do の行動が roles の数（" + Num ((int)aRole.size ()) + "）より多いです";
+		return FALSE;
+	}
+	for (i = 0; i < p->a.size (); i ++) {
+		SOCCERACTION Act;
+
+		if (!ReadAction (p->a[i], Act, strPath + ".do[" + Num ((int)i) + "]", strErr)) {
+			return FALSE;
+		}
+		Rule.aAct.push_back (Act);
+	}
+	return TRUE;
+}
+
+BOOL ReadTactic(const JVal &v, SOCCERTACTIC &T, const std::string &strPath, std::string &strErr)
+{
+	static const char *const apszKey[] = { "id", "name", "desc", "roles", "params", "rules", NULL };
+	const JVal *p;
+	size_t i, j;
+	int n;
+
+	if (v.t != JVal::OBJ) {
+		strErr = strPath + " はオブジェクトで指定してください";
+		return FALSE;
+	}
+	if (!CheckKeys (v, apszKey, strPath + ".", strErr)) {
+		return FALSE;
+	}
+	p = v.Get ("id");
+	if ((p == NULL) || !GetInt (*p, 0, 9999, T.nID, strPath + ".id", strErr)) {
+		if (p == NULL) {
+			strErr = strPath + ".id（作戦の番号 0〜9999）を指定してください";
+		}
+		return FALSE;
+	}
+	if ((p = v.Get ("name")) != NULL) {
+		if (!GetName (*p, SOCCERCFG_NAME_MAX * 2, TRUE, T.strName, strPath + ".name", strErr)) {
+			return FALSE;
+		}
+	}
+	if ((p = v.Get ("desc")) != NULL) {
+		if (!GetName (*p, SOCCERCFG_DESC_MAX, TRUE, T.strDesc, strPath + ".desc", strErr)) {
+			return FALSE;
+		}
+	}
+	p = v.Get ("roles");
+	if ((p == NULL) || (p->t != JVal::ARR) || p->a.empty ()) {
+		strErr = strPath + ".roles は役割名の配列（1〜" + Num (SOCCER_TEAM_MAX) + " 個）で指定してください";
+		return FALSE;
+	}
+	if (p->a.size () > (size_t)SOCCER_TEAM_MAX) {
+		strErr = strPath + ".roles は " + Num (SOCCER_TEAM_MAX) + " 個までです（1 チームの人数）";
+		return FALSE;
+	}
+	for (i = 0; i < p->a.size (); i ++) {
+		std::string str;
+
+		if (!GetName (p->a[i], SOCCERCFG_NAME_MAX, FALSE, str, strPath + ".roles[" + Num ((int)i) + "]", strErr)) {
+			return FALSE;
+		}
+		for (j = 0; j < T.aRole.size (); j ++) {
+			if (T.aRole[j] == str) {
+				strErr = strPath + ".roles に同じ名前「" + str + "」が 2 つあります";
+				return FALSE;
+			}
+		}
+		T.aRole.push_back (str);
+	}
+	if ((p = v.Get ("params")) != NULL) {
+		if (p->t != JVal::OBJ) {
+			strErr = strPath + ".params はオブジェクト（名前→数）で指定してください";
+			return FALSE;
+		}
+		for (i = 0; i < p->o.size (); i ++) {
+			if (p->o[i].first.empty () || (p->o[i].first.size () > (size_t)SOCCERCFG_NAME_MAX)) {
+				strErr = strPath + ".params の名前は 1〜" + Num (SOCCERCFG_NAME_MAX) + " バイトにしてください";
+				return FALSE;
+			}
+			if (!GetInt (p->o[i].second, -9999, 9999, n, strPath + ".params." + p->o[i].first, strErr)) {
+				return FALSE;
+			}
+			T.mapParam[p->o[i].first] = n;
+		}
+	}
+	p = v.Get ("rules");
+	if ((p == NULL) || (p->t != JVal::ARR)) {
+		strErr = strPath + ".rules はルールの配列で指定してください";
+		return FALSE;
+	}
+	if (p->a.size () > (size_t)SOCCER_RULE_MAX) {
+		strErr = strPath + ".rules のルールは最大 " + Num (SOCCER_RULE_MAX) + " 個までです（" + Num ((int)p->a.size ()) + " 個ありました）";
+		return FALSE;
+	}
+	for (i = 0; i < p->a.size (); i ++) {
+		SOCCERRULE Rule;
+
+		if (!ReadRule (p->a[i], T.aRole, Rule, strPath + ".rules[" + Num ((int)i) + "]", strErr)) {
+			return FALSE;
+		}
+		T.aRule.push_back (Rule);
+	}
+	return TRUE;
+}
+
+BOOL ReadTactics(const JVal &Arr, std::vector<SOCCERTACTIC> &aTactic, const std::string &strPath, std::string &strErr)
+{
+	size_t i, j;
+
+	if (Arr.t != JVal::ARR) {
+		strErr = strPath + " は配列で指定してください";
+		return FALSE;
+	}
+	if (Arr.a.size () > (size_t)SOCCERCFG_TACTIC_MAX) {
+		strErr = strPath + " の作戦は最大 " + Num (SOCCERCFG_TACTIC_MAX) + " 個までです";
+		return FALSE;
+	}
+	aTactic.clear ();
+	for (i = 0; i < Arr.a.size (); i ++) {
+		SOCCERTACTIC T;
+
+		if (!ReadTactic (Arr.a[i], T, strPath + "[" + Num ((int)i) + "]", strErr)) {
+			return FALSE;
+		}
+		for (j = 0; j < aTactic.size (); j ++) {
+			if (aTactic[j].nID == T.nID) {
+				strErr = strPath + "[" + Num ((int)i) + "].id " + Num (T.nID) + " が重なっています";
+				return FALSE;
+			}
+		}
+		aTactic.push_back (T);
+	}
+	return TRUE;
+}
+
+JVal TacticToJVal(const SOCCERTACTIC &T)
+{
+	JVal Obj = MakeObj (), Arr, Prm;
+	size_t i, j;
+	std::map<std::string, int>::const_iterator it;
+
+	Add (Obj, "id", MakeNum (T.nID));
+	Add (Obj, "name", MakeStr (T.strName));
+	if (!T.strDesc.empty ()) {
+		Add (Obj, "desc", MakeStr (T.strDesc));
+	}
+	Arr = MakeArr ();
+	for (i = 0; i < T.aRole.size (); i ++) {
+		Arr.a.push_back (MakeStr (T.aRole[i]));
+	}
+	Add (Obj, "roles", Arr);
+	Prm = MakeObj ();
+	for (it = T.mapParam.begin (); it != T.mapParam.end (); ++ it) {
+		Add (Prm, it->first.c_str (), MakeNum (it->second));
+	}
+	Add (Obj, "params", Prm);
+	Arr = MakeArr ();
+	for (i = 0; i < T.aRule.size (); i ++) {
+		const SOCCERRULE &R = T.aRule[i];
+		JVal Rule = MakeObj (), When = MakeArr (), Do = MakeArr ();
+
+		Add (Rule, "name", MakeStr (R.strName));
+		for (j = 0; j < R.aCond.size (); j ++) {
+			JVal C = MakeObj ();
+
+			Add (C, "type", MakeStr (SoccerCondName (R.aCond[j].nType)));
+			if (!R.aCond[j].strRole.empty ()) {
+				Add (C, "role", MakeStr (R.aCond[j].strRole));
+			}
+			if (R.aCond[j].nValue != 0) {
+				Add (C, "value", MakeNum (R.aCond[j].nValue));
+			}
+			if (R.aCond[j].bNot) {
+				Add (C, "not", MakeBool (true));
+			}
+			When.a.push_back (C);
+		}
+		Add (Rule, "when", When);
+		for (j = 0; j < R.aAct.size (); j ++) {
+			JVal A = MakeObj ();
+
+			Add (A, "act", MakeStr (SoccerActName (R.aAct[j].nType)));
+			if (!R.aAct[j].strParam.empty ()) {
+				Add (A, "param", MakeStr (R.aAct[j].strParam));
+			}
+			Do.a.push_back (A);
+		}
+		Add (Rule, "do", Do);
+		Arr.a.push_back (Rule);
+	}
+	Add (Obj, "rules", Arr);
+	return Obj;
+}
+
+std::string TacticsToJson(const std::vector<SOCCERTACTIC> &aTactic)
+{
+	JVal Arr = MakeArr ();
+	std::string str;
+	size_t i;
+
+	for (i = 0; i < aTactic.size (); i ++) {
+		Arr.a.push_back (TacticToJVal (aTactic[i]));
+	}
+	DungeonGen::WriteJson (Arr, str);
+	return str;
+}
+
+/* ---- チーム ---- */
+
+BOOL ReadTeams(const JVal &Arr, std::vector<SoccerTeam> &aTeam, const std::string &strPath, std::string &strErr)
+{
+	static const char *const apszKey[] = { "name", "wGrpID", "tacticId", NULL };
+	size_t i;
+
+	if (Arr.t != JVal::ARR) {
+		strErr = strPath + " は配列で指定してください";
+		return FALSE;
+	}
+	if (Arr.a.size () == 1 || Arr.a.size () > (size_t)SOCCERCFG_TEAM_MAX) {
+		strErr = strPath + " のチームは 2〜" + Num (SOCCERCFG_TEAM_MAX) + " 個で指定してください（空の配列 [] なら既定の 2 チーム）";
+		return FALSE;
+	}
+	aTeam.clear ();
+	for (i = 0; i < Arr.a.size (); i ++) {
+		const JVal &v = Arr.a[i];
+		const JVal *p;
+		std::string strP = strPath + "[" + Num ((int)i) + "]";
+		SoccerTeam Team;
+		int n;
+
+		if (v.t != JVal::OBJ) {
+			strErr = strP + " はオブジェクトで指定してください";
+			return FALSE;
+		}
+		if (!CheckKeys (v, apszKey, strP + ".", strErr)) {
+			return FALSE;
+		}
+		p = v.Get ("name");
+		if ((p == NULL) || !GetName (*p, SOCCERCFG_NAME_MAX, FALSE, Team.strName, strP + ".name", strErr)) {
+			if (p == NULL) {
+				strErr = strP + ".name（チーム名）を指定してください";
+			}
+			return FALSE;
+		}
+		if ((p = v.Get ("wGrpID")) != NULL) {
+			if (!GetInt (*p, 0, 65535, n, strP + ".wGrpID", strErr)) {
+				return FALSE;
+			}
+			Team.wGrpID = (WORD)n;
+		}
+		if ((p = v.Get ("tacticId")) != NULL) {
+			if (!GetInt (*p, 0, 9999, n, strP + ".tacticId", strErr)) {
+				return FALSE;
+			}
+			Team.nTacticID = n;
+		}
+		aTeam.push_back (Team);
+	}
+	return TRUE;
+}
+
+std::string TeamsToJson(const std::vector<SoccerTeam> &aTeam)
+{
+	JVal Arr = MakeArr ();
+	std::string str;
+	size_t i;
+
+	for (i = 0; i < aTeam.size (); i ++) {
+		JVal T = MakeObj ();
+
+		Add (T, "name", MakeStr (aTeam[i].strName));
+		Add (T, "wGrpID", MakeNum (aTeam[i].wGrpID));
+		Add (T, "tacticId", MakeNum (aTeam[i].nTacticID));
+		Arr.a.push_back (T);
+	}
+	DungeonGen::WriteJson (Arr, str);
+	return str;
+}
+
+/* 保存してある文字列 → 配列（空・読めない時は FALSE） */
+BOOL ParseBlob(const char *pszBlob, size_t nBufSize, JVal &Arr)
+{
+	if ((memchr (pszBlob, 0, nBufSize) == NULL) || (pszBlob[0] == '\0')) {
+		return FALSE;
+	}
+	return DungeonGen::ParseJson (pszBlob, Arr) && (Arr.t == JVal::ARR);
+}
+
+} /* namespace */
+
+/* ========================================================================= */
+/* 既定値・検証・JSON															 */
+/* ========================================================================= */
+
+void SoccerConfigSetDefault(PSUBGAME_SOCCERINFO pInfo)
+{
+	const SOCCERCOURT &C = SoccerGetCourtDefault ();
+	const SOCCERENTRY &E = SoccerGetEntryDefault ();
+
+	ZeroMemory (pInfo, sizeof (SUBGAME_SOCCERINFO));
+	pInfo->dwMapID = C.dwMapID;
+	pInfo->wX1 = (WORD)C.nX1;		pInfo->wY1 = (WORD)C.nY1;
+	pInfo->wX2 = (WORD)C.nX2;		pInfo->wY2 = (WORD)C.nY2;
+	pInfo->wGoalY1 = (WORD)C.nGoalY1;	pInfo->wGoalY2 = (WORD)C.nGoalY2;
+	pInfo->wBallX = (WORD)C.nBallX;	pInfo->wBallY = (WORD)C.nBallY;
+	pInfo->wGateX = (WORD)C.nGateX;	pInfo->wGateY = (WORD)C.nGateY;
+	pInfo->wScoreY = (WORD)C.nScoreY;
+	pInfo->wSpawnY = (WORD)E.nSpawnY;
+	pInfo->wSpawnX0 = (WORD)E.anSpawnX[0];
+	pInfo->wSpawnX1 = (WORD)E.anSpawnX[1];
+	pInfo->wTimeSec = (WORD)(SOCCER_TIME_LIMIT_MS / 1000);
+	pInfo->byWinScore = SOCCER_WIN_SCORE;
+	pInfo->byNoticeFive = 1;
+	pInfo->byNoticeOne = 1;
+}
+
+namespace {
+
+/* コートの組み合わせを確かめる */
+BOOL CheckCourt(const SUBGAME_SOCCERINFO &W, std::string &strErr)
+{
+	PMAPINFO pMap;
+	int x1 = W.wX1, y1 = W.wY1, x2 = W.wX2, y2 = W.wY2;
+	int nGX = W.wGateX, nGY = W.wGateY;
+	BOOL bGateOK;
+
+	if ((int)W.dwMapID >= g_aMapInfo.GetSize () || ((pMap = g_aMapInfo[W.dwMapID]) == NULL)) {
+		strErr = "court.mapId のマップがありません（0〜" + Num (g_aMapInfo.GetSize () - 1) + "）";
+		return FALSE;
+	}
+	if ((x2 - x1 < 2) || (y2 < y1)) {
+		strErr = "court の床の範囲は、x2 が x1 より 2 以上大きく、y2 が y1 以上になるようにしてください";
+		return FALSE;
+	}
+	if ((x2 >= (int)pMap->nCX) || (y2 >= (int)pMap->nCY)) {
+		strErr = "court の床の範囲がマップの外です（マップは " + Num ((int)pMap->nCX) + "×" + Num ((int)pMap->nCY) + "）";
+		return FALSE;
+	}
+	if ((W.wGoalY1 > W.wGoalY2) || ((int)W.wGoalY1 < y1) || ((int)W.wGoalY2 > y2)) {
+		strErr = "court.goalY1〜goalY2 は床の範囲（y1〜y2）の中で、goalY1 が goalY2 以下になるようにしてください";
+		return FALSE;
+	}
+	if (((int)W.wBallX <= x1) || ((int)W.wBallX >= x2) || ((int)W.wBallY < y1) || ((int)W.wBallY > y2)) {
+		strErr = "court.ballX・ballY（ボールの定位置）は、床の中でゴールの列（x1・x2）以外にしてください";
+		return FALSE;
+	}
+	bGateOK = (((nGX >= x1) && (nGX <= x2) && ((nGY == y1 - 1) || (nGY == y2 + 1))) ||
+			   ((nGY >= y1) && (nGY <= y2) && ((nGX == x1 - 1) || (nGX == x2 + 1))));
+	if (!bGateOK) {
+		strErr = "court.gateX・gateY（入口）は、床の外で床に隣り合うマスにしてください";
+		return FALSE;
+	}
+	if ((nGX >= (int)pMap->nCX) || (nGY >= (int)pMap->nCY) || ((int)W.wSpawnY >= (int)pMap->nCY) ||
+		((int)W.wSpawnX0 >= (int)pMap->nCX) || ((int)W.wSpawnX1 >= (int)pMap->nCX) || ((int)W.wScoreY >= (int)pMap->nCY)) {
+		strErr = "court の入口・登場場所・得点板がマップの外です";
+		return FALSE;
+	}
+	if (W.wSpawnX0 == W.wSpawnX1) {
+		strErr = "court.spawnX0 と spawnX1 は別の列にしてください";
+		return FALSE;
+	}
+	if (((int)W.wSpawnY >= y1) && ((int)W.wSpawnY <= y2) &&
+		(((int)W.wSpawnX0 >= x1 && (int)W.wSpawnX0 <= x2) || ((int)W.wSpawnX1 >= x1 && (int)W.wSpawnX1 <= x2))) {
+		strErr = "court の登場場所（spawnY・spawnX0・spawnX1）は床の外にしてください";
+		return FALSE;
+	}
+	return TRUE;
+}
+
+BOOL ApplyCourt(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
+{
+	static const char *const apszKey[] = { "mapId", "x1", "y1", "x2", "y2", "goalY1", "goalY2", "ballX", "ballY",
+										   "gateX", "gateY", "spawnY", "spawnX0", "spawnX1", "scoreY", NULL };
+	struct { const char *pszKey; WORD *pw; } aWord[] = {
+		{ "x1", &W.wX1 }, { "y1", &W.wY1 }, { "x2", &W.wX2 }, { "y2", &W.wY2 }, { "goalY1", &W.wGoalY1 }, { "goalY2", &W.wGoalY2 },
+		{ "ballX", &W.wBallX }, { "ballY", &W.wBallY }, { "gateX", &W.wGateX }, { "gateY", &W.wGateY },
+		{ "spawnY", &W.wSpawnY }, { "spawnX0", &W.wSpawnX0 }, { "spawnX1", &W.wSpawnX1 }, { "scoreY", &W.wScoreY }
+	};
+	const JVal *p;
+	size_t i;
+	int n;
+
+	if (v.t != JVal::OBJ) {
+		strErr = "court はオブジェクトで指定してください";
+		return FALSE;
+	}
+	if (!CheckKeys (v, apszKey, "court.", strErr)) {
+		return FALSE;
+	}
+	if ((p = v.Get ("mapId")) != NULL) {
+		if (!GetInt (*p, 0, 65535, n, "court.mapId", strErr)) {
+			return FALSE;
+		}
+		W.dwMapID = (DWORD)n;
+	}
+	for (i = 0; i < sizeof (aWord) / sizeof (aWord[0]); i ++) {
+		if ((p = v.Get (aWord[i].pszKey)) != NULL) {
+			if (!GetInt (*p, 0, 1023, n, std::string ("court.") + aWord[i].pszKey, strErr)) {
+				return FALSE;
+			}
+			*aWord[i].pw = (WORD)n;
+		}
+	}
+	return TRUE;
+}
+
+BOOL ApplyRules(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
+{
+	static const char *const apszKey[] = { "byWinScore", "timeSec", "noticeFive", "noticeOne", NULL };
+	const JVal *p;
+	int n;
+
+	if (v.t != JVal::OBJ) {
+		strErr = "rules はオブジェクトで指定してください";
+		return FALSE;
+	}
+	if (!CheckKeys (v, apszKey, "rules.", strErr)) {
+		return FALSE;
+	}
+	if ((p = v.Get ("byWinScore")) != NULL) {
+		if (!GetInt (*p, 1, SOCCERCFG_WIN_MAX, n, "rules.byWinScore", strErr)) {
+			return FALSE;
+		}
+		W.byWinScore = (BYTE)n;
+	}
+	if ((p = v.Get ("timeSec")) != NULL) {
+		if (!GetInt (*p, SOCCERCFG_TIME_MIN, SOCCERCFG_TIME_MAX, n, "rules.timeSec", strErr)) {
+			return FALSE;
+		}
+		W.wTimeSec = (WORD)n;
+	}
+	if ((p = v.Get ("noticeFive")) != NULL) {
+		if (!GetFlag (*p, n, "rules.noticeFive", strErr)) {
+			return FALSE;
+		}
+		W.byNoticeFive = (BYTE)n;
+	}
+	if ((p = v.Get ("noticeOne")) != NULL) {
+		if (!GetFlag (*p, n, "rules.noticeOne", strErr)) {
+			return FALSE;
+		}
+		W.byNoticeOne = (BYTE)n;
+	}
+	return TRUE;
+}
+
+/* 保存してある（または既定の）作戦の表 */
+void EffectiveTactics(const SUBGAME_SOCCERINFO &W, std::vector<SOCCERTACTIC> &aTactic)
+{
+	JVal Arr;
+	std::string strErr;
+
+	if (!ParseBlob (W.szTactics, sizeof (W.szTactics), Arr) || !ReadTactics (Arr, aTactic, "tactics", strErr) || aTactic.empty ()) {
+		SoccerTacticDefaults (aTactic);
+	}
+}
+
+} /* namespace */
+
+BOOL SoccerConfigApply(PSUBGAME_SOCCERINFO pInfo, const JVal &Detail, std::string &strErr)
+{
+	static const char *const apszKey[] = { "court", "rules", "teams", "tactics", NULL };
+	std::vector<SUBGAME_SOCCERINFO> aWork (1);
+	SUBGAME_SOCCERINFO &W = aWork[0];
+	const JVal *p;
+	std::vector<SoccerTeam> aTeam;
+	std::vector<SOCCERTACTIC> aTactic;
+	size_t i, j;
+
+	if (Detail.t != JVal::OBJ) {
+		strErr = "detail はオブジェクトで指定してください";
+		return FALSE;
+	}
+	if (!CheckKeys (Detail, apszKey, "detail.", strErr)) {
+		return FALSE;
+	}
+	CopyMemory (&W, pInfo, sizeof (W));
+	if ((p = Detail.Get ("court")) != NULL) {
+		if (!ApplyCourt (W, *p, strErr)) {
+			return FALSE;
+		}
+	}
+	if ((p = Detail.Get ("rules")) != NULL) {
+		if (!ApplyRules (W, *p, strErr)) {
+			return FALSE;
+		}
+	}
+	if ((p = Detail.Get ("teams")) != NULL) {
+		std::string str;
+
+		if (p->t == JVal::ARR && p->a.empty ()) {
+			W.szTeams[0] = '\0';
+		} else {
+			if (!ReadTeams (*p, aTeam, "teams", strErr)) {
+				return FALSE;
+			}
+			str = TeamsToJson (aTeam);
+			if (str.size () >= sizeof (W.szTeams)) {
+				strErr = "teams が大きすぎます";
+				return FALSE;
+			}
+			strcpy (W.szTeams, str.c_str ());
+		}
+	}
+	if ((p = Detail.Get ("tactics")) != NULL) {
+		std::string str;
+
+		if (p->t == JVal::ARR && p->a.empty ()) {
+			W.szTactics[0] = '\0';
+		} else {
+			if (!ReadTactics (*p, aTactic, "tactics", strErr)) {
+				return FALSE;
+			}
+			str = TacticsToJson (aTactic);
+			if (str.size () >= sizeof (W.szTactics)) {
+				strErr = "tactics（作戦の表）が大きすぎます。作戦かルールを減らしてください";
+				return FALSE;
+			}
+			strcpy (W.szTactics, str.c_str ());
+		}
+	}
+	if (!CheckCourt (W, strErr)) {
+		return FALSE;
+	}
+	/* チームの作戦番号は、使う作戦の表（設定の作戦、無ければ既定の 2 種）にあるものだけ */
+	{
+		JVal Arr;
+		std::vector<SOCCERTACTIC> aEff;
+
+		EffectiveTactics (W, aEff);
+		aTeam.clear ();
+		if (ParseBlob (W.szTeams, sizeof (W.szTeams), Arr) && !ReadTeams (Arr, aTeam, "teams", strErr)) {
+			return FALSE;
+		}
+		for (i = 0; i < aTeam.size (); i ++) {
+			BOOL bFound = FALSE;
+
+			for (j = 0; j < aEff.size (); j ++) {
+				if (aEff[j].nID == aTeam[i].nTacticID) {
+					bFound = TRUE;
+				}
+			}
+			if (!bFound) {
+				strErr = "teams[" + Num ((int)i) + "].tacticId の作戦 " + Num (aTeam[i].nTacticID) + " が、作戦の表（tactics）にありません";
+				return FALSE;
+			}
+		}
+	}
+	CopyMemory (pInfo, &W, sizeof (W));
+	return TRUE;
+}
+
+std::string SoccerConfigToJson(const SUBGAME_SOCCERINFO *p)
+{
+	std::string str;
+	JVal Arr;
+
+	str = "{\"court\":{\"mapId\":" + Num ((int)p->dwMapID) +
+		",\"x1\":" + Num (p->wX1) + ",\"y1\":" + Num (p->wY1) + ",\"x2\":" + Num (p->wX2) + ",\"y2\":" + Num (p->wY2) +
+		",\"goalY1\":" + Num (p->wGoalY1) + ",\"goalY2\":" + Num (p->wGoalY2) +
+		",\"ballX\":" + Num (p->wBallX) + ",\"ballY\":" + Num (p->wBallY) +
+		",\"gateX\":" + Num (p->wGateX) + ",\"gateY\":" + Num (p->wGateY) +
+		",\"spawnY\":" + Num (p->wSpawnY) + ",\"spawnX0\":" + Num (p->wSpawnX0) + ",\"spawnX1\":" + Num (p->wSpawnX1) +
+		",\"scoreY\":" + Num (p->wScoreY) + "}" +
+		",\"rules\":{\"byWinScore\":" + Num (p->byWinScore) + ",\"timeSec\":" + Num (p->wTimeSec) +
+		",\"noticeFive\":" + Num (p->byNoticeFive ? 1 : 0) + ",\"noticeOne\":" + Num (p->byNoticeOne ? 1 : 0) + "}";
+	str += ",\"teams\":";
+	str += ParseBlob (p->szTeams, sizeof (p->szTeams), Arr) ? std::string (p->szTeams) : std::string ("[]");
+	str += ",\"tactics\":";
+	str += ParseBlob (p->szTactics, sizeof (p->szTactics), Arr) ? std::string (p->szTactics) : std::string ("[]");
+	str += "}";
+	return str;
+}
+
+/* ========================================================================= */
+/* 反映																		 */
+/* ========================================================================= */
+
+void SoccerConfigCommitPending(void)
+{
+	Init ();
+	if (s_bPendingDirty) {
+		s_Court = s_CourtPending;
+		s_Entry = s_EntryPending;
+		s_bPendingDirty = false;
+	}
+}
+
+void SoccerConfigRefresh(void)
+{
+	const SUBGAME_SOCCERINFO *pInfo = NULL;
+	std::vector<SOCCERTACTIC> aTactic;
+	int i;
+
+	Init ();
+	for (i = 0; i < g_aSubaGameInfo.GetSize (); i ++) {
+		PSUBGAMEINFO pSub = g_aSubaGameInfo[i];
+
+		if (pSub && (pSub->byType == SUBGAMEID_SOCCER) && pSub->pInfo) {
+			pInfo = (const SUBGAME_SOCCERINFO *)pSub->pInfo;
+			break;
+		}
+	}
+	s_aTeam.clear ();
+	if (pInfo == NULL) {
+		/* 設定が無い：組み込みの既定 */
+		s_CourtPending = SoccerGetCourtDefault ();
+		s_EntryPending = SoccerGetEntryDefault ();
+		s_nWinScore = SOCCER_WIN_SCORE;
+		s_dwTimeLimitMs = SOCCER_TIME_LIMIT_MS;
+		s_bNoticeFive = s_bNoticeOne = TRUE;
+		s_bActive = false;
+		SoccerTacticDefaults (aTactic);
+	} else {
+		JVal Arr;
+		std::string strErr;
+		std::vector<SoccerTeam> aTeam;
+
+		InfoToCourt (pInfo, s_CourtPending, s_EntryPending);
+		s_nWinScore = (pInfo->byWinScore >= 1) ? pInfo->byWinScore : SOCCER_WIN_SCORE;
+		s_dwTimeLimitMs = (DWORD)((pInfo->wTimeSec >= SOCCERCFG_TIME_MIN) ? pInfo->wTimeSec : SOCCER_TIME_LIMIT_MS / 1000) * 1000;
+		s_bNoticeFive = pInfo->byNoticeFive ? TRUE : FALSE;
+		s_bNoticeOne = pInfo->byNoticeOne ? TRUE : FALSE;
+		s_bActive = true;
+		if (ParseBlob (pInfo->szTeams, sizeof (pInfo->szTeams), Arr) && ReadTeams (Arr, aTeam, "teams", strErr)) {
+			s_aTeam = aTeam;
+		}
+		EffectiveTactics (*pInfo, aTactic);
+	}
+	SoccerTacticLoad (aTactic);												/* 作戦の表はすぐ入れ替える（選手は判断のたびに引き直す） */
+	s_bPendingDirty = true;
+	if (SoccerMatchGetState () == SOCCERSTATE_IDLE) {
+		SoccerConfigCommitPending ();										/* 試合が無ければコート・登場場所もすぐ */
+	}
+}
+
+int SoccerConfigGetTeamCount(void)
+{
+	return (int)s_aTeam.size ();
+}
+
+SoccerTeam SoccerConfigGetTeam(int nIndex)
+{
+	if ((nIndex < 0) || (nIndex >= (int)s_aTeam.size ())) {
+		return SoccerTeamDefault ((nIndex == 1) ? 1 : 0);
+	}
+	return s_aTeam[nIndex];
+}
+
+void SoccerConfigGetRules(int *pnWinScore, DWORD *pdwTimeLimitMs, BOOL *pbNoticeFive, BOOL *pbNoticeOne)
+{
+	*pnWinScore = s_nWinScore;
+	*pdwTimeLimitMs = s_dwTimeLimitMs;
+	*pbNoticeFive = s_bNoticeFive;
+	*pbNoticeOne = s_bNoticeOne;
+}
+
+BOOL SoccerConfigIsActive(void)
+{
+	return s_bActive ? TRUE : FALSE;
+}

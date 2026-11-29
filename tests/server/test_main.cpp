@@ -17,6 +17,7 @@
  *   K. 傭兵                      … 道さがしの表が前の方法と同じ結果か・敵探しの速さ・道具を持たせる取り引き
  *   M. ギルドの依頼              … 受ける・見えるNPCが持ち主と仲間にだけ届く・宝箱・ポータル・渡して報酬・保存して読み直し
  *   N. 並べ替え                  … 道具欄・預かり所の入れ替え・種類順・50音順（装備の付け替え・取り引き中は動かない・50音キー）
+ *   S. サッカーの試合           … 作戦の判断・試合の進行（登場・ゴール・時間切れ・片付け）・保存されないこと
  *   O. 接続ID検索                … 配列・ID変更後も先頭の一致を返すことと、多数キャラでの速さ
  */
 #include "stdafx.h"
@@ -35,6 +36,10 @@
 #include "CharProcSEARCH2.h"
 #include "CharProcSEARCH.h"
 #include "CharProcMOVERAND.h"
+#include "CharProcSOCCER.h"
+#include "SboSvrSoccer.h"
+#include "SboSvrSoccerTactic.h"
+#include "SboSvrSoccerConfig.h"
 /* 傭兵の道さがしを中から確かめるため、protected も見えるようにして読み込む */
 #define protected public
 #include "CharProcMERCENARY.h"
@@ -645,6 +650,1012 @@ static void TestEnemyAI2(void)
 	g_aCharInfo.RemoveAt(nChar, 5);
 	g_aMapInfo.RemoveAt(nMap);
 	delete [] aChar;
+}
+
+/* ========================================================================= */
+/* 関数名：	TestSoccer														 */
+/* 内容：	サッカー選手（段階1）：ボールを敵ゴールまで運び、ゴールで定位置へ戻る */
+/*			右へ攻める選手・左へ攻める選手・ボールの後ろ側／同じ行から始める場合 */
+/* ========================================================================= */
+static void TestSoccerOne(int nStartX, int nStartY, int nBallX, int nBallY, int nWantGoal)
+{
+	const SOCCERCOURT &Court = SoccerGetCourt();
+	MAPINFO Map = {};
+	WORD awMap[48 * 70];
+	DWORD adwPC[2], adwNPC[3];
+	CHARINFO *aChar = new CHARINFO[3]();
+	int nMap = g_aMapInfo.GetSize(), nChar = g_aCharInfo.GetSize();
+	WORD wFloor = 0, wWall = 0;
+	for (int i = 0; i < g_wCountMapParts; i ++) {
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE) wFloor = (WORD)i;
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_BLOCK1) wWall = (WORD)i;
+	}
+	std::fill(awMap, awMap + 48 * 70, wFloor);
+	/* コートの四隅は壁 */
+	awMap[Court.nX1 + Court.nY1 * 48] = awMap[Court.nX2 + Court.nY1 * 48] = wWall;
+	awMap[Court.nX1 + Court.nY2 * 48] = awMap[Court.nX2 + Court.nY2 * 48] = wWall;
+	Map.dwID = nMap;
+	Map.nCX = 48;
+	Map.nCY = 70;
+	Map.pwMap = awMap;
+	Map.paTblNoPC = adwPC;
+	Map.dwCountTblNoPC = 1;
+	Map.paTblNoNPC = adwNPC;
+	Map.dwCountTblNoNPC = 2;
+	g_aMapInfo.Add(&Map);
+	for (int i = 0; i < 3; i ++) {
+		PCHARINFO p = &aChar[i];
+		p->dwTblID = nChar + i; p->dwMapID = nMap;
+		p->wHP = p->wMaxHP = 10;
+		p->wGrpMain = CHARGRP_MAIN_NORMAL;
+		p->dwTargetTblID = (DWORD)-1;
+		p->dwX = p->dwY = 1;
+		g_aCharInfo.Add(p);
+	}
+	PCHARINFO pPlayer = &aChar[0], pBall = &aChar[1], pPC = &aChar[2];
+	/* マップに誰かいないと選手は動かないので、通信されない（ログアウト扱い）PC を1人置く */
+	pPC->byGameState = GAMESTATE_LOGOFF;
+	adwPC[0] = pPC->dwTblID; adwPC[1] = (DWORD)-1;
+	adwNPC[0] = pBall->dwTblID; adwNPC[1] = pPlayer->dwTblID; adwNPC[2] = (DWORD)-1;
+	pBall->byNpcType = NPCTYPE_BLOCK2;
+	pBall->dwX = pBall->dwStartX = nBallX; pBall->dwY = pBall->dwStartY = nBallY;
+	pPlayer->byNpcType = NPCTYPE_SOCCER;
+	pPlayer->byGameState = GAMESTATE_MOVE;
+	pPlayer->dwX = pPlayer->dwStartX = nStartX; pPlayer->dwY = pPlayer->dwStartY = nStartY;
+	CCharProcSOCCER Proc;
+	Proc.Create(pPlayer);
+
+	DWORD dwTime = s_dwFakeNow;
+	int nTick = 0, nOut = 0, nGoal = 0, nBallOut = 0;
+	for (; nTick < 200 && nGoal < 2; nTick ++) {
+		dwTime += 500;
+		s_dwFakeNow = dwTime;
+		g_dwTime = dwTime;
+		Proc.Proc(dwTime);
+		/* 選手もボールもコートの外へ出ない */
+		if (pPlayer->dwX < (DWORD)Court.nX1 || pPlayer->dwX > (DWORD)Court.nX2 || pPlayer->dwY < (DWORD)Court.nY1 || pPlayer->dwY > (DWORD)Court.nY2) nOut ++;
+		if (pBall->dwX < (DWORD)Court.nX1 || pBall->dwX > (DWORD)Court.nX2 || pBall->dwY < (DWORD)Court.nY1 || pBall->dwY > (DWORD)Court.nY2) nBallOut ++;
+		/* 選手とボールが同じマスに重ならない */
+		if (pPlayer->dwX == pBall->dwX && pPlayer->dwY == pBall->dwY) nOut ++;
+		nGoal = Proc.GetGoalCount();
+	}
+	printf("soccer start=%d,%d ball=%d,%d goal=%d ticks=%d out=%d ballout=%d\n", nStartX, nStartY, nBallX, nBallY, nGoal, nTick, nOut, nBallOut);
+	if ((nGoal < nWantGoal) || nOut || nBallOut) abort();
+	/* 2回目のゴールで戻した直後なので、ボールは定位置にいる */
+	{
+		DWORD dwBX = pBall->dwX, dwBY = pBall->dwY;
+		printf("soccer ball after goal=%u,%u\n", dwBX, dwBY);
+		if (dwBX != (DWORD)Court.nBallX || dwBY != (DWORD)Court.nBallY) abort();
+	}
+
+	g_aCharInfo.RemoveAt(nChar, 3);
+	g_aMapInfo.RemoveAt(nMap);
+	delete [] aChar;
+}
+
+static void TestSoccer(void)
+{
+	printf("== SOCCER ==\n");
+	DWORD dwNowBack = s_dwFakeNow, dwTimeBack = g_dwTime;
+	/* 右へ攻める（開始位置が左半分）：ボールの手前から・ボールと同じ列から・ボールの手前の別の行から */
+	TestSoccerOne(35, 65, 37, 65, 2);
+	TestSoccerOne(37, 64, 37, 65, 2);
+	TestSoccerOne(36, 66, 37, 65, 2);
+	/* 左へ攻める（開始位置が右半分） */
+	TestSoccerOne(40, 65, 37, 65, 2);
+	TestSoccerOne(37, 66, 37, 65, 2);
+	TestSoccerOne(38, 64, 37, 65, 2);
+	s_dwFakeNow = dwNowBack;
+	g_dwTime = dwTimeBack;
+}
+
+/* ========================================================================= */
+/* 関数名：	TestSoccerMatch													 */
+/* 内容：	サッカーの試合（段階2前半）：試合の進行・登場と退場・指揮役・作戦の表 */
+/*			マップ007を、入口（y68 の x37）だけ開いた作り物のコートに差し替えて	 */
+/*			（終わったら元に戻す）、選手が通路から歩いて入る流れまで確かめる		 */
+/* ========================================================================= */
+extern BOOL CheckSaveChar(PCHARINFO pChar);
+
+/* 作戦の判断の確認用：コート全体が床で、blocked のマスだけ通れない */
+class TestSoccerField : public SoccerField
+{
+public:
+	std::set<std::pair<int, int> > Blocked;
+	virtual bool IsFloor(int x, int y) const { return SoccerInCourt(x, y); }
+	virtual bool CanWalk(int x, int y) const { return SoccerInCourt(x, y) && !Blocked.count(std::make_pair(x, y)); }
+	virtual bool CanBall(int x, int y) const { return SoccerInCourt(x, y) && !Blocked.count(std::make_pair(x, y)); }
+};
+
+struct TestSoccerEnv {
+	MAPINFO		Saved;
+	WORD		awMap[57 * 73];
+	int			nChar0;
+	PCHARINFO	pBall, apBoard[2], pHuman;
+};
+
+static PCHARINFO TestSoccerNewChar(BYTE byType, BYTE byState, int x, int y)
+{
+	PCHARINFO p = new CHARINFO;
+	ZeroMemory((PBYTE)p, sizeof(CHARINFO));
+	SetInitCharData(p);
+	p->byNpcType = byType;
+	p->byGameState = byState;
+	p->dwMapID = SoccerGetCourt().dwMapID;
+	p->dwXBack = p->dwX = p->dwStartX = x;
+	p->dwYBack = p->dwY = p->dwStartY = y;
+	p = AddChar(p, FALSE);
+	p->pID = (byState == GAMESTATE_NPC) ? p->dwTblID + 1 : 0;
+	return p;
+}
+
+static void TestSoccerTick(int nMs)
+{
+	s_dwFakeNow += nMs;
+	g_dwTime = s_dwFakeNow;
+	SoccerMatchProc();
+}
+
+static int TestSoccerCountSave(void)
+{
+	int n = 0;
+	for (int i = 0; i < g_aCharInfo.GetSize(); i ++) {
+		if (CheckSaveChar(g_aCharInfo[i])) n ++;
+	}
+	return n;
+}
+
+static void TestSoccerEnvBegin(TestSoccerEnv &E)
+{
+	const SOCCERCOURT &Court = SoccerGetCourt();
+	const SOCCERENTRY &Entry = SoccerGetEntry();
+	PMAPINFO pMap = g_aMapInfo[Court.dwMapID];
+	WORD wFloor = 0, wWall = 0;
+	for (int i = 0; i < g_wCountMapParts; i ++) {
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE) wFloor = (WORD)i;
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_BLOCK1) wWall = (WORD)i;
+	}
+	E.Saved = *pMap;
+	E.nChar0 = g_aCharInfo.GetSize();
+	std::fill(E.awMap, E.awMap + 57 * 73, wWall);
+	for (int y = Court.nY1; y <= Court.nY2; y ++) for (int x = Court.nX1; x <= Court.nX2; x ++) E.awMap[x + y * 57] = wFloor;
+	E.awMap[Court.nX1 + Court.nY1 * 57] = E.awMap[Court.nX2 + Court.nY1 * 57] = wWall;
+	E.awMap[Court.nX1 + Court.nY2 * 57] = E.awMap[Court.nX2 + Court.nY2 * 57] = wWall;
+	/* 本物のマップ007と同じ配置：コートの下（y68）は壁・入口は上の壁の切れ目・登場場所は下の通路。
+	   通路（y69）→ 左右の縦の通路（x29〜30・x44〜45の2列。床の脇の壁 x31・x43 をはさむ）→ コートの上の通路（y61）→ 入口（y62）と回り込む */
+	for (int x = 29; x <= 46; x ++) E.awMap[x + Entry.nSpawnY * 57] = wFloor;		/* 下の通路 */
+	for (int y = Court.nGateY - 1; y <= Entry.nSpawnY; y ++) E.awMap[29 + y * 57] = E.awMap[30 + y * 57] = E.awMap[44 + y * 57] = E.awMap[45 + y * 57] = wFloor;	/* 左右の縦の通路 */
+	for (int x = 29; x <= 45; x ++) E.awMap[x + (Court.nGateY - 1) * 57] = wFloor;	/* 上の通路 */
+	E.awMap[Court.nGateX + Court.nGateY * 57] = wFloor;								/* 入口（当たり判定なしのすき間） */
+	pMap->nCX = 57;
+	pMap->nCY = 73;
+	pMap->pwMap = E.awMap;
+	pMap->paTblNoPC = pMap->paTblNoNPC = NULL;
+	pMap->dwCountTblNoPC = pMap->dwCountTblNoNPC = 0;
+	pMap->pEvent = NULL;
+	pMap->nEventCount = 0;
+	E.pBall = TestSoccerNewChar(NPCTYPE_BLOCK2, GAMESTATE_NPC, Court.nBallX, Court.nBallY);
+	E.apBoard[0] = TestSoccerNewChar(NPCTYPE_SCORE, GAMESTATE_NPC, 35, Court.nY1 - 1);
+	E.apBoard[1] = TestSoccerNewChar(NPCTYPE_SCORE, GAMESTATE_NPC, 39, Court.nY1 - 1);
+	E.pHuman = NULL;
+}
+
+static void TestSoccerAddHuman(TestSoccerEnv &E, int x, int y)
+{
+	E.pHuman = TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, x, y);
+}
+
+static void TestSoccerDelHuman(TestSoccerEnv &E)
+{
+	if (E.pHuman) {
+		DeleteTblNoPC((int)E.pHuman->dwTblID);
+		E.pHuman->dwMapID = 0;
+		E.pHuman->dwX = E.pHuman->dwY = 0;
+		E.pHuman = NULL;
+	}
+}
+
+static void TestSoccerEnvEnd(TestSoccerEnv &E)
+{
+	const SOCCERCOURT &Court = SoccerGetCourt();
+	PMAPINFO pMap = g_aMapInfo[Court.dwMapID];
+	TestSoccerDelHuman(E);
+	SoccerMatchAbort();
+	/* 作り物のコートの表と、足したキャラを片付けて、元のマップに戻す */
+	delete [] pMap->paTblNoPC;
+	delete [] pMap->paTblNoNPC;
+	int nSize = g_aCharInfo.GetSize();
+	for (int i = E.nChar0; i < nSize; i ++) {
+		delete g_aCharInfo[i];
+	}
+	g_aCharInfo.RemoveAt(E.nChar0, nSize - E.nChar0);
+	*pMap = E.Saved;
+}
+
+/* 作戦の判断 1 回分を作る */
+static void TestSoccerCtx(SOCCERCTX &C, const SoccerField *pField, int nDir, int bx, int by, int x0, int y0, int x1, int y1, int x2, int y2)
+{
+	ZeroMemory(&C, sizeof(C));
+	C.nAttackDir = nDir;
+	C.nBallX = bx;
+	C.nBallY = by;
+	C.nPusher = -1;
+	C.nRemainSec = 600;
+	C.nCount = 3;
+	C.anX[0] = x0; C.anY[0] = y0; C.anX[1] = x1; C.anY[1] = y1; C.anX[2] = x2; C.anY[2] = y2;
+	C.anDir[0] = C.anDir[1] = C.anDir[2] = (nDir > 0) ? 3 : 2;
+	C.pField = pField;
+}
+
+static const char *TestSoccerKind(const SOCCERMOVE &M)
+{
+	static char s_szBuf[4][32];
+	static int s_nBuf = 0;
+	char *p = s_szBuf[s_nBuf ++ & 3];
+	switch (M.nKind) {
+	case SMOVE_WAIT:	snprintf(p, 32, "wait"); break;
+	case SMOVE_TURN:	snprintf(p, 32, "turn%d", M.nDir); break;
+	case SMOVE_STEP:	snprintf(p, 32, "step%d", M.nDir); break;
+	default:			snprintf(p, 32, "push"); break;
+	}
+	return p;
+}
+
+/* 作戦の表（読み込み・引く）と、条件・行動の判断 */
+static void TestSoccerTactic(void)
+{
+	std::vector<SOCCERTACTIC> aDef, aTmp;
+	SoccerTacticDefaults(aDef);
+	printf("tactic defaults=%d id1 roles=%d rules=%d id2 roles=%d rules=%d\n", (int)aDef.size(),
+		(int)SoccerTacticGet(1)->aRole.size(), (int)SoccerTacticGet(1)->aRule.size(),
+		(int)SoccerTacticGet(2)->aRole.size(), (int)SoccerTacticGet(2)->aRule.size());
+	/* 読み込み：役割の無いもの・負の番号は捨てる。同じ番号は後ろ。読み込み後は最新の表から引く */
+	SOCCERTACTIC T;
+	T.nID = 7; T.aRole.push_back("a"); T.strName = "x";
+	aTmp.push_back(T);
+	T.strName = "y";
+	aTmp.push_back(T);
+	SOCCERTACTIC Bad = T; Bad.aRole.clear(); Bad.nID = 8;
+	aTmp.push_back(Bad);
+	Bad = T; Bad.nID = -1;
+	aTmp.push_back(Bad);
+	int nLoaded = SoccerTacticLoad(aTmp);
+	printf("tactic load=%d get7=%d name7=%s get1=%d get8=%d\n", nLoaded, SoccerTacticGet(7) != NULL,
+		SoccerTacticGet(7) ? SoccerTacticGet(7)->strName.c_str() : "-", SoccerTacticGet(1) != NULL, SoccerTacticGet(8) != NULL);
+	if (nLoaded != 1) abort();
+
+	/* 条件 1 つずつ：当てはまれば rule0（待つ）、外れれば rule1（持ち場） */
+	struct CondCase { int nType; int nValue; bool bNot; int nPusher; int nRemain; int nDiff; int bx; int by; int nDir; int nExpect; const char *pszName; };
+	const CondCase aCase[] = {
+		{SCOND_BALL_OWN,	0, false, -1, 600, 0, 34, 65,  1, 0, "own-yes"},
+		{SCOND_BALL_OWN,	0, false, -1, 600, 0, 40, 65,  1, 1, "own-no"},
+		{SCOND_BALL_OWN,	0, false, -1, 600, 0, 40, 65, -1, 0, "own-left-yes"},
+		{SCOND_BALL_ENEMY,	0, false, -1, 600, 0, 40, 65,  1, 0, "enemy-yes"},
+		{SCOND_BALL_ENEMY,	0, false, -1, 600, 0, 37, 65,  1, 1, "enemy-center-no"},
+		{SCOND_BALL_WALL,	0, false, -1, 600, 0, 37, 63,  1, 0, "wall-top"},
+		{SCOND_BALL_WALL,	0, false, -1, 600, 0, 37, 64,  1, 1, "wall-no"},
+		{SCOND_BALL_WALL,	1, false, -1, 600, 0, 37, 64,  1, 0, "wall-margin1"},
+		{SCOND_BALL_CENTER,	0, false, -1, 600, 0, 37, 64,  1, 0, "center-yes"},
+		{SCOND_BALL_CENTER,	0, false, -1, 600, 0, 38, 64,  1, 1, "center-no"},
+		{SCOND_BALL_CENTER,	1, false, -1, 600, 0, 38, 64,  1, 0, "center-r1"},
+		{SCOND_PUSHER_OWN,	0, false,  0, 600, 0, 37, 65,  1, 0, "pusher-own"},
+		{SCOND_PUSHER_ENEMY,0, false,  1, 600, 0, 37, 65,  1, 0, "pusher-enemy"},
+		{SCOND_PUSHER_NONE,	0, false, -1, 600, 0, 37, 65,  1, 0, "pusher-none"},
+		{SCOND_PUSHER_NONE,	0, false,  0, 600, 0, 37, 65,  1, 1, "pusher-none-no"},
+		{SCOND_REMAIN_LE,	60, false, -1, 60, 0, 37, 65,  1, 0, "remain-le"},
+		{SCOND_REMAIN_LE,	60, false, -1, 61, 0, 37, 65,  1, 1, "remain-le-no"},
+		{SCOND_REMAIN_GE,	60, false, -1, 60, 0, 37, 65,  1, 0, "remain-ge"},
+		{SCOND_DIFF_GE,		2, false, -1, 600, 2, 37, 65,  1, 0, "diff-ge"},
+		{SCOND_DIFF_GE,		2, false, -1, 600, 1, 37, 65,  1, 1, "diff-ge-no"},
+		{SCOND_DIFF_LE,		-1, false, -1, 600, -1, 37, 65, 1, 0, "diff-le"},
+		{SCOND_DIFF_LE,		-1, false, -1, 600, 0, 37, 65,  1, 1, "diff-le-no"},
+		{SCOND_BALL_OWN,	0, true,  -1, 600, 0, 40, 65,  1, 0, "not-own"},
+	};
+	TestSoccerField Field;
+	for (size_t i = 0; i < sizeof(aCase) / sizeof(aCase[0]); i ++) {
+		const CondCase &K = aCase[i];
+		SOCCERTACTIC Tc;
+		Tc.nID = 1; Tc.aRole.push_back("r");
+		SOCCERRULE R0, R1;
+		SOCCERCOND Cd; Cd.nType = K.nType; Cd.nValue = K.nValue; Cd.bNot = K.bNot;
+		R0.aCond.push_back(Cd);
+		R0.aAct.push_back(SOCCERACTION());
+		R1.aAct.push_back(SOCCERACTION());
+		Tc.aRule.push_back(R0); Tc.aRule.push_back(R1);
+		SOCCERCTX C;
+		TestSoccerCtx(C, &Field, K.nDir, K.bx, K.by, 35, 65, 35, 65, 35, 65);
+		C.nCount = 1; C.nPusher = K.nPusher; C.nRemainSec = K.nRemain; C.nDiff = K.nDiff;
+		SOCCERMOVE aM[3];
+		int nRule = SoccerTacticDecide(Tc, C, aM);
+		if (nRule != K.nExpect) { printf("COND FAIL %s got %d\n", K.pszName, nRule); abort(); }
+	}
+	printf("tactic cond cases=%d ok\n", (int)(sizeof(aCase) / sizeof(aCase[0])));
+	/* 条件 NEAREST：一番近い役割・同じ近さは番号の若い方。ルールは先頭から 32 個まで */
+	{
+		SOCCERTACTIC Tc;
+		Tc.nID = 1; Tc.aRole.push_back("p"); Tc.aRole.push_back("q"); Tc.aRole.push_back("r");
+		SOCCERRULE R0, R1;
+		SOCCERCOND Cd; Cd.nType = SCOND_NEAREST; Cd.strRole = "q";
+		R0.aCond.push_back(Cd);
+		R0.aAct.resize(3); R1.aAct.resize(3);
+		Tc.aRule.push_back(R0); Tc.aRule.push_back(R1);
+		SOCCERCTX C;
+		SOCCERMOVE aM[3];
+		TestSoccerCtx(C, &Field, 1, 37, 65, 33, 65, 36, 65, 34, 65);
+		int nA = SoccerTacticDecide(Tc, C, aM);
+		TestSoccerCtx(C, &Field, 1, 37, 65, 33, 65, 40, 65, 38, 65);
+		int nB = SoccerTacticDecide(Tc, C, aM);
+		TestSoccerCtx(C, &Field, 1, 37, 65, 36, 65, 38, 65, 40, 65);
+		int nC = SoccerTacticDecide(Tc, C, aM);
+		printf("tactic nearest q-near=%d q-far=%d tie=%d\n", nA, nB, nC);
+		if (nA != 0 || nB != 1 || nC != 1) abort();
+		/* 40 個のルール：36 番目だけ当てはまっても見ない・32 番目（添字 31）は見る */
+		SOCCERTACTIC Tl;
+		Tl.nID = 1; Tl.aRole.push_back("r");
+		for (int i = 0; i < 40; i ++) {
+			SOCCERRULE R;
+			SOCCERCOND Never; Never.nType = SCOND_REMAIN_GE; Never.nValue = 100000;
+			if (i == 35 || i == 31) { Never.nType = SCOND_REMAIN_LE; Never.nValue = 1000; }
+			R.aCond.push_back(Never);
+			R.aAct.resize(1);
+			Tl.aRule.push_back(R);
+		}
+		TestSoccerCtx(C, &Field, 1, 37, 65, 35, 65, 35, 65, 35, 65);
+		C.nCount = 1;
+		int n31 = SoccerTacticDecide(Tl, C, aM);
+		Tl.aRule[31].aCond[0].nType = SCOND_REMAIN_GE;
+		Tl.aRule[31].aCond[0].nValue = 100000;
+		int n35 = SoccerTacticDecide(Tl, C, aM);
+		printf("tactic rule-limit idx31=%d idx35=%d\n", n31, n35);
+		if (n31 != 31 || n35 != -1) abort();
+	}
+
+	/* 行動 1 つずつ（チーム 0：右へ攻める。コートは x32〜42・y63〜67、中央の行は 65） */
+	struct ActCase { int nAct; const char *pszParam; int bx, by; int x, y, nDir; const char *pszExpect; int bTapDone; };
+	const ActCase aAct[] = {
+		{SACT_PUSH_AROUND, "",   37, 65, 36, 65, 3, "push", 0},
+		{SACT_PUSH_AROUND, "",   37, 65, 34, 65, 3, "step3", 0},
+		{SACT_PUSH_AROUND, "",   37, 65, 36, 63, 3, "step1", 0},
+		{SACT_PUSH_AROUND, "",   37, 65, 38, 65, 3, "step1", 0},
+		{SACT_PUSH_AROUND, "",   37, 65, 38, 67, 3, "step2", 0},
+		{SACT_TAP,         "",   37, 65, 36, 65, 3, "push", 0},
+		{SACT_TAP,         "",   37, 65, 36, 65, 3, "wait", 1},
+		{SACT_TAP,         "",   37, 65, 34, 65, 3, "wait", 0},
+		{SACT_TAP,         "",   37, 65, 38, 65, 3, "wait", 0},
+		{SACT_TAP,         "",   37, 65, 37, 64, 1, "push", 0},
+		{SACT_RECEIVE,     "",   37, 64, 33, 65, 3, "step3", 0},
+		{SACT_RECEIVE,     "",   37, 64, 38, 63, 3, "turn1", 0},
+		{SACT_RECEIVE,     "",   37, 64, 38, 63, 0, "turn1", 0},
+		{SACT_RECEIVE,     "",   37, 64, 38, 63, 1, "wait", 0},
+		{SACT_SWITCH_PUSH, "keeper", 38, 64, 38, 63, 0, "push", 0},
+		{SACT_SWITCH_PUSH, "keeper", 38, 64, 34, 67, 0, "step0", 0},
+		{SACT_WAIT_RETURN, "keeper", 37, 65, 36, 65, 3, "push", 0},
+		{SACT_WAIT_RETURN, "keeper", 37, 65, 38, 65, 3, "step2", 0},
+		{SACT_HOLD,        "keeper", 37, 65, 40, 65, 3, "step2", 0},
+		{SACT_HOLD,        "keeper", 37, 65, 33, 65, 3, "wait", 0},
+		{SACT_CUT_BACK,    "keeper", 37, 63, 33, 65, 3, "step1", 0},
+		{SACT_CUT_BACK,    "keeper", 37, 65, 33, 65, 3, "wait", 0},
+		{SACT_WAIT,        "",   37, 65, 36, 65, 3, "wait", 0},
+	};
+	/* 役割 "keeper" の持ち場：自分のゴールから 1 マス・行 65（チーム 0 なら x33） */
+	SOCCERTACTIC Ta;
+	Ta.nID = 1; Ta.aRole.push_back("p");
+	Ta.mapParam["keeperX"] = 1; Ta.mapParam["keeperY"] = 65;
+	for (size_t i = 0; i < sizeof(aAct) / sizeof(aAct[0]); i ++) {
+		const ActCase &K = aAct[i];
+		SOCCERRULE R;
+		SOCCERACTION A; A.nType = K.nAct; A.strParam = K.pszParam;
+		R.aAct.push_back(A);
+		SOCCERTACTIC Tx = Ta;
+		Tx.aRule.push_back(R);
+		SOCCERCTX C;
+		TestSoccerCtx(C, &Field, 1, K.bx, K.by, K.x, K.y, K.x, K.y, K.x, K.y);
+		C.nCount = 1;
+		C.anDir[0] = K.nDir;
+		C.abTapDone[0] = K.bTapDone != 0;
+		SOCCERMOVE aM[3];
+		SoccerTacticDecide(Tx, C, aM);
+		const char *pszGot = TestSoccerKind(aM[0]);
+		if (strcmp(pszGot, K.pszExpect) != 0) { printf("ACT FAIL case %d got %s want %s\n", (int)i, pszGot, K.pszExpect); abort(); }
+	}
+	printf("tactic act cases=%d ok\n", (int)(sizeof(aAct) / sizeof(aAct[0])));
+	/* 左へ攻めるチームは左右が反転する（持ち場は自分のゴールから数える：x41） */
+	{
+		SOCCERRULE R;
+		SOCCERACTION A; A.nType = SACT_HOLD; A.strParam = "keeper";
+		R.aAct.push_back(A);
+		SOCCERTACTIC Tx = Ta;
+		Tx.aRule.push_back(R);
+		SOCCERCTX C;
+		TestSoccerCtx(C, &Field, -1, 37, 65, 38, 65, 38, 65, 38, 65);
+		C.nCount = 1;
+		SOCCERMOVE aM[3];
+		SoccerTacticDecide(Tx, C, aM);
+		int nHX, nHY;
+		SoccerTacticHome(Tx, "keeper", -1, 3, 65, nHX, nHY);
+		printf("tactic left-attack hold=%s home=%d,%d\n", TestSoccerKind(aM[0]), nHX, nHY);
+		if (nHX != 41 || nHY != 65 || aM[0].nKind != SMOVE_STEP || aM[0].nDir != 3) abort();
+	}
+	/* 壁・味方でふさがれたマスへは進まない（別の候補へ） */
+	{
+		SOCCERRULE R;
+		SOCCERACTION A; A.nType = SACT_PUSH_AROUND;
+		R.aAct.push_back(A);
+		SOCCERTACTIC Tx = Ta;
+		Tx.aRule.push_back(R);
+		TestSoccerField Fb;
+		Fb.Blocked.insert(std::make_pair(35, 65));
+		SOCCERCTX C;
+		TestSoccerCtx(C, &Fb, 1, 37, 65, 34, 65, 34, 65, 34, 65);
+		C.nCount = 1;
+		SOCCERMOVE aM[3];
+		SoccerTacticDecide(Tx, C, aM);
+		printf("tactic blocked-step=%s\n", TestSoccerKind(aM[0]));
+		if (aM[0].nKind != SMOVE_STEP || aM[0].nDir != 1) abort();
+		/* ボールの先がふさがっていれば、縦から押してずらすために、ボールの上のマスへ向かう（ボールのマスは通れない） */
+		Fb.Blocked.clear();
+		Fb.Blocked.insert(std::make_pair(38, 65));
+		Fb.Blocked.insert(std::make_pair(37, 65));
+		TestSoccerCtx(C, &Fb, 1, 37, 65, 36, 65, 36, 65, 36, 65);
+		C.nCount = 1;
+		SoccerTacticDecide(Tx, C, aM);
+		printf("tactic ball-blocked=%s\n", TestSoccerKind(aM[0]));
+		if (aM[0].nKind != SMOVE_STEP || aM[0].nDir != 0) abort();
+		/* ボールの上のマスに着いたら、下へ押す。上が壁（ボールが一番上の行）なら押せないので待つ */
+		TestSoccerCtx(C, &Fb, 1, 37, 65, 37, 64, 37, 64, 37, 64);
+		C.nCount = 1;
+		SoccerTacticDecide(Tx, C, aM);
+		const char *pszPush = TestSoccerKind(aM[0]);
+		Fb.Blocked.insert(std::make_pair(37, 66));
+		TestSoccerCtx(C, &Fb, 1, 37, 65, 37, 66, 37, 66, 37, 66);
+		C.nCount = 1;
+		SoccerTacticDecide(Tx, C, aM);
+		printf("tactic sidestep down=%s other-lane=%s\n", pszPush, TestSoccerKind(aM[0]));
+		if (strcmp(pszPush, "push") != 0) abort();
+	}
+	SoccerTacticLoad(aDef);
+}
+
+/* ========================================================================= */
+/* 関数名：	TestSoccerConfig												 */
+/* 内容：	サッカーの設定（サブゲーム情報 byType 9）。TestSoccerMatch の環境（作り物のコート）の中で流す */
+/* ========================================================================= */
+extern "C" const char *SboWebDataApply(const char *, int, const char *, int, const char *);
+extern "C" const char *SboWebDataGet(const char *, int);
+static std::string FlagGroupApi(const char *pszKind, int nID, const char *pszJson);
+extern void RecvDataProcSUBGAMEINFO(PBYTE, DWORD);
+extern BOOL SaveSubGameInfo(void);
+extern BOOL LoadSubGameInfo(void);
+
+static std::string TestSoccerCfgTactic(int nID, const char *pszName, const char *pszDo, const char *pszParams)
+{
+	char sz[1024];
+	sprintf(sz, "{\"id\":%d,\"name\":\"%s\",\"desc\":\"テスト\",\"roles\":[\"a\",\"b\",\"c\"],\"params\":{%s},\"rules\":[{\"name\":\"r\",\"when\":[],\"do\":[%s]}]}", nID, pszName, pszParams, pszDo);
+	return sz;
+}
+
+static void TestSoccerConfig(TestSoccerEnv &E)
+{
+	const char *pszChase = "\"pushAround\",\"hold\",\"hold\"";
+	const char *pszWait = "\"wait\",\"wait\",\"wait\"";
+	const char *pszParamsA = "\"aX\":4,\"aY\":65,\"bX\":2,\"bY\":63,\"cX\":2,\"cY\":67";
+	const char *pszParamsB = "\"aX\":3,\"aY\":63,\"bX\":2,\"bY\":67,\"cX\":1,\"cY\":64";
+	std::string strT7 = TestSoccerCfgTactic(7, "追う型", pszChase, pszParamsA);
+	std::string strT8 = TestSoccerCfgTactic(8, "待つ型", pszWait, pszParamsB);
+	std::string strTactics = "[" + strT7 + "," + strT8 + "]";
+	std::string strTeams = "[{\"name\":\"ほし\",\"wGrpID\":5,\"tacticId\":8},{\"name\":\"つき\",\"wGrpID\":6,\"tacticId\":7}]";
+	std::string strDetail = "{\"byType\":9,\"detail\":{\"rules\":{\"byWinScore\":2,\"timeSec\":120},\"teams\":" + strTeams + ",\"tactics\":" + strTactics + "}}";
+	int nSub = g_aSubaGameInfo.GetSize();
+	int nSubSoccerBefore = 0;
+	for (int i = 0; i < nSub; i ++) if (g_aSubaGameInfo[i]->byType == SUBGAMEID_SOCCER) nSubSoccerBefore ++;
+	SoccerTacticLoad(std::vector<SOCCERTACTIC>());		/* 何も入っていない状態から（設定が表を入れ替えることを見る） */
+
+	/* 設定が無い：組み込みの既定（コート・勝ち点 5・10 分・既定の 2 チーム・作戦 1・2） */
+	printf("soccercfg none soccer-infos=%d active=%d win=%d time=%u teams=%d court-scoreY=%d\n", nSubSoccerBefore, SoccerConfigIsActive(), SoccerMatchGetWinScore(), (unsigned)SoccerMatchGetTimeLimitMs(),
+		SoccerConfigGetTeamCount(), SoccerGetCourt().nScoreY);
+
+	/* 不正な設定は断る（書き込まない・表も変えない） */
+	std::string strRules33;
+	for (int i = 0; i < 33; i ++) strRules33 += std::string(i ? "," : "") + "{\"do\":[\"wait\"]}";
+	std::string strRules32;
+	for (int i = 0; i < 32; i ++) strRules32 += std::string(i ? "," : "") + "{\"do\":[\"wait\"]}";
+	struct { const char *pszLabel; std::string strJson; const char *pszWant; } aBad[] = {
+		{ "unknown-cond", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"rules\":[{\"when\":[{\"type\":\"ballMid\"}],\"do\":[\"wait\"]}]}]}}", "知らない条件" },
+		{ "unknown-act", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"rules\":[{\"do\":[\"kick\"]}]}]}}", "知らない行動" },
+		{ "rules-33", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"rules\":[" + strRules33 + "]}]}}", "最大 32" },
+		{ "nearest-role", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"rules\":[{\"when\":[{\"type\":\"nearest\",\"role\":\"z\"}],\"do\":[\"wait\"]}]}]}}", "roles にありません" },
+		{ "too-many-acts", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"rules\":[{\"do\":[\"wait\",\"wait\"]}]}]}}", "roles の数" },
+		{ "no-roles", "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[],\"rules\":[]}]}}", "roles" },
+		{ "dup-id", "{\"byType\":9,\"detail\":{\"tactics\":[" + strT7 + "," + strT7 + "]}}", "重なって" },
+		{ "win-zero", "{\"byType\":9,\"detail\":{\"rules\":{\"byWinScore\":0}}}", "byWinScore" },
+		{ "time-short", "{\"byType\":9,\"detail\":{\"rules\":{\"timeSec\":10}}}", "timeSec" },
+		{ "team-tactic-missing", "{\"byType\":9,\"detail\":{\"teams\":[{\"name\":\"a\",\"tacticId\":99},{\"name\":\"b\",\"tacticId\":1}]}}", "tacticId" },
+		{ "team-one", "{\"byType\":9,\"detail\":{\"teams\":[{\"name\":\"a\"}]}}", "チーム" },
+		{ "gate-inside", "{\"byType\":9,\"detail\":{\"court\":{\"gateX\":37,\"gateY\":66}}}", "gateX" },
+		{ "unknown-key", "{\"byType\":9,\"detail\":{\"court\":{\"foo\":1}}}", "foo" },
+		{ "unknown-top", "{\"byType\":9,\"detail\":{\"bar\":1}}", "bar" },
+	};
+	int nNg = 0, nNgText = 0;
+	std::string strFirstErr;
+	for (size_t i = 0; i < sizeof(aBad) / sizeof(aBad[0]); i ++) {
+		std::string strRes = FlagGroupApi("subGame", nSub, aBad[i].strJson.c_str());
+		bool bNg = strRes.find("\"ok\":false") != std::string::npos;
+		bool bText = strRes.find(aBad[i].pszWant) != std::string::npos;
+		nNg += bNg; nNgText += bText;
+		printf("soccercfg bad %s ng=%d reason=%d\n", aBad[i].pszLabel, bNg, bText);
+		if (i == 0) strFirstErr = strRes;
+	}
+	printf("soccercfg bad total ng=%d reason=%d count-same=%d tactic7=%d first=%s\n", nNg, nNgText, g_aSubaGameInfo.GetSize() == nSub, SoccerTacticGet(7) != NULL, strFirstErr.c_str());
+	if (nNg != (int)(sizeof(aBad) / sizeof(aBad[0])) || nNgText != nNg || g_aSubaGameInfo.GetSize() != nSub || SoccerTacticGet(7)) abort();
+
+	/* 下見（確定しない）：何も変わらず、変更後の姿だけ返る */
+	{
+		std::string strPreview = SboWebDataApply("subGame", nSub, strDetail.c_str(), 0, "test");
+		printf("soccercfg preview ok=%d count-same=%d tactic7=%d win=%d\n", strPreview.find("\"ok\":true") != std::string::npos, g_aSubaGameInfo.GetSize() == nSub, SoccerTacticGet(7) != NULL, SoccerMatchGetWinScore());
+		if (g_aSubaGameInfo.GetSize() != nSub || SoccerTacticGet(7) || SoccerMatchGetWinScore() != 5) abort();
+	}
+	/* 32 ルールちょうどは通る（確かめだけ） */
+	{
+		std::string strOk32 = SboWebDataApply("subGame", nSub, ("{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":9,\"roles\":[\"a\"],\"rules\":[" + strRules32 + "]}]}}").c_str(), 0, "test");
+		printf("soccercfg rules-32 ok=%d\n", strOk32.find("\"ok\":true") != std::string::npos);
+		if (strOk32.find("\"ok\":true") == std::string::npos) abort();
+	}
+
+	/* 足す */
+	std::string strAdd = FlagGroupApi("subGame", nSub, strDetail.c_str());
+	PSUBGAMEINFO pSub = (g_aSubaGameInfo.GetSize() == nSub + 1) ? g_aSubaGameInfo[nSub] : NULL;
+	PSUBGAME_SOCCERINFO pSoc = (pSub && pSub->byType == SUBGAMEID_SOCCER) ? (PSUBGAME_SOCCERINFO)pSub->pInfo : NULL;
+	printf("soccercfg add ok=%d info=%d win=%d time=%d court-map=%u gate=%d,%d tactic7=%d tactic8=%d tactic1=%d teams=%d active=%d\n", strAdd.find("\"ok\":true") != std::string::npos, pSoc != NULL,
+		pSoc ? pSoc->byWinScore : -1, pSoc ? pSoc->wTimeSec : -1, pSoc ? (unsigned)pSoc->dwMapID : 0, pSoc ? pSoc->wGateX : -1, pSoc ? pSoc->wGateY : -1,
+		SoccerTacticGet(7) != NULL, SoccerTacticGet(8) != NULL, SoccerTacticGet(1) != NULL, SoccerConfigGetTeamCount(), SoccerConfigIsActive());
+	if (!pSoc || SoccerTacticGet(7) == NULL || SoccerTacticGet(1) != NULL || SoccerConfigGetTeamCount() != 2) abort();
+	{
+		std::string strGet = SboWebDataGet("subGame", nSub);
+		printf("soccercfg get typeName=%d teams=%d tactics=%d rules=%d\n", strGet.find("\"typeName\":\"サッカー\"") != std::string::npos, strGet.find("\"name\":\"ほし\"") != std::string::npos,
+			strGet.find("\"name\":\"待つ型\"") != std::string::npos, strGet.find("\"byWinScore\":2") != std::string::npos);
+	}
+	/* 管理者ウィンドウには種別だけ送り（設定は送らない）、管理者ウィンドウからの変更は受けない */
+	{
+		std::vector<BYTE> aCap;
+		SvrSendCaptureBegin();
+		SendCmdSUBGAMEINFO(1, nSub);
+		BOOL bCap = SvrSendCaptureEnd(aCap);
+		BYTE abyRecv[sizeof(CMDPARA_DATA1)];
+		PCMDPARA_DATA1 pRecv = (PCMDPARA_DATA1)abyRecv;
+		ZeroMemory(abyRecv, sizeof(abyRecv));
+		pRecv->byCmd = CMD_SUBGAMEINFO;
+		pRecv->byData = SUBGAMEID_NONE;
+		pRecv->dwTblID = nSub;
+		RecvDataProcSUBGAMEINFO(abyRecv, sizeof(abyRecv));
+		int nStill = (g_aSubaGameInfo[nSub]->byType == SUBGAMEID_SOCCER) && g_aSubaGameInfo[nSub]->pInfo != NULL;
+		pRecv->byData = SUBGAMEID_SOCCER;
+		pRecv->dwTblID = nSub;
+		RecvDataProcSUBGAMEINFO(abyRecv, sizeof(abyRecv));
+		nStill = nStill && g_aSubaGameInfo[nSub]->byType == SUBGAMEID_SOCCER && ((PSUBGAME_SOCCERINFO)g_aSubaGameInfo[nSub]->pInfo)->byWinScore == 2;
+		printf("soccercfg admin-window sent=%d size=%d type=%d still=%d\n", bCap, (int)aCap.size() == (int)sizeof(CMDPARA_DATA1), aCap.size() >= 2 ? aCap[1] : -1, nStill);
+		if (!bCap || (int)aCap.size() != (int)sizeof(CMDPARA_DATA1) || !nStill) abort();
+	}
+
+	/* 受付 @s1,0 で始める：チーム番号 1・0 が左・右。設定の勝ち点 2・試合時間 120 秒・チーム名・作戦で始まる */
+	PCHARINFO pNpc = TestSoccerNewChar(NPCTYPE_SCORE, GAMESTATE_NPC, 50, 71);
+	pNpc->pszNpcSpeech = new char[8];
+	strcpy(pNpc->pszNpcSpeech, "@s1,0");
+	{
+		int n0 = -2, n1 = -2;
+		int a = SoccerReceptionParse("@s1,0", &n0, &n1), b0 = n0, b1 = n1;
+		int c = SoccerReceptionParse("@s", &n0, &n1), d0 = n0;
+		int e = SoccerReceptionParse("@s12,x", &n0, &n1);
+		printf("soccercfg parse a=%d(%d,%d) none=%d(%d) bad=%d is-reception=%d\n", a, b0, b1, c, d0, e, SoccerIsReceptionNpc(pNpc));
+	}
+	SoccerReceptionTalk(E.pHuman, pNpc);
+	printf("soccercfg match state=%d teams=%s/%s tactics=%d/%d win=%d time=%u court-scoreY=%d\n", SoccerMatchGetState(), SoccerMatchGetTeamName(0).c_str(), SoccerMatchGetTeamName(1).c_str(),
+		SoccerMatchGetTacticID(0), SoccerMatchGetTacticID(1), SoccerMatchGetWinScore(), (unsigned)SoccerMatchGetTimeLimitMs(), SoccerGetCourt().nScoreY);
+	if (SoccerMatchGetState() != SOCCERSTATE_ENTER || SoccerMatchGetTeamName(0) != "つき" || SoccerMatchGetTeamName(1) != "ほし" || SoccerMatchGetTacticID(0) != 7 || SoccerMatchGetWinScore() != 2 ||
+		SoccerMatchGetTimeLimitMs() != 120000) abort();
+	{
+		PCHARINFO p0 = SoccerMatchGetPlayer(0, 0), p1 = SoccerMatchGetPlayer(1, 2);
+		printf("soccercfg players %s grp=%d / %s grp=%d\n", p0 ? p0->szName : "-", p0 ? p0->wGrpID : -1, p1 ? p1->szName : "-", p1 ? p1->wGrpID : -1);
+	}
+	/* 試合中に設定を変える：試合の勝ち点・コートは今の試合のまま、作戦の表はすぐ入れ替わる */
+	{
+		std::string strChg = FlagGroupApi("subGame", nSub, ("{\"detail\":{\"rules\":{\"byWinScore\":3},\"court\":{\"scoreY\":61},\"tactics\":[" + TestSoccerCfgTactic(7, "追う型2", pszChase, pszParamsA) + "," + strT8 + "]}}").c_str());
+		printf("soccercfg change-in-match ok=%d win=%d court-scoreY=%d tactic7-name=%s config-win=%d\n", strChg.find("\"ok\":true") != std::string::npos, SoccerMatchGetWinScore(), SoccerGetCourt().nScoreY,
+			SoccerTacticGet(7) ? SoccerTacticGet(7)->strName.c_str() : "-", ((PSUBGAME_SOCCERINFO)g_aSubaGameInfo[nSub]->pInfo)->byWinScore);
+		if (SoccerMatchGetWinScore() != 2 || SoccerGetCourt().nScoreY != 62 || !SoccerTacticGet(7) || SoccerTacticGet(7)->strName != "追う型2") abort();
+	}
+	int nTick = 0;
+	for (; nTick < 3000 && SoccerMatchGetState() != SOCCERSTATE_FINISH; nTick ++) TestSoccerTick(500);
+	printf("soccercfg finish ticks=%d state=%d score=%d-%d\n", nTick, SoccerMatchGetState(), SoccerMatchGetScore(0), SoccerMatchGetScore(1));
+	if (SoccerMatchGetState() != SOCCERSTATE_FINISH || SoccerMatchGetScore(0) != 2 || SoccerMatchGetScore(1) != 0) abort();
+	for (nTick = 0; nTick < 600 && SoccerMatchGetState() != SOCCERSTATE_IDLE; nTick ++) TestSoccerTick(500);
+	printf("soccercfg after-match state=%d win=%d court-scoreY=%d\n", SoccerMatchGetState(), SoccerMatchGetWinScore(), SoccerGetCourt().nScoreY);
+	if (SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerMatchGetWinScore() != 3 || SoccerGetCourt().nScoreY != 61) abort();
+
+	/* 受付 @s（番号なし）は最初の 2 件：ほし対つき */
+	strcpy(pNpc->pszNpcSpeech, "@s");
+	SoccerReceptionTalk(E.pHuman, pNpc);
+	printf("soccercfg match2 state=%d teams=%s/%s win=%d\n", SoccerMatchGetState(), SoccerMatchGetTeamName(0).c_str(), SoccerMatchGetTeamName(1).c_str(), SoccerMatchGetWinScore());
+	if (SoccerMatchGetState() != SOCCERSTATE_ENTER || SoccerMatchGetTeamName(0) != "ほし") abort();
+	SoccerMatchAbort();
+	/* 範囲外・同じ番号の指定は最初の 2 件 */
+	strcpy(pNpc->pszNpcSpeech, "@s5,5");
+	SoccerReceptionTalk(E.pHuman, pNpc);
+	printf("soccercfg match3 state=%d teams=%s/%s\n", SoccerMatchGetState(), SoccerMatchGetTeamName(0).c_str(), SoccerMatchGetTeamName(1).c_str());
+	SoccerMatchAbort();
+
+	/* 保存して読み直しても同じ（読み込みは空の表に入れる作りなので、今の表を退避して空にしてから読む） */
+	{
+		SaveSubGameInfo();
+		std::vector<PSUBGAMEINFO> aOrig;
+		for (int i = 0; i < g_aSubaGameInfo.GetSize(); i ++) aOrig.push_back(g_aSubaGameInfo[i]);
+		int nBase = (int)aOrig.size();
+		g_aSubaGameInfo.RemoveAll();
+		LoadSubGameInfo();
+		PSUBGAMEINFO pLoad = (g_aSubaGameInfo.GetSize() == nBase) ? g_aSubaGameInfo[nBase - 1] : NULL;
+		PSUBGAME_SOCCERINFO pL = (pLoad && pLoad->byType == SUBGAMEID_SOCCER) ? (PSUBGAME_SOCCERINFO)pLoad->pInfo : NULL;
+		printf("soccercfg load ok=%d win=%d time=%d scoreY=%d teams=%s tactic7-name=%s tactic8=%d rules7=%d refreshed-teams=%d\n", pL != NULL, pL ? pL->byWinScore : -1, pL ? pL->wTimeSec : -1, pL ? pL->wScoreY : -1,
+			pL ? SoccerConfigToJson(pL).substr(SoccerConfigToJson(pL).find("\"teams\":"), 40).c_str() : "-", SoccerTacticGet(7) ? SoccerTacticGet(7)->strName.c_str() : "-", SoccerTacticGet(8) != NULL,
+			SoccerTacticGet(7) ? (int)SoccerTacticGet(7)->aRule.size() : -1, SoccerConfigGetTeamCount());
+		for (int i = 0; i < g_aSubaGameInfo.GetSize(); i ++) {
+			PSUBGAMEINFO pDel = g_aSubaGameInfo[i];
+			SAFE_DELETE_ARRAY(pDel->pInfo);
+			delete pDel;
+		}
+		g_aSubaGameInfo.RemoveAll();
+		for (int i = 0; i < nBase; i ++) g_aSubaGameInfo.Add(aOrig[i]);
+		SoccerConfigRefresh();
+		if (!pL) abort();
+	}
+
+	/* 設定を消す（byType 0）と、組み込みの既定（コート・勝ち点 5・10 分・既定の 2 チーム・作戦 1・2）に戻る */
+	{
+		std::string strStop = FlagGroupApi("subGame", nSub, "{\"byType\":0}");
+		printf("soccercfg stop ok=%d type=%d info=%d active=%d win=%d time=%u scoreY=%d teams=%d tactic7=%d tactic1=%d tactic2=%d\n", strStop.find("\"ok\":true") != std::string::npos, g_aSubaGameInfo[nSub]->byType,
+			g_aSubaGameInfo[nSub]->pInfo != NULL, SoccerConfigIsActive(), SoccerMatchGetWinScore(), (unsigned)SoccerMatchGetTimeLimitMs(), SoccerGetCourt().nScoreY, SoccerConfigGetTeamCount(),
+			SoccerTacticGet(7) != NULL, SoccerTacticGet(1) != NULL, SoccerTacticGet(2) != NULL);
+		strcpy(pNpc->pszNpcSpeech, "@s");
+		SoccerReceptionTalk(E.pHuman, pNpc);
+		printf("soccercfg match-default state=%d teams=%s/%s tactics=%d/%d win=%d\n", SoccerMatchGetState(), SoccerMatchGetTeamName(0).c_str(), SoccerMatchGetTeamName(1).c_str(),
+			SoccerMatchGetTacticID(0), SoccerMatchGetTacticID(1), SoccerMatchGetWinScore());
+		if (SoccerMatchGetState() != SOCCERSTATE_ENTER || SoccerMatchGetTeamName(0) != "あか" || SoccerMatchGetWinScore() != 5 || SoccerGetCourt().nScoreY != 62 || SoccerTacticGet(7)) abort();
+		SoccerMatchAbort();
+	}
+	/* 止めた枠は、もう一度サッカーにして使い回せる（省いた項目は既定値）。止めてから消す */
+	{
+		std::string strReuse = FlagGroupApi("subGame", nSub, "{\"byType\":9}");
+		PSUBGAME_SOCCERINFO pR = (g_aSubaGameInfo[nSub]->byType == SUBGAMEID_SOCCER) ? (PSUBGAME_SOCCERINFO)g_aSubaGameInfo[nSub]->pInfo : NULL;
+		printf("soccercfg reuse ok=%d info=%d win=%d teams=%d tactic1=%d\n", strReuse.find("\"ok\":true") != std::string::npos, pR != NULL, pR ? pR->byWinScore : -1, SoccerConfigGetTeamCount(), SoccerTacticGet(1) != NULL);
+		/* docs/soccer.md に載せた「既定の作戦 2 種」の JSON が、組み込みの既定（SoccerTacticDefaults）と同じ表になる */
+		{
+			const char *pszDefJson = R"JSONEND([{"id":1,"name":"押し継ぎ型","desc":"追い手と受け手の2人で押し継ぎ、守りの1人はゴール前に残る","roles":["chaser","relay","keeper"],"params":{"chaserX":4,"chaserY":65,"relayX":6,"relayY":64,"backX":3,"backY":66,"keeperX":1,"keeperY":65},"rules":[{"name":"敵が押している自陣","when":[{"type":"pusherEnemy"},{"type":"ballOwn"}],"do":[{"act":"pushAround"},{"act":"waitReturn","param":"back"},{"act":"hold"}]},{"name":"敵陣の壁際で押し継ぎ","when":[{"type":"ballEnemy"},{"type":"ballWall","value":1},{"type":"pusherOwn"}],"do":[{"act":"pushAround"},{"act":"receive"},{"act":"hold"}]},{"name":"受け手が近い","when":[{"type":"nearest","role":"relay"},{"type":"ballEnemy"}],"do":[{"act":"tap"},{"act":"pushAround"},{"act":"hold"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"switchPush","param":"relay"},{"act":"hold"}]}]},{"id":2,"name":"守り重視型","desc":"1人が追い、2人はゴール前と中央に残る","roles":["chaser","keeper","mid"],"params":{"chaserX":4,"chaserY":65,"keeperX":1,"keeperY":64,"midX":4,"midY":66,"waitX":5,"waitY":65},"rules":[{"name":"負けていて残りわずか","when":[{"type":"remainLe","value":60},{"type":"diffLe","value":-1}],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"pushAround"}]},{"name":"壁際で戻り球","when":[{"type":"ballWall"},{"type":"pusherEnemy"}],"do":[{"act":"waitReturn","param":"wait"},{"act":"hold"},{"act":"hold"}]},{"name":"敵に押されている自陣","when":[{"type":"ballOwn"},{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"cutBack"}]},{"name":"中央","when":[{"type":"ballCenter","value":1}],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"tap"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"hold"}]}]}])JSONEND";
+			std::string strDef = FlagGroupApi("subGame", nSub, (std::string("{\"detail\":{\"tactics\":") + pszDefJson + "}}").c_str());
+			std::vector<SOCCERTACTIC> aDef;
+			SoccerTacticDefaults(aDef);
+			int nSame = strDef.find("\"ok\":true") != std::string::npos;
+			for (size_t i = 0; i < aDef.size(); i ++) {
+				const SOCCERTACTIC *pG = SoccerTacticGet(aDef[i].nID);
+				if (!pG || pG->strName != aDef[i].strName || pG->aRole != aDef[i].aRole || pG->mapParam != aDef[i].mapParam || pG->aRule.size() != aDef[i].aRule.size()) { nSame = 0; continue; }
+				for (size_t j = 0; j < pG->aRule.size(); j ++) {
+					const SOCCERRULE &A = pG->aRule[j], &B = aDef[i].aRule[j];
+					if (A.strName != B.strName || A.aCond.size() != B.aCond.size() || A.aAct.size() != B.aAct.size()) { nSame = 0; continue; }
+					for (size_t k = 0; k < A.aCond.size(); k ++) if (A.aCond[k].nType != B.aCond[k].nType || A.aCond[k].nValue != B.aCond[k].nValue || A.aCond[k].strRole != B.aCond[k].strRole || A.aCond[k].bNot != B.aCond[k].bNot) nSame = 0;
+					for (size_t k = 0; k < A.aAct.size(); k ++) if (A.aAct[k].nType != B.aAct[k].nType || A.aAct[k].strParam != B.aAct[k].strParam) nSame = 0;
+				}
+			}
+			printf("soccercfg doc-default-tactics same=%d\n", nSame);
+			if (!nSame) abort();
+		}
+		FlagGroupApi("subGame", nSub, "{\"byType\":0}");
+		printf("soccercfg reuse stop type=%d active=%d\n", g_aSubaGameInfo[nSub]->byType, SoccerConfigIsActive());
+	}
+	/* 後始末：枠（種別なし）を表から外して、元の個数に戻す */
+	{
+		PSUBGAMEINFO pDel = g_aSubaGameInfo[nSub];
+		g_aSubaGameInfo.RemoveAt(nSub);
+		SAFE_DELETE_ARRAY(pDel->pInfo);
+		delete pDel;
+		SaveSubGameInfo();
+		SoccerConfigRefresh();
+		printf("soccercfg cleanup count-same=%d\n", g_aSubaGameInfo.GetSize() == nSub);
+	}
+	delete [] pNpc->pszNpcSpeech;
+	pNpc->pszNpcSpeech = NULL;
+	std::vector<SOCCERTACTIC> aDefBack;
+	SoccerTacticDefaults(aDefBack);
+	SoccerTacticLoad(aDefBack);
+}
+
+static void TestSoccerMatch(void)
+{
+	printf("== SOCCER MATCH ==\n");
+	const SOCCERCOURT &Court = SoccerGetCourt();
+	if ((int)Court.dwMapID >= g_aMapInfo.GetSize()) {
+		printf("soccer-match skip\n");
+		return;
+	}
+	DWORD dwNowBack = s_dwFakeNow, dwTimeBack = g_dwTime;
+	int nProcCharBack = g_nProcChar;
+	TestSoccerTactic();
+
+	std::vector<SOCCERTACTIC> aDef, aTest;
+	SoccerTacticDefaults(aDef);
+	aTest = aDef;
+	/* テスト用の作戦：90=1人だけボールを追う（行 65）・91=全員その場で待つ（行 65 の外に並ぶ） */
+	{
+		SOCCERTACTIC T90, T91;
+		T90.nID = 90; T90.aRole.push_back("a"); T90.aRole.push_back("b"); T90.aRole.push_back("c");
+		T90.mapParam["aX"] = 4; T90.mapParam["aY"] = 65; T90.mapParam["bX"] = 2; T90.mapParam["bY"] = 63; T90.mapParam["cX"] = 2; T90.mapParam["cY"] = 67;
+		SOCCERRULE R;
+		SOCCERACTION Chase, Hold;
+		Chase.nType = SACT_PUSH_AROUND; Hold.nType = SACT_HOLD;
+		R.aAct.push_back(Chase); R.aAct.push_back(Hold); R.aAct.push_back(Hold);
+		T90.aRule.push_back(R);
+		T91.nID = 91; T91.aRole.push_back("a"); T91.aRole.push_back("b"); T91.aRole.push_back("c");
+		T91.mapParam["aX"] = 3; T91.mapParam["aY"] = 63; T91.mapParam["bX"] = 2; T91.mapParam["bY"] = 67; T91.mapParam["cX"] = 1; T91.mapParam["cY"] = 64;
+		SOCCERRULE W;
+		W.aAct.resize(3);
+		T91.aRule.push_back(W);
+		aTest.push_back(T90);
+		aTest.push_back(T91);
+	}
+	SoccerTacticLoad(aTest);
+
+	TestSoccerEnv E;
+	int nSaveBase = TestSoccerCountSave();
+	TestSoccerEnvBegin(E);
+	int nSaveEnv = TestSoccerCountSave();
+	int nCharsEnv = g_aCharInfo.GetSize();
+	SoccerTeam Def0 = SoccerTeamDefault(0), Def1 = SoccerTeamDefault(1);
+
+	/* 開始の条件：人がいなければ始めない・コートに人がいる間は始めない */
+	{
+		int rNo = SoccerMatchStart(Def0, Def1);
+		TestSoccerAddHuman(E, 35, 65);
+		int nCharsHuman = g_aCharInfo.GetSize();
+		int rIn = SoccerMatchStart(Def0, Def1);
+		int nState = SoccerMatchGetState(), nPlayers = SoccerMatchGetPlayerCount();
+		printf("start nohuman=%d human-in-court=%d state=%d players=%d chars=%d\n", rNo, rIn, nState, nPlayers, g_aCharInfo.GetSize() - nCharsHuman);
+		if (rNo != SOCCER_START_NOHUMAN || rIn != SOCCER_START_HUMAN_IN_COURT || nState != SOCCERSTATE_IDLE || nPlayers != 0 || g_aCharInfo.GetSize() != nCharsHuman) abort();
+		TestSoccerDelHuman(E);
+		TestSoccerAddHuman(E, 46, SoccerGetEntry().nSpawnY);
+	}
+
+	/* 2 チーム 3 対 3：開始→登場→あいさつ→プレイ→ゴール→再開→5 点先取で終了→退場 */
+	{
+		SoccerTeam T0 = Def0, T1 = Def1;
+		T0.nTacticID = 90; T1.nTacticID = 91;
+		int r = SoccerMatchStart(T0, T1);
+		int nPlayers = SoccerMatchGetPlayerCount();
+		int nOnSpawn = 0, nNameOK = 0, nNoSave = 1, nParent = 0;
+		for (int t = 0; t < 2; t ++) {
+			for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (!p) continue;
+				const SoccerTeam &Tm = (t == 0) ? T0 : T1;
+				if (p->dwY == (DWORD)SoccerGetEntry().nSpawnY) nOnSpawn ++;
+				if (!strncmp(p->szName, Tm.strName.c_str(), Tm.strName.size()) && p->szName[Tm.strName.size()] == 'A' + i && p->szName[Tm.strName.size() + 1] == 0) nNameOK ++;
+				if (CheckSaveChar(p)) nNoSave = 0;
+				if (p->dwParentTblID == p->dwTblID && p->byNpcType == NPCTYPE_SOCCER && p->wGrpID == Tm.wGrpID) nParent ++;
+			}
+		}
+		int nSaveNow = TestSoccerCountSave();
+		printf("match start=%d state=%d players=%d spawn-row=%d names=%d parent=%d nosave=%d save-same=%d\n", r, SoccerMatchGetState(), nPlayers, nOnSpawn, nNameOK, nParent, nNoSave, nSaveNow == nSaveEnv);
+		if (r != SOCCER_START_OK || nPlayers != 6 || nOnSpawn != 6 || nNameOK != 6 || nParent != 6 || !nNoSave || nSaveNow != nSaveEnv) abort();
+		/* 再び始めようとしても、試合中は始めない */
+		if (SoccerMatchStart(T0, T1) != SOCCER_START_BUSY) abort();
+
+		/* 登場：入口を通って歩いて整列し（強制の配置にならず）、あいさつへ */
+		int nTick = 0, nInside = 0, nGate = 0;
+		for (; nTick < 200 && SoccerMatchGetState() == SOCCERSTATE_ENTER; nTick ++) {
+			TestSoccerTick(500);
+			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (p && (int)p->dwX == Court.nGateX && (int)p->dwY == Court.nGateY) nGate ++;
+				if (p && SoccerInCourt((int)p->dwX, (int)p->dwY)) nInside ++;
+			}
+		}
+		int nLined = 0;
+		for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+			PCHARINFO p = SoccerMatchGetPlayer(t, i);
+			if (p && SoccerInCourt((int)p->dwX, (int)p->dwY)) nLined ++;
+		}
+		PCHARINFO pA = SoccerMatchGetPlayer(0, 0), pB = SoccerMatchGetPlayer(1, 0);
+		printf("match enter ticks=%d state=%d in-court=%d via-gate=%d kick-chaser=%d,%d other-chaser=%d,%d\n", nTick, SoccerMatchGetState(), nLined, nGate > 0, (int)pA->dwX, (int)pA->dwY, (int)pB->dwX, (int)pB->dwY);
+		if (SoccerMatchGetState() != SOCCERSTATE_GREET || nLined != 6 || !nGate || nTick >= 60) abort();
+		/* あいさつ → プレイ */
+		for (nTick = 0; nTick < 20 && SoccerMatchGetState() != SOCCERSTATE_PLAY; nTick ++) TestSoccerTick(500);
+		printf("match greet ticks=%d state=%d elapsed=%u\n", nTick, SoccerMatchGetState(), (unsigned)SoccerMatchGetElapsed());
+		if (SoccerMatchGetState() != SOCCERSTATE_PLAY) abort();
+
+		/* プレイ：チーム 0 が 1 人でボールを押して、最初のゴール（右端）まで */
+		int nOut = 0, nBallOut = 0, nGoalTick = 0, nGoalDone = 0;
+		for (nTick = 0; nTick < 400 && SoccerMatchGetState() == SOCCERSTATE_PLAY; nTick ++) {
+			TestSoccerTick(500);
+			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (p && (!SoccerInCourt((int)p->dwX, (int)p->dwY) || (p->dwX == E.pBall->dwX && p->dwY == E.pBall->dwY))) nOut ++;
+			}
+			if (!SoccerInCourt((int)E.pBall->dwX, (int)E.pBall->dwY)) nBallOut ++;
+		}
+		nGoalTick = nTick;
+		nGoalDone = (SoccerMatchGetState() == SOCCERSTATE_GOAL);
+		printf("match goal1 ticks=%d state=%d score=%d-%d board=%d,%d kickoff=%d out=%d ballout=%d\n", nGoalTick, SoccerMatchGetState(), SoccerMatchGetScore(0), SoccerMatchGetScore(1), E.apBoard[0]->byEfect, E.apBoard[1]->byEfect, SoccerMatchGetKickoff(), nOut, nBallOut);
+		if (!nGoalDone || SoccerMatchGetScore(0) != 1 || SoccerMatchGetScore(1) != 0 || E.apBoard[0]->byEfect != 1 || E.apBoard[1]->byEfect != 0 || SoccerMatchGetKickoff() != 1 || nOut || nBallOut) abort();
+
+		/* 再開：失点した側（チーム 1）から。ボールは定位置・選手は整列の位置で、プレイに戻る */
+		int nReadyBall = 0, nPlayAgain = 0;
+		for (nTick = 0; nTick < 200 && SoccerMatchGetState() != SOCCERSTATE_PLAY; nTick ++) {
+			TestSoccerTick(500);
+			if (SoccerMatchGetState() == SOCCERSTATE_READY && !nReadyBall) {
+				nReadyBall = ((int)E.pBall->dwX == Court.nBallX && (int)E.pBall->dwY == Court.nBallY);
+			}
+		}
+		nPlayAgain = (SoccerMatchGetState() == SOCCERSTATE_PLAY);
+		pA = SoccerMatchGetPlayer(0, 0);
+		pB = SoccerMatchGetPlayer(1, 0);
+		printf("match restart ticks=%d ball-at-spot=%d play=%d kickoff=%d team0-chaser=%d,%d team1-chaser=%d,%d\n", nTick, nReadyBall, nPlayAgain, SoccerMatchGetKickoff(), (int)pA->dwX, (int)pA->dwY, (int)pB->dwX, (int)pB->dwY);
+		if (!nReadyBall || !nPlayAgain) abort();
+
+		/* 5 点先取で終了 */
+		int nWalkedOut = 0;
+		for (nTick = 0; nTick < 3000 && SoccerMatchGetState() != SOCCERSTATE_FINISH; nTick ++) {
+			TestSoccerTick(500);
+		}
+		printf("match finish ticks=%d state=%d score=%d-%d boards=%d,%d\n", nTick, SoccerMatchGetState(), SoccerMatchGetScore(0), SoccerMatchGetScore(1), E.apBoard[0]->byEfect, E.apBoard[1]->byEfect);
+		if (SoccerMatchGetState() != SOCCERSTATE_FINISH || SoccerMatchGetScore(0) != SOCCER_WIN_SCORE || SoccerMatchGetScore(1) != 0) abort();
+		/* 退場：登場場所へ歩いて戻って消える。ボールは定位置・得点板は 0 に戻る */
+		int nLeaveTick = 0;
+		for (; nLeaveTick < 300 && SoccerMatchGetState() != SOCCERSTATE_IDLE; nLeaveTick ++) {
+			TestSoccerTick(500);
+			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (p && (int)p->dwY >= SoccerGetEntry().nSpawnY) nWalkedOut = 1;
+			}
+		}
+		int nSaveAfter = TestSoccerCountSave();
+		printf("match leave ticks=%d state=%d players=%d walked-out=%d ball=%u,%u boards=%d,%d save-same=%d\n", nLeaveTick, SoccerMatchGetState(), SoccerMatchGetPlayerCount(), nWalkedOut,
+			(unsigned)E.pBall->dwX, (unsigned)E.pBall->dwY, E.apBoard[0]->byEfect, E.apBoard[1]->byEfect, nSaveAfter == nSaveEnv);
+		if (SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerMatchGetPlayerCount() != 0 || !nWalkedOut || (int)E.pBall->dwX != Court.nBallX || (int)E.pBall->dwY != Court.nBallY ||
+			E.apBoard[0]->byEfect != 0 || E.apBoard[1]->byEfect != 0 || nSaveAfter != nSaveEnv) abort();
+	}
+
+	/* 時間切れ：全員待つ作戦（ボールは動かない → 仕切り直しも起きる）。残り 5 分・1 分の案内の後、10 分で終わる */
+	{
+		SoccerTeam T0 = Def0, T1 = Def1;
+		T0.nTacticID = 91; T1.nTacticID = 91;
+		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
+		int nTick = 0;
+		for (; nTick < 300 && SoccerMatchGetState() != SOCCERSTATE_PLAY; nTick ++) TestSoccerTick(500);
+		int nN1 = -1, nN2 = -1, nFin = -1, nGoalBefore = SoccerMatchGetScore(0) + SoccerMatchGetScore(1);
+		for (int k = 0; k < 120 && SoccerMatchGetState() != SOCCERSTATE_FINISH; k ++) {
+			TestSoccerTick(10000);
+			int nFlags = SoccerMatchGetNoticeFlags();
+			if ((nFlags & 1) && nN1 < 0) nN1 = (int)(SoccerMatchGetElapsed() / 1000);
+			if ((nFlags & 2) && nN2 < 0) nN2 = (int)(SoccerMatchGetElapsed() / 1000);
+		}
+		nFin = (int)(SoccerMatchGetElapsed() / 1000);
+		printf("timeup notice5=%d notice1=%d finish=%d state=%d score=%d-%d stall>0=%d\n", nN1, nN2, nFin, SoccerMatchGetState(), SoccerMatchGetScore(0), SoccerMatchGetScore(1), SoccerMatchGetStallCount() > 0);
+		if (SoccerMatchGetState() != SOCCERSTATE_FINISH || nN1 < 300 || nN1 >= 310 || nN2 < 540 || nN2 >= 550 || nFin < 600 || nFin >= 620 || nGoalBefore != 0) abort();
+		for (nTick = 0; nTick < 100 && SoccerMatchGetState() != SOCCERSTATE_IDLE; nTick ++) TestSoccerTick(1000);
+		printf("timeup leave ticks=%d state=%d players=%d ball=%u,%u\n", nTick, SoccerMatchGetState(), SoccerMatchGetPlayerCount(), (unsigned)E.pBall->dwX, (unsigned)E.pBall->dwY);
+		if (SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerMatchGetPlayerCount() != 0) abort();
+	}
+
+	/* 既定の作戦同士（id1 押し継ぎ型 対 id2 守り重視型）で 10 分：最後まで進み、選手もボールもコートの中にいる */
+	{
+		int nOut = 0, nTick = 0, nPlayTicks = 0, nGoalsSeen = 0;
+		if (SoccerMatchStart(Def0, Def1) != SOCCER_START_OK) abort();
+		for (; nTick < 4000 && SoccerMatchGetState() != SOCCERSTATE_IDLE; nTick ++) {
+			TestSoccerTick(500);
+			if (SoccerMatchGetScore(0) + SoccerMatchGetScore(1) > nGoalsSeen) nGoalsSeen = SoccerMatchGetScore(0) + SoccerMatchGetScore(1);
+			if (SoccerMatchGetState() == SOCCERSTATE_PLAY) {
+				nPlayTicks ++;
+				for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+					PCHARINFO p = SoccerMatchGetPlayer(t, i);
+					if (p && (!SoccerInCourt((int)p->dwX, (int)p->dwY) || (p->dwX == E.pBall->dwX && p->dwY == E.pBall->dwY))) nOut ++;
+				}
+				if (!SoccerInCourt((int)E.pBall->dwX, (int)E.pBall->dwY)) nOut ++;
+			}
+		}
+		printf("default tactics end-state=%d play>0=%d out=%d goals=%d ticks=%d\n", SoccerMatchGetState(), nPlayTicks > 0, nOut, nGoalsSeen, nTick);
+		if (SoccerMatchGetState() != SOCCERSTATE_IDLE || nOut) abort();
+	}
+
+	/* 人がいなくなったら、その場ですぐ片付く（登場の途中・プレイの途中） */
+	for (int nCase = 0; nCase < 2; nCase ++) {
+		if (SoccerMatchStart(Def0, Def1) != SOCCER_START_OK) abort();
+		int nTick = 0;
+		int nWant = (nCase == 0) ? 6 : 40;
+		for (; nTick < nWant; nTick ++) TestSoccerTick(500);
+		int nStateBefore = SoccerMatchGetState();
+		E.pBall->dwX = 40; E.pBall->dwY = 64;
+		int nPlayersBefore = SoccerMatchGetPlayerCount();
+		int nSaveMid = TestSoccerCountSave();
+		TestSoccerDelHuman(E);
+		TestSoccerTick(1);
+		int nSaveAfter = TestSoccerCountSave();
+		printf("alone case=%d before-state=%d players=%d save-mid-same=%d -> state=%d players=%d ball=%u,%u boards=%d,%d save-same=%d\n", nCase, nStateBefore, nPlayersBefore, nSaveMid == nSaveEnv,
+			SoccerMatchGetState(), SoccerMatchGetPlayerCount(), (unsigned)E.pBall->dwX, (unsigned)E.pBall->dwY, E.apBoard[0]->byEfect, E.apBoard[1]->byEfect, nSaveAfter == nSaveEnv);
+		if (nPlayersBefore != 6 || nSaveMid != nSaveEnv || SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerMatchGetPlayerCount() != 0 || (int)E.pBall->dwX != Court.nBallX || nSaveAfter != nSaveEnv) abort();
+		TestSoccerAddHuman(E, 46, SoccerGetEntry().nSpawnY);
+	}
+
+	/* 入口が上：登場場所から通路を回り込んで入口へ行き、入口を通って床へ入る。退場は逆で、登場場所に着いたら消える。
+	   途中（左の縦の通路）に人が立ちふさがっても、探し直して間に合う */
+	{
+		SoccerTeam T0 = Def0, T1 = Def1;
+		T0.nTacticID = 91; T1.nTacticID = 91;
+		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
+		int nTick = 0, nMinY = 999, nFirstOK = 0, nBottomIn = 0;
+		bool abSeen[2][3] = {{false, false, false}, {false, false, false}};
+		for (; nTick < 200 && SoccerMatchGetState() == SOCCERSTATE_ENTER; nTick ++) {
+			if (nTick == 6) {
+				TestSoccerDelHuman(E);
+				TestSoccerAddHuman(E, 30, 66);					/* 左の縦の通路をふさぐ */
+			}
+			TestSoccerTick(500);
+			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (!p) continue;
+				if ((int)p->dwY < nMinY) nMinY = (int)p->dwY;
+				if (SoccerInCourt((int)p->dwX, (int)p->dwY) && !abSeen[t][i]) {
+					abSeen[t][i] = true;					/* 床に入った最初のマスは、入口の内側 */
+					if ((int)p->dwX == Court.nGateX && (int)p->dwY == Court.nGateY + 1) nFirstOK ++;
+					if ((int)p->dwY > Court.nY2) nBottomIn ++;
+				}
+			}
+		}
+		printf("top-gate enter ticks=%d state=%d min-y=%d first-via-gate=%d\n", nTick, SoccerMatchGetState(), nMinY, nFirstOK);
+		if (SoccerMatchGetState() != SOCCERSTATE_GREET || nMinY > Court.nGateY - 1 || nFirstOK != 6 || nBottomIn || nTick >= 59) abort();
+		/* 全員待つ作戦：10 分たって終わるまで早送りし、退場を見る */
+		for (nTick = 0; nTick < 120 && SoccerMatchGetState() != SOCCERSTATE_FINISH; nTick ++) TestSoccerTick(10000);
+		TestSoccerDelHuman(E);
+		TestSoccerAddHuman(E, 46, SoccerGetEntry().nSpawnY);
+		int nGate = 0, nLeaveTick = 0;
+		for (; nLeaveTick < 300 && SoccerMatchGetState() != SOCCERSTATE_IDLE; nLeaveTick ++) {
+			TestSoccerTick(500);
+			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (p && (int)p->dwX == Court.nGateX && (int)p->dwY == Court.nGateY) nGate ++;
+			}
+		}
+		printf("top-gate leave ticks=%d state=%d players=%d via-gate=%d\n", nLeaveTick, SoccerMatchGetState(), SoccerMatchGetPlayerCount(), nGate > 0);
+		if (SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerMatchGetPlayerCount() != 0 || !nGate || nLeaveTick >= 59) abort();
+	}
+
+	/* 入口がふさがっていて道が無くても、時間が来れば整列の位置へ置いて進める */
+	{
+		PMAPINFO pMap = g_aMapInfo[Court.dwMapID];
+		WORD wWallSave = E.awMap[Court.nGateX + Court.nGateY * 57];
+		WORD wWall = E.awMap[0];
+		E.awMap[Court.nGateX + Court.nGateY * 57] = wWall;
+		(void)pMap;
+		if (SoccerMatchStart(Def0, Def1) != SOCCER_START_OK) abort();
+		int nTick = 0;
+		for (; nTick < 200 && SoccerMatchGetState() == SOCCERSTATE_ENTER; nTick ++) TestSoccerTick(500);
+		int nLined = 0;
+		for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+			PCHARINFO p = SoccerMatchGetPlayer(t, i);
+			if (p && SoccerInCourt((int)p->dwX, (int)p->dwY)) nLined ++;
+		}
+		printf("closed-gate ticks=%d state=%d in-court=%d\n", nTick, SoccerMatchGetState(), nLined);
+		if (SoccerMatchGetState() != SOCCERSTATE_GREET || nLined != 6 || nTick < 59) abort();
+		SoccerMatchAbort();
+		E.awMap[Court.nGateX + Court.nGateY * 57] = wWallSave;
+	}
+
+	/* サブゲーム情報のサッカー設定（byType 9）：データ API で足す→次の試合から新しい設定（勝ち点・チーム名・作戦）・不正は断る・止めると既定に戻る */
+	{
+		TestSoccerConfig(E);
+	}
+
+	TestSoccerEnvEnd(E);
+	printf("env restored chars=%d save=%d\n", g_aCharInfo.GetSize() == E.nChar0, TestSoccerCountSave() == nSaveBase);
+	if (g_aCharInfo.GetSize() != E.nChar0 || TestSoccerCountSave() != nSaveBase) abort();
+	SoccerTacticLoad(aDef);
+	s_dwFakeNow = dwNowBack;
+	g_dwTime = dwTimeBack;
+	g_nProcChar = nProcCharBack;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1568,6 +2579,8 @@ static void TestWorld(void)
 		printf("CreateWindow failed\n");
 		return;
 	}
+	TestSoccer();
+	TestSoccerMatch();
 	sgenrand(4357);
 
 	int nChars = g_aCharInfo.GetSize();

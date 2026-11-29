@@ -10998,10 +10998,13 @@ void MakeAdminWndSubGameInfo(void)
 	SendMessage (m_hWndButton6, WM_SETFONT, (WPARAM)GetStockObject (DEFAULT_GUI_FONT), 0);
 
 	int i;
-	LPCTSTR liststr[] = {"未設定", "爆弾ゲーム", "迷路", "ダンジョン", "戦場ゲーム", "すごろく", "ピンボール", "迷路対戦の台", "SBOじゃん"};
+	LPCTSTR liststr[] = {"未設定", "爆弾ゲーム", "迷路", "ダンジョン", "戦場ゲーム", "すごろく", "ピンボール", "迷路対戦の台", "SBOじゃん", "サッカー"};
 	static_assert (sizeof (liststr) / sizeof (liststr[0]) == SUBGAMEID_MAX, "liststr");
 
 	for (i = 0; i < SUBGAMEID_MAX; i ++) {
+		if (i == SUBGAMEID_SOCCER) {
+			continue;		/* サッカーの設定はこの窓では選べない・変えられない（データ API で編集する） */
+		}
 		SendMessage (m_hWndCombo1, CB_ADDSTRING, (WPARAM)0, (LPARAM)liststr[i]);
 	}
 	SendMessage (m_hWndCombo1, CB_SETCURSEL, 0, 0);

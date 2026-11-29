@@ -15,6 +15,7 @@ SboSvr/src/CharProc/CharProcPUT.cpp
 SboSvr/src/CharProc/CharProcSCORE.cpp
 SboSvr/src/CharProc/CharProcSEARCH.cpp
 SboSvr/src/CharProc/CharProcSEARCH2.cpp
+SboSvr/src/CharProc/CharProcSOCCER.cpp
 SboSvr/src/CharProc/CharProcSTOPRAND.cpp
 SboSvr/src/CharProc/CharProcUSEMAGIC.cpp
 SboSvr/src/CharProc/CharProcUSEMAGICPARENT.cpp
@@ -72,6 +73,9 @@ SboSvr/src/SboSvrPuzzle.cpp
 SboSvr/src/SboSvrSubGameProcLand.cpp
 SboSvr/src/SboSvrPinball.cpp
 SboSvr/src/SboSvrMaze.cpp
+SboSvr/src/SboSvrSoccer.cpp
+SboSvr/src/SboSvrSoccerTactic.cpp
+SboSvr/src/SboSvrSoccerConfig.cpp
 SboSvr/src/SboSvrRecvCmd.cpp
 SboSvr/src/SboSvrSendCmd.cpp
 SboSvr/src/SboSvrSubGameProc.cpp

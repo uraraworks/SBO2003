@@ -136,6 +136,7 @@ static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 	for (i = 0; ; i ++) {
 		if (aSubGameNameTbl[i][0] == 'z') { break; }
 		if (aSubGameNameTbl[i][0] == '\0') { continue; }		/* 空き番号は出さない */
+		if (i == SUBGAMEID_SOCCER) { continue; }				/* サッカーはこの窓で選ばせない（設定はデータ API で編集する） */
 		/* 項目の並びと種別番号がずれるので、種別番号は項目データに持つ */
 		int nIdx = (int)SendMessage (hWndTmp, CB_ADDSTRING, 0, (LPARAM)aSubGameNameTbl[i]);
 		SendMessage (hWndTmp, CB_SETITEMDATA, (WPARAM)nIdx, (LPARAM)i);

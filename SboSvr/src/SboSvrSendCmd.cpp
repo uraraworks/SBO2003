@@ -3068,7 +3068,8 @@ void SendCmdSUBGAMEINFO(DWORD pIDSend, int nNo)
 		return;
 	}
 
-	dwSize += GetSubGameDataSize (pInfo->byType);
+	/* サッカーの設定は入れ子の配列を持つので、管理者ウィンドウには種別だけ送る（編集はデータ API・docs/soccer.md） */
+	dwSize += (pInfo->byType == SUBGAMEID_SOCCER) ? 0 : GetSubGameDataSize (pInfo->byType);
 	pData = new BYTE[dwSize];
 	ZeroMemory (pData, dwSize);
 

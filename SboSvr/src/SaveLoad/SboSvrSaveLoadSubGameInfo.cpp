@@ -12,6 +12,8 @@
 #include "../../../common/PinballInfo.h"
 #include "../../../common/Janjan.h"
 #include "../../../common/MazeTable.h"
+#include "../SboSvrSoccerConfig.h"
+#include "../DungeonGen/MiniJson.h"
 
 /* ========================================================================= */
 /* 定数定義																	 */
@@ -254,6 +256,7 @@ static PBYTE GetInfoSugoroku(PSUBGAME_SUGOROKUINFO, PDWORD);	/* 保存用サブ�
 static PBYTE GetInfoPinball(PSUBGAME_PINBALLINFO, PDWORD);		/* 保存用サブゲーム情報取得(ピンボール) */
 static PBYTE GetInfoJanjan(PSUBGAME_JANJANINFO, PDWORD);		/* 保存用サブゲーム情報取得(SBOじゃん) */
 static PBYTE GetInfoMazeTable(PSUBGAME_MAZETABLEINFO, PDWORD);	/* 保存用サブゲーム情報取得(迷路対戦の台) */
+static PBYTE GetInfoSoccer(PSUBGAME_SOCCERINFO, PDWORD);		/* 保存用サブゲーム情報取得(サッカー) */
 static PBYTE PetInfoDungeon(PBYTE, PDWORD);						/* サブゲーム情報作成(ダンジョン) */
 static PBYTE PetInfoMaze(PBYTE, PDWORD);						/* サブゲーム情報作成(迷路) */
 static PBYTE PetInfoWar(PBYTE, PDWORD);							/* サブゲーム情報作成(戦場ゲーム) */
@@ -262,6 +265,7 @@ static PBYTE PetInfoSugoroku(PBYTE, PDWORD);					/* サブゲーム情報作成(
 static PBYTE PetInfoPinball(PBYTE, PDWORD);						/* サブゲーム情報作成(ピンボール) */
 static PBYTE PetInfoJanjan(PBYTE, PDWORD);						/* サブゲーム情報作成(SBOじゃん) */
 static PBYTE PetInfoMazeTable(PBYTE, PDWORD);					/* サブゲーム情報作成(迷路対戦の台) */
+static PBYTE PetInfoSoccer(PBYTE, PDWORD);						/* サブゲーム情報作成(サッカー) */
 
 
 /* ========================================================================= */
@@ -376,6 +380,9 @@ BOOL SaveSubGameInfo(void)
 				case SUBGAMEID_JANJAN:			/* SBOじゃん */
 					pTmp = GetInfoJanjan ((PSUBGAME_JANJANINFO)pInfo->pInfo, &dwTmp);
 					break;
+				case SUBGAMEID_SOCCER:			/* サッカー */
+					pTmp = GetInfoSoccer ((PSUBGAME_SOCCERINFO)pInfo->pInfo, &dwTmp);
+					break;
 				}
 				SAFE_DELETE_ARRAY (pTmp);
 				dwDataSizeTmp += dwTmp;
@@ -461,6 +468,9 @@ BOOL SaveSubGameInfo(void)
 					break;
 				case SUBGAMEID_JANJAN:			/* SBOじゃん */
 					pTmp = GetInfoJanjan ((PSUBGAME_JANJANINFO)pInfo->pInfo, &dwTmp);
+					break;
+				case SUBGAMEID_SOCCER:			/* サッカー */
+					pTmp = GetInfoSoccer ((PSUBGAME_SOCCERINFO)pInfo->pInfo, &dwTmp);
 					break;
 				}
 				if (pTmp) {
@@ -647,6 +657,9 @@ BOOL LoadSubGameInfo(void)
 				case SUBGAMEID_JANJAN:			/* SBOじゃん */
 					pTmp = PetInfoJanjan (&pData[dwOffsetTmp], &dwTmp);
 					break;
+				case SUBGAMEID_SOCCER:			/* サッカー */
+					pTmp = PetInfoSoccer (&pData[dwOffsetTmp], &dwTmp);
+					break;
 				}
 
 				pInfo->pInfo = pTmp;
@@ -657,6 +670,7 @@ BOOL LoadSubGameInfo(void)
 
 
 	bRet = TRUE;
+	SoccerConfigRefresh ();		/* サッカーの設定（コート・ルール・チーム・作戦の表）を実行側へ反映 */
 Exit:
 	if (hFile != INVALID_HANDLE_VALUE) {
 		CloseHandle (hFile);
@@ -2836,6 +2850,57 @@ static PBYTE PetInfoJanjan(PBYTE pData, PDWORD pdwSize)
 	JanjanInfoClamp (pInfo);
 
 	*pdwSize = dwOffsetData + dwEnd;
+	return (PBYTE)pInfo;
+}
+
+/* ========================================================================= */
+/* 関数名：GetInfoSoccer													 */
+/* 内容：保存用サブゲーム情報取得(サッカー)									 */
+/*       書式：[DWORD 長さ n][n バイトの JSON（detail と同じ。終端の 0 を含む）]	 */
+/*       入れ子の配列（チーム・作戦の表）があるので、列ではなく JSON で持つ	 */
+/* 日付：2026/11/29														 */
+/* ========================================================================= */
+static PBYTE GetInfoSoccer(PSUBGAME_SOCCERINFO pInfo, PDWORD pdwSize)
+{
+	PBYTE pData;
+	std::string strJson;
+	DWORD dwLen;
+
+	*pdwSize = 0;
+	if (pInfo == NULL) {
+		return NULL;
+	}
+	strJson = SoccerConfigToJson (pInfo);
+	dwLen = (DWORD)strJson.size () + 1;
+	pData = new BYTE[sizeof (DWORD) + dwLen];
+	CopyMemory (pData, &dwLen, sizeof (DWORD));
+	CopyMemory (pData + sizeof (DWORD), strJson.c_str (), dwLen);
+	*pdwSize = sizeof (DWORD) + dwLen;
+	return pData;
+}
+
+/* ========================================================================= */
+/* 関数名：PetInfoSoccer													 */
+/* 内容：サブゲーム情報作成(サッカー)										 */
+/*       読めない・検証に通らない時は組み込みの既定の設定にする				 */
+/* 日付：2026/11/29														 */
+/* ========================================================================= */
+static PBYTE PetInfoSoccer(PBYTE pData, PDWORD pdwSize)
+{
+	DWORD dwLen = 0;
+	PSUBGAME_SOCCERINFO pInfo;
+	DungeonGen::JVal Json;
+	std::string strErr;
+
+	CopyMemory (&dwLen, pData, sizeof (DWORD));
+	pInfo = (PSUBGAME_SOCCERINFO)new BYTE[sizeof (SUBGAME_SOCCERINFO)];
+	SoccerConfigSetDefault (pInfo);
+	if ((dwLen > 0) && (dwLen < (1 << 20)) && (pData[sizeof (DWORD) + dwLen - 1] == 0)) {
+		if (DungeonGen::ParseJson ((const char *)pData + sizeof (DWORD), Json)) {
+			SoccerConfigApply (pInfo, Json, strErr);						/* だめなら既定のまま（pInfo は変わらない） */
+		}
+	}
+	*pdwSize = sizeof (DWORD) + dwLen;
 	return (PBYTE)pInfo;
 }
 

@@ -31,6 +31,7 @@
 #include "SboSvrAffix.h"
 #include "SboSvrQuest.h"
 #include "SboSvrTrialRoom.h"
+#include "SboSvrSoccer.h"
 #include "SboSvrMapSwapEdit.h"
 #include "CharProc/CharProcMERCENARY.h"
 #include "SboSvrMagicProc.h"
@@ -1462,6 +1463,7 @@ int GetSubGameDataSize(BYTE byType)
 	case SUBGAMEID_PINBALL:		nSize = sizeof (SUBGAME_PINBALLINFO);	break;
 	case SUBGAMEID_MAZETABLE:	nSize = sizeof (SUBGAME_MAZETABLEINFO);	break;
 	case SUBGAMEID_JANJAN:		nSize = sizeof (SUBGAME_JANJANINFO);	break;
+	case SUBGAMEID_SOCCER:		nSize = sizeof (SUBGAME_SOCCERINFO);	break;
 	}
 
 	return nSize;
@@ -8083,55 +8085,42 @@ static BYTE PushGetHitType(PMAPINFO pMap, int x, int y)
 }
 
 /* ========================================================================= */
-/* 関数名：RecvDataProcCHARPUSH												 */
-/* 内容：受信データ処理(キャラ押して要求)									 */
-/* 日付：2003/08/11															 */
+/* 関数名：CharPushByChar													 */
+/* 内容：キャラが押せるキャラを1マス押す(プレイヤーの押す動作・サーバー内NPCの共通処理) */
+/*       押せる種別か・隣か・移動先に行けるか(跳ね返り含む)を判定して、		 */
+/*       位置・向き・サイコロの目を更新する。押せたら TRUE。					 */
+/*       「近くにいるか(IsNearRecvChar)」の判定は呼び出し側で行うこと。		 */
 /* ========================================================================= */
-void RecvDataProcCHARPUSH(PBYTE pData, DWORD dwDataSize)
+BOOL CharPushByChar(PCHARINFO pChar, PCHARINFO pCharPush)
 {
-	PCMDPARA_CHARPUSH pPara = (PCMDPARA_CHARPUSH)pData;
-	PCHARINFO pChar, pCharPush;
-
-	if (!IsRecvChar (pPara->dwTblID)) {
-		return;
-	}
-	if (pPara->dwTblIDPush >= (DWORD)g_aCharInfo.GetSize ()) {
-		return;
-	}
-
-	pChar = g_aCharInfo[pPara->dwTblID],
-	pCharPush = g_aCharInfo[pPara->dwTblIDPush];
-
-	SendCmdCHARPOS (pChar->pID, pChar->dwTblID, 0, 0);
 	if (!((pCharPush->byNpcType == NPCTYPE_BLOCK) ||
 		  (pCharPush->byNpcType == NPCTYPE_BLOCK2) ||
 		  (pCharPush->byNpcType == NPCTYPE_BLOCK3) ||
 		  (pCharPush->byNpcType == NPCTYPE_BLOCK4) ||
 		  (pCharPush->byNpcType == NPCTYPE_CHGPUSH))) {
-		return;
+		return FALSE;
 	}
 
 	if ((pCharPush->dwX == pChar->dwX) && (pCharPush->dwY == pChar->dwY)) {
-		return;
+		return FALSE;
 	}
-	/* 離れたところのものは押せない */
-	if (!IsNearRecvChar (pCharPush, 2) || (GetMapNo (pCharPush->dwMapID) < 0)) {
-		return;
+	if (GetMapNo (pCharPush->dwMapID) < 0) {
+		return FALSE;
 	}
 	/* 公式は押すものの隣でしか押せない。大きいキャラは左端の座標で、右へ 2 マスまで広がっている */
 	{
 		int nDX = (int)pCharPush->dwX - (int)pChar->dwX;
 		int nDY = (int)pCharPush->dwY - (int)pChar->dwY;
 		if ((nDX > 1) || (nDX < -2) || (nDY > 1) || (nDY < -1) || ((nDY != 0) && (nDX > 0))) {
-			return;
+			return FALSE;
 		}
 	}
 
 	if (timeGetTime () < pCharPush->dwLastDotMove + 300) {
-		return;
+		return FALSE;
 	}
 
-	int x, y, nCount = g_aCharInfo.GetSize ();
+	int x, y;
 	BOOL bUpdate = FALSE;
 	BYTE byHitType;
 	DWORD dwX, dwY;
@@ -8152,7 +8141,7 @@ void RecvDataProcCHARPUSH(PBYTE pData, DWORD dwDataSize)
 			byDirection = (nDY < 0) ? 0 : 1;
 		}
 		if (byDirection >= 4) {
-			return;
+			return FALSE;
 		}
 		/* 押した人もその向きを向かせる(画面上も押した方を向く) */
 		if (pChar->byDirection != byDirection) {
@@ -8304,6 +8293,37 @@ void RecvDataProcCHARPUSH(PBYTE pData, DWORD dwDataSize)
 			}
 		}
 	}
+	return bUpdate;
+}
+
+
+/* ========================================================================= */
+/* 関数名：RecvDataProcCHARPUSH												 */
+/* 内容：受信データ処理(キャラ押して要求)									 */
+/* 日付：2003/08/11															 */
+/* ========================================================================= */
+void RecvDataProcCHARPUSH(PBYTE pData, DWORD dwDataSize)
+{
+	PCMDPARA_CHARPUSH pPara = (PCMDPARA_CHARPUSH)pData;
+	PCHARINFO pChar, pCharPush;
+
+	if (!IsRecvChar (pPara->dwTblID)) {
+		return;
+	}
+	if (pPara->dwTblIDPush >= (DWORD)g_aCharInfo.GetSize ()) {
+		return;
+	}
+
+	pChar = g_aCharInfo[pPara->dwTblID],
+	pCharPush = g_aCharInfo[pPara->dwTblIDPush];
+
+	SendCmdCHARPOS (pChar->pID, pChar->dwTblID, 0, 0);
+	/* 離れたところのものは押せない */
+	if (!IsNearRecvChar (pCharPush, 2) || (GetMapNo (pCharPush->dwMapID) < 0)) {
+		return;
+	}
+	/* 押す処理本体は共通関数(サーバー内NPCの押す動作と同じ) */
+	CharPushByChar (pChar, pCharPush);
 }
 
 /* ========================================================================= */
@@ -8498,6 +8518,13 @@ void RecvDataProcTALKRAND(PBYTE pData, DWORD dwDataSize)
 	if (TrialRoomIsNpc (pChar)) {
 		if ((s_nCharNoRecv >= 0) && IsNearRecvChar (pChar, 2)) {
 			TrialRoomTalk (g_aCharInfo[s_nCharNoRecv], pChar);
+		}
+		return;
+	}
+	/* サッカー受付（台詞が「@s」）？ 話しかけると試合を始める（コートに人がいる時などは始めず、理由を伝える） */
+	if (SoccerIsReceptionNpc (pChar)) {
+		if ((s_nCharNoRecv >= 0) && IsNearRecvChar (pChar, 2)) {
+			SoccerReceptionTalk (g_aCharInfo[s_nCharNoRecv], pChar);
 		}
 		return;
 	}
@@ -10069,6 +10096,10 @@ void RecvDataProcSUBGAMEINFO(PBYTE pData, DWORD dwDataSize)
 	}
 
 	PSUBGAMEINFO pInfo = g_aSubaGameInfo[pRecv->dwTblID];
+	/* サッカーの設定は管理者ウィンドウからは変えない（入れ子の配列があるのでデータ API で編集する。種別の付け替えも受けない） */
+	if ((pInfo->byType == SUBGAMEID_SOCCER) || (pRecv->byData == SUBGAMEID_SOCCER)) {
+		return;
+	}
 	pInfoBack = pInfo->pInfo;
 	byTypeBack = pInfo->byType;
 	/* マップ番号を変える前に、元のマップにいる人の探索マップも消す */

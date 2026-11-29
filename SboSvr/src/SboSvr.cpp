@@ -31,6 +31,7 @@
 #include "SboSvrRecycle.h"
 #include "SboSvrPuzzle.h"
 #include "SboSvrPinball.h"
+#include "SboSvrSoccer.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -1121,6 +1122,7 @@ void TimerProc(void)
 	PinballProc ();					/* ピンボールの台（固定ステップを経過時間で進める） */
 	JanProc ();						/* SBOじゃんの卓（CPU の手番・手番の制限時間を経過時間で進める） */
 	MazeProc ();					/* 迷路対戦の台（勝ちの表示・席を離れた人の片付け・近くの人への盤） */
+	SoccerMatchProc ();				/* サッカーの試合（選手の登場・指揮役の判断・得点・退場。人がいなくなったら片付ける） */
 }
 
 

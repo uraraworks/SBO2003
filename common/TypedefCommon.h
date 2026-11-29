@@ -1121,6 +1121,7 @@ enum {
 	NPCTYPE_RESERVE4,
 	NPCTYPE_SEARCH2,											/* 検索してついていく2 */
 	NPCTYPE_MIMIC,											/* 宝箱の敵（ふだんは宝箱のふり。調べると正体を現して戦闘２になる） */
+	NPCTYPE_SOCCER,												/* サッカー選手（ボールを敵ゴールへ押していく。コートは CharProcSOCCER.h） */
 	NPCTYPE_MAX
 };
 
@@ -1228,6 +1229,7 @@ enum {
 	SUBGAMEID_PINBALL,											/* ピンボール（台の設定。台NPCの台詞 @i<このサブゲームの番号> で使う。docs/pinball.md） */
 	SUBGAMEID_MAZETABLE = 7,									/* 迷路対戦の台（迷路ダンジョン SUBGAMEID_MAZE とは別物。NPC台詞 @k<サブゲーム番号> で使う）。6 はピンボール */
 	SUBGAMEID_JANJAN = 8,										/* SBOじゃんの台（台NPCの台詞 @j<このサブゲームの番号> で使う。docs/janjan.md） */
+	SUBGAMEID_SOCCER = 9,										/* サッカー（コート・ルール・チーム・作戦。サブゲーム情報の最初の 1 件が使われる。docs/soccer.md） */
 	SUBGAMEID_MAX
 };
 
@@ -1891,6 +1893,29 @@ typedef struct _SUBGAME_JANJANINFO {
 
 /* サブゲーム：SBOじゃんの台の情報(保存データ。管理者ウィンドウとの通信にも使う。実行用と同じ中身) */
 typedef SUBGAME_JANJANINFO SUBGAME_JANJANINFOSAVE, *PSUBGAME_JANJANINFOSAVE;
+
+/* サブゲーム：サッカーの設定（コート・ルール・チーム・作戦の表。docs/soccer.md）
+ *   データ API（subGame の byType 9）とデータファイル専用。通信（管理者ウィンドウ）には載せない（クライアントには種別だけ送る）。
+ *   チームと作戦は入れ子の配列なので、検証済みの JSON 文字列で持つ（空 = 既定の 2 チーム・既定の作戦 2 種）。
+ *   読み書きと既定値は SboSvr/src/SboSvrSoccerConfig.cpp。座標は SboSvrSoccer.h / CharProcSOCCER.h の SOCCERCOURT・SOCCERENTRY と同じ意味。 */
+#define SOCCERCFG_TEAMS_JSON		(1024)							/* チームの JSON（終端含む） */
+#define SOCCERCFG_TACTICS_JSON		(65536)							/* 作戦の表の JSON（終端含む） */
+typedef struct _SUBGAME_SOCCERINFO {
+	DWORD		dwMapID;										/* コートのマップ（map の dwID） */
+	WORD		wX1, wY1, wX2, wY2;								/* 床の範囲（両端を含む） */
+	WORD		wGoalY1, wGoalY2;								/* ゴールの縦の範囲（床の左端・右端のこの行） */
+	WORD		wBallX, wBallY;									/* ボールの定位置 */
+	WORD		wGateX, wGateY;									/* 入口のマス（床の外で床に隣り合うマス） */
+	WORD		wSpawnY;										/* 登場場所の行 */
+	WORD		wSpawnX0, wSpawnX1;								/* チーム 0・1 の先頭の登場場所の列 */
+	WORD		wScoreY;										/* 得点板 NPC の行（±1 行まで探す） */
+	WORD		wTimeSec;										/* 試合時間（秒） */
+	BYTE		byWinScore;										/* 先取で終わる点 */
+	BYTE		byNoticeFive;									/* 残り 5 分の案内（1=出す） */
+	BYTE		byNoticeOne;									/* 残り 1 分の案内（1=出す） */
+	char		szTeams[SOCCERCFG_TEAMS_JSON];					/* チームの配列（JSON。空 = 既定） */
+	char		szTactics[SOCCERCFG_TACTICS_JSON];				/* 作戦の配列（JSON。空 = 既定） */
+} SUBGAME_SOCCERINFO, *PSUBGAME_SOCCERINFO;
 
 /* サブステータス情報(すごろく) */
 typedef struct _SUBSTATUS_SUGOROKU {

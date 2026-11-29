@@ -1,0 +1,40 @@
+/* ========================================================================= */
+/* ファイル名：	SboSvrSoccerConfig.h										 */
+/* 概要：		サッカーの設定（サブゲーム情報 SUBGAMEID_SOCCER）の検証・保存形式・反映 */
+/* 作成日：		2026/11/29													 */
+/* ========================================================================= */
+/*
+ * 設定は SUBGAME_SOCCERINFO（common/TypedefCommon.h）。コート・ルールは数値、チームと作戦の表は検証済みの JSON 文字列で持つ。
+ *   ・SoccerConfigApply   ：detail（JSON）を作業用の SUBGAME_SOCCERINFO へ当てる。範囲・部品名・ルール数・参照を検証し、だめなら理由を返す（作業用は変えない）。
+ *   ・SoccerConfigToJson  ：detail の JSON（入出力で同じ形）。
+ *   ・SoccerConfigRefresh ：サブゲーム情報（g_aSubaGameInfo）の最初のサッカー設定（無ければ組み込みの既定）を、実行側（コート・登場場所・ルール・チーム・作戦の表）へ反映する。
+ *     読み込み後とデータ API で変えた後に呼ぶ。作戦の表はすぐ入れ替え、コート・登場場所・ルールは試合が始まる時に切り替わる。
+ */
+
+#pragma once
+
+#include <string>
+#include <vector>
+#include "DungeonGen/MiniJson.h"
+#include "SboSvrSoccer.h"
+
+#define SOCCERCFG_TEAM_MAX			(4)								/* 設定できるチームの数 */
+#define SOCCERCFG_TACTIC_MAX		(8)								/* 設定できる作戦の数 */
+#define SOCCERCFG_COND_MAX			(8)								/* 1 つのルールの条件の数 */
+#define SOCCERCFG_NAME_MAX			(31)							/* 名前（役割・params・チーム名・作戦名）の長さの上限（バイト） */
+#define SOCCERCFG_DESC_MAX			(200)							/* 作戦の説明の長さの上限（バイト） */
+#define SOCCERCFG_WIN_MAX			(99)							/* 勝ちの点数の上限 */
+#define SOCCERCFG_TIME_MIN			(30)							/* 試合時間（秒）の範囲 */
+#define SOCCERCFG_TIME_MAX			(3600)
+
+extern void SoccerConfigSetDefault(PSUBGAME_SOCCERINFO pInfo);														/* 組み込みの既定（コート・ルール。チーム・作戦は空 = 既定） */
+extern BOOL SoccerConfigApply(PSUBGAME_SOCCERINFO pInfo, const DungeonGen::JVal &Detail, std::string &strErr);		/* detail を当てる（失敗なら FALSE で pInfo は変えない） */
+extern std::string SoccerConfigToJson(const SUBGAME_SOCCERINFO *pInfo);											/* detail の JSON（{...}） */
+extern void SoccerConfigRefresh(void);																			/* 実行側へ反映する */
+
+/* 反映後の今の設定（試合を始める時に読む） */
+extern int  SoccerConfigGetTeamCount(void);																		/* 設定のチームの数（0 = 設定なし） */
+extern SoccerTeam SoccerConfigGetTeam(int nIndex);																/* 設定のチーム（範囲外は既定のチーム） */
+extern void SoccerConfigGetRules(int *pnWinScore, DWORD *pdwTimeLimitMs, BOOL *pbNoticeFive, BOOL *pbNoticeOne);	/* 勝ちの点数・試合時間（ミリ秒）・5分/1分の案内 */
+extern void SoccerConfigCommitPending(void);																		/* 保留中のコート・登場場所を今の値にする（試合が始まる時） */
+extern BOOL SoccerConfigIsActive(void);																			/* サブゲーム情報のサッカー設定を使っているか */
