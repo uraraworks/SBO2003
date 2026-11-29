@@ -2078,7 +2078,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 		}
 
 		/* 座る場所に立っている時の案内（待機中の卓の、本人にだけ。サーバーが JANIDLE_SEAT を付ける）。
-		   帯に「INSERT COIN」「道具→コイン」（無料の台は「PUSH START」「（Sキー）」）を点滅させ、立っている席の目印も点滅させる */
+		   帯に「TICKET」「道具→チケット」（無料の台は「PUSH START」「（Sキー）」）を点滅させ、立っている席の目印も点滅させる */
 		if ((bIdle || bRecruit) && (St.byIdle & JANIDLE_SEAT)) {
 			int nCellX = St.nFieldX / 32 + JANJAN_TABLE_HALF, nCellY = St.nFieldY / 32 + JANJAN_TABLE_HALF;
 			g_bDraw = TRUE;		/* 点滅のため、出ている間は描き続ける */
@@ -2092,8 +2092,8 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 			}
 			if (bBlink) {
 				BOOL bFree = (St.byIdle & JANIDLE_FREE) ? TRUE : FALSE;
-				PuzText (hDC, nBandCX, nBandY, (LPSTR)(bFree ? "PUSH START" : "INSERT COIN"), RGB (255, 235, 120), 14, TRUE);
-				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)(bFree ? "（Sキー）" : "道具→コイン"), RGB (255, 255, 255), 14, TRUE);
+				PuzText (hDC, nBandCX, nBandY, (LPSTR)(bFree ? "PUSH START" : "TICKET"), RGB (255, 235, 120), 14, TRUE);
+				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)(bFree ? "（Sキー）" : "道具→チケット"), RGB (255, 255, 255), 14, TRUE);
 			}
 		}
 
