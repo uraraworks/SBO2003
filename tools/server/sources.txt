@@ -72,6 +72,8 @@ SboSvr/src/SboSvrPuzzle.cpp
 SboSvr/src/SboSvrSubGameProcLand.cpp
 SboSvr/src/SboSvrPinball.cpp
 SboSvr/src/SboSvrMaze.cpp
+SboSvr/src/SboSvrSoccer.cpp
+SboSvr/src/SboSvrSoccerTactic.cpp
 SboSvr/src/SboSvrRecvCmd.cpp
 SboSvr/src/SboSvrSendCmd.cpp
 SboSvr/src/SboSvrSubGameProc.cpp

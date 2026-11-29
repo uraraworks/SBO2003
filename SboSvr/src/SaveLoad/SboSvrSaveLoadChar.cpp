@@ -134,7 +134,7 @@ static const char *s_aszName[] = {
 /* ========================================================================= */
 /* 関数プロトタイプ宣言														 */
 /* ========================================================================= */
-static BOOL CheckSaveChar(PCHARINFO);								/* キャラ情報を保存するかチェック */
+BOOL CheckSaveChar(PCHARINFO);									/* キャラ情報を保存するかチェック（テストから保存の対象かを確かめる） */
 static DWORD GetJobMagicSaveCount(PCHARINFO);						/* 職業別の呪文を何職業分保存するか */
 static DWORD GetJobMagicKeySaveCount(PCHARINFO);					/* 職業別の特技ショートカットを何職業分保存するか */
 BOOL SaveCharInfo(void);											/* キャラ情報保存 */

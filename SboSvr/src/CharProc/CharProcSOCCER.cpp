@@ -17,12 +17,16 @@
 	・ボールがゴールのマスに入ったら（どちら側のゴールでも）定位置へ戻す。
 	  点数・チーム分け・複数人の連携・キーパーはまだ無い（段階1）。
 	・ボールがコートの端の行で壁にふさがれている時など、押せない時は動かずに待つ。
+	・これは「単体練習」の動き。試合（SboSvrSoccer.cpp の SoccerMatch）の選手は、個別の判断をやめて
+	  指揮役（SoccerMatchProc）に従う（Proc の先頭で SoccerMatchIsPlayer を見て何もしない）。
+	  コートのマスの判定は SboSvrSoccer.cpp の関数と共有している。
 */
 
 #include "stdafx.h"
 #include "SboSvrRecvCmd.h"
 #include "SboSvrQuest.h"
 #include "CharProcSOCCER.h"
+#include "SboSvrSoccer.h"
 
 /* 判断の間隔(ms)。ボールは 300ms 以内に続けて押せないので、それより長くする */
 #define SOCCER_INTERVAL		(500)
@@ -56,6 +60,11 @@ BOOL CCharProcSOCCER::Proc(DWORD dwTime)
 	}
 	m_dwLastTimeProc = dwTime;
 
+	/* 試合中の選手は指揮役が動かす（個別には判断しない） */
+	if (SoccerMatchIsPlayer (m_pChar)) {
+		return FALSE;
+	}
+
 	pMap = g_aMapInfo[m_pChar->dwMapID];
 	/* 誰もいないマップでは動かない */
 	if (pMap->dwCountTblNoPC == 0) {
@@ -84,8 +93,9 @@ BOOL CCharProcSOCCER::Proc(DWORD dwTime)
 	nDX = ((int)m_pChar->dwStartX * 2 <= Court.nX1 + Court.nX2) ? 1 : -1;
 	nTX = nBX - nDX;											/* ボールの手前（押す人が立つ）マス */
 
-	/* ボールの先が通れない（壁・角・ほかのキャラ）、手前に立てない時は押せないので待つ */
-	if (!IsFreeCell (nBX + nDX, nBY) || !IsFloorCell (nTX, nBY)) {
+	/* ボールの先が通れない（壁・角・ほかのキャラ）、手前に立てない時は押せないので待つ
+	   （ボールの先は、ゴールのネットの「隠れる」マスにも入れる） */
+	if (!InCourt (nBX + nDX, nBY) || !SoccerBallCellFree (pBall, nBX + nDX, nBY) || !IsFloorCell (nTX, nBY)) {
 		return FALSE;
 	}
 
@@ -141,21 +151,7 @@ BOOL CCharProcSOCCER::StepWalk(int nBallX, int nBallY, int nDX)
 
 BOOL CCharProcSOCCER::TryStep(int nDirection)
 {
-	int x, y;
-
-	x = (int)m_pChar->dwX + anPosAddTblX[nDirection];
-	y = (int)m_pChar->dwY + anPosAddTblY[nDirection];
-	if (!IsFreeCell (x, y)) {
-		return FALSE;
-	}
-	m_pChar->byDirection = (BYTE)nDirection;
-	m_pChar->byFlg |= CHARINFOFLG_DIRECTION;
-	m_pChar->dwX = (DWORD)x;
-	m_pChar->dwY = (DWORD)y;
-	m_pChar->byFlg |= CHARINFOFLG_MOVE;
-	m_pChar->dwLastDotMove = g_dwTime;
-
-	return TRUE;
+	return SoccerTryStep (m_pChar, nDirection, TRUE);
 }
 
 
@@ -212,9 +208,7 @@ BOOL CCharProcSOCCER::IsBall(PCHARINFO pCharTmp)
 
 BOOL CCharProcSOCCER::InCourt(int x, int y)
 {
-	const SOCCERCOURT &Court = SoccerGetCourt ();
-
-	return (x >= Court.nX1) && (x <= Court.nX2) && (y >= Court.nY1) && (y <= Court.nY2);
+	return SoccerInCourt (x, y);
 }
 
 
@@ -225,9 +219,7 @@ BOOL CCharProcSOCCER::InCourt(int x, int y)
 
 BOOL CCharProcSOCCER::IsGoalCell(int x, int y)
 {
-	const SOCCERCOURT &Court = SoccerGetCourt ();
-
-	return ((x == Court.nX1) || (x == Court.nX2)) && (y >= Court.nGoalY1) && (y <= Court.nGoalY2);
+	return SoccerIsGoalCell (x, y);
 }
 
 
@@ -238,21 +230,7 @@ BOOL CCharProcSOCCER::IsGoalCell(int x, int y)
 
 BOOL CCharProcSOCCER::IsFloorCell(int x, int y)
 {
-	PMAPINFO pMap;
-	BYTE byHitType;
-
-	if (!InCourt (x, y)) {
-		return FALSE;
-	}
-	pMap = g_aMapInfo[m_pChar->dwMapID];
-	if ((x >= (int)pMap->nCX) || (y >= (int)pMap->nCY)) {
-		return FALSE;
-	}
-	byHitType = (&g_aMapPartsInfo[pMap->pwMap[x + y * pMap->nCX]])->byHitType;
-	return (byHitType == PARTSHIT_NONE) ||
-		   (byHitType == PARTSHIT_FOOTMARK_SNOW) ||
-		   (byHitType == PARTSHIT_FOOTMARK_SAND) ||
-		   (byHitType == PARTSHIT_WATERRIPPLE);
+	return SoccerInCourt (x, y) && SoccerCellTerrain (m_pChar->dwMapID, x, y);
 }
 
 
@@ -263,37 +241,7 @@ BOOL CCharProcSOCCER::IsFloorCell(int x, int y)
 
 BOOL CCharProcSOCCER::IsFreeCell(int x, int y)
 {
-	int i;
-	PMAPINFO pMap;
-	PDWORD pData;
-	PCHARINFO pCharTmp;
-
-	if (!IsFloorCell (x, y)) {
-		return FALSE;
-	}
-	if (CheckEventBlock (m_pChar->dwMapID, (DWORD)x, (DWORD)y)) {
-		return FALSE;
-	}
-	/* プレイヤーと重ならない */
-	pMap = g_aMapInfo[m_pChar->dwMapID];
-	pData = pMap->paTblNoPC;
-	for (i = 0; i < (int)pMap->dwCountTblNoPC; i ++) {
-		if (pData[i] == -1) {
-			break;
-		}
-		pCharTmp = g_aCharInfo[pData[i]];
-		if (!IsSameSpace (m_pChar, pCharTmp)) {
-			continue;
-		}
-		if ((pCharTmp->dwX == (DWORD)x) && (pCharTmp->dwY == (DWORD)y)) {
-			return FALSE;
-		}
-	}
-	/* ほかのNPC（ボール含む）と重ならない */
-	if (CheckCharBlockNPC2 (m_pChar->dwTblID, m_pChar->dwMapID, (DWORD)x, (DWORD)y, m_pChar->dwSpaceID) != -1) {
-		return FALSE;
-	}
-	return TRUE;
+	return SoccerInCourt (x, y) && SoccerCellFree (m_pChar, x, y);
 }
 
 

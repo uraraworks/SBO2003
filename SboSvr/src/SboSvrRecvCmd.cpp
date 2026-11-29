@@ -31,6 +31,7 @@
 #include "SboSvrAffix.h"
 #include "SboSvrQuest.h"
 #include "SboSvrTrialRoom.h"
+#include "SboSvrSoccer.h"
 #include "SboSvrMapSwapEdit.h"
 #include "CharProc/CharProcMERCENARY.h"
 #include "SboSvrMagicProc.h"
@@ -8419,6 +8420,13 @@ void RecvDataProcTALKRAND(PBYTE pData, DWORD dwDataSize)
 	if (TrialRoomIsNpc (pChar)) {
 		if ((s_nCharNoRecv >= 0) && IsNearRecvChar (pChar, 2)) {
 			TrialRoomTalk (g_aCharInfo[s_nCharNoRecv], pChar);
+		}
+		return;
+	}
+	/* サッカー受付（台詞が「@s」）？ 話しかけると試合を始める（コートに人がいる時などは始めず、理由を伝える） */
+	if (SoccerIsReceptionNpc (pChar)) {
+		if ((s_nCharNoRecv >= 0) && IsNearRecvChar (pChar, 2)) {
+			SoccerReceptionTalk (g_aCharInfo[s_nCharNoRecv], pChar);
 		}
 		return;
 	}
