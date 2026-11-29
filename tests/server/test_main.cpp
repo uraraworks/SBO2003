@@ -6395,6 +6395,135 @@ static void TestQuest(const std::vector<int> &aLogin)
 		}
 	}
 
+	/* 会話の行：お金・経験値を渡す（dwGiveGold・dwGiveExp）と、ページごとの話し手の名前（台詞の先頭の【名前】）。
+	   渡す→窓の後に知らせ・上限で止まる→取り上げる品が無い時は渡さない→聞く行は「はい」の時だけ→保存して読み直す */
+	{
+		PTALKINFO pTalk = new TALKINFO;
+		PCHARINFO pNpcReal = g_aCharInfo[dwGuild];
+		char szSpeechBak[8];
+		DWORD dwMapB = pP4->dwMapID, dwXB = pP4->dwX, dwYB = pP4->dwY;
+		DWORD dwGoldB = pP4->dwGold, dwExpB = pP4->dwExp;
+		BYTE byLvB = pP4->byLevel;
+		std::vector<BYTE> aCap;
+		ZeroMemory(pTalk, sizeof(*pTalk));
+		pTalk->wID = 995; pTalk->byState = TALKSTATE_ON; pTalk->byLineCount = 1;
+		TalkTestLineInit(&pTalk->aLine[0], 1);
+		strcpy(pTalk->aLine[0].szSpeech, "【ティカ】@1一つ目。@0【テスカニア】@1二つ目。@0【キャメル】@1三つ目。@2");
+		pTalk->aLine[0].dwGiveGold = 500; pTalk->aLine[0].dwGiveExp = 7;
+		pTalk->aLine[0].awSetOn[0] = 505;
+		g_aTalkInfo.Add(pTalk);
+		strcpy(szSpeechBak, pNpcReal->pszNpcSpeech);
+		strcpy(pNpcReal->pszNpcSpeech, "@t995");
+		pP4->dwMapID = pNpcReal->dwMapID; pP4->dwX = pNpcReal->dwX + 1; pP4->dwY = pNpcReal->dwY;
+		FlagBitSet(pP4->abyFlag, 505, FALSE);
+		TalkPendClear(pP4->dwTblID);
+		struct Has {
+			static bool In(const std::vector<BYTE> &a, const char *psz) {
+				size_t n = strlen(psz);
+				for (size_t i = 0; i + n <= a.size(); i ++) if (memcmp(&a[i], psz, n) == 0) return true;
+				return false;
+			}
+		};
+
+		/* 話す：お金・経験値が増え、窓（名前がページごとに違う台詞がそのまま届く）の後に知らせが来る */
+		pP4->dwGold = 1000; pP4->byLevel = 1; pP4->dwExp = 0;
+		int nSys0 = MockCmdCount(anConn[3], CMD_SYSMSG2), nLen0 = MockCmdLen(anConn[3]);
+		SvrSendCaptureBegin();
+		TalkNpcTalk(pP4, pNpcReal);
+		SvrSendCaptureEnd(aCap);
+		bool bNames = Has::In(aCap, "【ティカ】@1一つ目。@0【テスカニア】@1二つ目。@0【キャメル】@1三つ目。@2");
+		TalkNpcTalk(pP4, pNpcReal);
+		printf("talk givegold first gold%+d exp%+d flag=%d names=%d sysmsg+=%d", (int)pP4->dwGold - 1000, (int)pP4->dwExp - 0, FlagBitGet(pP4->abyFlag, 505) ? 1 : 0, bNames ? 1 : 0,
+			MockCmdCount(anConn[3], CMD_SYSMSG2) - nSys0);
+		/* 窓が先・お金の知らせは窓の後 */
+		nLen0 = MockCmdLen(anConn[3]);
+		TalkNpcTalk(pP4, pNpcReal);
+		printf(" order_window_first=%d", MockCmdBefore(anConn[3], nLen0, CMD_TALKMSG, CMD_SYSMSG2));
+		/* 所持金は 999999 で止まる */
+		pP4->dwGold = 999900;
+		TalkNpcTalk(pP4, pNpcReal);
+		printf(" cap=%u", (unsigned)pP4->dwGold);
+		/* 取り上げる品を持っていない時は渡さない（印も動かさない） */
+		pTalk->aLine[0].wTakeItem = wItemR;
+		ZeroMemory(pP4->waItem, sizeof(pP4->waItem));
+		ZeroMemory(pP4->waImportant, sizeof(pP4->waImportant));
+		FlagBitSet(pP4->abyFlag, 505, FALSE);
+		pP4->dwGold = 1000; DWORD dwExp1 = pP4->dwExp;
+		TalkNpcTalk(pP4, pNpcReal);
+		printf(" notake gold%+d exp%+d flag=%d", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1), FlagBitGet(pP4->abyFlag, 505) ? 1 : 0);
+		pTalk->aLine[0].wTakeItem = 0;
+		/* お金だけ・経験値だけ */
+		pTalk->aLine[0].dwGiveExp = 0;
+		pP4->dwGold = 1000; dwExp1 = pP4->dwExp;
+		TalkNpcTalk(pP4, pNpcReal);
+		printf(" goldonly gold%+d exp%+d", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1));
+		pTalk->aLine[0].dwGiveGold = 0; pTalk->aLine[0].dwGiveExp = 9;
+		pP4->dwGold = 1000; dwExp1 = pP4->dwExp;
+		TalkNpcTalk(pP4, pNpcReal);
+		printf(" exponly gold%+d exp%+d\n", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1));
+
+		/* 聞く行：話した時は渡さず、「はい」の時だけ渡す。「いいえ」は渡さない */
+		pTalk->aLine[0].byAsk = 1; pTalk->aLine[0].dwGiveGold = 300; pTalk->aLine[0].dwGiveExp = 5;
+		pP4->dwGold = 1000; dwExp1 = pP4->dwExp;
+		TalkNpcTalk(pP4, pNpcReal);
+		printf("talk givegold ask first gold%+d exp%+d", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1));
+		TalkAnswer(pP4, dwGuild, TRUE);
+		printf(" yes gold%+d exp%+d", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1));
+		pP4->dwGold = 1000; dwExp1 = pP4->dwExp;
+		TalkNpcTalk(pP4, pNpcReal);
+		TalkAnswer(pP4, dwGuild, FALSE);
+		printf(" no gold%+d exp%+d\n", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1));
+		pTalk->aLine[0].byAsk = 0;
+
+		/* レベルアップの処理を通る（必要経験値を超える量を渡すとレベルが上がり、メッセージが出る） */
+		{
+			PJOBINFO pJob = g_JobInfo.GetPtr((int)pP4->byJOB);
+			if (pJob && pJob->aLevelUpInfo.GetSize() > 2) {
+				pTalk->aLine[0].dwGiveGold = 0; pTalk->aLine[0].dwGiveExp = pJob->aLevelUpInfo[1]->dwExp + 1;
+				pP4->byLevel = 1; pP4->dwExp = 0;
+				nSys0 = MockCmdCount(anConn[3], CMD_SYSMSG2);
+				TalkNpcTalk(pP4, pNpcReal);
+				printf("talk giveexp levelup lv=%d>=2 sysmsg+=%d", pP4->byLevel, MockCmdCount(anConn[3], CMD_SYSMSG2) - nSys0);
+				/* 最高レベルなら増えない */
+				pP4->byLevel = (BYTE)pJob->aLevelUpInfo.GetSize(); dwExp1 = pP4->dwExp;
+				TalkNpcTalk(pP4, pNpcReal);
+				printf(" maxlv exp%+d lv=%d\n", (int)(pP4->dwExp - dwExp1), (int)(pP4->byLevel == pJob->aLevelUpInfo.GetSize()));
+			}
+		}
+
+		/* 保存して読み直す（新しい列が無い古いファイルは 0 で読める。列の読み飛ばしは abyAsk などと同じ仕組み） */
+		{
+			extern BOOL SaveTalkInfo(void);
+			extern BOOL LoadTalkInfo(void);
+			std::vector<PTALKINFO> aBak;
+			pTalk->aLine[0].dwGiveGold = 123456; pTalk->aLine[0].dwGiveExp = 4567890;
+			for (int i = 0; i < g_aTalkInfo.GetSize(); i ++) aBak.push_back(g_aTalkInfo[i]);
+			SaveTalkInfo();
+			g_aTalkInfo.RemoveAll();
+			LoadTalkInfo();
+			PTALKINFO pLoad = NULL;
+			for (int i = 0; i < g_aTalkInfo.GetSize(); i ++) if (g_aTalkInfo[i]->wID == 995) pLoad = g_aTalkInfo[i];
+			printf("talk givegold reload gold=%u exp=%u speech=%s\n", pLoad ? (unsigned)pLoad->aLine[0].dwGiveGold : 9u, pLoad ? (unsigned)pLoad->aLine[0].dwGiveExp : 9u, pLoad ? pLoad->aLine[0].szSpeech : "-");
+			for (int i = 0; i < g_aTalkInfo.GetSize(); i ++) delete g_aTalkInfo[i];
+			g_aTalkInfo.RemoveAll();
+			for (size_t i = 0; i < aBak.size(); i ++) g_aTalkInfo.Add(aBak[i]);
+			pTalk = NULL;
+			for (int i = 0; i < g_aTalkInfo.GetSize(); i ++) if (g_aTalkInfo[i]->wID == 995) pTalk = g_aTalkInfo[i];
+		}
+
+		/* 元に戻す */
+		strcpy(pNpcReal->pszNpcSpeech, szSpeechBak);
+		pP4->dwMapID = dwMapB; pP4->dwX = dwXB; pP4->dwY = dwYB;
+		pP4->dwGold = dwGoldB; pP4->dwExp = dwExpB; pP4->byLevel = byLvB;
+		TalkPendClear(pP4->dwTblID);
+		FlagBitSet(pP4->abyFlag, 505, FALSE);
+		if (pTalk) {
+			for (int i = g_aTalkInfo.GetSize() - 1; i >= 0; i --) {
+				if (g_aTalkInfo[i] == pTalk) { delete pTalk; g_aTalkInfo.RemoveAt(i); break; }
+			}
+		}
+	}
+
 	/* 保存して読み直す：依頼情報（見えるNPC もそのまま） */
 	{
 		std::vector<QUESTINFO> aBak;

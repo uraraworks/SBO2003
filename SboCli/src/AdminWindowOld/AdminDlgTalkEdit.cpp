@@ -338,7 +338,7 @@ static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 			"候補の中で順位が一番小さい行を話します（同じ順位が複数あればくじ）。"
 			"どの行も合わなければ何も言いません。"
 			"印・数値は、話した人のキャラのフラグです。番号の横の名前は「その他→フラグの名前」で付けます。"
-			"渡すアイテムは、その行で話すたびに 1 つ渡します（回数は数えません）。"
+			"渡すアイテム・渡すお金・渡す経験値は、その行で話すたびに渡します（回数は数えません。お金は 999999 まで）。"
 			"一度きりにしたい時は、「話した後に立てる印」と「立っていてはいけない印」に同じ印を入れてください。"
 			"「はい・いいえで聞く」を入れた行は、台詞のあとに「はい・いいえ」を選ばせます。「はい」の時だけ印・数値・渡す物・取り上げる物を動かし、「いいえ」は何も動かさず、いいえの返事（空なら既定の一言）を言います。");
 
@@ -382,7 +382,7 @@ static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 static void EnableLine(BOOL bEnable)
 {
 	static const int s_anSingle[] = {IDC_TE_RANK, IDC_TE_LVMIN, IDC_TE_LVMAX, IDC_TE_SPEECH,
-			IDC_TE_QID, IDC_TE_QSTEPMIN, IDC_TE_QSTEPMAX, IDC_TE_GIVEITEM, IDC_TE_NEEDITEM, IDC_TE_TAKEITEM,
+			IDC_TE_QID, IDC_TE_QSTEPMIN, IDC_TE_QSTEPMAX, IDC_TE_GIVEITEM, IDC_TE_NEEDITEM, IDC_TE_TAKEITEM, IDC_TE_GIVEGOLD, IDC_TE_GIVEEXP,
 			IDC_TE_ASK, IDC_TE_NOMSG};
 
 	for (size_t i = 0; i < sizeof (s_anSingle) / sizeof (s_anSingle[0]); i ++) {
@@ -414,6 +414,8 @@ static void EnableLine(BOOL bEnable)
 		AdminFlagSetNo (s_hWndDlg, IDC_TE_GIVEITEM, 0, TRUE);
 		AdminFlagSetNo (s_hWndDlg, IDC_TE_NEEDITEM, 0, TRUE);
 		AdminFlagSetNo (s_hWndDlg, IDC_TE_TAKEITEM, 0, TRUE);
+		AdminFlagSetNo (s_hWndDlg, IDC_TE_GIVEGOLD, 0, TRUE);
+		AdminFlagSetNo (s_hWndDlg, IDC_TE_GIVEEXP, 0, TRUE);
 		CheckDlgButton (s_hWndDlg, IDC_TE_ASK, BST_UNCHECKED);
 		SetDlgItemText (s_hWndDlg, IDC_TE_NOMSG, "");
 		for (size_t i = 0; i < sizeof (s_aFlagCtrl) / sizeof (s_aFlagCtrl[0]); i ++) {
@@ -711,6 +713,8 @@ static void LoadLine(int nLine)
 	AdminFlagSetNo (s_hWndDlg, IDC_TE_GIVEITEM, pLine->wGiveItem, pLine->wGiveItem == 0);
 	AdminFlagSetNo (s_hWndDlg, IDC_TE_NEEDITEM, pLine->wNeedItem, pLine->wNeedItem == 0);
 	AdminFlagSetNo (s_hWndDlg, IDC_TE_TAKEITEM, pLine->wTakeItem, pLine->wTakeItem == 0);
+	AdminFlagSetNo (s_hWndDlg, IDC_TE_GIVEGOLD, pLine->dwGiveGold, pLine->dwGiveGold == 0);
+	AdminFlagSetNo (s_hWndDlg, IDC_TE_GIVEEXP, pLine->dwGiveExp, pLine->dwGiveExp == 0);
 	CheckDlgButton (s_hWndDlg, IDC_TE_ASK, pLine->byAsk ? BST_CHECKED : BST_UNCHECKED);
 	AdminSetMultiText (s_hWndDlg, IDC_TE_NOMSG, pLine->szNoMsg);
 	UpdateItemName ();
@@ -805,6 +809,10 @@ static BOOL SaveLine(int nLine)
 		L.wNeedItem = (WORD)ul;
 		if (!AdminFlagGetValue (s_hWndDlg, s_hWndDlg, IDC_TE_TAKEITEM, 65535, strName + "取り上げる物", TALKEDIT_TITLE, ul)) return FALSE;
 		L.wTakeItem = (WORD)ul;
+		if (!AdminFlagGetValue (s_hWndDlg, s_hWndDlg, IDC_TE_GIVEGOLD, TALK_GIVE_GOLD_MAX, strName + "渡すお金", TALKEDIT_TITLE, ul)) return FALSE;
+		L.dwGiveGold = (DWORD)ul;
+		if (!AdminFlagGetValue (s_hWndDlg, s_hWndDlg, IDC_TE_GIVEEXP, TALK_GIVE_EXP_MAX, strName + "渡す経験値", TALKEDIT_TITLE, ul)) return FALSE;
+		L.dwGiveExp = (DWORD)ul;
 	}
 	/* 「はい・いいえ」で聞く行（いいえの返事は聞く行の時だけ使う） */
 	L.byAsk = (IsDlgButtonChecked (s_hWndDlg, IDC_TE_ASK) == BST_CHECKED) ? 1 : 0;

@@ -15,6 +15,7 @@
  */
 #include "include.h"
 #include "Glbldata.h"
+#include "SboSvrBattleProc.h"
 #include <stdio.h>
 #include <string.h>
 #include <map>
@@ -293,6 +294,28 @@ void TalkPendClear(DWORD dwTblID)
 }
 
 /* ========================================================================= */
+/* 関数名：TalkGiveGoldExp													 */
+/* 内容：行のお金・経験値（dwGiveGold・dwGiveExp）を渡す					 */
+/*       お金は所持金の上限（999999）で止め、「○○ゴールド手に入れました」を	 */
+/*       討伐の報酬と同じ文（SYSMSG_BATTLEEND3）で知らせる。				 */
+/*       経験値は AddExp を通す（討伐・依頼の報酬と同じ。レベルアップの処理と	 */
+/*       「経験値を得ました」の知らせも AddExp がする。最高レベルなら増えない）*/
+/*       「印・数値を動かしてよい」時（取り上げる→渡すが通った時）だけ呼ぶ	 */
+/* ========================================================================= */
+static void TalkGiveGoldExp(PCHARINFO pChar, const TALKLINEINFO *pLine)
+{
+	if (pLine->dwGiveGold != 0) {
+		DWORD dwGold = min (pLine->dwGiveGold, (DWORD)TALK_GIVE_GOLD_MAX);
+
+		AddGold (pChar, dwGold, TRUE);
+		SendCmdSYSMSG2 (pChar->pID, SYSMSG_BATTLEEND3, pChar->pID, dwGold);
+	}
+	if (pLine->dwGiveExp != 0) {
+		AddExp (pChar, min (pLine->dwGiveExp, (DWORD)TALK_GIVE_EXP_MAX), TRUE);
+	}
+}
+
+/* ========================================================================= */
 /* 関数名：TalkLineApply													 */
 /* 内容：行の「話した後」の動きを反映する									 */
 /*       取り上げる→渡す（QuestTalkExchange）が通った時だけ印・数値を動かす。	 */
@@ -308,6 +331,7 @@ static void TalkLineApply(PCHARINFO pChar, const TALKLINEINFO *pLine)
 	CopyMemory (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak));
 	if (QuestTalkExchange (pChar, pLine->wTakeItem, pLine->wGiveItem)) {
 		TalkApplyLine (pLine, pChar->abyFlag, pChar->abyFlagNum);
+		TalkGiveGoldExp (pChar, pLine);
 	}
 	if (memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) {
 		CharViewRefresh (pChar);
@@ -334,6 +358,7 @@ void TalkNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 	BYTE abyFlagBak[sizeof (pChar->abyFlag)];
 	BYTE abyNumBak[sizeof (pChar->abyFlagNum)];
 	BOOL bAsk = FALSE;
+	const TALKLINEINFO *pGiveLine = NULL;	/* お金・経験値を渡す行（窓を送った後に渡す） */
 	QUESTNOTICEVEC vLater;			/* 品を渡す知らせ。窓を送った後に流す */
 
 	if ((pChar == NULL) || (pNpc == NULL) || (pChar->pID == 0)) {
@@ -379,6 +404,7 @@ void TalkNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 				   どちらかがダメなら何も変えず印・数値も動かさない（引換券だけ取られることが無いように） */
 				if (QuestTalkExchange (pChar, pLine->wTakeItem, wGiveItem, &vLater)) {
 					TalkApplyLine (pLine, pChar->abyFlag, pChar->abyFlagNum);
+					pGiveLine = pLine;
 				}
 			}
 		}
@@ -391,6 +417,10 @@ void TalkNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szSpeech);
 	/* 品を渡す知らせは、窓を開かせた後に送る（窓が開いたまま「手に入れました」が重ならないように） */
 	QuestNoticeFlush (pChar, &vLater);
+	/* お金・経験値も、窓の後に渡す（「手に入れました」「経験値を得ました」の白文字・レベルアップが窓に先回りしないように） */
+	if (pGiveLine) {
+		TalkGiveGoldExp (pChar, pGiveLine);
+	}
 	/* 印が動いたら、印で見える・消えるNPCを、話した本人にだけ見え直す */
 	if (memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) {
 		CharViewRefresh (pChar);

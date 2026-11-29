@@ -647,6 +647,8 @@
 #define IDC_MT_PVGAP                       1619
 #define IDC_MT_TICKET                      1620
 #define IDC_MT_TICKETNUM                   1621
+#define IDC_TE_GIVEGOLD                    1622
+#define IDC_TE_GIVEEXP                     1623
 
 // Next default values for new objects
 // 
@@ -654,7 +656,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        261
 #define _APS_NEXT_COMMAND_VALUE         40038
-#define _APS_NEXT_CONTROL_VALUE         1622
+#define _APS_NEXT_CONTROL_VALUE         1624
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif
