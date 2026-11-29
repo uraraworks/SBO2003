@@ -26,6 +26,7 @@
 #include "SboSvrNpcRoute.h"
 #include "SboSvrRecycle.h"
 #include "SboSvrPuzzle.h"
+#include "SboSvrPinball.h"
 #include "../common/FallingPuzzle.h"
 #include "../common/PinballInfo.h"
 #include "../common/Janjan.h"
@@ -1111,7 +1112,7 @@ static const char *s_apszKindNote[] = {
 	"エフェクト情報（特技の byTargetEfectID などから参照される）。anime は配列で丸ごと置き換え。追加できる（消せない・255 番まで）",
 	"吹き出しの種類（番号 0 から、ゲーム内の吹き出し番号は 1 から。99 個で固定）。anime はコマごとの待ち時間（×10ミリ秒）と画像ID で、配列で丸ごと置き換え",
 	"読むだけ。プレイヤーごとの預かり所（キャラの dwLeaveID がこの番号）。items は item の番号と個数",
-	"爆弾ゲーム・迷路・ダンジョン・戦場ゲーム・すごろく・SBOじゃんの設定。detail は byType ごとに項目が違う（省いた項目は前の値のまま）。種別（byType）の変更・追加・すごろくのマス（events・parts）は管理者ウィンドウで",
+	"爆弾ゲーム・迷路・ダンジョン・戦場ゲーム・すごろく・SBOじゃんの設定。detail は byType ごとに項目が違う（省いた項目は前の値のまま）。種別（byType）の変更・追加・すごろくのマス（events・parts）は管理者ウィンドウで。ただしルールが土地取り（byRule 2）なら detail.events に START を 1 件（盤の左上の角。x・y は 0 でなく、24×24 マスがマップに収まること）書ける（parts は土地取りでは使わず無視）",
 	"読むだけ。付与が付いた装備のアイテム番号の表（番号 = 16384 + id）。{元のアイテム wBase・前の付与 wPre・後ろの付与 wSuf（affix の wID。0=なし）・未鑑定 byUnknown}。同じ組み合わせは同じ番号で、ドロップや鑑定で初めて出た組み合わせが自動で足される（SBODATA/SboDataItemDerive.dat）。プレイヤーの持ち物・預かり所・取引所などはこの番号で持つ"
 };
 static const int s_anKindMax[] = { 256, 256, 256, 256, 65535, 65535, MAX_MAKER, MAX_RECIPE, MAX_QUEST - 1, MAX_FLAGNAMEINFO, MAX_TALK - 1, MAX_STORY - 1, MAX_FLAGGROUP - 1, MAX_AFFIX, MAX_TRIALROOM, 0, 0, 65535, 255, MAX_COMEFC, 0, 0, MAX_ITEMDERIVE };
@@ -1641,6 +1642,8 @@ static const DATAFIELD s_aFieldMap[] = {
 	FLD (MAPINFO, byWeather,			"天候",					FT_U8, 0, NULL),
 	FLD (MAPINFO, wViewHideParts,		"見えない所のパーツ",	FT_U16, 0, "見える範囲（byViewRange）の外に描く mapParts の番号。0 なら黒。森なら草原・木のパーツにすると、暗い洞窟ではなく見通しの悪い森のようになる（一度見た所は本当の地形を少し暗く描く）"),
 	FLD (MAPINFO, byViewRange,			"見える範囲",			FT_U8, 0, "0 なら制限なし。1〜10 にすると、暗くはならないが自分から見える範囲（マス）の外と壁の向こうが見えなくなる（一度見た所は薄暗く残る）。暗くしない範囲（darkAreas）では効かない"),
+	FLDK(MAPINFO, byTimeZone, "timeZone",	"時間帯",				FT_U8, 0, "0=設定なし（ふだんの見た目） 1=朝 2=昼 3=夕 4=夜。管理者が手で切り替える。変えるとそのマップにいる全員の画面にすぐ反映される（マップ全体の送り直しはしない）"),
+	FLDK(MAPINFO, bySeason, "season",	"季節",					FT_U8, 0, "0=設定なし（ふだんの見た目） 1=春 2=夏 3=秋 4=冬。管理者が手で切り替える。seasonParts の置き換えは今の季節の行だけ効く"),
 };
 
 static const DATAFIELD s_aFieldMapParts[] = {
@@ -1987,6 +1990,15 @@ static std::string MapJson(PMAPINFO pMap)
 	}
 	out += "]";
 
+	/* 季節ごとのパーツの置き換え表（今の季節 season の行だけ、マップのパーツ from を to で描く。見た目だけで当たり判定は変えない） */
+	out += ",\"seasonParts\":[";
+	for (i = 0; i < pMap->bySeasonPartsCount && i < MAX_MAPSEASONPARTS; i ++) {
+		const MAPSEASONPARTS *pSP = &pMap->aSeasonParts[i];
+		if (i) out += ",";
+		out += "{\"season\":" + JsonNum(pSP->bySeason) + ",\"from\":" + JsonNum(pSP->wFrom) + ",\"to\":" + JsonNum(pSP->wTo) + "}";
+	}
+	out += "]";
+
 	/* 印で変わるマス（kind 0=印で変わる・1=宝箱・2=リサイクル箱。見た目と通れるかを、その人の印・開けた宝箱の記録・開いているリサイクル箱で差し替える） */
 	out += ",\"swaps\":[";
 	for (i = 0; i < pMap->bySwapCount && i < MAX_MAPSWAP; i ++) {
@@ -2271,6 +2283,22 @@ static const DATAFIELD s_aFieldSgPinball[] = {
 	FLD (SUBGAME_PINBALLINFO, cSeatDy,		"座る場所Y",			FT_S8, 0, "同（縦）。-60〜60。既定 1（台NPCの 1 つ下）"),
 	FLD (SUBGAME_PINBALLINFO, byPair,		"ペア番号",				FT_U8, 0, "同じマップ・同じ番号の台 2 台が 1 組になり、対戦できる（ひとりが遊んでいる所へ乱入）。0=ペアなし。既定 0"),
 	FLD (SUBGAME_PINBALLINFO, wVsSec,		"対戦の時間(秒)",		FT_U16, 0, "10〜600。対戦は時間制（球数の上限なし）で、時間切れで得点が高い方の勝ち。既定 90"),
+	FLD (SUBGAME_PINBALLINFO, byArt,		"絵のセット番号",		FT_U8, 0, "0〜9。0=pinball_bg.png・pinball_parts.png、1〜=pinball_bg<番号>.png・pinball_parts<番号>.png（SboGrpData/grp。無ければ 0 番、それも無ければ図形）。盤の形・物理とは無関係（絵だけ切り替わる）。座っている人・見ている人に盤の形と一緒に届く。docs/pinball-art.md"),
+	FLD (SUBGAME_PINBALLINFO, wGravity,		"重力",					FT_U16, 0, "1〜20（1 ステップ＝1/120 秒あたり、下向きに足す速さ）。既定 5。盤の形と物理は、次に始まるゲームから効く（遊んでいる途中のゲームは変わらない）"),
+	FLD (SUBGAME_PINBALLINFO, wEWall,		"壁の反発",				FT_U16, 0, "0〜300（/256。大きいほど跳ねる）。既定 150"),
+	FLD (SUBGAME_PINBALLINFO, wEArch,		"アーチの反発",			FT_U16, 0, "0〜300（/256）。既定 90（小さくして、沿って回りやすくしてある）"),
+	FLD (SUBGAME_PINBALLINFO, wETarget,		"ターゲットの反発",		FT_U16, 0, "0〜300（/256）。既定 150"),
+	FLD (SUBGAME_PINBALLINFO, wEBumper,		"バンパーの反発",		FT_U16, 0, "0〜300（/256）。既定 256"),
+	FLD (SUBGAME_PINBALLINFO, wEFlipper,	"フリッパーの反発",		FT_U16, 0, "0〜300（/256）。既定 110"),
+	FLD (SUBGAME_PINBALLINFO, wBumperKick,	"バンパーが返す速さの下限",	FT_U16, 0, "0〜1500（1 ステップあたり）。バンパーに当たって弱い時、外向きにこの速さで弾く。既定 640"),
+	FLD (SUBGAME_PINBALLINFO, wFlipPower,	"フリッパーの強さ(%)",	FT_U16, 0, "25〜200。フリッパーが球へ伝える速さの倍率（打ち返しの速さ）。既定 100"),
+	FLD (SUBGAME_PINBALLINFO, wLaunchPct,	"打ち出しの強さの倍率(%)",	FT_U16, 0, "50〜150。↓を押し切った時の最大の強さに掛ける。既定 100"),
+	FLD (SUBGAME_PINBALLINFO, wVMax,		"球の速さの上限",		FT_U16, 0, "300〜1500（1 ステップあたり。打ち出しレーンの中は別）。既定 900"),
+	FLDA(SUBGAME_PINBALLINFO, awBumperX,	"バンパーの x",			FT_U16ARR, WORD, 0, "9 個（必ず全部指定）。設計座標の中心の x。15〜132（円が壁・レーンの仕切りに重ならない範囲）。0〜2=下側・3〜5=上側（アーチの下）・6〜7=中ほど・8=フリッパーの上の真ん中。盤が低い設定（PB_H）の時は 0〜2 と 8 だけ使う。既定 [58,100,79,58,100,79,34,124,74]"),
+	FLDA(SUBGAME_PINBALLINFO, awBumperY,	"バンパーの y",			FT_U16ARR, WORD, 0, "9 個（必ず全部指定）。盤の上端からのドット（盤の高さ 448）。20〜388。既定 [286,286,316,62,62,92,252,252,388]。半径 9 の円が壁やほかのバンパー・ターゲットに重ならないようにする（重なる配置は止められない）"),
+	FLDA(SUBGAME_PINBALLINFO, awTargetX1,	"ターゲットの左端x",	FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。横線の左端の x。8〜139。0〜2=下側・3〜5=上側。既定 [28,66,104,28,66,104]"),
+	FLDA(SUBGAME_PINBALLINFO, awTargetX2,	"ターゲットの右端x",	FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。横線の右端の x。8〜139。左端より小さければ入れ替わる。既定 [44,82,120,44,82,120]"),
+	FLDA(SUBGAME_PINBALLINFO, awTargetY,	"ターゲットのy",		FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。盤の上端からのドット。20〜388。既定 [354,354,354,150,150,150]"),
 };
 
 static const DATAFIELD s_aFieldSgJanjan[] = {
@@ -2308,7 +2336,7 @@ static const DATAFIELD *SubGameFields(int nType, int *pnCount)
 	return NULL;
 }
 
-static std::string SubGameJson(PSUBGAMEINFO pInfo)
+static std::string SubGameJson(PSUBGAMEINFO pInfo, const std::vector<SUGOROKUEVENTINFO> *pEvOverride = NULL)
 {
 	std::string out = "\"byType\":" + JsonNum(pInfo->byType);
 	out += std::string(",\"typeName\":\"") + SubGameTypeName(pInfo->byType) + "\"";
@@ -2326,8 +2354,9 @@ static std::string SubGameJson(PSUBGAMEINFO pInfo)
 		if (pInfo->byType == SUBGAMEID_SUGOROKU) {
 			PSUBGAME_SUGOROKUINFO pSg = (PSUBGAME_SUGOROKUINFO)pInfo->pInfo;
 			out += ",\"events\":[";
-			for (int i = 0; i < pSg->aEventInfo.GetSize(); i ++) {
-				SUGOROKUEVENTINFO &Ev = pSg->aEventInfo[i];
+			int nEv = pEvOverride ? (int)pEvOverride->size() : pSg->aEventInfo.GetSize();		/* 土地取りの下見・記録は、まだ書いていない新しい events で作る */
+			for (int i = 0; i < nEv; i ++) {
+				SUGOROKUEVENTINFO &Ev = pEvOverride ? const_cast<SUGOROKUEVENTINFO &>((*pEvOverride)[i]) : pSg->aEventInfo[i];
 				if (i) out += ",";
 				out += "{\"x\":" + JsonNum(Ev.byX) + ",\"y\":" + JsonNum(Ev.byY) + ",\"byEventType\":" + JsonNum(Ev.byEventType) + ",\"byPara1\":" + JsonNum(Ev.byPara1) + "}";
 			}
@@ -2867,6 +2896,17 @@ static std::string PuzzleRecordJson(const PuzzleRecordList &L, const char *pszVa
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataPuzzleRecords()
 {
 	s_strResult = "{\"scores\":" + PuzzleRecordJson(g_PuzzleScoreRec, "score") + ",\"streaks\":" + PuzzleRecordJson(g_PuzzleStreakRec, "streak") +
+			",\"max\":" + JsonNum(PUZZLE_RECORD_MAX) + "}";
+	return s_strResult.c_str();
+}
+
+/*
+ * ピンボールのハイスコアと連勝記録（docs/pinball.md）。読むだけ。形は落ち物パズルの SboWebDataPuzzleRecords と同じ
+ *   scores … ハイスコア（ひとり練習のゲームオーバー時の得点）、streaks … 連勝記録（対戦の連勝数）、max … 残す件数
+ */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataPinballRecords()
+{
+	s_strResult = "{\"scores\":" + PuzzleRecordJson(g_PinballScoreRec, "score") + ",\"streaks\":" + PuzzleRecordJson(g_PinballStreakRec, "streak") +
 			",\"max\":" + JsonNum(PUZZLE_RECORD_MAX) + "}";
 	return s_strResult.c_str();
 }
@@ -3526,7 +3566,7 @@ static bool ParseMapSwaps(const JVal &sw, int nID, MAPINFO &w, std::string &strE
 /* マップの変更（設定・イベント・店・メッセージ。配列は丸ごと置き換え） */
 static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr, std::string &strRecord)
 {
-	static const char *apszExtra[] = { "szName", "darkAreas", "lights", "partsLights", "swaps", "events", "shops", "messages", "items", NULL };
+	static const char *apszExtra[] = { "szName", "darkAreas", "lights", "partsLights", "seasonParts", "swaps", "events", "shops", "messages", "items", NULL };
 	PMAPINFO pMap = g_aMapInfo[nID];
 	long long n;
 
@@ -3548,6 +3588,14 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 	}
 	if (w.byViewRange > 10) {
 		strErr = "byViewRange は 0〜10 で指定してください";
+		return false;
+	}
+	if (w.byTimeZone > MAPTIMEZONE_NIGHT) {
+		strErr = "timeZone は 0〜" + JsonNum(MAPTIMEZONE_NIGHT) + " で指定してください（0=設定なし 1=朝 2=昼 3=夕 4=夜）";
+		return false;
+	}
+	if (w.bySeason > MAPSEASON_WINTER) {
+		strErr = "season は 0〜" + JsonNum(MAPSEASON_WINTER) + " で指定してください（0=設定なし 1=春 2=夏 3=秋 4=冬）";
 		return false;
 	}
 	if (!IsValidBgmNo(w.wBGM)) {
@@ -3719,6 +3767,59 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 			for (size_t j = 0; j < i; j ++) {
 				if (w.aPartsLight[j].wParts == w.aPartsLight[i].wParts) {
 					strErr = strP + ".wParts: パーツ " + JsonNum(w.aPartsLight[i].wParts) + " が重複しています";
+					return false;
+				}
+			}
+		}
+	}
+
+	/* 季節ごとのパーツの置き換え（丸ごと置き換え） */
+	const JVal *pSeasonParts = chg.Get("seasonParts");
+	if (pSeasonParts) {
+		static const char *apszSPKey[] = { "season", "from", "to", NULL };
+		if (pSeasonParts->t != JVal::ARR) {
+			strErr = "seasonParts は配列で指定してください";
+			return false;
+		}
+		if (pSeasonParts->a.size() > MAX_MAPSEASONPARTS) {
+			strErr = "seasonParts は " + JsonNum(MAX_MAPSEASONPARTS) + " 件までです";
+			return false;
+		}
+		ZeroMemory(w.aSeasonParts, sizeof(w.aSeasonParts));
+		w.bySeasonPartsCount = (BYTE)pSeasonParts->a.size();
+		for (size_t i = 0; i < pSeasonParts->a.size(); i ++) {
+			const JVal &e = pSeasonParts->a[i];
+			std::string strP = "seasonParts[" + JsonNum((long long)i) + "]";
+			if (e.t != JVal::OBJ) {
+				strErr = strP + " はオブジェクトで指定してください";
+				return false;
+			}
+			for (size_t k = 0; k < e.o.size(); k ++) {
+				bool bOk = false;
+				for (int m = 0; apszSPKey[m]; m ++) if (e.o[k].first == apszSPKey[m]) bOk = true;
+				if (!bOk) {
+					strErr = strP + ": 知らない項目です: " + e.o[k].first;
+					return false;
+				}
+			}
+			const JVal *pse = e.Get("season"), *pfr = e.Get("from"), *pto = e.Get("to");
+			if (!pse || !pfr || !pto) {
+				strErr = strP + " には season・from・to が要ります";
+				return false;
+			}
+			if (g_wCountMapParts <= 0) {
+				strErr = "パーツがありません";
+				return false;
+			}
+			if (!GetInt(*pse, MAPSEASON_SPRING, MAPSEASON_WINTER, n, strErr, strP + ".season")) return false;
+			w.aSeasonParts[i].bySeason = (BYTE)n;
+			if (!GetInt(*pfr, 0, g_wCountMapParts - 1, n, strErr, strP + ".from")) return false;
+			w.aSeasonParts[i].wFrom = (WORD)n;
+			if (!GetInt(*pto, 0, g_wCountMapParts - 1, n, strErr, strP + ".to")) return false;
+			w.aSeasonParts[i].wTo = (WORD)n;
+			for (size_t j = 0; j < i; j ++) {
+				if (w.aSeasonParts[j].bySeason == w.aSeasonParts[i].bySeason && w.aSeasonParts[j].wFrom == w.aSeasonParts[i].wFrom) {
+					strErr = strP + ": 季節 " + JsonNum(w.aSeasonParts[i].bySeason) + " のパーツ " + JsonNum(w.aSeasonParts[i].wFrom) + " の置き換えが重複しています";
 					return false;
 				}
 			}
@@ -3931,6 +4032,11 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 		pMap->byPartsLightCount != w.byPartsLightCount ||
 		memcmp(pMap->aPartsLight, w.aPartsLight, sizeof(pMap->aPartsLight)) != 0 ||
 		strName != std::string(pMap->pszName ? (const char *)pMap->pszName : "");
+	/* 時間帯・季節が変わるか（マップ全体の送り直しはせず、小さい通知 CMD_MAPLOOK だけ送る） */
+	bool bLookChg =
+		pMap->byTimeZone != w.byTimeZone || pMap->bySeason != w.bySeason ||
+		pMap->bySeasonPartsCount != w.bySeasonPartsCount ||
+		memcmp(pMap->aSeasonParts, w.aSeasonParts, sizeof(pMap->aSeasonParts)) != 0;
 	/* 店が減る時はクライアントの店の数を減らす手段が無いので、マップ情報ごと送り直す */
 	if (pShops && aShop.size() < (size_t)pMap->byCountShop) {
 		bMapWide = true;
@@ -3951,6 +4057,10 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 	CopyMemory(pMap->aLight, w.aLight, sizeof(pMap->aLight));
 	pMap->byPartsLightCount	= w.byPartsLightCount;
 	CopyMemory(pMap->aPartsLight, w.aPartsLight, sizeof(pMap->aPartsLight));
+	pMap->byTimeZone		= w.byTimeZone;
+	pMap->bySeason			= w.bySeason;
+	pMap->bySeasonPartsCount	= w.bySeasonPartsCount;
+	CopyMemory(pMap->aSeasonParts, w.aSeasonParts, sizeof(pMap->aSeasonParts));
 	/* 印で変わるマスが変わったら、マップ全体の送り直しは要らず、いるプレイヤーに差し替え一覧だけ送る */
 	bool bSwapChg = MapSwapChanged(*pMap, w) ? true : false;
 	MapSwapSet(pMap, w);
@@ -4038,6 +4148,9 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 	/* そのマップにいるプレイヤーへ、マップに入った時と同じ情報を送り直す */
 	if (wBGMOld != pMap->wBGM) {
 		SendCmdCHGBGM(URARASOCK_SENDALL, pMap->dwID, pMap->wBGM);
+	}
+	if (bLookChg) {
+		SendCmdMAPLOOK((DWORD)nID);
 	}
 	if (bMapWide) {
 		/* クライアントはマップ情報を受け取るとキャラを全部消すので、
@@ -4466,6 +4579,83 @@ static void SubGameRenewIfEmpty(int nID)
 	MakeMazeProc((BYTE)nID);
 }
 
+/*
+ * 土地取りすごろく（byRule=2）の events の確かめと読み取り。
+ *   START イベントがちょうど 1 件。x・y は 0 でなく、盤の左上＋24×24 マス（LAND_SIDE×LAND_CELL_TILES）がマップに収まること。
+ *   （盤の考え方は common/LandSugoroku.h・docs/land-sugoroku.md）
+ */
+static bool ParseLandEvents(const JVal &ev, DWORD dwMapID, std::vector<SUGOROKUEVENTINFO> &aOut, std::string &strErr)
+{
+	static const char *apszKey[] = { "x", "y", "byEventType", "byPara1", "no", NULL };
+	const int nBoard = 8 * 3;		/* LAND_SIDE × LAND_CELL_TILES */
+	if (ev.t != JVal::ARR) {
+		strErr = "detail.events は配列で指定してください";
+		return false;
+	}
+	aOut.clear();
+	for (size_t i = 0; i < ev.a.size(); i ++) {
+		const JVal &e = ev.a[i];
+		std::string strP = "detail.events[" + JsonNum((long long)i) + "]";
+		long long n = 0;
+		if (e.t != JVal::OBJ) {
+			strErr = strP + " はオブジェクトで指定してください";
+			return false;
+		}
+		for (size_t k = 0; k < e.o.size(); k ++) {
+			bool bOk = false;
+			for (int m = 0; apszKey[m]; m ++) if (e.o[k].first == apszKey[m]) bOk = true;
+			if (!bOk) {
+				strErr = strP + ": 知らない項目です: " + e.o[k].first;
+				return false;
+			}
+		}
+		const JVal *px = e.Get("x"), *py = e.Get("y"), *pt = e.Get("byEventType"), *pp = e.Get("byPara1");
+		if (!px || !py || !pt) {
+			strErr = strP + " には x・y・byEventType が要ります";
+			return false;
+		}
+		SUGOROKUEVENTINFO Info;
+		ZeroMemory(&Info, sizeof(Info));
+		if (!GetInt(*px, 0, 255, n, strErr, strP + ".x")) return false;
+		Info.byX = (BYTE)n;
+		if (!GetInt(*py, 0, 255, n, strErr, strP + ".y")) return false;
+		Info.byY = (BYTE)n;
+		if (!GetInt(*pt, 0, 255, n, strErr, strP + ".byEventType")) return false;
+		Info.byEventType = (BYTE)n;
+		if (pp) {
+			if (!GetInt(*pp, 0, 255, n, strErr, strP + ".byPara1")) return false;
+			Info.byPara1 = (BYTE)n;
+		}
+		aOut.push_back(Info);
+	}
+	int nStart = 0;
+	for (size_t i = 0; i < aOut.size(); i ++) {
+		if (aOut[i].byEventType != SUBGAME_SUGOROKU_EVENT_START) {
+			strErr = "土地取りの events は START（byEventType " + JsonNum(SUBGAME_SUGOROKU_EVENT_START) + "）だけです";
+			return false;
+		}
+		nStart ++;
+	}
+	if (nStart != 1) {
+		strErr = "土地取りの events は START（盤の左上の角）をちょうど 1 件指定してください";
+		return false;
+	}
+	if (aOut[0].byX == 0 || aOut[0].byY == 0) {
+		strErr = "START の x・y は 0 にできません（盤の左上のマス座標を指定してください）";
+		return false;
+	}
+	if (dwMapID >= (DWORD)g_aMapInfo.GetSize() || g_aMapInfo[dwMapID] == NULL) {
+		strErr = "detail.dwMapID のマップが見つかりません";
+		return false;
+	}
+	PMAPINFO pMap = g_aMapInfo[dwMapID];
+	if ((int)aOut[0].byX + nBoard > pMap->nCX || (int)aOut[0].byY + nBoard > pMap->nCY) {
+		strErr = "START の位置では盤（24×24 マス）がマップ（" + JsonNum(pMap->nCX) + "×" + JsonNum(pMap->nCY) + "）に収まりません";
+		return false;
+	}
+	return true;
+}
+
 /* 番外編ダンジョンの設定の確かめ（テンプレートの数は 0〜MAX_DGTMPL） */
 static bool CheckDungeonDetail(const SUBGAME_DUNGEONINFO *p, std::string &strErr)
 {
@@ -4573,6 +4763,39 @@ static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, std::string &strErr
 	if (p->wVsSec < PB_VS_SEC_MIN || p->wVsSec > PB_VS_SEC_MAX) {
 		strErr = "detail.wVsSec は " + JsonNum(PB_VS_SEC_MIN) + "〜" + JsonNum(PB_VS_SEC_MAX) + " にしてください";
 		return false;
+	}
+	if (p->byArt > PBI_ART_MAX) {
+		strErr = "detail.byArt は 0〜" + JsonNum(PBI_ART_MAX) + " にしてください";
+		return false;
+	}
+	/* 盤の形（物理・配置）。範囲に丸めた値と違えば範囲外 */
+	{
+		PinballShape Cl;
+		const WORD *apw[] = { &p->wGravity, &p->wEWall, &p->wEArch, &p->wETarget, &p->wEBumper, &p->wEFlipper, &p->wBumperKick, &p->wFlipPower, &p->wLaunchPct, &p->wVMax };
+		const int *apn[] = { &Cl.nGravity, &Cl.nEWall, &Cl.nEArch, &Cl.nETarget, &Cl.nEBumper, &Cl.nEFlipper, &Cl.nBumperKick, &Cl.nFlipPower, &Cl.nLaunchPct, &Cl.nVMax };
+		const char *apszName[] = { "wGravity", "wEWall", "wEArch", "wETarget", "wEBumper", "wEFlipper", "wBumperKick", "wFlipPower", "wLaunchPct", "wVMax" };
+		const int anMin[] = { PB_SH_GRAVITY_MIN, 0, 0, 0, 0, 0, 0, PB_SH_FLIPPOW_MIN, PB_SH_LAUNCH_MIN, PB_SH_VMAX_MIN };
+		const int anMax[] = { PB_SH_GRAVITY_MAX, PB_SH_E_MAX, PB_SH_E_MAX, PB_SH_E_MAX, PB_SH_E_MAX, PB_SH_E_MAX, PB_SH_KICK_MAX, PB_SH_FLIPPOW_MAX, PB_SH_LAUNCH_MAX, PB_SH_VMAX_MAX };
+		PinballInfoToShape(p, &Cl);
+		for (int i = 0; i < 10; i ++) {
+			if ((int)*apw[i] != *apn[i]) {
+				strErr = std::string("detail.") + apszName[i] + " は " + JsonNum(anMin[i]) + "〜" + JsonNum(anMax[i]) + " にしてください";
+				return false;
+			}
+		}
+		for (int i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+			if ((int)p->awBumperX[i] != Cl.aBumperX[i] || (int)p->awBumperY[i] != Cl.aBumperY[i]) {
+				strErr = "バンパー " + JsonNum(i) + " の位置（awBumperX・awBumperY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_BX_MIN) + "〜" + JsonNum(PB_SH_BX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください（9 個とも指定）";
+				return false;
+			}
+		}
+		for (int i = 0; i < PB_SHAPE_TARGETS; i ++) {
+			if ((int)p->awTargetX1[i] < PB_SH_TX_MIN || (int)p->awTargetX1[i] > PB_SH_TX_MAX || (int)p->awTargetX2[i] < PB_SH_TX_MIN || (int)p->awTargetX2[i] > PB_SH_TX_MAX ||
+				(int)p->awTargetY[i] < PB_SH_Y_MIN || (int)p->awTargetY[i] > PB_SH_Y_MAX) {
+				strErr = "ターゲット " + JsonNum(i) + " の位置（awTargetX1・awTargetX2・awTargetY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_TX_MIN) + "〜" + JsonNum(PB_SH_TX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください（6 個とも指定）";
+				return false;
+			}
+		}
 	}
 	if (p->cDx < -PBP_SEAT_LIMIT || p->cDx > PBP_SEAT_LIMIT || p->cDy < -PBP_SEAT_LIMIT || p->cDy > PBP_SEAT_LIMIT ||
 		p->cSeatDx < -PBP_SEAT_LIMIT || p->cSeatDx > PBP_SEAT_LIMIT || p->cSeatDy < -PBP_SEAT_LIMIT || p->cSeatDy > PBP_SEAT_LIMIT) {
@@ -4744,10 +4967,7 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 		if (nTypeNew != SUBGAMEID_SOCCER && !CheckKnownKeys(*pDetail, paField, nCount, (nTypeNew == SUBGAMEID_SUGOROKU) ? apszSgExtra : NULL, strErr)) {
 			return false;
 		}
-		if (pDetail->Get("events") || pDetail->Get("parts")) {
-			strErr = "すごろくのマス（events・parts）は管理者ウィンドウで変えてください";
-			return false;
-		}
+		/* events・parts は土地取り（byRule=2）の時だけ（events は START 1 件。判定は更新後の byRule で下で行う） */
 	} else if (bNew && nTypeNew == SUBGAMEID_MAZE) {
 		strErr = "迷路の設定（detail）を指定してください";
 		return false;
@@ -4783,6 +5003,26 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 	} else if (pDetail && !ApplyFields(&aWork[0], paField, nCount, *pDetail, strErr, "detail.")) {
 		return false;
 	}
+	std::vector<SUGOROKUEVENTINFO> aLandEv;
+	bool bLandEv = false;		/* 土地取りの events を書く */
+	if (nTypeNew == SUBGAMEID_SUGOROKU && pDetail && (pDetail->Get("events") || pDetail->Get("parts"))) {
+		if (((const SUBGAME_SUGOROKUINFO *)&aWork[0])->byRule != SUBGAME_SUGOROKU_RULE_LAND) {
+			strErr = "すごろくのマス（events・parts）は、ルールが土地取り（byRule 2）の時だけ変えられます。ほかのルールは管理者ウィンドウで変えてください";
+			return false;
+		}
+		const JVal *pPt = pDetail->Get("parts");
+		if (pPt && pPt->t != JVal::ARR) {
+			strErr = "detail.parts は配列で指定してください";		/* 土地取りでは使わないので中身は見ない・書かない */
+			return false;
+		}
+		const JVal *pEv = pDetail->Get("events");
+		if (pEv) {
+			if (!ParseLandEvents(*pEv, ((const SUBGAME_SUGOROKUINFO *)&aWork[0])->dwMapID, aLandEv, strErr)) {
+				return false;
+			}
+			bLandEv = true;
+		}
+	}
 	if (nTypeNew == SUBGAMEID_MAZE && pDetail && !CheckMazeDetail((const SUBGAME_MAZEINFO *)&aWork[0], strErr)) {
 		return false;
 	}
@@ -4810,7 +5050,7 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 			if (pDetail) {
 				std::vector<BYTE> aBack((BYTE *)pInfo->pInfo, (BYTE *)pInfo->pInfo + nSize);
 				CopyMemory(pInfo->pInfo, &aWork[0], nSize);
-				strRecord = SubGameJson(&Tmp);
+				strRecord = SubGameJson(&Tmp, bLandEv ? &aLandEv : NULL);
 				CopyMemory(pInfo->pInfo, &aBack[0], nSize);
 			} else {
 				strRecord = SubGameJson(&Tmp);
@@ -4868,6 +5108,14 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 			default:		n = 1;								break;
 			}
 			CopyMemory(pDst + paField[i].nOffset, &aWork[paField[i].nOffset], n);
+		}
+		/* 土地取りの events（管理者ウィンドウと同じ aEventInfo に書く。parts は土地取りでは使わないので触らない） */
+		if (bLandEv) {
+			PSUBGAME_SUGOROKUINFO pSg = (PSUBGAME_SUGOROKUINFO)pInfo->pInfo;
+			pSg->aEventInfo.RemoveAll();
+			for (size_t i = 0; i < aLandEv.size(); i ++) {
+				pSg->aEventInfo.Add(aLandEv[i]);
+			}
 		}
 	}
 	SaveSubGameInfo();

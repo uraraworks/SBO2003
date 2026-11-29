@@ -2356,6 +2356,7 @@ static void TestAdminChest(const std::vector<int> &aLogin);
 static void TestAdminSwap(const std::vector<int> &aLogin);
 static void TestMapSwapSave(const std::vector<int> &aLogin);
 static void TestMapPartsLight(void);
+static void TestMapSeason(const std::vector<int> &aLogin);
 static void TestJobMagicKey(const std::vector<int> &aLogin);
 static void TestAffix(const std::vector<int> &aLogin);
 static void TestAffixForge(const std::vector<int> &aLogin);
@@ -2377,9 +2378,11 @@ static void TestPuzzleVs(const std::vector<int> &aLogin);
 static void TestPuzzleIdle(const std::vector<int> &aLogin);
 static void TestPuzzleSeat(const std::vector<int> &aLogin);
 static void TestPuzzleRecord(const std::vector<int> &aLogin);
+static void TestPinballRecord(const std::vector<int> &aLogin);
 static void TestMaze(const std::vector<int> &aLogin);
 static void TestJan(const std::vector<int> &aLogin);
 static void TestLandSugoroku(const std::vector<int> &aLogin);
+static void TestLandEventsApi(void);
 static void TestBotDeclare(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
@@ -2966,6 +2969,7 @@ static void TestWorld(void)
 	/* AG2. 印で変わるマス・宝箱の保存と読み直し（キャラ・マップの保存を読み直すので、ギルドの依頼の読み直しの直後に流す） */
 	TestMapSwapSave(aLogin);
 	TestMapPartsLight();
+	TestMapSeason(aLogin);
 	/* N. 道具欄・預かり所の並べ替え */
 	TestSortItem(aLogin);
 	/* O. 押せるNPCを押す向き */
@@ -3079,12 +3083,16 @@ static void TestWorld(void)
 	TestPuzzleSeat(aLogin);
 	/* AV5. 落ち物パズルの INSERT COIN の案内（座る場所に立つと本人にだけ）・連勝・ハイスコアと連勝記録（保存・掲示板 @h・API） */
 	TestPuzzleRecord(aLogin);
+	/* AV6. ピンボールのランキング（ハイスコア・連勝記録の登録・保存と読み直し・掲示板 @l・API） */
+	TestPinballRecord(aLogin);
 	/* AW. SBOじゃん（座る場所・コイン・手牌の出し分け・CPU の進行・ロン／鳴き・時間切れ・流局・片付け・観戦） */
 	TestJan(aLogin);
 	/* AW. 迷路対戦の台（サブゲーム情報＋台詞 @k<番号>・座る・進む・壁・不正な操作・勝ち・やり直し・席を立つ・観戦・片付け） */
 	TestMaze(aLogin);
 	/* AY. 土地取りすごろく（参加→開始→サイコロ→購入→通行料→時間切れの自動→観戦→脱落→終了。ルールの単体は land_sugoroku_test.cpp） */
 	TestLandSugoroku(aLogin);
+	/* AY2. 土地取りすごろくの events をデータAPIで書く（byRule=2 だけ・START 1 件・盤が収まる・元に戻せる形） */
+	TestLandEventsApi();
 	/* AZ. BOT宣言（宣言→入場で g_dwBotOnline・ゲーム後の宣言は無視・切断で戻る） */
 	TestBotDeclare(aLogin);
 	g_aItemInfo[1]->byType = byCoinTypeBack;
@@ -9295,6 +9303,9 @@ extern BOOL LoadPuzzleRecord(void);
 extern BOOL LoadRecycle(void);
 extern "C" const char *SboWebDataRecycle();
 extern "C" const char *SboWebDataPuzzleRecords();
+extern BOOL SavePinballRecord(void);
+extern BOOL LoadPinballRecord(void);
+extern "C" const char *SboWebDataPinballRecords();
 static std::string SwapApi(int nMap, const char *pszJson);
 static void SwapRestore(PMAPINFO p, const MAPINFO &Bak);
 static void MimicExamine(PCHARINFO pPC);
@@ -14125,6 +14136,263 @@ static void TestMapPartsLight(void)
 
 	pMap->byPartsLightCount = byCountBak;
 	memcpy(pMap->aPartsLight, aBak, sizeof(aBak));
+}
+
+/* ------------------------------------------------------------------------- */
+/* AG4. マップごとの時間帯と季節（timeZone / season / seasonParts）			 */
+/*    データAPI の入出力・拒否、管理者ウィンドウの更新（範囲外は丸める）、		 */
+/*    変わった時だけ同じマップの全員へ CMD_MAPLOOK、保存して読み直す			 */
+/* ------------------------------------------------------------------------- */
+EM_JS(char *, MockSeasonAll, (int nConn, int nCmd), {
+	return stringToNewUTF8(Module['sboNet'].cmdAll(nConn, nCmd));
+});
+extern void RecvDataProcMAPINFOCHG(PBYTE, DWORD);
+
+/* 今のマップの状態から、管理者ウィンドウの「更新」と同じ形のパケットを作る */
+static std::vector<BYTE> SeasonChgPacket(PMAPINFO pMap, BYTE byTimeZone, BYTE bySeason, const std::vector<MAPSEASONPARTS> &aRow)
+{
+	std::string strName = pMap->pszName ? (const char *)pMap->pszName : "";
+	std::vector<BYTE> aBuf(sizeof(CMDPARA_CHGMAPINFO) + strName.size() + 1, 0);
+	PCMDPARA_CHGMAPINFO p = (PCMDPARA_CHGMAPINFO)&aBuf[0];
+	p->byCmd = CMD_CHGMAPINFO;
+	p->dwID = pMap->dwID;
+	p->wBGM = pMap->wBGM;
+	p->nStartX = pMap->nStartX; p->nStartY = pMap->nStartY;
+	p->nEntranceX = pMap->nEntranceX; p->nEntranceY = pMap->nEntranceY;
+	p->byFlg = pMap->byFlg; p->byLightLevel = pMap->byLightLevel; p->byWeather = pMap->byWeather;
+	p->clChg = pMap->clChg;
+	p->byDarkAreaCount = pMap->byDarkAreaCount;
+	memcpy(p->aDarkArea, pMap->aDarkArea, sizeof(p->aDarkArea));
+	p->byLightCount = pMap->byLightCount;
+	memcpy(p->aLight, pMap->aLight, sizeof(p->aLight));
+	p->byPartsLightCount = pMap->byPartsLightCount;
+	memcpy(p->aPartsLight, pMap->aPartsLight, sizeof(p->aPartsLight));
+	p->byViewRange = pMap->byViewRange;
+	p->wViewHideParts = pMap->wViewHideParts;
+	p->byTimeZone = byTimeZone;
+	p->bySeason = bySeason;
+	p->bySeasonPartsCount = (BYTE)aRow.size();
+	for (size_t i = 0; i < aRow.size() && i < (size_t)MAX_MAPSEASONPARTS; i ++) {
+		p->aSeasonParts[i] = aRow[i];
+	}
+	memcpy(&aBuf[sizeof(CMDPARA_CHGMAPINFO)], strName.c_str(), strName.size() + 1);
+	return aBuf;
+}
+
+static MAPSEASONPARTS SeasonRow(BYTE bySeason, WORD wFrom, WORD wTo)
+{
+	MAPSEASONPARTS r;
+	ZeroMemory(&r, sizeof(r));
+	r.bySeason = bySeason; r.wFrom = wFrom; r.wTo = wTo;
+	return r;
+}
+
+static void TestMapSeason(const std::vector<int> &aLogin)
+{
+	printf("== AG4. MapSeason ==\n");
+	if (g_aMapInfo.GetSize() < 1 || g_wCountMapParts < 3 || aLogin.size() < 1) {
+		printf("season no map/parts/login\n");
+		return;
+	}
+	int nMaps = g_aMapInfo.GetSize();
+	PMAPINFO pMap = g_aMapInfo[0];
+	PCHARINFO pA = g_aCharInfo[aLogin[0]];
+	const int nConn = 1000;
+	/* 戻すためのバックアップ */
+	BYTE byTzBak = pMap->byTimeZone, bySeBak = pMap->bySeason, byCntBak = pMap->bySeasonPartsCount;
+	MAPSEASONPARTS aBak[MAX_MAPSEASONPARTS];
+	memcpy(aBak, pMap->aSeasonParts, sizeof(aBak));
+	DWORD dwMapBak = pA->dwMapID, dwXBak = pA->dwX, dwYBak = pA->dwY;
+	QuestMovePC(pA, 0, pMap->nStartX, pMap->nStartY);		/* 0 番のマップに 1 人いる状態にする */
+	auto ok = [](const std::string &s) { return (int)(s.find("\"ok\":true") != std::string::npos); };
+	auto look = [&]() { return MockCmdCount(nConn, CMD_MAPLOOK); };
+	char sz[512];
+	const int nLast = (int)g_wCountMapParts - 1;
+
+	/* 空から始める */
+	SwapApi(0, "{\"timeZone\":0,\"season\":0,\"seasonParts\":[]}");
+	MockTrace(1);
+
+	/* API で書く→同じマップの人に CMD_MAPLOOK が 1 回だけ届き、中身が今の値と同じ */
+	int nLook0 = look();
+	snprintf(sz, sizeof(sz), "{\"timeZone\":3,\"season\":2,\"seasonParts\":[{\"season\":2,\"from\":1,\"to\":%d},{\"season\":4,\"from\":1,\"to\":2}]}", nLast);
+	std::string strRes = SwapApi(0, sz);
+	printf("season api ok=%d tz=%d season=%d count=%d row0=%d,%d,%d row1=%d,%d,%d look=%d\n", ok(strRes), (int)pMap->byTimeZone, (int)pMap->bySeason,
+		(int)pMap->bySeasonPartsCount, (int)pMap->aSeasonParts[0].bySeason, (int)pMap->aSeasonParts[0].wFrom, (int)pMap->aSeasonParts[0].wTo,
+		(int)pMap->aSeasonParts[1].bySeason, (int)pMap->aSeasonParts[1].wFrom, (int)pMap->aSeasonParts[1].wTo, look() - nLook0);
+	{
+		CMDPARA_MAPLOOK Exp;
+		ZeroMemory(&Exp, sizeof(Exp));
+		Exp.byCmd = CMD_MAPLOOK; Exp.dwMapID = pMap->dwID; Exp.byTimeZone = 3; Exp.bySeason = 2; Exp.bySeasonPartsCount = 2;
+		Exp.aSeasonParts[0] = SeasonRow(2, 1, (WORD)nLast);
+		Exp.aSeasonParts[1] = SeasonRow(4, 1, 2);
+		static const char *pszHex = "0123456789abcdef";
+		std::string strHex;
+		for (size_t i = 0; i < sizeof(Exp); i ++) {
+			strHex += pszHex[((BYTE *)&Exp)[i] >> 4];
+			strHex += pszHex[((BYTE *)&Exp)[i] & 15];
+		}
+		char *pszAll = MockSeasonAll(nConn, CMD_MAPLOOK);
+		printf("season notify body same=%d size=%d\n", (int)(strHex == pszAll), (int)sizeof(Exp));
+		free(pszAll);
+	}
+	std::string strGet = SboWebDataGet("map", 0);
+	snprintf(sz, sizeof(sz), "\"seasonParts\":[{\"season\":2,\"from\":1,\"to\":%d},{\"season\":4,\"from\":1,\"to\":2}]", nLast);
+	printf("season api get has tz=%d season=%d parts=%d\n", (int)(strGet.find("\"timeZone\":3") != std::string::npos),
+		(int)(strGet.find("\"season\":2,") != std::string::npos || strGet.find("\"season\":2}") != std::string::npos), (int)(strGet.find(sz) != std::string::npos));
+
+	/* 同じ値をもう一度書いても通知しない／時間帯だけ変えると 1 回届く */
+	nLook0 = look();
+	SwapApi(0, "{\"timeZone\":3,\"season\":2}");
+	printf("season api same look=%d\n", look() - nLook0);
+	SwapApi(0, "{\"timeZone\":4}");
+	printf("season api tz only tz=%d count=%d look=%d\n", (int)pMap->byTimeZone, (int)pMap->bySeasonPartsCount, look() - nLook0);
+
+	/* 拒否：範囲・重複・上限・知らない項目・足りない項目・季節 0。拒否したら中身も通知も変わらない */
+	BYTE byTz = pMap->byTimeZone, bySe = pMap->bySeason, byCnt = pMap->bySeasonPartsCount;
+	MAPSEASONPARTS aSaved[MAX_MAPSEASONPARTS];
+	memcpy(aSaved, pMap->aSeasonParts, sizeof(aSaved));
+	nLook0 = look();
+	printf("season api tz range ok=%d\n", ok(SwapApi(0, "{\"timeZone\":5}")));
+	printf("season api season range ok=%d\n", ok(SwapApi(0, "{\"season\":5}")));
+	printf("season api dup ok=%d\n", ok(SwapApi(0, "{\"seasonParts\":[{\"season\":1,\"from\":1,\"to\":2},{\"season\":1,\"from\":1,\"to\":0}]}")));
+	printf("season api same from other season ok=%d\n", ok(SwapApi(0, "{\"seasonParts\":[{\"season\":1,\"from\":1,\"to\":2},{\"season\":2,\"from\":1,\"to\":0}]}")));
+	SwapApi(0, "{\"seasonParts\":[{\"season\":2,\"from\":1,\"to\":3}]}");		/* 上の正しいほうで 1 件にしておく（次の拒否の確認用） */
+	byCnt = pMap->bySeasonPartsCount;
+	memcpy(aSaved, pMap->aSeasonParts, sizeof(aSaved));
+	nLook0 = look();
+	printf("season api season 0 ok=%d\n", ok(SwapApi(0, "{\"seasonParts\":[{\"season\":0,\"from\":1,\"to\":2}]}")));
+	snprintf(sz, sizeof(sz), "{\"seasonParts\":[{\"season\":1,\"from\":%d,\"to\":1}]}", (int)g_wCountMapParts);
+	printf("season api from range ok=%d\n", ok(SwapApi(0, sz)));
+	snprintf(sz, sizeof(sz), "{\"seasonParts\":[{\"season\":1,\"from\":1,\"to\":%d}]}", (int)g_wCountMapParts);
+	printf("season api to range ok=%d\n", ok(SwapApi(0, sz)));
+	printf("season api unknown key ok=%d\n", ok(SwapApi(0, "{\"seasonParts\":[{\"season\":1,\"from\":1,\"to\":2,\"x\":1}]}")));
+	printf("season api missing key ok=%d\n", ok(SwapApi(0, "{\"seasonParts\":[{\"season\":1,\"from\":1}]}")));
+	printf("season api not array ok=%d\n", ok(SwapApi(0, "{\"seasonParts\":{}}")));
+	{
+		std::string strMany = "{\"seasonParts\":[";
+		for (int i = 0; i <= MAX_MAPSEASONPARTS; i ++) {
+			char szOne[64];
+			snprintf(szOne, sizeof(szOne), "%s{\"season\":%d,\"from\":%d,\"to\":0}", i ? "," : "", 1 + i % 4, i / 4);
+			strMany += szOne;
+		}
+		strMany += "]}";
+		printf("season api over limit ok=%d\n", ok(SwapApi(0, strMany.c_str())));
+	}
+	printf("season api after bad same=%d look=%d\n", (int)(pMap->byTimeZone == byTz && pMap->bySeason == bySe && pMap->bySeasonPartsCount == byCnt &&
+		memcmp(aSaved, pMap->aSeasonParts, sizeof(aSaved)) == 0), look() - nLook0);
+
+	/* 管理者ウィンドウの「更新」：範囲外は丸める（時間帯・季節は 0 に、置き換えは季節 1〜4・存在するパーツ・同じ(季節,元)は最初の行だけ） */
+	{
+		std::vector<MAPSEASONPARTS> aRow;
+		aRow.push_back(SeasonRow(1, 1, 2));
+		aRow.push_back(SeasonRow(1, 1, 0));						/* 同じ(季節,元)：弾く */
+		aRow.push_back(SeasonRow(0, 1, 2));						/* 季節 0：弾く */
+		aRow.push_back(SeasonRow(5, 1, 2));						/* 季節 5：弾く */
+		aRow.push_back(SeasonRow(2, g_wCountMapParts, 1));		/* 元が範囲外：弾く */
+		aRow.push_back(SeasonRow(2, 1, g_wCountMapParts));		/* 先が範囲外：弾く */
+		aRow.push_back(SeasonRow(4, 2, 1));
+		nLook0 = look();
+		std::vector<BYTE> aPkt = SeasonChgPacket(pMap, 9, 7, aRow);
+		RecvDataProcMAPINFOCHG(&aPkt[0], (DWORD)aPkt.size());
+		printf("season chg round tz=%d season=%d count=%d row0=%d,%d,%d row1=%d,%d,%d look=%d\n", (int)pMap->byTimeZone, (int)pMap->bySeason,
+			(int)pMap->bySeasonPartsCount, (int)pMap->aSeasonParts[0].bySeason, (int)pMap->aSeasonParts[0].wFrom, (int)pMap->aSeasonParts[0].wTo,
+			(int)pMap->aSeasonParts[1].bySeason, (int)pMap->aSeasonParts[1].wFrom, (int)pMap->aSeasonParts[1].wTo, look() - nLook0);
+		/* 同じ内容をもう一度送っても通知しない */
+		nLook0 = look();
+		RecvDataProcMAPINFOCHG(&aPkt[0], (DWORD)aPkt.size());
+		printf("season chg same look=%d count=%d\n", look() - nLook0, (int)pMap->bySeasonPartsCount);
+		/* 値が正しい時はそのまま入り、1 回通知する。件数が上限を超えていても上限で止まる */
+		aRow.clear();
+		for (int i = 0; i < MAX_MAPSEASONPARTS; i ++) {
+			aRow.push_back(SeasonRow((BYTE)(1 + i % 4), (WORD)(i / 4), 1));
+		}
+		std::vector<BYTE> aPkt2 = SeasonChgPacket(pMap, MAPTIMEZONE_NIGHT, MAPSEASON_WINTER, aRow);
+		((PCMDPARA_CHGMAPINFO)&aPkt2[0])->bySeasonPartsCount = 255;
+		nLook0 = look();
+		RecvDataProcMAPINFOCHG(&aPkt2[0], (DWORD)aPkt2.size());
+		printf("season chg full tz=%d season=%d count=%d look=%d\n", (int)pMap->byTimeZone, (int)pMap->bySeason, (int)pMap->bySeasonPartsCount, look() - nLook0);
+	}
+
+	/* 保存して読み直す（足された分のマップで確かめる）。無い値は書かない／範囲外の値は 0 に直して読む */
+	{
+		SwapApi(0, "{\"timeZone\":2,\"season\":3,\"seasonParts\":[{\"season\":3,\"from\":2,\"to\":1},{\"season\":1,\"from\":1,\"to\":2}]}");
+		extern BOOL SaveMapInfo(void);
+		extern BOOL LoadMapInfo(void);
+		DWORD dwNewMapIDBak = g_dwNewMapID;
+		BOOL bSaved = SaveMapInfo();
+		BOOL bLoaded = LoadMapInfo();
+		int nAdded = g_aMapInfo.GetSize() - nMaps;
+		if (nAdded >= 1) {
+			PMAPINFO pL = g_aMapInfo[nMaps];
+			printf("season map save=%d load=%d tz=%d season=%d count=%d row0=%d,%d,%d row1=%d,%d,%d\n", (int)bSaved, (int)bLoaded, (int)pL->byTimeZone, (int)pL->bySeason,
+				(int)pL->bySeasonPartsCount, (int)pL->aSeasonParts[0].bySeason, (int)pL->aSeasonParts[0].wFrom, (int)pL->aSeasonParts[0].wTo,
+				(int)pL->aSeasonParts[1].bySeason, (int)pL->aSeasonParts[1].wFrom, (int)pL->aSeasonParts[1].wTo);
+		} else {
+			printf("season map save=%d load=%d added=%d\n", (int)bSaved, (int)bLoaded, nAdded);
+		}
+		for (int i = g_aMapInfo.GetSize() - 1; i >= nMaps; i --) {
+			g_aMapInfo.RemoveAt(i);
+		}
+		/* 0 件・設定なしは書かない（古いデータと同じ形で、読み直しても 0） */
+		SwapApi(0, "{\"timeZone\":0,\"season\":0,\"seasonParts\":[]}");
+		SaveMapInfo();
+		LoadMapInfo();
+		if (g_aMapInfo.GetSize() > nMaps) {
+			PMAPINFO pL = g_aMapInfo[nMaps];
+			printf("season map empty tz=%d season=%d count=%d\n", (int)pL->byTimeZone, (int)pL->bySeason, (int)pL->bySeasonPartsCount);
+		} else {
+			printf("season map empty added=0\n");
+		}
+		for (int i = g_aMapInfo.GetSize() - 1; i >= nMaps; i --) {
+			g_aMapInfo.RemoveAt(i);
+		}
+		/* 壊れたデータ（範囲外の時間帯・季節）は 0 に直して読む */
+		pMap->byTimeZone = 9;
+		pMap->bySeason = 8;
+		SaveMapInfo();
+		LoadMapInfo();
+		if (g_aMapInfo.GetSize() > nMaps) {
+			PMAPINFO pL = g_aMapInfo[nMaps];
+			printf("season map bad tz=%d season=%d\n", (int)pL->byTimeZone, (int)pL->bySeason);
+		} else {
+			printf("season map bad added=0\n");
+		}
+		for (int i = g_aMapInfo.GetSize() - 1; i >= nMaps; i --) {
+			g_aMapInfo.RemoveAt(i);
+		}
+		g_dwNewMapID = dwNewMapIDBak;
+	}
+
+	/* マップに入った時の MAPINFO にも新しい欄が入って届く */
+	pMap->byTimeZone = 4;
+	pMap->bySeason = 1;
+	pMap->bySeasonPartsCount = 1;
+	pMap->aSeasonParts[0] = SeasonRow(1, 2, 1);
+	{
+		int nInfo0 = MockCmdCount(nConn, CMD_MAPINFO);
+		SendCmdMAPINFO(pA->pID, pMap->dwID);
+		char *pszAll = MockSeasonAll(nConn, CMD_MAPINFO);
+		std::string strAll = pszAll;
+		free(pszAll);
+		/* 最後に届いた MAPINFO の本文（16 進）から、新しい欄の位置の値を取り出す */
+		size_t nOff = offsetof(CMDPARA_MAPINFO, MapInfo) + offsetof(MAPINFO, byTimeZone);
+		size_t nLastComma = strAll.rfind(',');
+		std::string strLast = (nLastComma == std::string::npos) ? strAll : strAll.substr(nLastComma + 1);
+		int nGot = -1;
+		if (strLast.size() >= (nOff + 3) * 2) {
+			nGot = (int)strtol(strLast.substr(nOff * 2, 6).c_str(), NULL, 16);
+		}
+		printf("season mapinfo sent=%d tz,season,count=%06x\n", MockCmdCount(nConn, CMD_MAPINFO) - nInfo0, nGot);
+	}
+
+	MockTrace(0);
+	/* 元に戻す */
+	pMap->byTimeZone = byTzBak;
+	pMap->bySeason = bySeBak;
+	pMap->bySeasonPartsCount = byCntBak;
+	memcpy(pMap->aSeasonParts, aBak, sizeof(aBak));
+	QuestMovePC(pA, (int)dwMapBak, (int)dwXBak, (int)dwYBak);
 }
 
 static void TestMapSwapSave(const std::vector<int> &aLogin)
@@ -20370,6 +20638,129 @@ static void TestPuzzleRecord(const std::vector<int> &aLogin)
 }
 
 /* ------------------------------------------------------------------------- */
+/* AV6. ピンボールのランキング（ハイスコア・連勝記録）。落ち物パズルの AV5 と同じ形	 */
+/*   記録の足し方（1 キャラ 1 件・連勝は 2 以上・同点は先着）・掲示板（NPC と調べるマス）・保存と読み直し・API。	 */
+/*   台に座って遊ぶ流れ（ゲームオーバー・対戦の勝ち）が FinishResult から足す所は、盤面のテスト（pinball_test.cpp）と docs の通り	 */
+/* ------------------------------------------------------------------------- */
+static void TestPinballRecord(const std::vector<int> &aLogin)
+{
+	printf("== AV6. Pinball records ==\n");
+	if (aLogin.size() < 2) return;
+	s_pSpLogin = &aLogin;
+	PCHARINFO pA = g_aCharInfo[aLogin[0]], pB = g_aCharInfo[aLogin[1]];
+	int anConn[2] = { DgTestConn(pA), DgTestConn(pB) };
+	DWORD dwMapBack = pA->dwMapID, dwXBack = pA->dwX, dwYBack = pA->dwY;
+	DWORD dwMapBackB = pB->dwMapID, dwXBackB = pB->dwX, dwYBackB = pB->dwY;
+	char aszNameBack[2][MAX_CHARNAMEBUF];
+
+	strcpy(aszNameBack[0], pA->szName); strcpy(aszNameBack[1], pB->szName);
+	strcpy(pA->szName, "甲"); strcpy(pB->szName, "乙");
+	QuestMovePC(pB, (int)pA->dwMapID, (int)pA->dwX, (int)pA->dwY);
+	QuestMovePC(pA, (int)pA->dwMapID, (int)pA->dwX, (int)pA->dwY);
+	PinballRecordClear();
+	PuzzleRecordClear();
+	g_dwPuzzleNowOverride = 1795575600u;			/* 2026-11-25（日本時間） */
+	printf("pinrec empty=%d%d\n", g_PinballScoreRec.nCount, g_PinballStreakRec.nCount);
+	MockTrace(1);
+
+	/* 1. 登録：1 キャラ 1 件・同点は先着・連勝は 2 以上だけ・名前なしと 0 は載らない。落ち物の記録とは別 */
+	printf("pinrec add %d %d %d %d\n", PinballRecordScore("甲", 5000), PinballRecordScore("乙", 8000), PinballRecordScore("丙", 5000), PinballRecordScore("甲", 4000));
+	printf("pinrec add2 %d %d %d\n", PinballRecordScore("", 100), PinballRecordScore("丁", 0), PinballRecordScore("甲", 9000));
+	printf("pinrec streak %d %d %d %d\n", PinballRecordStreak("甲", 1), PinballRecordStreak("甲", 2), PinballRecordStreak("乙", 3), PinballRecordStreak("甲", 2));
+	printf("pinrec order scores=%d top=%s/%u 2nd=%s/%u streaks=%d top=%s/%u puzzle=%d%d date=%u\n", g_PinballScoreRec.nCount,
+		strcmp(g_PinballScoreRec.aRec[0].szName, "甲") == 0 ? "A" : "?", g_PinballScoreRec.aRec[0].dwValue,
+		strcmp(g_PinballScoreRec.aRec[1].szName, "乙") == 0 ? "B" : "?", g_PinballScoreRec.aRec[1].dwValue,
+		g_PinballStreakRec.nCount, strcmp(g_PinballStreakRec.aRec[0].szName, "乙") == 0 ? "B" : "?", g_PinballStreakRec.aRec[0].dwValue,
+		g_PuzzleScoreRec.nCount, g_PuzzleStreakRec.nCount, g_PinballScoreRec.aRec[0].dwDate);
+
+	/* 2. 掲示板 @l：話しかけた本人にだけ届く。落ち物の @h とは別の文 */
+	NearNpcOpen(pA, "@l");
+	PCHARINFO pL = s_aNearNpc.back();
+	g_PinballScoreRec.Add("あいうえおかきくけこさしすせそたちつてと", 9999, 20261125);
+	{
+		int nTalkA0 = MockCmdCount(anConn[0], CMD_TALKMSG), nTalkB0 = MockCmdCount(anConn[1], CMD_TALKMSG);
+		QuestSendTalk(pA, pL->dwTblID);
+		printf("pinrec board A=%d B=%d head=%d streakHead=%d top=%d cut=%d notPuzzle=%d\n", MockCmdCount(anConn[0], CMD_TALKMSG) - nTalkA0,
+			MockCmdCount(anConn[1], CMD_TALKMSG) - nTalkB0, MockHasText(anConn[0], CMD_TALKMSG, "【ピンボール ハイスコア】"),
+			MockHasText(anConn[0], CMD_TALKMSG, "【ピンボール 連勝記録】"), MockHasText(anConn[0], CMD_TALKMSG, "9999点"),
+			MockHasText(anConn[0], CMD_TALKMSG, "あいうえお…"), !MockHasText(anConn[0], CMD_TALKMSG, "【ハイスコア】"));
+	}
+	printf("pinrec speech l=%d h=%d\n", PinballIsRecordNpc(pL), PinballIsRecordText("@h"));
+	{
+		/* マップのメッセージ（調べるマス）が「@l」だけなら、調べた本人にだけランキングが CMD_MAPMSG で届く。普通のメッセージはそのまま */
+		PMAPINFO pMapB = g_aMapInfo[GetMapNo(pA->dwMapID)];
+		LPSTR *ppOld = pMapB->pMsg;
+		int nOldCount = pMapB->nMsgCount;
+		LPSTR apBoardMsg[2] = { (LPSTR)"@l", (LPSTR)"ふつうの看板です。@2" };
+		EVENTINFO_MSG EvMsg = { 0, 1, 0, 0, 0 };
+		EVENTINFO Ev = { 0, 0, EVENTTYPE_MSG, &EvMsg };
+		pMapB->pMsg = apBoardMsg;
+		pMapB->nMsgCount = 2;
+		int nMsgA0 = MockCmdCount(anConn[0], CMD_MAPMSG), nMsgB0 = MockCmdCount(anConn[1], CMD_MAPMSG);
+		EventProc(pA, &Ev, 1);
+		int nBoardA = MockCmdCount(anConn[0], CMD_MAPMSG) - nMsgA0, nBoardB = MockCmdCount(anConn[1], CMD_MAPMSG) - nMsgB0;
+		BOOL bHead = MockHasText(anConn[0], CMD_MAPMSG, "【ピンボール ハイスコア】");
+		EvMsg.dwNo = 1;
+		EventProc(pA, &Ev, 1);
+		printf("pinrec board parts A=%d B=%d head=%d plain=%d\n", nBoardA, nBoardB, bHead, MockHasText(anConn[0], CMD_MAPMSG, "ふつうの看板です。"));
+		pMapB->pMsg = ppOld;
+		pMapB->nMsgCount = nOldCount;
+	}
+	{
+		char szMsg[MAX_TALKMSG];
+		PinballRecordMessage(szMsg, sizeof(szMsg));
+		int nLen = (int)strlen(szMsg);
+		printf("pinrec msg len<max=%d end=%d\n", nLen < MAX_TALKMSG, nLen >= 2 && strcmp(szMsg + nLen - 2, "@2") == 0);
+	}
+
+	/* 3. 保存して読み直せる（落ち物の記録とは別のファイル）。読み込み後も 1 キャラ 1 件が保たれる */
+	{
+		PuzzleRecordList sc = g_PinballScoreRec, st = g_PinballStreakRec;
+		BOOL bSaved = SavePinballRecord();
+		PinballRecordClear();
+		int nCleared = g_PinballScoreRec.nCount + g_PinballStreakRec.nCount;
+		BOOL bLoaded = LoadPinballRecord();
+		int nSame = (g_PinballScoreRec.nCount == sc.nCount) && (g_PinballStreakRec.nCount == st.nCount);
+		for (int k = 0; nSame && k < sc.nCount; k ++) nSame = strcmp(sc.aRec[k].szName, g_PinballScoreRec.aRec[k].szName) == 0 && sc.aRec[k].dwValue == g_PinballScoreRec.aRec[k].dwValue && sc.aRec[k].dwDate == g_PinballScoreRec.aRec[k].dwDate;
+		for (int k = 0; nSame && k < st.nCount; k ++) nSame = strcmp(st.aRec[k].szName, g_PinballStreakRec.aRec[k].szName) == 0 && st.aRec[k].dwValue == g_PinballStreakRec.aRec[k].dwValue && st.aRec[k].dwDate == g_PinballStreakRec.aRec[k].dwDate;
+		printf("pinrec save=%d cleared=%d load=%d same=%d counts=%d,%d puzzle=%d%d\n", bSaved, nCleared, bLoaded, nSame, g_PinballScoreRec.nCount, g_PinballStreakRec.nCount, g_PuzzleScoreRec.nCount, g_PuzzleStreakRec.nCount);
+		printf("pinrec after load addLow=%d addHigh=%d\n", PinballRecordScore("甲", 100), PinballRecordScore("甲", 20000));
+	}
+
+	/* 4. API の JSON（読むだけ）。落ち物とは別 */
+	{
+		std::string sJson = SboWebDataPinballRecords();
+		printf("pinrec api scores=%d streaks=%d max=%d top=%d date=%d\n", sJson.find("\"scores\":[{\"rank\":1,") != std::string::npos,
+			sJson.find("\"streaks\":[{\"rank\":1,") != std::string::npos, sJson.find("\"max\":10") != std::string::npos,
+			sJson.find("\"score\":20000") != std::string::npos, sJson.find("\"date\":\"2026-11-25\"") != std::string::npos);
+	}
+
+	/* 5. 記録が空の時の掲示板（まだ記録がありません。が 2 回） */
+	PinballRecordClear();
+	{
+		char szMsg[MAX_TALKMSG];
+		int nEmpty = 0;
+		PinballRecordMessage(szMsg, sizeof(szMsg));
+		for (const char *p = szMsg; (p = strstr(p, "まだ記録がありません。")) != NULL; p ++) nEmpty ++;
+		printf("pinrec board empty text=%d\n", nEmpty);
+	}
+
+	/* 片付け */
+	MockTrace(0);
+	delete [] pL->pszNpcSpeech;
+	pL->pszNpcSpeech = new char[1];
+	pL->pszNpcSpeech[0] = '\0';
+	NearNpcClose();
+	QuestMovePC(pB, (int)dwMapBackB, (int)dwXBackB, (int)dwYBackB);
+	QuestMovePC(pA, (int)dwMapBack, (int)dwXBack, (int)dwYBack);
+	g_dwPuzzleNowOverride = 0;
+	strcpy(pA->szName, aszNameBack[0]); strcpy(pB->szName, aszNameBack[1]);
+	PinballRecordClear();
+	SavePinballRecord();
+	printf("pinrec done\n");
+}
+
+/* ------------------------------------------------------------------------- */
 /* AW. 迷路対戦の台（サブゲーム情報 SUBGAMEID_MAZETABLE を作り、NPC の台詞 "@k<番号>" で指す。ひとり練習と 2 人対戦）	 */
 /*     台詞の番号の読み方・設定の既定と範囲の丸め・番号なし／種別違い／依頼の見えるNPCは台でない・座る場所で S → 座る・	 */
 /*     隣では座れない・使用中は座れない・座っている間は歩けない・進む・壁を置く・				 */
@@ -23071,6 +23462,83 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	g_dwTime = dwTimeBack;
 	s_dwFakeNow = max(dwFakeBack, s_dwFakeNow);
 	(void)nConnB;
+}
+
+/* ------------------------------------------------------------------------- */
+/* AY2. 土地取りすごろくの events をデータAPI（subGame の detail.events）で書く	 */
+/*   byRule=2 だけ受け付ける・START ちょうど 1 件・x,y が 0 でない・盤（24×24）が収まる	 */
+/*   下見は書かない・parts は無視・events を省けばそのまま・ほかのルールは断る	 */
+/* ------------------------------------------------------------------------- */
+static void TestLandEventsApi(void)
+{
+	printf("== AY2. Land sugoroku events API ==\n");
+	PMAPINFO pMap = g_aMapInfo[0];
+	/* 盤が収まる位置（x,y=1 が収まる広さのマップか。データによって違うので、結果は「期待どおりか」で出す） */
+	bool bFit = (pMap->nCX >= 25 && pMap->nCY >= 25);
+	char szJson[512];
+	PSUBGAME_SUGOROKUINFO pSg = new SUBGAME_SUGOROKUINFO;
+	ZeroMemory(pSg, sizeof(SUBGAME_SUGOROKUINFO));
+	pSg->dwMapID = 0;
+	pSg->byRule = 0;
+	pSg->byMaxCount = 4;
+	PSUBGAMEINFO pInfo = new SUBGAMEINFO;
+	pInfo->byType = SUBGAMEID_SUGOROKU;
+	pInfo->pInfo = pSg;
+	int nID = g_aSubaGameInfo.Add(pInfo);
+
+	/* ルールが土地取りでない時は events・parts を渡すと断られる */
+	std::string strR = FlagGroupApi("subGame", nID, "{\"detail\":{\"events\":[{\"x\":1,\"y\":1,\"byEventType\":1}]}}");
+	bool bNg1 = strR.find("\"ok\":false") != std::string::npos && pSg->aEventInfo.GetSize() == 0;
+	strR = FlagGroupApi("subGame", nID, "{\"detail\":{\"parts\":[]}}");
+	bool bNg2 = strR.find("\"ok\":false") != std::string::npos;
+	printf("land api non-land events refused=%d parts refused=%d\n", (int)bNg1, (int)bNg2);
+
+	/* 土地取り（byRule 2）にして START 1 件。下見（bApply 0）は書かない */
+	snprintf(szJson, sizeof(szJson), "{\"detail\":{\"byRule\":2,\"events\":[{\"x\":1,\"y\":1,\"byEventType\":%d}],\"parts\":[{\"byType\":1,\"wPartsID\":5}]}}", SUBGAME_SUGOROKU_EVENT_START);
+	std::string strPv = SboWebDataApply("subGame", nID, szJson, 0, "test");
+	bool bPv = (strPv.find("\"ok\":true") != std::string::npos) == bFit && pSg->aEventInfo.GetSize() == 0 && pSg->byRule == 0 &&
+		(!bFit || strPv.find("\"x\":1,\"y\":1,\"byEventType\":1") != std::string::npos);
+	strR = FlagGroupApi("subGame", nID, szJson);
+	bool bOk = (strR.find("\"ok\":true") != std::string::npos) == bFit;
+	if (bFit) {
+		bOk = bOk && pSg->byRule == SUBGAME_SUGOROKU_RULE_LAND && pSg->aEventInfo.GetSize() == 1 && pSg->aEventInfo[0].byX == 1 && pSg->aEventInfo[0].byY == 1 &&
+			pSg->aEventInfo[0].byEventType == SUBGAME_SUGOROKU_EVENT_START && pSg->aPartsInfo.GetSize() == 0;
+	}
+	printf("land api land events preview=%d write=%d fit=%d\n", (int)bPv, (int)bOk, (int)bFit);
+	if (!bFit) {
+		/* 小さなマップでは書けない。残りの確認のため、START を直接置いて土地取りにしておく */
+		pSg->byRule = SUBGAME_SUGOROKU_RULE_LAND;
+	}
+
+	/* START が 2 件・START でない・x か y が 0・盤が収まらない・events が配列でない → 断る（events は今のまま） */
+	int nBefore = pSg->aEventInfo.GetSize();
+	const char *apszNg[] = {
+		"{\"detail\":{\"events\":[{\"x\":1,\"y\":1,\"byEventType\":1},{\"x\":2,\"y\":2,\"byEventType\":1}]}}",
+		"{\"detail\":{\"events\":[{\"x\":1,\"y\":1,\"byEventType\":2}]}}",
+		"{\"detail\":{\"events\":[]}}",
+		"{\"detail\":{\"events\":[{\"x\":0,\"y\":1,\"byEventType\":1}]}}",
+		"{\"detail\":{\"events\":[{\"x\":1,\"y\":0,\"byEventType\":1}]}}",
+		"{\"detail\":{\"events\":[{\"x\":250,\"y\":250,\"byEventType\":1}]}}",
+		"{\"detail\":{\"events\":{\"x\":1}}}",
+	};
+	int nNg = 0;
+	for (int i = 0; i < (int)(sizeof(apszNg) / sizeof(apszNg[0])); i ++) {
+		strR = FlagGroupApi("subGame", nID, apszNg[i]);
+		if (strR.find("\"ok\":false") != std::string::npos) nNg ++;
+	}
+	printf("land api refused=%d/%d events unchanged=%d\n", nNg, (int)(sizeof(apszNg) / sizeof(apszNg[0])), (int)(pSg->aEventInfo.GetSize() == nBefore));
+
+	/* events を省けば今のまま（土地取りのまま別の項目だけ変えられる） */
+	strR = FlagGroupApi("subGame", nID, "{\"detail\":{\"byMaxCount\":3}}");
+	printf("land api omit events ok=%d max=%d events=%d\n", (int)(strR.find("\"ok\":true") != std::string::npos), pSg->byMaxCount, (int)(pSg->aEventInfo.GetSize() == nBefore));
+
+	/* 土地取りをやめる（byRule 0）と、また events・parts は断られる */
+	strR = FlagGroupApi("subGame", nID, "{\"detail\":{\"byRule\":0,\"events\":[{\"x\":1,\"y\":1,\"byEventType\":1}]}}");
+	printf("land api back to normal refused=%d rule=%d\n", (int)(strR.find("\"ok\":false") != std::string::npos), pSg->byRule);
+
+	g_aSubaGameInfo.RemoveAt(nID);
+	delete pInfo;
+	delete pSg;
 }
 
 /* ------------------------------------------------------------------------- */

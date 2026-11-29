@@ -40,6 +40,7 @@
  *   /api/data/market    {}                                   → 取引所の出品（新しい順・出品中/期限切れ）とアカウントごとの出品数・売上。読むだけ {items, accounts, total, limits}
  *   /api/data/recycle   {}                                   → リサイクルボックス（マップに置く共有の箱。map の swaps の kind 2）の箱ごとの中身と、入れた・もらった記録（新しい順）。読むだけ {boxes, retired, nextNo, log, daily, limits}
  *   /api/data/puzzle/records {}                              → 落ち物パズルのハイスコアと連勝記録（上位 10 件・1 キャラ 1 件）。読むだけ {scores, streaks, max}
+ *   /api/data/pinball/records {}                             → ピンボールのハイスコア（ひとり練習の得点）と連勝記録（対戦の連勝数）（上位 10 件・1 キャラ 1 件）。読むだけ {scores, streaks, max}
  *   /api/data/dungeon/records {id?, versionNo?, theme?}      → 日替わりダンジョンの版と最短記録（版ごと・上位 20 件）。読むだけ {genVersion, today, dungeons:[{id, byRebuildMode, nowVersion, versions:[...]}]}
  *   /api/data/dungeon/rebuild {id}                           → 日替わりダンジョンを今すぐ作り直す（中の組は外へ戻る・新しいランダムなシード）。書き込みキーだけ
  *   /api/data/tiles     {id, x?, y?, w?, h?}                 → マップのマス目（parts・flags・roof、最大 128×128）
@@ -63,6 +64,7 @@
  *   /api/admin/data/tiles  {session, id, x?, y?, w?, h?}      → 上の tiles と同じ
  *   /api/admin/mapedit/apply {session, id, cells:[[x, y, 前, 後]], note?, force?} → マップ確認の編集を反映（履歴 1 件）
  *   /api/admin/mapedit/swaps/save {session, id, swaps:[...]} → 印で変わるマス・宝箱・リサイクル箱をそのマップの分だけ置き換える（履歴 1 件。読むのは /api/admin/data/list の fields:["swaps"]、宝箱の一覧は /api/admin/data/chests）
+ *   /api/admin/mapedit/timeseason/save {session, id, timeZone, season, seasonParts:[{season,from,to}]} → そのマップの時間帯・季節・季節のパーツ置き換えを丸ごと置き換える（履歴 1 件）
  *   /api/admin/mapedit/draft/get・list・save {session, id?, cells?} → 編集の下書き（SboWebMapDrafts.json）
  *   /api/admin/mapedit/snap/list・save・get・delete {session, id, name?, cells?, snapId?} → 名前を付けたスナップショット（SboWebMapSnapshots.json）
  *   /api/admin/mapedit/resize {session, id, top?, bottom?, left?, right?, fill?, check?} → マップを広げる（履歴に残らない）
@@ -330,6 +332,16 @@ Module['sboData'] = (function () {
 		});
 		if (kind === 'subGame' && out.detail) {
 			out.detail = withoutSubGameVolatile(out.detail);
+			/* すごろくのマス（events・parts）は土地取り（byRule 2）でしか書けない。ほかのルールは変えないので戻す変更から外す */
+			if (out.detail.byRule !== 2 && (out.detail.events || out.detail.parts)) {
+				var d2 = {};
+				Object.keys(out.detail).forEach(function (k) {
+					if (k !== 'events' && k !== 'parts') {
+						d2[k] = out.detail[k];
+					}
+				});
+				out.detail = d2;
+			}
 		}
 		return out;
 	}
@@ -575,6 +587,14 @@ Module['sboData'] = (function () {
 		var r = JSON.parse(UTF8ToString(_SboWebDataPuzzleRecords()));
 		r.note = 'scores はハイスコア（得点の高い順・最大 max 件）、streaks は連勝記録（連勝数の多い順）。どちらも 1 キャラ（name＝キャラ名）につき最高 1 件で、同点は先に達成した方が上。date は達成した日（日本時間）。' +
 			'ゲーム内では台詞が @h の NPC（掲示板）に話しかけると見られる。仕様は docs/falling-puzzle.md';
+		return r;
+	}
+
+	/* ピンボールのハイスコアと連勝記録（読むだけ） */
+	function opPinballRecords() {
+		var r = JSON.parse(UTF8ToString(_SboWebDataPinballRecords()));
+		r.note = 'scores はハイスコア（ひとり練習のゲームオーバー時の得点。高い順・最大 max 件）、streaks は連勝記録（対戦の連勝数の多い順。2 連勝以上）。どちらも 1 キャラ（name＝キャラ名）につき最高 1 件で、同点は先に達成した方が上。date は達成した日（日本時間）。' +
+			'ゲーム内では台詞が @l の NPC（掲示板）に話しかけると見られる。仕様は docs/pinball.md';
 		return r;
 	}
 
@@ -1604,6 +1624,28 @@ Module['sboData'] = (function () {
 		return { ok: true, historyId: e.historyId, swaps: (aDone[0].after && aDone[0].after.swaps) || [], before: (before && before.swaps) || [] };
 	}
 
+	/* 時間帯・季節・季節のパーツ置き換えを丸ごと置き換える（マップ確認から） */
+	function apiAdminMapTimeSeasonSave(body) {
+		var who = adminWho(body);
+		var id = checkId(body.id);
+		if (id >= count('map')) {
+			fail(404, 'not_found', 'map に ' + id + ' 番はありません');
+		}
+		if (!Array.isArray(body.seasonParts)) {
+			fail(400, 'seasonParts', 'seasonParts は配列で指定してください');
+		}
+		var chg = { timeZone: Number(body.timeZone) || 0, season: Number(body.season) || 0, seasonParts: body.seasonParts };
+		var before = getRecord('map', id);
+		var r = applyC('map', id, chg, false);
+		if (!r.ok) {
+			fail(400, 'invalid', r.error);
+		}
+		var aDone = applyAll('map', [{ id: id, changes: chg }], who);
+		var e = addHistory({ op: 'update', kind: 'map', by: who.label, note: 'マップ確認：時間帯・季節', items: aDone });
+		log(who.label + ' が map ' + id + ' の時間帯・季節を変更（履歴 ' + e.historyId + '）');
+		return { ok: true, historyId: e.historyId, timeZone: chg.timeZone, season: chg.season, before: before ? { timeZone: before.timeZone, season: before.season, seasonParts: before.seasonParts } : null };
+	}
+
 	function apiAdminKeys(body) {
 		adminWho(body);
 		return { keys: keys().keys.slice().reverse().map(keyPublic) };
@@ -1739,6 +1781,12 @@ Module['sboData'] = (function () {
 			description: '落ち物パズル（台に座って遊ぶテトリス型）のハイスコアと連勝記録。scores=ハイスコア（得点の高い順・上位 10 件。rank・name・score・date）、streaks=連勝記録（連勝数の多い順。rank・name・streak・date）。1 キャラにつき最高 1 件、同点は先に達成した方が上。date は達成した日（日本時間）。',
 			inputSchema: { type: 'object', properties: {} },
 			run: opPuzzleRecords
+		},
+		{
+			name: 'sbo_pinball_records', write: false,
+			description: 'ピンボール（台に座って遊ぶ）のハイスコアと連勝記録。scores=ハイスコア（ひとり練習のゲームオーバー時の得点の高い順・上位 10 件。rank・name・score・date）、streaks=連勝記録（対戦の連勝数の多い順。rank・name・streak・date）。1 キャラにつき最高 1 件、同点は先に達成した方が上。date は達成した日（日本時間）。',
+			inputSchema: { type: 'object', properties: {} },
+			run: opPinballRecords
 		},
 		{
 			name: 'sbo_dungeon_records', write: false,
@@ -2030,6 +2078,7 @@ Module['sboData'] = (function () {
 		'/api/data/dungeon/rebuild': opDungeonRebuild,
 		'/api/data/recycle': opRecycle,
 		'/api/data/puzzle/records': opPuzzleRecords,
+		'/api/data/pinball/records': opPinballRecords,
 		'/api/data/market': opMarket,
 		'/api/data/tiles/set': opTilesSet,
 		'/api/data/update': opUpdate,
@@ -2059,6 +2108,7 @@ Module['sboData'] = (function () {
 		'/api/admin/data/dungeon/records': function (body) { adminWho(body); return opDungeonRecords(body); },
 		'/api/admin/data/recycle': function (body) { adminWho(body); return opRecycle(body); },
 		'/api/admin/data/puzzle/records': function (body) { adminWho(body); return opPuzzleRecords(body); },
+		'/api/admin/data/pinball/records': function (body) { adminWho(body); return opPinballRecords(body); },
 		'/api/admin/data/market': function (body) { adminWho(body); return opMarket(body); },
 		/* 作り手・レシピの保存（管理ページの「レシピ」）。読む方は /api/admin/data/list */
 		'/api/admin/recipe/save': apiAdminRecipeSave,
@@ -2067,6 +2117,7 @@ Module['sboData'] = (function () {
 		/* マップ確認の編集モード（反映・下書き） */
 		'/api/admin/mapedit/apply': apiAdminMapEditApply,
 		'/api/admin/mapedit/swaps/save': apiAdminMapSwapsSave,
+		'/api/admin/mapedit/timeseason/save': apiAdminMapTimeSeasonSave,
 		'/api/admin/mapedit/draft/get': apiAdminMapEditDraftGet,
 		'/api/admin/mapedit/draft/list': apiAdminMapEditDraftList,
 		'/api/admin/mapedit/draft/save': apiAdminMapEditDraftSave,

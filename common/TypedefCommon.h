@@ -430,6 +430,8 @@ enum {
 	CMD_LANDSTATE,												/* 土地取りすごろくの盤の状態（各マスの持ち主・各自の所持金・周回・手番。CMDPARA_LANDSTATE） */
 /* 以下、プレイヤー用（BOT宣言。クライアント→サーバーのみ。公式クライアントは送らない。管理者用の判定から外すこと） */
 	CMD_BOTDECLARE,												/* BOT宣言（ゲームに入る前に送る。以後その接続のキャラは BOT 扱い。CMDPARA_BOTDECLARE） */
+/* 以下、プレイヤー用（マップの時間帯・季節。サーバー→そのマップにいる全員のみ。クライアントは送らない） */
+	CMD_MAPLOOK,												/* マップの時間帯・季節の切り替え通知（MAPINFO 全体を送り直さずこれだけ送る。CMDPARA_MAPLOOK） */
 	CMD_MAX
 };
 
@@ -1800,7 +1802,7 @@ typedef struct _SUBGAME_SUGOROKUINFOSAVE {
  *   既定値・範囲の丸めは common/PinballInfo.h。0 のままでも遊べるよう、サーバーは範囲に丸めて使う。
  *   項目を足す時は、末尾の abyReserved から切り出すか、この構造体の最後に足す（保存は項目名つきの列なので、
  *   足した項目は SboSvrSaveLoadSubGameInfo.cpp の s_aPinballField に 1 行足すだけ。前の版のサーバーはその項目を読み飛ばす） */
-#define PINBALLINFO_VERSION		(2)								/* 保存の版（項目を足したら上げる。読む側は未知の項目を読み飛ばすので、上げなくても壊れない） */
+#define PINBALLINFO_VERSION		(3)								/* 保存の版（項目を足したら上げる。読む側は未知の項目を読み飛ばすので、上げなくても壊れない） */
 #define PINBALLINFO_RESERVED	(13)							/* 将来の項目用に空けてある保存領域（バイト） */
 typedef struct _SUBGAME_PINBALLINFO {
 	WORD		wCoinItem;											/* コインのアイテム番号（0=無料） */
@@ -1820,6 +1822,24 @@ typedef struct _SUBGAME_PINBALLINFO {
 	BYTE		byPair;												/* ペア番号（同じマップ・同じ番号の台 2 台が対戦できる。0=ペアなし。版 2 で追加） */
 	BYTE		byVersion;											/* 保存の版（PINBALLINFO_VERSION） */
 	BYTE		abyReserved[PINBALLINFO_RESERVED];					/* 将来用（0 で保存する） */
+	/* ここから版 3 で追加（盤の形と絵。末尾に足した。既定値・範囲は common/PinballInfo.h と common/Pinball.h の PinballShape）。
+	   保存データに無い（古いデータ）項目は既定値（今までの定数・配置）になる */
+	BYTE		byArt;												/* 絵のセット番号（0〜9。0=pinball_bg.png・pinball_parts.png、1〜=pinball_bg<番号>.png・pinball_parts<番号>.png。無ければ 0 番→図形。形・物理とは無関係） */
+	WORD		wGravity;											/* 重力（1〜20。既定 5） */
+	WORD		wEWall;												/* 壁の反発（0〜300 /256。既定 150） */
+	WORD		wEArch;												/* アーチの反発（既定 90） */
+	WORD		wETarget;											/* ターゲットの反発（既定 150） */
+	WORD		wEBumper;											/* バンパーの反発（既定 256） */
+	WORD		wEFlipper;											/* フリッパーの反発（既定 110） */
+	WORD		wBumperKick;										/* バンパーが返す速さの下限（0〜1500。既定 640） */
+	WORD		wFlipPower;											/* フリッパーの強さ（25〜200 ％。既定 100） */
+	WORD		wLaunchPct;											/* 打ち出しの強さの倍率（50〜150 ％。既定 100） */
+	WORD		wVMax;												/* 球の速さの上限（300〜1500。既定 900） */
+	WORD		awBumperX[9];										/* バンパー 9 個の中心の x（15〜132。設計座標。0〜2 下側・3〜5 上側・6〜7 中ほど・8 フリッパーの上の真ん中） */
+	WORD		awBumperY[9];										/* 同 y（20〜388。盤の上端からのドット） */
+	WORD		awTargetX1[6];										/* ターゲット 6 つ（0〜2 下側・3〜5 上側）の横線の左端 x（8〜139） */
+	WORD		awTargetX2[6];										/* 同 右端 x（左端より小さければ入れ替える） */
+	WORD		awTargetY[6];										/* 同 y（20〜388） */
 } SUBGAME_PINBALLINFO, *PSUBGAME_PINBALLINFO;
 
 /* サブゲーム：ピンボール情報(保存データ。管理者ウィンドウとの通信にも使う。INFO と同じ並び) */
@@ -1841,6 +1861,23 @@ typedef struct _SUBGAME_PINBALLINFOSAVE {
 	BYTE		byPair;												/* ペア番号（0=ペアなし） */
 	BYTE		byVersion;											/* 保存の版 */
 	BYTE		abyReserved[PINBALLINFO_RESERVED];					/* 将来用 */
+	/* ここから版 3（INFO と同じ並び） */
+	BYTE		byArt;												/* 絵のセット番号 */
+	WORD		wGravity;											/* 物理 */
+	WORD		wEWall;
+	WORD		wEArch;
+	WORD		wETarget;
+	WORD		wEBumper;
+	WORD		wEFlipper;
+	WORD		wBumperKick;
+	WORD		wFlipPower;
+	WORD		wLaunchPct;
+	WORD		wVMax;
+	WORD		awBumperX[9];										/* バンパーの配置 */
+	WORD		awBumperY[9];
+	WORD		awTargetX1[6];										/* ターゲットの配置 */
+	WORD		awTargetX2[6];
+	WORD		awTargetY[6];
 } SUBGAME_PINBALLINFOSAVE, *PSUBGAME_PINBALLINFOSAVE;
 
 /* サブゲーム：SBOじゃんの台の情報（台1つぶんの設定。台NPCの台詞 "@j<サブゲーム情報の番号>" がこの情報を指す）
@@ -2274,6 +2311,26 @@ typedef struct _MAPPARTSLIGHT {
 	BYTE			byReserve;										/* 予備 */
 } MAPPARTSLIGHT, *PMAPPARTSLIGHT;
 
+/* マップごとの時間帯と季節（管理者が手動で切り替える。マップごとに持ち、そのマップにいる全員に同じ見た目で効く） */
+#define MAPTIMEZONE_NONE	0										/* 設定なし（ふだんの見た目） */
+#define MAPTIMEZONE_MORNING	1										/* 朝 */
+#define MAPTIMEZONE_NOON	2										/* 昼 */
+#define MAPTIMEZONE_EVENING	3										/* 夕 */
+#define MAPTIMEZONE_NIGHT	4										/* 夜 */
+#define MAPSEASON_NONE		0										/* 設定なし（ふだんの見た目） */
+#define MAPSEASON_SPRING	1										/* 春 */
+#define MAPSEASON_SUMMER	2										/* 夏 */
+#define MAPSEASON_AUTUMN	3										/* 秋 */
+#define MAPSEASON_WINTER	4										/* 冬 */
+/* 季節ごとのパーツの置き換え表（今の季節が bySeason の行だけ、マップのパーツ wFrom を wTo で描く。見た目だけで当たり判定は変えない） */
+#define MAX_MAPSEASONPARTS	64										/* 1マップに置ける置き換えの数（全季節の合計） */
+typedef struct _MAPSEASONPARTS {
+	BYTE			bySeason;										/* 季節(MAPSEASON_SPRING〜WINTER) */
+	BYTE			byReserve;										/* 予備 */
+	WORD			wFrom;											/* 置き換え前のパーツ番号 */
+	WORD			wTo;											/* 置き換え後のパーツ番号 */
+} MAPSEASONPARTS, *PMAPSEASONPARTS;
+
 /* 印で変わるマス（その人の記録を見て、マスのパーツをその人の画面だけ別のパーツに差し替える。サーバーだけが持つ。
    差し替えるのはパーツの 1 層（pwMap）だけ）。種類が 3 つある。
    (a) MAPSWAPKIND_FLAG 印で変わる（物語のしかけ用。依頼を終えた人にだけ橋がかかる、崩れた壁が通れる、など）：
@@ -2358,6 +2415,10 @@ typedef struct _MAPINFO {
 	BYTE			bySwapCount;									/* 印で変わるマスの数（サーバーだけ。クライアントへは 0 で送る） */
 	MAPSWAP			aSwap[MAX_MAPSWAP];								/* 印で変わるマス */
 	WORD			wBoxHigh;										/* このマップで今までに使ったリサイクル箱の番号の最大（0=まだ無し。消した箱の番号を使い回さないための覚え。サーバーだけ。保存する） */
+	BYTE			byTimeZone;										/* 時間帯(MAPTIMEZONE_)。手動で切り替え */
+	BYTE			bySeason;										/* 季節(MAPSEASON_)。手動で切り替え */
+	BYTE			bySeasonPartsCount;								/* 季節のパーツ置き換えの数 */
+	MAPSEASONPARTS	aSeasonParts[MAX_MAPSEASONPARTS];				/* 季節のパーツ置き換え表 */
 	WORD			wChestHigh;										/* このマップで今までに使った宝箱の番号の最大+1（0=まだ無し。消した宝箱の番号を使い回さないための覚え。サーバーだけ。保存する） */
 } MAPINFO, *PMAPINFO;
 
@@ -4731,6 +4792,31 @@ typedef struct _CMDPARA_PINBALLSTATE {
 	BYTE		byLaunchNo;											/* 対戦で打ち出した回数の下位 8 ビット（先読みの乱数列の位置） */
 	DWORD		dwSeed;												/* 対戦の乱数の種（ペアの 2 台で同じ） */
 } CMDPARA_PINBALLSTATE, *PCMDPARA_PINBALLSTATE;
+
+/* CMDPARA_PINBALLSTATE の直後に、盤の形が既定と違う時（または絵のセット番号が 0 でない時）だけ続けて付ける。
+   付いていない（パケットの大きさが CMDPARA_PINBALLSTATE だけ）なら、既定の盤の形・絵のセット 0。
+   古いクライアントは大きさが足りていれば先頭だけ読むので、付いていても落ちない（盤の形は既定のままになる）。
+   新しいクライアントは、付いていない古いサーバーの状態も受け付ける。 */
+#define PINBALLSHAPE_VERSION	(1)									/* 盤の形の並びの版（クライアントが知らない版なら無視して既定の形） */
+typedef struct _CMDPARA_PINBALLSHAPE {
+	BYTE		byVersion;											/* PINBALLSHAPE_VERSION */
+	BYTE		byArt;												/* 絵のセット番号（0〜9） */
+	WORD		wGravity;											/* 物理（SUBGAME_PINBALLINFO と同じ意味。範囲に丸めた値） */
+	WORD		wEWall;
+	WORD		wEArch;
+	WORD		wETarget;
+	WORD		wEBumper;
+	WORD		wEFlipper;
+	WORD		wBumperKick;
+	WORD		wFlipPower;
+	WORD		wLaunchPct;
+	WORD		wVMax;
+	WORD		awBumperX[9];										/* バンパーの配置（設計座標） */
+	WORD		awBumperY[9];
+	WORD		awTargetX1[6];										/* ターゲットの配置 */
+	WORD		awTargetX2[6];
+	WORD		awTargetY[6];
+} CMDPARA_PINBALLSHAPE, *PCMDPARA_PINBALLSHAPE;
 #pragma pack(pop)
 
 /* CMD_PINBALLKEY の中身（CMDPARA_PUZZLEKEY と同じ並び） */
@@ -5131,6 +5217,10 @@ typedef struct _CMDPARA_CHGMAPINFO {
 	MAPPARTSLIGHT	aPartsLight[MAX_MAPPARTSLIGHT];					/* パーツの灯りの上書き（このマップだけ） */
 	BYTE		byViewRange;										/* 見える範囲(マス。0=制限なし) */
 	WORD		wViewHideParts;										/* 見えない所に描くパーツ(0=黒) */
+	BYTE		byTimeZone;											/* 時間帯(MAPTIMEZONE_) */
+	BYTE		bySeason;											/* 季節(MAPSEASON_) */
+	BYTE		bySeasonPartsCount;									/* 季節のパーツ置き換えの数 */
+	MAPSEASONPARTS	aSeasonParts[MAX_MAPSEASONPARTS];				/* 季節のパーツ置き換え表 */
 } CMDPARA_CHGMAPINFO, *PCMDPARA_CHGMAPINFO;
 
 /* イベント座標通知 */
@@ -5313,6 +5403,16 @@ typedef struct _CMDPARA_ADDCHAREFC {
 	COLORREF	color;												/* 表示色 */
 	char		szMsg[MAX_LENCHAREFC];								/* 表示文字列 */
 } CMDPARA_ADDCHAREFC, *PCMDPARA_ADDCHAREFC;
+
+/* マップの時間帯・季節の切り替え通知（手動で切り替えた時に、そのマップにいる全員へ。MAPINFO の送り直しは画面が固まるので使わない） */
+typedef struct _CMDPARA_MAPLOOK {
+	BYTE		byCmd;												/* コマンドID */
+	DWORD		dwMapID;											/* マップID */
+	BYTE		byTimeZone;											/* 時間帯(MAPTIMEZONE_) */
+	BYTE		bySeason;											/* 季節(MAPSEASON_) */
+	BYTE		bySeasonPartsCount;									/* 季節のパーツ置き換えの数 */
+	MAPSEASONPARTS	aSeasonParts[MAX_MAPSEASONPARTS];				/* 季節のパーツ置き換え表 */
+} CMDPARA_MAPLOOK, *PCMDPARA_MAPLOOK;
 
 /* マップ色変換 */
 typedef struct _CMDPARA_CHGMAPCOLOR {

@@ -1319,6 +1319,31 @@ partslight api over limit ok=0
 partslight api after bad same=1
 partslight map save=1 load=1 count=2 row0=1783,2 row1=1,0
 partslight map empty count=0
+== AG4. MapSeason ==
+season api ok=1 tz=3 season=2 count=2 row0=2,1,1783 row1=4,1,2 look=1
+season notify body same=1 size=396
+season api get has tz=1 season=1 parts=1
+season api same look=0
+season api tz only tz=4 count=2 look=1
+season api tz range ok=0
+season api season range ok=0
+season api dup ok=0
+season api same from other season ok=1
+season api season 0 ok=0
+season api from range ok=0
+season api to range ok=0
+season api unknown key ok=0
+season api missing key ok=0
+season api not array ok=0
+season api over limit ok=0
+season api after bad same=1 look=0
+season chg round tz=0 season=0 count=2 row0=1,1,2 row1=4,2,1 look=1
+season chg same look=0 count=2
+season chg full tz=4 season=4 count=64 look=1
+season map save=1 load=1 tz=2 season=3 count=2 row0=3,2,1 row1=1,1,2
+season map empty tz=0 season=0 count=0
+season map bad tz=0 season=0
+season mapinfo sent=1 tz,season,count=040101
 == N. SortItem ==
 sortkey [アイテム] [あいてむ] same=1 len=9,9
 sortkey [アイテム] [ｱｲﾃﾑ] same=1 len=9,9
@@ -2709,6 +2734,21 @@ record api scores=1 streaks=1 max=1 top=1 date=1
 board empty text=2
 board full counts=10,10 len<max=1 tenth=2 end=1
 record done seats=0
+== AV6. Pinball records ==
+pinrec empty=00
+pinrec add 1 1 3 0
+pinrec add2 0 0 1
+pinrec streak 0 1 1 0
+pinrec order scores=3 top=A/9000 2nd=B/8000 streaks=2 top=B/3 puzzle=00 date=20261125
+pinrec board A=1 B=0 head=1 streakHead=1 top=1 cut=1 notPuzzle=1
+pinrec speech l=1 h=0
+pinrec board parts A=1 B=0 head=1 plain=1
+pinrec msg len<max=1 end=1
+pinrec save=1 cleared=0 load=1 same=1 counts=4,2 puzzle=00
+pinrec after load addLow=0 addHigh=1
+pinrec api scores=1 streaks=1 max=1 top=1 date=1
+pinrec board empty text=2
+pinrec done
 == AW. SBO Janjan table ==
 jan subgame add ok=1 info=1 ticket=1 x2 cpu=2
 jan speech no=1 old=-1 none=-1
@@ -3008,4 +3048,10 @@ land B back to reception=1 notNone=1
 land result state=9 land=1
 land closed state=0 land=0 players=0 viewers=0 A=0 C=0
 land A back to reception=1
+== AY2. Land sugoroku events API ==
+land api non-land events refused=1 parts refused=1
+land api land events preview=1 write=1 fit=1
+land api refused=7/7 events unchanged=1
+land api omit events ok=1 max=3 events=1
+land api back to normal refused=1 rule=2
 == done ==

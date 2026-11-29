@@ -90,6 +90,7 @@ extern void SendCmdCHARSTATUSGOLDEXP	(DWORD, DWORD);									/* コマンド送�
 extern void SendCmdTARGETCHARPC			(DWORD, DWORD);									/* コマンド送信(付いていく通知) */
 extern void SendCmdADDCHAREFC			(DWORD, COLORREF, LPSTR);						/* コマンド送信(文字エフェクト追加) */
 extern void SendCmdCHGCOLOR				(DWORD);										/* コマンド送信(色変換) */
+extern void SendCmdMAPLOOK				(DWORD);										/* コマンド送信(マップの時間帯・季節。マップ番号。そのマップの全員へ) */
 extern void SendCmdSTTMPLATE			(DWORD, BYTE);									/* コマンド送信(ステータステンプレート情報) */
 extern void SendCmdLEAVEITEMGET			(DWORD);										/* コマンド送信(預けてるアイテム取得) */
 extern void SendCmdSUBGAMECOUNT			(DWORD);										/* コマンド送信(サブゲーム数通知) */

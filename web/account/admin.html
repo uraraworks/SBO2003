@@ -125,7 +125,7 @@
 		display: block;
 		margin: 8px 0 4px;
 	}
-	input[type="text"], input[type="password"], input[type="search"], input[type="date"] {
+	input[type="text"], input[type="password"], input[type="search"], input[type="date"], input[type="number"] {
 		width: 100%;
 		box-sizing: border-box;
 		background: var(--field);
@@ -508,6 +508,8 @@
 	.mv-swaplist:empty { display: none; }
 	.mv-swrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
 	.mv-swrow.sel { border-color: var(--accent); }
+	.mv-tsrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
+	.mv-tsrow select, .mv-tsrow input { max-width: 100%; }
 	.mv-sw-chest[hidden], .mv-sw-flag[hidden], .mv-sw-recycle[hidden] { display: none; }
 	.mv-snaplist { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 	.mv-snap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
@@ -1055,6 +1057,22 @@
 				<p class="sub-text">
 					今見えている姿（反映していない変更も含む）を名前付きでサーバーに残します（ゲームは変わりません）。
 					「読み込む」とその姿に戻り、「サーバーへ反映」でゲームに出ます。1 マップ 30 個まで（古いものから消えます）。
+				</p>
+			</details>
+			<details class="mv-sizebox" id="mv-tsbox" hidden>
+				<summary>時間帯・季節</summary>
+				<div class="mv-sizerow">
+					<label>時間帯<select id="mv-ts-zone"><option value="0">なし</option><option value="1">朝</option><option value="2">昼</option><option value="3">夕</option><option value="4">夜</option></select></label>
+					<label>季節<select id="mv-ts-season"><option value="0">なし</option><option value="1">春</option><option value="2">夏</option><option value="3">秋</option><option value="4">冬</option></select></label>
+				</div>
+				<p class="sub-text">季節のパーツ置き換え（今の季節の行だけ、マップの「置き換え前」のパーツを「置き換え後」で描く。見た目だけで、歩けるかどうかやイベントは元のまま）</p>
+				<div class="mv-swaplist" id="mv-ts-list"></div>
+				<div class="mv-sizerow">
+					<button type="button" class="sub" id="mv-ts-add">置き換えを足す</button>
+					<button type="button" id="mv-ts-save">時間帯・季節を保存</button>
+				</div>
+				<p class="sub-text">
+					時間帯は画面全体に色味がかかります（朝=あたたかい色、夕=橙、夜=濃い青。「なし」と「昼」は変わりません）。置き換えは 1 マップ 64 行までです。保存するとすぐそのマップにいる全員に反映されます。
 				</p>
 			</details>
 			<details class="mv-sizebox" id="mv-swapbox" hidden>

@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include "common/Pinball.h"
 /* サブゲーム情報の既定値・丸めは、SUBGAME_PINBALLINFO と同じ項目名の構造体なら使える（TypedefCommon.h は要らない） */
-#define PINBALLINFO_VERSION		(2)
+#define PINBALLINFO_VERSION		(3)
 #define PINBALLINFO_RESERVED	(13)
 #include "common/PinballInfo.h"
 struct TestInfo {
@@ -12,6 +12,9 @@ struct TestInfo {
 	signed char cDx, cDy, cSeatDx, cSeatDy;
 	unsigned short wVsSec; unsigned char byPair;
 	unsigned char byVersion, abyReserved[PINBALLINFO_RESERVED];
+	unsigned char byArt;
+	unsigned short wGravity, wEWall, wEArch, wETarget, wEBumper, wEFlipper, wBumperKick, wFlipPower, wLaunchPct, wVMax;
+	unsigned short awBumperX[9], awBumperY[9], awTargetX1[6], awTargetX2[6], awTargetY[6];
 };
 
 static int g_nNg = 0;
@@ -621,6 +624,167 @@ int main()
 		s.Start (&Cfg);
 		s.Launch (0);
 		CHECK (s.nSaveSteps > 0 && s.nBallsLeft == Cfg.nBalls);
+	}
+
+	/* 盤の形（バンパー・ターゲットの配置と物理）。既定は今までと同じ・変えると効く・範囲に丸める */
+	{
+		PinballShape Sh, Def;
+		PinballTable TDef, TShape, TMoved;
+		PinballGame gOld, gNew;
+		TestInfo Info, Info2;
+		int nDiff = 0;
+
+		Def.SetDefault ();
+		/* 既定の設定の値は、これまでの定数・配置と同じ（値そのものを書いて確かめる） */
+		CHECK (Def.nGravity == 5 && Def.nEWall == 150 && Def.nEArch == 90 && Def.nETarget == 150 && Def.nEBumper == 256 && Def.nEFlipper == 110);
+		CHECK (Def.nBumperKick == 640 && Def.nFlipPower == 100 && Def.nLaunchPct == 100 && Def.nVMax == 900);
+		CHECK (Def.aBumperX[0] == 58 && Def.aBumperY[0] == 62 + PB_YOFS && Def.aBumperX[1] == 100 && Def.aBumperY[1] == 62 + PB_YOFS);
+		CHECK (Def.aBumperX[2] == 79 && Def.aBumperY[2] == 92 + PB_YOFS && Def.aBumperX[8] == 74 && Def.aBumperY[8] == 164 + PB_YOFS);
+		CHECK (Def.aBumperX[3] == 58 && Def.aBumperY[3] == 62 && Def.aBumperX[5] == 79 && Def.aBumperY[5] == 92);
+		CHECK (Def.aBumperX[6] == 34 && Def.aBumperX[7] == 124 && Def.aBumperY[6] == (150 + 130 + PB_YOFS) / 2 && Def.aBumperY[7] == Def.aBumperY[6]);
+		CHECK (Def.aTargetX1[0] == 28 && Def.aTargetX2[0] == 44 && Def.aTargetX1[1] == 66 && Def.aTargetX2[1] == 82 && Def.aTargetX1[2] == 104 && Def.aTargetX2[2] == 120);
+		CHECK (Def.aTargetY[0] == 130 + PB_YOFS && Def.aTargetY[2] == 130 + PB_YOFS && Def.aTargetY[3] == 150 && Def.aTargetY[5] == 150);
+		CHECK (Def.aTargetX1[3] == 28 && Def.aTargetX2[5] == 120);
+		/* 設定から作った台は、設定なしの台（PinballGetTable）と同じ配置・同じ線分・同じ打ち出し */
+		CHECK (TDef.nSeg == PinballGetTable ().nSeg && TShape.nSeg == TDef.nSeg);
+		TShape = PinballTable (&Def);
+		for (i = 0; i < TDef.nSeg; i ++) {
+			CHECK (memcmp (&TDef.aSeg[i], &PinballGetTable ().aSeg[i], sizeof (PBSEG)) == 0);
+			CHECK (memcmp (&TShape.aSeg[i], &TDef.aSeg[i], sizeof (PBSEG)) == 0);
+		}
+		for (i = 0; i < PB_BUMPERS; i ++) {
+			CHECK (TShape.aBumper[i].x == TDef.aBumper[i].x && TShape.aBumper[i].y == TDef.aBumper[i].y);
+			CHECK (TDef.aBumper[i].x == PbX (Def.aBumperX[(i == PB_BUMPERS - 1) ? 8 : i]) && TDef.aBumper[i].y == PbY (Def.aBumperY[(i == PB_BUMPERS - 1) ? 8 : i]));
+		}
+		CHECK (TShape.nLaunchMax == TDef.nLaunchMax && TShape.nStartX == TDef.nStartX && TShape.nDrainY == TDef.nDrainY && TShape.nArchR == TDef.nArchR);
+		CHECK (PinballShapeIsDefault (Def) && PinballShapeIsDefault (TDef.Shape));
+		/* 既定の設定で始めたゲームは、設定なしで始めたゲームと、同じ入力で同じ結果（決定性・今までと同じ物理） */
+		{
+			unsigned int dwRnd = 777;
+			gOld.Start (); gNew.Start (NULL, &Def);
+			gOld.Launch (900); gNew.Launch (900);
+			for (i = 0; i < 120 * 60; i ++) {
+				int nEvO, nEvN;
+				dwRnd = dwRnd * 1664525u + 1013904223u;
+				if (((dwRnd >> 8) % 60) == 0) { gOld.SetFlipper (0, (dwRnd >> 20) & 1); gNew.SetFlipper (0, (dwRnd >> 20) & 1); }
+				if (((dwRnd >> 8) % 70) == 1) { gOld.SetFlipper (1, (dwRnd >> 21) & 1); gNew.SetFlipper (1, (dwRnd >> 21) & 1); }
+				if (gOld.nPhase == PB_PHASE_READY) { gOld.Launch (400 + (int)((dwRnd >> 9) % 600)); gNew.Launch (400 + (int)((dwRnd >> 9) % 600)); }
+				nEvO = gOld.Step (); nEvN = gNew.Step ();
+				if (nEvO != nEvN || gOld.nX != gNew.nX || gOld.nY != gNew.nY || gOld.nVx != gNew.nVx || gOld.nVy != gNew.nVy || gOld.dwScore != gNew.dwScore) { nDiff ++; }
+			}
+			CHECK (nDiff == 0);
+			CHECK (gOld.dwScore > 0);
+		}
+		/* 設定を変えると、配置と物理が変わる */
+		Sh = Def;
+		Sh.aBumperX[0] = 40; Sh.aBumperY[0] = 300; Sh.aTargetX1[1] = 70; Sh.aTargetX2[1] = 90; Sh.aTargetY[1] = 360;
+		TMoved = PinballTable (&Sh);
+		CHECK (TMoved.aBumper[0].x == PbX (40) && TMoved.aBumper[0].y == PbY (300));
+		CHECK (TMoved.aBumper[1].x == TDef.aBumper[1].x && TMoved.aBumper[PB_BUMPERS - 1].y == TDef.aBumper[PB_BUMPERS - 1].y);
+		{
+			int nFound = 0;
+			for (i = 0; i < TMoved.nSeg; i ++) {
+				if (TMoved.aSeg[i].nTarget == 1) {
+					nFound ++;
+					CHECK (TMoved.aSeg[i].x1 == PbX (70) && TMoved.aSeg[i].x2 == PbX (90) && TMoved.aSeg[i].y1 == PbY (360));
+				}
+			}
+			CHECK (nFound == 1);
+		}
+		/* 壁・ターゲットの反発が線分に入る */
+		Sh = Def; Sh.nEWall = 10; Sh.nETarget = 20;
+		TMoved = PinballTable (&Sh);
+		for (i = 0; i < TMoved.nSeg; i ++) CHECK (TMoved.aSeg[i].nE == ((TMoved.aSeg[i].nTarget >= 0) ? 20 : 10));
+		/* 重力：強いと同じ時間で速く落ちる。打ち出しの最大の強さにも効く。打ち出しの倍率 */
+		Sh = Def; Sh.nGravity = 10;
+		gNew.Start (NULL, &Sh);
+		gOld.Start ();
+		gNew.nPhase = gOld.nPhase = PB_PHASE_PLAY;
+		gNew.nX = gOld.nX = PbX (73); gNew.nY = gOld.nY = PbY (20); gNew.nVx = gOld.nVx = gNew.nVy = gOld.nVy = 0;
+		for (i = 0; i < 20; i ++) { gNew.Step (); gOld.Step (); }
+		CHECK (gNew.nVy > gOld.nVy && gOld.nVy == 5 * 20 && gNew.nVy == 10 * 20);
+		CHECK (PinballTable (&Sh).nLaunchMax > TDef.nLaunchMax);
+		Sh = Def; Sh.nLaunchPct = 50;
+		gNew.Start (NULL, &Sh); gOld.Start ();
+		gNew.Launch (PB_CHARGE_MS); gOld.Launch (PB_CHARGE_MS);
+		CHECK (-gNew.nVy < -gOld.nVy && -gNew.nVy == PinballTable (&Sh).nLaunchMax);
+		Sh.nLaunchPct = 150;
+		gNew.Start (NULL, &Sh);
+		gNew.Launch (PB_CHARGE_MS);
+		CHECK (-gNew.nVy >= -gOld.nVy);
+		/* バンパーの反発の下限（0 なら弱い当たりでも弾かない・強いと弾く）と得点。同じ位置にボールを落として比べる */
+		{
+			int nV[2];
+			for (i = 0; i < 2; i ++) {
+				Sh = Def; Sh.nBumperKick = i ? 1500 : 0;
+				gNew.Start (NULL, &Sh);
+				gNew.nPhase = PB_PHASE_PLAY;
+				gNew.nX = PbX (58); gNew.nY = PbY (62 + PB_YOFS) - (PB_BUMPER_R + PB_BALL_R) + 2 * PB_FP;
+				gNew.nVx = 0; gNew.nVy = 0;
+				gNew.Step ();
+				nV[i] = abs (gNew.nVy) + abs (gNew.nVx);
+				CHECK (gNew.dwScore == (unsigned)PB_SCORE_BUMPER);
+			}
+			CHECK (nV[1] > nV[0] + 400);
+		}
+		/* フリッパーの強さ：上がっているフリッパーに当てた時の跳ね返りが、強さの倍率で変わる */
+		{
+			int nVy[3], k;
+			static const int s_anPow[3] = { 25, 100, 200 };
+			for (k = 0; k < 3; k ++) {
+				int nTx, nTy;
+				Sh = Def; Sh.nFlipPower = s_anPow[k];
+				gNew.Start (NULL, &Sh);
+				gNew.nPhase = PB_PHASE_PLAY;
+				gNew.nAngL = 0; gNew.bHoldL = 1;
+				PinballFlipperTip (gNew.Tbl, 0, 6, &nTx, &nTy);
+				gNew.nX = (gNew.Tbl.nPivotLx + nTx) / 2 + 4 * PB_FP; gNew.nY = (gNew.Tbl.nPivotY + nTy) / 2 - 7 * PB_FP;
+				gNew.nVx = 0; gNew.nVy = 0;
+				for (i = 0; i < 12; i ++) gNew.Step ();
+				nVy[k] = gNew.nVy;
+			}
+			CHECK (nVy[0] > nVy[1] && nVy[1] > nVy[2]);		/* 強いほど、上向き（負）に強く打ち返す */
+		}
+		/* 範囲の丸め：範囲外の設定でもテーブルは作れて、値は範囲に収まる */
+		memset (&Sh, 0, sizeof (Sh));
+		Sh.Clamp ();
+		CHECK (Sh.nGravity == PB_SH_GRAVITY_MIN && Sh.nFlipPower == PB_SH_FLIPPOW_MIN && Sh.nLaunchPct == PB_SH_LAUNCH_MIN && Sh.nVMax == PB_SH_VMAX_MIN);
+		CHECK (Sh.aBumperX[0] == PB_SH_BX_MIN && Sh.aTargetX1[0] == PB_SH_TX_MIN && Sh.aBumperY[0] == PB_SH_Y_MIN);
+		Sh.nGravity = 9999; Sh.nEWall = 9999; Sh.nEBumper = -5; Sh.nBumperKick = 99999; Sh.nFlipPower = 9999; Sh.nLaunchPct = 9999; Sh.nVMax = 99999;
+		Sh.aBumperX[2] = 9999; Sh.aBumperY[2] = 9999; Sh.aTargetX1[0] = 120; Sh.aTargetX2[0] = 30; Sh.aTargetY[0] = -1;
+		Sh.Clamp ();
+		CHECK (Sh.nGravity == PB_SH_GRAVITY_MAX && Sh.nEWall == PB_SH_E_MAX && Sh.nEBumper == 0 && Sh.nBumperKick == PB_SH_KICK_MAX);
+		CHECK (Sh.nFlipPower == PB_SH_FLIPPOW_MAX && Sh.nLaunchPct == PB_SH_LAUNCH_MAX && Sh.nVMax == PB_SH_VMAX_MAX);
+		CHECK (Sh.aBumperX[2] == PB_SH_BX_MAX && Sh.aBumperY[2] == PB_SH_Y_MAX);
+		CHECK (Sh.aTargetX1[0] == 30 && Sh.aTargetX2[0] == 120 && Sh.aTargetY[0] == PB_SH_Y_MIN);		/* 左右が逆なら入れ替える */
+		{
+			PinballShape Bad;
+			PinballTable TBad;
+			PinballGame g;
+			memset (&Bad, 0x7F, sizeof (Bad));		/* でたらめな値でも作れて、遊べる（球が盤の外へ行かない） */
+			TBad = PinballTable (&Bad);
+			CHECK (TBad.Shape.nGravity == PB_SH_GRAVITY_MAX && TBad.nSeg == TDef.nSeg);
+			g.Start (NULL, &Bad);
+			g.Launch (500);
+			for (i = 0; i < 120 * 10; i ++) { g.Step (); CHECK (g.nX >= 0 && g.nX <= PbX (PB_W) && g.nY >= -PB_FP * 50 && g.nY <= g.Tbl.nDrainY + PB_FP * 40); }
+		}
+		/* サブゲーム情報：既定値は既定の形・絵 0。丸めと、INFO↔形の往復 */
+		PinballInfoSetDefault (&Info);
+		CHECK (Info.byArt == 0 && Info.wGravity == 5 && Info.wFlipPower == 100 && Info.awBumperX[8] == 74 && Info.awTargetY[4] == 150);
+		PinballInfoToShape (&Info, &Sh);
+		CHECK (memcmp (&Sh, &Def, sizeof (Sh)) == 0);
+		memset (&Info2, 0, sizeof (Info2));
+		Info2.byBalls = 3; Info2.byArt = 200; Info2.wGravity = 0; Info2.wFlipPower = 5000; Info2.awBumperX[1] = 0; Info2.awBumperY[1] = 65535;
+		Info2.awTargetX1[4] = 150; Info2.awTargetX2[4] = 10;
+		PinballInfoClamp (&Info2);
+		CHECK (Info2.byArt == PBI_ART_MAX && Info2.wGravity == PB_SH_GRAVITY_MIN && Info2.wFlipPower == PB_SH_FLIPPOW_MAX);
+		CHECK (Info2.awBumperX[1] == PB_SH_BX_MIN && Info2.awBumperY[1] == PB_SH_Y_MAX && Info2.awTargetX1[4] == 10 && Info2.awTargetX2[4] == PB_SH_TX_MAX);
+		/* 絵のセット番号は形・物理と無関係：番号を変えても、作った盤は同じ */
+		Info = Info2; Info.byArt = 3; Info2.byArt = 0;
+		PinballInfoToShape (&Info, &Sh); { PinballShape S2; PinballInfoToShape (&Info2, &S2); CHECK (memcmp (&Sh, &S2, sizeof (Sh)) == 0); }
+		/* 既定の形かの判定（既定なら通信に付けない） */
+		Sh = Def; CHECK (PinballShapeIsDefault (Sh));
+		Sh.aTargetY[5] ++; CHECK (!PinballShapeIsDefault (Sh));
 	}
 
 	printf (g_nNg ? "NG %d 件\n" : "一致\n", g_nNg);
