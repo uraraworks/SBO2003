@@ -586,20 +586,27 @@ static void PuzText(HDC hDC, int x, int y, LPSTR pszText, COLORREF cl, int nHeig
 	TextOut2 (hDC, x, y, pszText, cl);
 }
 
-/* リプレイ再生中の表示（枠なし。それぞれの盤（ゲーム画面）の右下の隅に右寄せで、「REPLAY n位 名前」と日時の 2 行。文字は黒縁取りで読める）。
+/* リプレイ再生中の表示（枠なし。それぞれの盤（ゲーム画面）の右下の隅に右寄せで、「REPLAY n位」・名前・日時の 3 行。文字は黒縁取りで読める）。
+   名前が長くても盤の幅（160 ドット）に収まるよう 1 行ずつに分け、それでも盤より広い時は盤の左端から出す（盤の左へはみ出さない）。
    盤が画面の端で見切れている時は、画面に映っている部分の右下に寄せる（全部入らない位置に出して文字が急に消えたり出たりしないように）。
    台が 2 つ以上映っていても、盤ごとに自分の右下へ出すので重ならない。sx,sy,nW,nH = 盤の左上と大きさ（窓の大きさ） */
 static void PuzReplayLabel(HDC hDC, int nRank, LPSTR pszName, LPSTR pszDate, int sx, int sy, int nW, int nH)
 {
 	char szTmp[96];
+	LPSTR apsz[3];
+	COLORREF acl[3] = { RGB (255, 170, 130), RGB (255, 255, 255), RGB (210, 210, 210) };
 	SIZE size;
-	int nRight = min (sx + nW, s_nPzR) - 4, nBottom = min (sy + nH, s_nPzB) - 4;
+	int i, x, nRight = min (sx + nW, s_nPzR) - 4, nBottom = min (sy + nH, s_nPzB) - 4;
 
-	GetTextExtentPoint32 (hDC, pszDate, strlen (pszDate), &size);
-	PuzText (hDC, nRight - size.cx, nBottom - 16, pszDate, RGB (210, 210, 210), 14, FALSE);
-	wsprintf (szTmp, "REPLAY %d位 %s", nRank, pszName);
-	GetTextExtentPoint32 (hDC, szTmp, strlen (szTmp), &size);
-	PuzText (hDC, nRight - size.cx, nBottom - 32, szTmp, RGB (255, 170, 130), 14, FALSE);
+	wsprintf (szTmp, "REPLAY %d位", nRank);
+	apsz[0] = szTmp;
+	apsz[1] = pszName;
+	apsz[2] = pszDate;
+	for (i = 0; i < 3; i ++) {
+		GetTextExtentPoint32 (hDC, apsz[i], strlen (apsz[i]), &size);
+		x = max (nRight - size.cx, sx + 2);
+		PuzText (hDC, x, nBottom - 16 * (3 - i), apsz[i], acl[i], 14, FALSE);
+	}
 }
 
 /* 文字を 1 文字ずつ、切り取り範囲に全部入る文字だけ描く（半角英数字だけの短い文字列用）。
