@@ -586,9 +586,34 @@ static void PuzText(HDC hDC, int x, int y, LPSTR pszText, COLORREF cl, int nHeig
 	TextOut2 (hDC, x, y, pszText, cl);
 }
 
+/* 1 文字ずつ（UTF-8 の 1 文字ごとに）、切り取り範囲に全部入る文字だけ描く。画面の端で文字列が見切れる時、
+   文字列ごと消えず、見えている分の字だけが出る（盤が画面の端に出入りする時に表示が急に出たり消えたりしないように） */
+static void PuzTextClipChars(HDC hDC, int x, int y, LPSTR pszText, COLORREF cl, int nHeight)
+{
+	char szOne[8];
+	SIZE size;
+	int n, k;
+
+	while (*pszText) {
+		BYTE b = (BYTE)*pszText;
+		n = (b < 0x80) ? 1 : (b >= 0xF0) ? 4 : (b >= 0xE0) ? 3 : (b >= 0xC0) ? 2 : 1;
+		for (k = 0; k < n; k ++) {
+			if (!pszText[k]) {
+				return;		/* 途中で終わっている不正な文字列（保険） */
+			}
+			szOne[k] = pszText[k];
+		}
+		szOne[n] = 0;
+		GetTextExtentPoint32 (hDC, szOne, n, &size);
+		PuzText (hDC, x, y, szOne, cl, nHeight, FALSE);
+		x += size.cx;
+		pszText += n;
+	}
+}
+
 /* リプレイ再生中の表示（枠なし。それぞれの盤（ゲーム画面）の右下の隅に右寄せで、「REPLAY n位」・名前・日時の 3 行。文字は黒縁取りで読める）。
+   位置は盤だけで決める（画面の端に寄せない）。盤が画面の端で見切れている時は、画面に入っている分の字だけが出る。
    名前が長くても盤の幅（160 ドット）に収まるよう 1 行ずつに分け、それでも盤より広い時は盤の左端から出す（盤の左へはみ出さない）。
-   盤が画面の端で見切れている時は、画面に映っている部分の右下に寄せる（全部入らない位置に出して文字が急に消えたり出たりしないように）。
    台が 2 つ以上映っていても、盤ごとに自分の右下へ出すので重ならない。sx,sy,nW,nH = 盤の左上と大きさ（窓の大きさ） */
 static void PuzReplayLabel(HDC hDC, int nRank, LPSTR pszName, LPSTR pszDate, int sx, int sy, int nW, int nH)
 {
@@ -596,7 +621,7 @@ static void PuzReplayLabel(HDC hDC, int nRank, LPSTR pszName, LPSTR pszDate, int
 	LPSTR apsz[3];
 	COLORREF acl[3] = { RGB (255, 170, 130), RGB (255, 255, 255), RGB (210, 210, 210) };
 	SIZE size;
-	int i, x, nRight = min (sx + nW, s_nPzR) - 4, nBottom = min (sy + nH, s_nPzB) - 4;
+	int i, x, nRight = sx + nW - 4, nBottom = sy + nH - 4;
 
 	wsprintf (szTmp, "REPLAY %d位", nRank);
 	apsz[0] = szTmp;
@@ -605,7 +630,7 @@ static void PuzReplayLabel(HDC hDC, int nRank, LPSTR pszName, LPSTR pszDate, int
 	for (i = 0; i < 3; i ++) {
 		GetTextExtentPoint32 (hDC, apsz[i], strlen (apsz[i]), &size);
 		x = max (nRight - size.cx, sx + 2);
-		PuzText (hDC, x, nBottom - 16 * (3 - i), apsz[i], acl[i], 14, FALSE);
+		PuzTextClipChars (hDC, x, nBottom - 16 * (3 - i), apsz[i], acl[i], 14);
 	}
 }
 
