@@ -5011,6 +5011,7 @@ typedef struct _CMDPARA_MAZEKEY {
 #define JAN_ACT_START		(7)										/* 募集中に今すぐ開始する（開始役だけ。空席は CPU） */
 /* CMDPARA_JANSTATE の byKind */
 #define JANSTATE_NONE		(0)										/* 消す（席を立った・片付いた・離れた。クライアントは卓の絵を消す） */
+#define JANSTATE_HELP		(2)										/* 役の一覧（遊び方）を開かせる（S キーで座れなかった時にサーバーが送る。dwNpc 以外は見ない） */
 #define JANSTATE_STATE		(1)										/* 卓の状態（全体。毎回これで上書きする） */
 /* CMDPARA_JANSTATE の byIdle のビット */
 #define JANIDLE_ON			(0x01)									/* 待機（席に誰もいない空卓） */

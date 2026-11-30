@@ -274,7 +274,6 @@ BYTE m_byKeyOnX = 0,
 	 m_byKeyOnZ = 0,
 	 m_byKeyOnS = 0,
 	 m_byKeyOnC = 0,
-	 m_byKeyOnH = 0,
 	 m_byKeyOnM = 0,
 	 m_byKeyOnReturn = 0,
 	 m_byKeyOnUp = 0,
@@ -542,8 +541,7 @@ static void JanKeyProc(BYTE byEvent, BYTE byCode)
 	case VK_DOWN:		nKey = JANKEY_DOWN;		break;
 	case 'A':			nKey = JANKEY_DECIDE;	break;		/* X キー（スマホの決定） */
 	case VK_ESCAPE:		nKey = JANKEY_LEAVE;	break;		/* ESC キー（スマホのキャンセルも ESC を送る） */
-	case 'H':			JanHelpToggle ();	return;			/* ？・H キー（役の一覧。スマホの「遊び方」＝S も同じ） */
-	case 'Y':			JanHelpToggle ();	return;
+	case 'Y':			JanHelpToggle ();	return;			/* S キー（役の一覧。スマホの「遊び方」も同じ） */
 	}
 	if (nKey == 0) {
 		return;
@@ -652,17 +650,22 @@ static void MazeKeyProc(BYTE byEvent, BYTE byCode)
 
 static void KeyProcDispatch(BYTE byEvent, BYTE byCode)
 {
-	/* SBOじゃんの役の一覧（遊び方）を開いている間は、キーをここで受ける（歩かない・打牌しない。ESC・H・S・決定で閉じる。
-	   手番のゲージは進むので、閉じたあとすぐ打てる）。観戦中（座っていない）も、近くの卓があれば H で開ける */
+	/* SBOじゃんの役の一覧（遊び方）を開いている間は、キーをここで受ける（歩かない・打牌しない。ESC・S・決定で閉じる。
+	   手番のゲージは進むので、閉じたあとすぐ打てる）。観戦中（座っていない）も、近くの卓があれば S で開ける（CmdProcSKey） */
+	static BOOL s_bSkipUpY = FALSE;		/* S キーで閉じた時、離した時の「調べる」で開き直さない */
 	if (IsJanHelpOpen ()) {
-		if ((byEvent == KEY_DOWN) && ((byCode == VK_ESCAPE) || (byCode == 'H') || (byCode == 'Y') || (byCode == 'A') || (byCode == 'B'))) {
+		if ((byEvent == KEY_DOWN) && ((byCode == VK_ESCAPE) || (byCode == 'Y') || (byCode == 'A') || (byCode == 'B'))) {
+			s_bSkipUpY = (byCode == 'Y');
 			JanHelpToggle ();
 		}
 		return;
 	}
-	if ((byEvent == KEY_DOWN) && (byCode == 'H') && !IsJanSeated () && JanHelpCanOpen () && !g_dwActiveMsgID && !g_bSpeech) {
-		JanHelpToggle ();
+	if ((byEvent == KEY_UP) && (byCode == 'Y') && s_bSkipUpY) {
+		s_bSkipUpY = FALSE;
 		return;
+	}
+	if ((byEvent == KEY_DOWN) && (byCode == 'Y')) {
+		s_bSkipUpY = FALSE;
 	}
 	/* SBOじゃんの席に座っている間も、キーを全部ゲーム側へ送る */
 	if (IsJanSeated ()) {
@@ -846,19 +849,6 @@ void KeyProc(void)
 		m_byKeyOnM = 0;
 		byEvent = KEY_UP;
 		byCode = 'M';
-		KeyEvPush (byEvent, byCode);
-	}
-
-	/* Hキー（SBOじゃんの役の一覧。KeyProcDispatch が見る） */
-	if ((g_abyKeyState['H'] & 0x80) && (m_byKeyOnH == 0)) {
-		m_byKeyOnH = 1;
-		byEvent = KEY_DOWN;
-		byCode = 'H';
-		KeyEvPush (byEvent, byCode);
-	} else if (((g_abyKeyState['H'] & 0x80) == 0) && (m_byKeyOnH == 1)) {
-		m_byKeyOnH = 0;
-		byEvent = KEY_UP;
-		byCode = 'H';
 		KeyEvPush (byEvent, byCode);
 	}
 
@@ -10457,6 +10447,11 @@ BOOL CmdProcSiraberu(PWNDINFO pWnd)
 		} else {
 			PWNDINFO pWndTmp;
 
+			/* SBOじゃんの卓が近くにある（観戦・席に立っている）時は、何も見つからない代わりに役の一覧（遊び方）を開く */
+			if (JanHelpCanOpen ()) {
+				JanHelpToggle ();
+				goto Exit;
+			}
 			pWndTmp = MakeWindowMSG ("何も見つかりませんでした。@2", FALSE);
 			g_WndInfo.Add (pWndTmp);
 			g_dwActiveMsgID = pWndTmp->dwID;

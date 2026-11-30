@@ -24703,7 +24703,10 @@ static void JanPackets(int nConn, std::vector<std::vector<BYTE> > &aOut)
 			sscanf(psz + nPos + i * 2, "%2x", &u);
 			a[i] = (BYTE)u;
 		}
-		aOut.push_back(a);
+		/* 遊び方を開かせる合図（JANSTATE_HELP）は卓の状態ではないので数えない */
+		if (!(a.size() == sizeof(CMDPARA_JANSTATE) && ((CMDPARA_JANSTATE*)&a[0])->byKind == JANSTATE_HELP)) {
+			aOut.push_back(a);
+		}
 		nPos = nEnd + 1;
 	}
 	free(psz);
@@ -24889,8 +24892,10 @@ static void TestJan(const std::vector<int> &aLogin)
 		int nDx, nDy;
 		JanjanSeatOffset(2, &nDx, &nDy);
 		PuzzlePlace(pA, pT, (DWORD)((int)dwCx + nDx), (DWORD)((int)dwCy + nDy));
+		int nHelp0 = MockCmdCount(anConn[0], CMD_JANSTATE);
 		PuzzleKeyS(pA, pT);
-		printf("jan skey paid seated=%d coin=%d msg=%d\n", JanIsSeated(pA), PuzzleCoinCount(pA, wCoin),
+		/* 案内の文の代わりに、遊び方（役の一覧）を開かせる合図（JANSTATE_HELP）が 1 つ届く */
+		printf("jan skey paid seated=%d coin=%d help=+%d msg=%d\n", JanIsSeated(pA), PuzzleCoinCount(pA, wCoin), MockCmdCount(anConn[0], CMD_JANSTATE) - nHelp0,
 			MockHasText(anConn[0], CMD_SYSMSG, "コマンドの道具からチケットを使ってください"));
 		JanSetCoins(pA, wCoin, 1);
 		JanSitCoin(pA, pT, 2, wCoin);

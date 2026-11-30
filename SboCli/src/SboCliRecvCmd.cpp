@@ -9576,6 +9576,13 @@ void RecvDataProcJANSTATE(PBYTE pData, DWORD dwDataSize)
 		g_bDraw = TRUE;
 		return;
 	}
+	if (pPara->byKind == JANSTATE_HELP) {
+		/* S キーで座れなかった（チケットの台など）時に、役の一覧を開く（開いていれば開いたまま） */
+		if (!IsJanHelpOpen () && JanHelpCanOpen ()) {
+			JanHelpToggle ();
+		}
+		return;
+	}
 	if (pPara->byKind != JANSTATE_STATE) {
 		return;
 	}
