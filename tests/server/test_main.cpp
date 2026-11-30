@@ -26616,6 +26616,7 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 
 	/* 参加（A・B）と、始まる前の観戦（C は途中から入る確認のため、あとで） */
 	PCHARINFO apPC[2] = { pA, pB };
+	int nJoinA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nJoinB0 = MockCmdCount(nConnB, CMD_LANDSTATE);
 	for (int i = 0; i < 2; i ++) {
 		PSUBSTATUS_SUGOROKU pSub = (PSUBSTATUS_SUGOROKU)apPC[i]->abySubStatus;
 		ZeroMemory(pSub, sizeof(SUBSTATUS_SUGOROKU));
@@ -26625,6 +26626,15 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 		LandSend(apPC[i], CMDSUBSUGOROKU_JOINMODE, 0);
 	}
 	printf("land join players=%d state=%d\n", pSg->adwPlayerTblID.GetSize(), pSg->byState);
+	/* 参加した直後に、参加者へ待機中の盤（募集の状況つき）が届く（A は A の参加と B の参加で 2 通・B は自分の参加で 1 通）。盤の絵と帯がすぐ出る */
+	{
+		CMDPARA_LANDSTATE StA, StB;
+		BOOL bGotA = LandLastState(nConnA, &StA), bGotB = LandLastState(nConnB, &StB);
+		printf("land join recruit A got=%d +%d kind=%d joined=%d players=%d origin=%d,%d cells=%d / B got=%d +%d kind=%d joined=%d\n", (int)bGotA,
+			MockCmdCount(nConnA, CMD_LANDSTATE) - nJoinA0, (int)StA.byKind, (int)StA.wRound, (int)StA.byPlayers,
+			(int)(StA.wOriginX - dwOriginX), (int)(StA.wOriginY - dwOriginY), (int)(StA.aCell[12].wPrice > 0),
+			(int)bGotB, MockCmdCount(nConnB, CMD_LANDSTATE) - nJoinB0, (int)StB.byKind, (int)StB.wRound);
+	}
 
 	/* 募集中に回しても始まらない。60 秒たつと始まる */
 	int nIdleA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nIdleC0 = MockCmdCount(nConnC, CMD_LANDSTATE);
@@ -26650,6 +26660,24 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 			MockCmdCount(nConnA, CMD_LANDSTATE) - nIdleA0);
 		LandAdvance(nID, 600, 3);
 		printf("land idle not resent C+%d\n", MockCmdCount(nConnC, CMD_LANDSTATE) - nIdleC0);
+	}
+	/* 募集中の状況：参加した人（A）へも待機中の盤に「参加した人数・残り秒」が載って届く（クライアントの帯が何を待つか出す）。
+	   近くの C へも人数が変わった時に送り直される（15 秒進んだので残り 45 秒前後） */
+	{
+		CMDPARA_LANDSTATE StA, StC;
+		BOOL bGotA = LandLastState(nConnA, &StA), bGotC = LandLastState(nConnC, &StC);
+		printf("land recruit A got=%d kind=%d joined=%d sec<=60=%d C joined=%d sec<=60=%d\n", (int)bGotA, (int)StA.byKind, (int)StA.wRound, StA.wSecLeft > 0 && StA.wSecLeft <= 60,
+			(int)StC.wRound, StC.wSecLeft > 0 && StC.wSecLeft <= 60);
+	}
+	/* 募集中は参加者へ一定間隔（2 秒）でも送り直される（受け取りそこねても盤と帯が出る・残り秒が最新になる）。間隔の途中では送らない */
+	{
+		int nA1 = MockCmdCount(nConnA, CMD_LANDSTATE), nB1 = MockCmdCount(nConnB, CMD_LANDSTATE);
+		CMDPARA_LANDSTATE StB;
+		LandAdvance(nID, 2100, 1);
+		int nA2 = MockCmdCount(nConnA, CMD_LANDSTATE), nB2 = MockCmdCount(nConnB, CMD_LANDSTATE);
+		LandAdvance(nID, 600, 1);
+		BOOL bGotB = LandLastState(nConnB, &StB);
+		printf("land recruit resend A+%d B+%d again+%d kind=%d sec>0=%d\n", nA2 - nA1, nB2 - nB1, MockCmdCount(nConnA, CMD_LANDSTATE) - nA2, (int)StB.byKind, (int)(bGotB && StB.wSecLeft > 0));
 	}
 	int nStateA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nStateC0 = MockCmdCount(nConnC, CMD_LANDSTATE);
 	LandAdvance(nID, 20000, 2);
@@ -26964,10 +26992,10 @@ static void TestLandCpu(const std::vector<int> &aLogin)
 
 	/* 一人で CPU 2 人と参加（モード 3）：席は 1 つ・CPU の希望数 2。募集の間も 2 人未満で終わらない */
 	Join(pA, 3);
-	printf("cpu join players=%d wanted=%d state=%d\n", pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg), pSg->byState);
-	LandAdvance(nID, 15000, 3);
-	printf("cpu recruiting state=%d land=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0);
-	LandAdvance(nID, 20000, 2);
+	/* CPU を選んだら、募集の時間切れを待たずに決定ですぐ始まる（時間を進めていないのに開始・CPU の席が足される） */
+	printf("cpu join players=%d wanted=%d state=%d msg=%d\n", pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg), pSg->byState,
+		MockHasText(nConnA, CMD_SYSMSG, "CPU2人が加わるので、募集を待たずにすぐ開始します。"));
+	LandAdvance(nID, 100, 1);
 	LandGame *pG = SubLand_GetGame(pSg);
 	printf("cpu start land=%d players=%d cpu=%d,%d,%d human=%d wanted=%d state=%d\n", pG ? 1 : 0, pG ? pG->nPlayers : -1,
 		pG ? pG->IsCpu(0) : -1, pG ? pG->IsCpu(1) : -1, pG ? pG->IsCpu(2) : -1, pG ? pG->HumanAliveCount() : -1, SubLand_CpuWanted(pSg), pSg->byState);
@@ -27037,12 +27065,14 @@ static void TestLandCpu(const std::vector<int> &aLogin)
 	printf("cpu closed state=%d land=%d players=%d wanted=%d A=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0, pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg),
 		pA->dwX == pSg->byX && pA->dwY == pSg->byY);
 
-	/* 合計 4 人まで（人間が優先）：A が CPU 3 人で参加＋B が参加 → 席は 人間 2＋CPU 2 */
-	Join(pA, 4);
+	/* 合計 4 人まで（人間が優先）：B が CPU なしで参加（募集中のまま・待ち時間の中）→ A が CPU 3 人で参加 → 募集の途中でも即開始。席は 人間 2＋CPU 2 */
 	Join(pB, 0);
-	printf("cpu cap join players=%d wanted=%d\n", pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg));
+	printf("cpu cap join B players=%d wanted=%d state=%d land=%d\n", pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg), pSg->byState, SubLand_GetGame(pSg) ? 1 : 0);
 	LandAdvance(nID, 15000, 3);
-	LandAdvance(nID, 20000, 2);
+	printf("cpu cap recruiting state=%d land=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0);
+	Join(pA, 4);
+	printf("cpu cap join A players=%d wanted=%d state=%d\n", pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg), pSg->byState);
+	LandAdvance(nID, 100, 1);
 	pG = SubLand_GetGame(pSg);
 	printf("cpu cap start players=%d cpu=%d%d%d%d human=%d\n", pG ? pG->nPlayers : -1, pG ? pG->IsCpu(0) : -1, pG ? pG->IsCpu(1) : -1, pG ? pG->IsCpu(2) : -1,
 		pG ? pG->IsCpu(3) : -1, pG ? pG->HumanAliveCount() : -1);
@@ -27062,9 +27092,34 @@ static void TestLandCpu(const std::vector<int> &aLogin)
 	LandAdvance(nID, 9000, 1);
 	printf("cpu closed2 state=%d land=%d players=%d wanted=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0, pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg));
 
-	/* 募集中に人間が抜けて席が足りなくなったら、募集は取り消され CPU の希望数は次へ持ち越さない */
+	/* CPU 1 人と参加（CPU 希望数は始まる時に使い切る）。人間 1＋CPU 1 の 2 人で始まり、A が抜けると CPU だけでは続けず終わる */
 	Join(pA, 2);
-	printf("cpu recruit join wanted=%d players=%d\n", SubLand_CpuWanted(pSg), pSg->adwPlayerTblID.GetSize());
+	pG = SubLand_GetGame(pSg);
+	printf("cpu one start wanted=%d players=%d land players=%d\n", SubLand_CpuWanted(pSg), pSg->adwPlayerTblID.GetSize(), pG ? pG->nPlayers : -1);
+	SubSugoroku_RemoveAndMove(pSg, pA->dwTblID);
+	printf("cpu one left wanted=%d players=%d over=%d\n", SubLand_CpuWanted(pSg), pSg->adwPlayerTblID.GetSize(), pG ? pG->IsOver() : -1);
+	LandAdvance(nID, 3000, 1);
+	LandAdvance(nID, 9000, 1);
+
+	/* CPU なしの参加は従来どおり募集：定員（byMaxCount）まで人間が揃えば即開始。揃うまでは待ち時間の中で募集が続く */
+	pSg->byMaxCount = 2;
+	Join(pA, 0);
+	printf("cpu human recruit state=%d land=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0);
+	LandAdvance(nID, 15000, 3);
+	printf("cpu human waiting state=%d land=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0);
+	Join(pB, 0);
+	pG = SubLand_GetGame(pSg);
+	printf("cpu human full start state=%d land=%d players=%d cpu=%d msg=%d\n", pSg->byState, pG ? 1 : 0, pG ? pG->nPlayers : -1, pG ? pG->IsCpu(0) + pG->IsCpu(1) : -1,
+		MockHasText(nConnA, CMD_SYSMSG, "2人そろったので、募集を打ち切ってすぐ開始します。"));
+	pSg->byMaxCount = 4;
+	SubSugoroku_RemoveAndMove(pSg, pA->dwTblID);
+	SubSugoroku_RemoveAndMove(pSg, pB->dwTblID);
+	LandAdvance(nID, 3000, 1);
+	LandAdvance(nID, 9000, 1);
+
+	/* 募集中に人間が抜けて席が足りなくなったら、募集は取り消される（CPU なしの 1 人参加を例に） */
+	Join(pA, 0);
+	printf("cpu recruit join wanted=%d players=%d state=%d\n", SubLand_CpuWanted(pSg), pSg->adwPlayerTblID.GetSize(), pSg->byState);
 	SubSugoroku_RemoveAndMove(pSg, pA->dwTblID);
 	printf("cpu recruit left wanted=%d state=%d players=%d\n", SubLand_CpuWanted(pSg), pSg->byState, pSg->adwPlayerTblID.GetSize());
 	MockTrace(0);
