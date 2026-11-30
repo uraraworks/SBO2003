@@ -4515,8 +4515,19 @@ static void SendMsgMostCrowdedMap(DWORD pIDSend)
 
 	for (i = 0; i < g_aMapInfo.GetSize (); i ++) {
 		PMAPINFO pMap = g_aMapInfo[i];
-		if (pMap->dwCountTblNoPC > dwCount) {
-			dwCount = pMap->dwCountTblNoPC;
+		DWORD dwNow = 0;
+		/* BOT は人数に数えない（BOT宣言をしたキャラは byBot が立っている） */
+		for (DWORD j = 0; pMap->paTblNoPC && (j < pMap->dwCountTblNoPC); j ++) {
+			if (pMap->paTblNoPC[j] == (DWORD)-1) {
+				break;
+			}
+			PCHARINFO pChar = g_aCharInfo[pMap->paTblNoPC[j]];
+			if (pChar && !pChar->byBot) {
+				dwNow ++;
+			}
+		}
+		if (dwNow > dwCount) {
+			dwCount = dwNow;
 			dwMap = i;
 		}
 	}
