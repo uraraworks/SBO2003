@@ -66,7 +66,7 @@
 #define PB_SCORE_TARGET		(300)		/* 既定：ターゲットの得点 */
 #define PB_SCORE_BONUS		(1000)		/* 既定：ターゲットを全部倒した時のボーナス */
 #define PB_BALLS_MAX		(9)			/* 球数の上限（帯に並べて描ける数） */
-#define PB_PHYSICS_VER		(5)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
+#define PB_PHYSICS_VER		(6)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
 #define PB_CFG_MS_MAX		(60000)		/* ボールセーブ・コンボの時間の上限(ミリ秒) */
 #define PB_CFG_SCORE_MAX	(60000)		/* 得点の設定の上限 */
 #define PB_STALL_MS			(5000)		/* 球がほとんど動かないままこの時間たつと、軽く弾いて救う */
@@ -115,6 +115,7 @@ enum {
 /* ランプの中にいる間の通信（CMDPARA_PINBALLSTATE）：byHeld の bit6 が「ランプの中」・bit7 が右のランプ、残りステップ数を sVx に入れて送る（球は止まっているので速度は 0 扱い）。
    状態の構造体は大きさを変えられない（直後の盤の形の位置が変わって古いクライアントが読み違える）ので、使っていないビットと速度の欄を使う。古いクライアントは bit6・7 を読まない */
 #define PB_HELD_RAMP		(0x40)		/* byHeld：ランプの中（sVx が残りステップ数） */
+#define PB_CHARGE_RAMPOK	(0x80)		/* byCharge の bit7：ランプの入口に入れる球（bRampOk）。溜めている強さは 0〜100 なので bit0〜6 に収まる */
 #define PB_HELD_RAMP_R		(0x80)		/* byHeld：ランプの中で、右のランプ（ランプ 1） */
 
 /* ========================================================================= */
@@ -567,6 +568,7 @@ struct PinballGame {
 	int				nSaveSteps;			/* ボールセーブの残りステップ（0=なし） */
 	int				bSaved;				/* この球はボールセーブを使った */
 	int				nRamp;				/* ランプの中に残りのステップ数（0=ランプの中ではない。0 でない間は球の位置・速度が凍結し、重力・衝突・フリッパー・はまりの検出が止まる） */
+	int				bRampOk;			/* 1=球が今、ランプの入口に入れる（フリッパーで打ち返してから、バンパー・ランプに当たっていない。バンパーに当たったあとの球は入れない＝反射で入口に入って上に取り残されない）。壁の反射は数えない */
 	int				nRampNo;			/* ランプの中の時、どのランプか（0=左・1=右。出口を決める） */
 	int				nStall;				/* 球がほとんど動かない状態が続いたステップ数 */
 	int				nTrapSteps;			/* 球が小さな範囲から出ず、打ち返されもしない状態が続いたステップ数（0=数えていない） */
@@ -619,6 +621,7 @@ struct PinballGame {
 		nStall = 0;
 		nTrapSteps = 0;
 		nRamp = 0;
+		bRampOk = 0;
 	}
 	void SetFlipper(int bRight, int bHold)
 	{
@@ -644,6 +647,7 @@ struct PinballGame {
 		nStall = 0;
 		nTrapSteps = 0;
 		nRamp = 0;
+		bRampOk = 0;
 		return 1;
 	}
 	/* 打ち出しの強さ（0〜100 ％。見た目の目盛り用） */
@@ -923,6 +927,7 @@ inline int PinballGame::Step(void)
 					nVx = nNx * T.Shape.nBumperKick / PB_NORM;
 					nVy = nNy * T.Shape.nBumperKick / PB_NORM;
 				}
+				bRampOk = 0;
 				nEv |= AddHit (Cfg.nScoreBumper, PB_EV_BUMPER, j);
 			}
 		}
@@ -933,10 +938,11 @@ inline int PinballGame::Step(void)
 	}
 	/* ランプの入口：球の中心が入口の横線の PB_RAMP_IN_R 以内（横は線の両端の間）に、上向きに（nVy < 0）入ったら、ランプの中へ（得点・コンボ・印）。位置はそのまま、速度は 0 に止める。
 	   下向きに通る球は入らない（壁ぎわの通路を落ちてきた球がまた入口に入って、出口から出ては落ちてくる、を何度も繰り返す無限ループになるため） */
-	for (i = 0; (i < PB_RAMPS) && (nVy < 0); i ++) {
+	for (i = 0; (i < PB_RAMPS) && (nVy < 0) && bRampOk; i ++) {
 		if ((nX >= PbX (T.Shape.aRampX1[i])) && (nX <= PbX (T.Shape.aRampX2[i])) && (abs (nY - PbY (T.Shape.aRampY[i])) <= PB_RAMP_IN_R)) {
 			nRamp = PB_RAMP_STEPS;
 			nRampNo = i;
+			bRampOk = 0;
 			nVx = nVy = 0;
 			nStall = 0;
 			nTrapSteps = 0;
@@ -946,6 +952,7 @@ inline int PinballGame::Step(void)
 	}
 	if (nHitL || nHitR) {
 		nEv |= PB_EV_FLIPHIT;
+		bRampOk = 1;		/* 打ち返した球は、反射するまでランプの入口に入れる */
 		nTargetMask &= PB_TARGET_ALL;		/* 狙い的は、フリッパーで打ち返すたびに起き上がる（打ち直すたびにまた狙える） */
 	}
 	/* ほとんど動かない状態が続いたら救う（レーン以外） */
