@@ -1039,6 +1039,18 @@ static void StartGame(int nTable)
 	SendTable (nTable);
 }
 
+/* 役の一覧（遊び方）を開かせる（S キーで座れなかった人へ。クライアントは近くに卓の状態がある時だけ開く） */
+static void SendHelp(PCHARINFO pChar, PCHARINFO pNpc)
+{
+	CMDPARA_JANSTATE St;
+
+	memset (&St, 0, sizeof (St));
+	St.dwNpc = pNpc->dwTblID;
+	St.byKind = JANSTATE_HELP;
+	St.byMySeat = 0xFF;
+	SendCmdJANSTATE (pChar->pID, (PBYTE)&St, sizeof (St));
+}
+
 void JanSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed)
 {
 	JANPARAM Param;
@@ -1062,11 +1074,14 @@ void JanSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed)
 	/* 座れるのは、空卓か、参加募集中の卓の空いている席だけ（開始後は座れない。観戦はできる） */
 	nTable = FindTable (pNpc->dwTblID, pNpc->dwMapID);
 	if ((nTable >= 0) && !SitCheck (s_aTable[nTable], nSeat, pChar)) {
+		if (!bCoinUsed) {
+			SendHelp (pChar, pNpc);		/* S キーで座れない（使用中）時は、遊び方（役の一覧）を開かせる */
+		}
 		return;
 	}
 	/* チケットの台（必要枚数 1 以上）は S キーでは始まらない。道具のチケットを使って始める（無料の台は S キーで始まる） */
 	if (!bCoinUsed && (Param.wCoinItem != 0) && (Param.nCoinCount > 0)) {
-		SendCmdSYSMSG (pChar->pID, "チケットを使って始めます。コマンドの道具からチケットを使ってください。");
+		SendHelp (pChar, pNpc);		/* S キーではチケットの台に座れない。案内の代わりに遊び方（役の一覧）を開かせる */
 		return;
 	}
 	/* チケット（無料の台は何も使わない）。足りなければ座らせない。ここまで来たら座る（確認の「はい」を受けた後） */

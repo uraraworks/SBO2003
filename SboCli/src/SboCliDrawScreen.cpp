@@ -2141,6 +2141,11 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 			JanEdge (hDC, sx + 1, sy + 1, JAN_TBL - 2, JAN_TBL - 2, RGB (170, 125, 60));
 		}
 
+		/* 役の一覧（遊び方）の目印：右上の角（手牌の帯のない所）に小さく「？」。S か スマホの「遊び方」「調べる」で開く */
+		JanRect (hDC, sx + JAN_TBL - 17, sy + 3, 14, 14, RGB (20, 45, 32), 170);
+		JanEdge (hDC, sx + JAN_TBL - 17, sy + 3, 14, 14, RGB (150, 190, 160));
+		PuzText (hDC, sx + JAN_TBL - 10, sy + 3, (LPSTR)"？", RGB (235, 245, 225), 14, TRUE);
+
 		/* 座る場所の目印（卓の外の 4 マス。誰かが立っていればその下に敷かれる） */
 		for (s = 0; s < JANJAN_SEATS; s ++) {
 			JanjanSeatOffset (s, &nDx, &nDy);
@@ -2324,9 +2329,16 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 
 		/* 真ん中の帯：山の残りと手番（待機中は案内） */
 		if (bIdle) {
-			PuzText (hDC, nBandCX, nBandY, (LPSTR)"SBOじゃん", RGB (255, 240, 150), 14, TRUE);
+			const char *pszHelp = (St.byMySeat < JANJAN_SEATS) ? "？(S)で遊び方" : "Sで遊び方";		/* 座っている時は？(S)、立っている時・観戦は S で */
+			/* 座る場所に立っている時は、下の「TICKET／道具→チケット」の点滅と同じ帯を使うので、重ならないよう
+			   点滅の消えている間だけ「SBOじゃん／？(S)で遊び方」を出す（立っていない時は「空き卓」と交互） */
 			if ((St.byIdle & JANIDLE_SEAT) == 0) {
-				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)"空き卓", RGB (210, 230, 210), 14, TRUE);
+				PuzText (hDC, nBandCX, nBandY, (LPSTR)"SBOじゃん", RGB (255, 240, 150), 14, TRUE);
+				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)((((dwNow / 1600) & 1) == 0) ? "空き卓" : pszHelp), RGB (210, 230, 210), 14, TRUE);
+				g_bDraw = TRUE;		/* 交互に出すので描き続ける */
+			} else if (!bBlink) {
+				PuzText (hDC, nBandCX, nBandY, (LPSTR)"SBOじゃん", RGB (255, 240, 150), 14, TRUE);
+				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)pszHelp, RGB (210, 230, 210), 14, TRUE);
 			}
 		} else if (bRecruit) {
 			/* 参加募集中：残り時間（座れる席の座る場所に立っている人には、下で案内を点滅させる） */
@@ -2740,6 +2752,73 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 }
 
 /* 見えている卓すべて。bTop=FALSE は卓本体（地図のパーツ・NPC の後でキャラの前）、bTop=TRUE は文字と本人の別枠（ウィンドウの下） */
+/* 役の一覧（遊び方）。画面の上の 316 ドット（下の自分の手牌の別枠・手番のゲージは隠さない）に暗い板を敷き、
+   牌の絵で「そろい」「組そろい」「上がりの形」を見せる。牌は卓の上の小さい牌（16×20）。nX, nY は画面の左上 */
+static void DrawJanHelp(HDC hDC, int nX, int nY)
+{
+	const int nW = 456, nH = 316, nGap = 17;
+	int x = nX + (SCRSIZEX - nW) / 2, y = nY + 4, i, g, cx, cy;
+	static const char *s_apszRule[] = {
+		"ツモ：自分の番に引いて上がる／ロン：他の人の捨て牌で上がる",
+		"鳴き：捨て牌をもらって組を見せる（2回まで）",
+		"　そろい＝だれの捨て牌でも（同じ絵を2枚持っている時）",
+		"　組そろい＝左隣の人の捨て牌だけ",
+		"強さ：ロン ＞ そろい ＞ 組そろい。山が尽きたら流局",
+		"点数：上がると1点",
+	};
+	static const int s_anEx[9] = { 12, 12, 12, 0, 2, 3, 8, 8, 8 };		/* 上がりの例：そろい＋組そろい＋そろい */
+
+	JanRect (hDC, x, y, nW, nH, RGB (14, 26, 20), 238);
+	JanEdge (hDC, x, y, nW, nH, RGB (200, 170, 90));
+	JanEdge (hDC, x + 1, y + 1, nW - 2, nH - 2, RGB (90, 70, 35));
+	PuzText (hDC, x + 10, y + 6, (LPSTR)"SBOじゃんの遊び方", RGB (255, 240, 150), 14, FALSE);
+	PuzText (hDC, x + nW - 10 - 160, y + 6, (LPSTR)"？／S／ESCで閉じる", RGB (190, 205, 190), 14, FALSE);
+	PuzText (hDC, x + 10, y + 28, (LPSTR)"手牌が3組（3枚ずつ）に分かれたら上がり！", RGB (255, 255, 255), 14, FALSE);
+
+	/* 組の 2 種類 */
+	cy = y + 54;
+	PuzText (hDC, x + 10, cy + 3, (LPSTR)"そろい", JanKindColor (JANJAN_MELD_SOROI), 14, FALSE);
+	for (i = 0; i < 3; i ++) {
+		JanTileSmall (hDC, x + 74 + i * nGap, cy, 12, JanKindColor (JANJAN_MELD_SOROI), TRUE);
+	}
+	PuzText (hDC, x + 74 + 3 * nGap + 10, cy + 3, (LPSTR)"同じ絵が3枚", RGB (255, 255, 255), 14, FALSE);
+	cy += 28;
+	PuzText (hDC, x + 10, cy + 3, (LPSTR)"組そろい", RGB (110, 160, 255), 14, FALSE);
+	for (i = 0; i < 3; i ++) {
+		JanTileSmall (hDC, x + 74 + i * nGap, cy, i, JanKindColor (JANJAN_MELD_GUMI), TRUE);
+	}
+	PuzText (hDC, x + 74 + 3 * nGap + 10, cy + 3, (LPSTR)"同じ仲間で、違う絵が3枚", RGB (255, 255, 255), 14, FALSE);
+	cy += 28;
+	PuzText (hDC, x + 10, cy + 3, (LPSTR)"仲間は4組", RGB (255, 255, 255), 14, FALSE);
+	for (g = 0; g < 4; g ++) {
+		for (i = 0; i < 4; i ++) {
+			JanTileSmall (hDC, x + 90 + g * (4 * nGap + 10) + i * nGap, cy, g * 4 + i, RGB (150, 150, 150));
+		}
+	}
+
+	/* 上がりの形の例：3 組（そろい・組そろい・そろい）。組ごとに縁の色を付けて間をあける */
+	cy += 30;
+	PuzText (hDC, x + 10, cy + 3, (LPSTR)"上がり例", RGB (255, 225, 60), 14, FALSE);
+	cx = x + 74;
+	for (g = 0; g < 3; g ++) {
+		COLORREF clK = JanKindColor ((g == 1) ? JANJAN_MELD_GUMI : JANJAN_MELD_SOROI);
+
+		for (i = 0; i < 3; i ++) {
+			JanTileSmall (hDC, cx + i * nGap, cy, s_anEx[g * 3 + i], clK, TRUE);
+		}
+		cx += 3 * nGap + 8;
+	}
+	PuzText (hDC, cx + 2, cy + 3, (LPSTR)"＝3組で上がり", RGB (255, 255, 255), 14, FALSE);
+	cy += 28;
+	PuzText (hDC, x + 74, cy, (LPSTR)"緑の縁＝そろい　青の縁＝組そろい", RGB (190, 205, 190), 14, FALSE);
+
+	/* ルール */
+	cy += 24;
+	for (i = 0; i < (int)(sizeof (s_apszRule) / sizeof (s_apszRule[0])); i ++) {
+		PuzText (hDC, x + 10, cy + i * 16, (LPSTR)s_apszRule[i], RGB (235, 240, 230), 14, FALSE);
+	}
+}
+
 static void DrawJan(int nX, int nY, BOOL bTop)
 {
 	JANDRAW D;
@@ -2783,6 +2862,22 @@ static void DrawJan(int nX, int nY, BOOL bTop)
 		if (bTop && (D.St.byMySeat < JANJAN_SEATS)) {
 			DrawJanPanel (hDC, D, nX, nY);
 		}
+	}
+	/* 役の一覧（遊び方）を開いている間。手番のゲージを出している下の別枠は隠さない */
+	if (bTop && IsJanHelpOpen ()) {
+		s_nPzL = nX;
+		s_nPzT = nY;
+		s_nPzR = nX + SCRSIZEX;
+		s_nPzB = nY + SCRSIZEY;
+		if (hDC == NULL) {
+			JanSheetInit ();
+			JanArtInit ();
+			hDC = g_pDibDrawMap->Lock ();
+			hFontOld = (HFONT)SelectObject (hDC, g_hFont14);
+			SetBkMode (hDC, TRANSPARENT);
+		}
+		DrawJanHelp (hDC, nX, nY);
+		g_bDraw = TRUE;
 	}
 	if (hDC) {
 		SelectObject (hDC, hFontOld);

@@ -60,6 +60,9 @@ typedef struct _JANDRAW {
 } JANDRAW;
 extern BOOL		IsJanSeated				(void);														/* SBOじゃんの席に座っているか */
 extern BOOL		GetJanState				(int nIdx, JANDRAW *pOut);									/* SBOじゃんの重ね描きの状態（nIdx は 0〜15。見えている卓だけ TRUE） */
+extern BOOL		JanHelpCanOpen			(void);														/* 役の一覧（遊び方）を開ける（座っている・近くに卓がある）か */
+extern BOOL		IsJanHelpOpen			(void);														/* 役の一覧を開いているか（開いている間はキーをここで受ける。座っていなければ FALSE に戻る） */
+extern void		JanHelpToggle			(void);														/* 役の一覧の開閉（？・H・スマホの「遊び方」） */
 extern void		JanKeyInput				(int nKey);													/* SBOじゃんの操作（JANKEY_*。カーソルはクライアントだけで動かし、決定・席を立つだけサーバーへ送る） */
 #define MAZE_VIEW_MAX			(8)															/* 迷路対戦で同時に覚える台の数 */
 #define MAZEMODE_MOVE			(0)															/* 迷路対戦の操作：コマを動かす */

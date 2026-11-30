@@ -9576,6 +9576,13 @@ void RecvDataProcJANSTATE(PBYTE pData, DWORD dwDataSize)
 		g_bDraw = TRUE;
 		return;
 	}
+	if (pPara->byKind == JANSTATE_HELP) {
+		/* S キーで座れなかった（チケットの台など）時に、役の一覧を開く（開いていれば開いたまま） */
+		if (!IsJanHelpOpen () && JanHelpCanOpen ()) {
+			JanHelpToggle ();
+		}
+		return;
+	}
 	if (pPara->byKind != JANSTATE_STATE) {
 		return;
 	}
@@ -9652,6 +9659,36 @@ BOOL IsJanSeated(void)
 		return FALSE;
 	}
 	return JanViewMine () != NULL;
+}
+
+/* 役の一覧（遊び方）を開いているか。開ける間（座っている・近くに卓の状態がある）だけ TRUE。
+   開いている間はキーをここで受け、歩かず打牌もしない（手番のゲージは進み、下の別枠にそのまま見える） */
+static BOOL s_bJanHelp = FALSE;
+BOOL JanHelpCanOpen(void)
+{
+	int i;
+
+	if (g_byGameState != GAMESTATE_MOVE) {
+		return FALSE;
+	}
+	for (i = 0; i < JAN_VIEW_MAX; i ++) {
+		if (s_aJanView[i].bUse && (s_aJanView[i].Draw.St.byKind == JANSTATE_STATE)) {
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+BOOL IsJanHelpOpen(void)
+{
+	if (s_bJanHelp && !JanHelpCanOpen ()) {
+		s_bJanHelp = FALSE;
+	}
+	return s_bJanHelp;
+}
+void JanHelpToggle(void)
+{
+	s_bJanHelp = (!s_bJanHelp && JanHelpCanOpen ()) ? TRUE : FALSE;
+	g_bDraw = TRUE;
 }
 
 /* 重ね描きする状態を取得（nIdx は 0〜JAN_VIEW_MAX-1。見えている卓だけ TRUE） */
