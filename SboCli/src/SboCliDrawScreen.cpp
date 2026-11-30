@@ -1368,7 +1368,7 @@ static CImg32 *s_pJanSheet16;		/* 牌の絵 14 ドット版（横に 16 個。32
 static CImg32 *s_pJanSheet32;		/* 牌の絵 32 ドット版（横に 16 個） */
 static CImg32 *s_pJanSheet28;		/* 牌の絵 28 ドット版（32 の台の中央に重ねる。32 版を縮めたもの） */
 
-/* ---- 見た目の素材（SboGrpData/grp/janjan/jan_*.png。透明度つき。読めない時は単色の描画にもどる） ---- */
+/* ---- 見た目の素材（SboGrpData/grp/janjan/jan_*.png。牌は jan_tiles.png 1 枚から切り出す。透明度つき。読めない時は単色の描画にもどる） ---- */
 BOOL ReadGrpDataRgba(LPSTR pszName, int *pnWidth, int *pnHeight, BYTE **ppRgba);		/* SboCliMain.cpp */
 
 enum {
@@ -1376,16 +1376,35 @@ enum {
 	JIMG_BTN, JIMG_NAMEPLATE, JIMG_RIVERBOX, JIMG_SEATMARK, JIMG_BANNER, JIMG_TURN, JIMG_MAX
 };
 typedef struct _JANIMG {
-	const char	*pszRes;			/* リソース名（SboGrpData.rc） */
-	int			nW, nH;				/* 決まった大きさ（違う画像は使わない） */
-	BYTE		*pRgba;				/* 読み込んだ絵（上の行から R,G,B,A）。NULL なら使えない */
+	const char	*pszRes;			/* リソース名（SboGrpData.rc）。牌の 5 枚は NULL（下の牌のシートから切り出す） */
+	int			nW, nH;				/* 決まった大きさ（違う画像は使わない）。牌は切り出す範囲の大きさ */
+	BYTE		*pRgba;				/* 読み込んだ絵（上の行から R,G,B,A）。NULL なら使えない。牌はシート全体を指す */
+	int			nStride, nOx, nOy;	/* pRgba の 1 行の画素数と、この絵の左上の位置（牌は切り出す範囲の左上。ほかは nW,0,0） */
 } JANIMG;
 static JANIMG s_aJanImg[JIMG_MAX] = {
-	{"IDP_JAN_TABLE", 224, 224, NULL}, {"IDP_JAN_TILE_FRONT", 32, 40, NULL}, {"IDP_JAN_TILE_FRONT16", 16, 20, NULL},
-	{"IDP_JAN_TILE_BACK", 32, 40, NULL}, {"IDP_JAN_TILE_BACK16", 16, 20, NULL}, {"IDP_JAN_TILE_SEL32", 36, 44, NULL},
+	{"IDP_JAN_TABLE", 224, 224, NULL}, {NULL, 0, 0, NULL}, {NULL, 0, 0, NULL},
+	{NULL, 0, 0, NULL}, {NULL, 0, 0, NULL}, {NULL, 0, 0, NULL},
 	{"IDP_JAN_PANEL", 448, 96, NULL}, {"IDP_JAN_BTN", 192, 24, NULL}, {"IDP_JAN_NAMEPLATE", 92, 14, NULL},
 	{"IDP_JAN_RIVERBOX", 92, 78, NULL}, {"IDP_JAN_SEATMARK", 26, 26, NULL}, {"IDP_JAN_BANNER", 200, 48, NULL},
 	{"IDP_JAN_TURN", 16, 16, NULL},
+};
+/* 牌 5 枚（手牌 32x40・小牌 16x20 の表と裏・カーソル 36x44）は 1 枚のシートから切り出す。
+   別の牌の絵に切り替える時は、ここのリソース名・シートの大きさ・切り出し範囲(x,y,w,h)だけを差し替える
+   （切り出し範囲の大きさは描画が前提にしている大きさと同じにする）。配置表は tools/art/jan_tile_sheet.py と同じ */
+typedef struct _JANTILERECT {
+	int			nImg;				/* JIMG_FRONT など */
+	int			x, y, w, h;
+} JANTILERECT;
+typedef struct _JANTILESHEET {
+	const char	*pszRes;			/* シートのリソース名（SboGrpData.rc） */
+	int			nW, nH;				/* シート全体の大きさ */
+	JANTILERECT	aRect[5];
+} JANTILESHEET;
+static const JANTILESHEET s_JanTileSheet = {
+	"IDP_JAN_TILES", 212, 56, {
+		{JIMG_FRONT, 8, 8, 32, 40}, {JIMG_BACK, 56, 8, 32, 40}, {JIMG_SEL, 104, 4, 36, 44},
+		{JIMG_FRONT16, 156, 8, 16, 20}, {JIMG_BACK16, 188, 8, 16, 20},
+	}
 };
 #define JAN_NOTINT		((COLORREF)0xFFFFFFFF)		/* 色を掛けない */
 /* 他席の牌の回転（牌の絵の上が卓の中央を向くように。時計回りに 90 度ずつ） */
@@ -1408,6 +1427,9 @@ static void JanArtInit(void)
 	s_bTried = TRUE;
 	for (i = 0; i < JIMG_MAX; i ++) {
 		pRgba = NULL;
+		if (s_aJanImg[i].pszRes == NULL) {
+			continue;		/* 牌はシートから（下） */
+		}
 		if (!ReadGrpDataRgba ((LPSTR)s_aJanImg[i].pszRes, &nW, &nH, &pRgba)) {
 			continue;
 		}
@@ -1416,6 +1438,27 @@ static void JanArtInit(void)
 			continue;
 		}
 		s_aJanImg[i].pRgba = pRgba;
+		s_aJanImg[i].nStride = nW;
+		s_aJanImg[i].nOx = s_aJanImg[i].nOy = 0;
+	}
+	/* 牌のシート：読めて大きさが合えば、切り出し範囲がシートの中に収まる牌だけ使う */
+	if (ReadGrpDataRgba ((LPSTR)s_JanTileSheet.pszRes, &nW, &nH, &pRgba)) {
+		if ((nW == s_JanTileSheet.nW) && (nH == s_JanTileSheet.nH)) {
+			for (i = 0; i < (int)(sizeof (s_JanTileSheet.aRect) / sizeof (s_JanTileSheet.aRect[0])); i ++) {
+				const JANTILERECT &R = s_JanTileSheet.aRect[i];
+				if ((R.x < 0) || (R.y < 0) || (R.w <= 0) || (R.h <= 0) || (R.x + R.w > nW) || (R.y + R.h > nH)) {
+					continue;
+				}
+				s_aJanImg[R.nImg].pRgba = pRgba;
+				s_aJanImg[R.nImg].nW = R.w;
+				s_aJanImg[R.nImg].nH = R.h;
+				s_aJanImg[R.nImg].nStride = nW;
+				s_aJanImg[R.nImg].nOx = R.x;
+				s_aJanImg[R.nImg].nOy = R.y;
+			}
+		} else {
+			delete [] pRgba;
+		}
 	}
 }
 
@@ -1472,7 +1515,7 @@ static void JanArtEx(int nImg, int dx, int dy, int sx, int sy, int sw, int sh, i
 			} else {
 				nSrcX = sx + (xx - dx);
 			}
-			pS = Im.pRgba + (nSrcY * Im.nW + nSrcX) * 4;
+			pS = Im.pRgba + ((Im.nOy + nSrcY) * Im.nStride + Im.nOx + nSrcX) * 4;
 			a = pS[3] * nOpa / 255;
 			if (a <= 0) {
 				continue;
@@ -1547,7 +1590,7 @@ static void JanArtRot16(int nImg, int dx, int dy, int nRot, int nCropH = 0)
 				continue;
 			}
 			JanRotSrcWH (nRot, xx, yy, Im.nW, Im.nH, &nSx, &nSy);
-			pS = Im.pRgba + (nSy * Im.nW + nSx) * 4;
+			pS = Im.pRgba + ((Im.nOy + nSy) * Im.nStride + Im.nOx + nSx) * 4;
 			a = pS[3];
 			if (a <= 0) {
 				continue;
@@ -1588,7 +1631,7 @@ static void JanArtRotTint(int nImg, int dx, int dy, int nRot, COLORREF clTint, i
 			case JAN_ROT_CCW:	nSx = nN - 1 - yy;	nSy = xx;			break;
 			default:			nSx = xx;			nSy = yy;			break;
 			}
-			pS = Im.pRgba + (nSy * Im.nW + nSx) * 4;
+			pS = Im.pRgba + ((Im.nOy + nSy) * Im.nStride + Im.nOx + nSx) * 4;
 			a = pS[3] * nOpa / 255;
 			if (a <= 0) {
 				continue;

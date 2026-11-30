@@ -1,3 +1,4 @@
+# SboGrpData/grp/janjan/jan_tiles.png（正。手描き素材）と牌5枚の個別PNGの相互変換（編集用）。配置表は SboCliDrawScreen.cpp の s_JanTileSheet と同じ。
 # 牌5枚を1枚にまとめる／分けて戻す。 使い方: python3 jan_tile_sheet.py pack <入力フォルダ> <出力png> / split <png> <出力フォルダ>
 import sys, os
 from PIL import Image

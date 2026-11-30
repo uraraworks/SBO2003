@@ -1,4 +1,10 @@
-"""Draw the Janjan game assets at native resolution using Pillow."""
+"""Draw the Janjan game assets at native resolution using Pillow.
+
+The five tile images (front/back at 32x40 and 16x20, selection cursor) are
+hand-made art and are NOT generated here: jan_tiles.png (one palette PNG, 212x56,
+layout in tools/art/jan_tile_sheet.py) is the source of truth. It is only
+composited into the contact sheet jan_sheet.png below.
+"""
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -17,6 +23,10 @@ MOSS = "#607250"
 LEAF = "#9ca668"
 GOLD = "#f4c363"
 LIGHT = "#fff0ab"
+# Tile rectangles inside jan_tiles.png (name, x, y, w, h); same as jan_tile_sheet.py
+TILE_RECTS = [("tile_front", 8, 8, 32, 40), ("tile_back", 56, 8, 32, 40),
+              ("tile_sel32", 104, 4, 36, 44), ("tile_front16", 156, 8, 16, 20),
+              ("tile_back16", 188, 8, 16, 20)]
 
 
 def canvas(w, h):
@@ -85,71 +95,6 @@ def table():
     for x in (4,218):
         for y in (4,218):
             d.point((x,y), LIGHT)
-    return img
-
-
-SIDE = "#7a8f62"      # tile thickness (side of the tile): soft moss green
-SIDE_DK = "#5d7249"
-def tile(size, back):
-    """Draw a square face over a deep green thickness band."""
-    thick = size // 4
-    img, d = canvas(size, size + thick)
-    r = size-1
-    h = size + thick - 1
-    cut(d,(0,size-3,r,h),SIDE,c=2 if size==32 else 1,top=False)
-    # Both lower corners use the same shape: the band is as wide as the face,
-    # with the same dark inner edge on each side and along the bottom.
-    line(d,1,size,1,h-2,SIDE_DK)
-    line(d,r-1,size,r-1,h-2,SIDE_DK)
-    line(d,2,h-1,r-2,h-1,SIDE_DK)
-    cut(d,(0,0,r,r),WINE if back else CREAM,c=2 if size==32 else 1,bottom=False)
-    if not back:
-        # Keep the entire 28x28 / 14x14 overlay area a single pale color.
-        line(d,2,0,r-2,0,LIGHT)
-        line(d,0,2,0,r-2,PAPER)
-        line(d,r,2,r,r-2,TAN)
-        line(d,2,r,r-2,r,TAN)
-        if size == 32:
-            line(d,2,1,r-2,1,PAPER)
-            line(d,1,2,1,r-2,PAPER)
-            line(d,r-1,2,r-1,r-2,PAPER)
-            line(d,2,r-1,r-2,r-1,PAPER)
-        return img
-    line(d,2,1,r-2,1,ROSE)
-    line(d,1,2,1,r-2,ROSE)
-    line(d,r-1,2,r-1,r-2,WOOD)
-    line(d,2,r-1,r-2,r-1,WOOD)
-    line(d,2,3,2,r-5,ROSE)
-    for y in range(4,r-4,4 if size==32 else 3):
-        line(d,1,y,3,y,PAPER)
-    if size==32:
-        cut(d,(6,5,27,25),PAPER,WOOD,c=3)
-        d.polygon([(20,4),(27,4),(27,9),(21,9)], "#e6ae78")
-        sprig(d,10,23)
-        d.point((23,18),WINE)
-        d.point((22,21),TAN)
-        d.point((9,10),TAN)
-    else:
-        cut(d,(4,2,13,12),PAPER,WOOD,c=1)
-        d.line([(6,10),(8,8),(9,5)], MOSS)
-        d.line([(6,7),(8,9)], LEAF)
-        d.line([(8,8),(11,7)], MOSS)
-        d.line([(7,5),(11,5)], ROSE)
-        d.line([(9,3),(9,7)], ROSE)
-        d.point((9,5),GOLD)
-    return img
-
-
-def selection():
-    w, h = 36, 44
-    img, d = canvas(w,h)
-    for x, sx in ((0,1),(w-1,-1)):
-        for y, sy in ((0,1),(h-1,-1)):
-            def p(dx,dy):
-                return (x+sx*dx,y+sy*dy)
-            d.line([p(0,10),p(0,1),p(1,0),p(10,0)], fill=INK)
-            d.line([p(1,9),p(1,1),p(9,1)], fill=GOLD)
-            d.point(p(1,1), fill=LIGHT)
     return img
 
 
@@ -239,9 +184,7 @@ def turn():
 
 def main():
     assets = {
-        "table": table(), "tile_front": tile(32,False),
-        "tile_front16": tile(16,False), "tile_back": tile(32,True),
-        "tile_back16": tile(16,True), "tile_sel32": selection(),
+        "table": table(),
         "panel": panel(), "btn": buttons(), "nameplate": nameplate(),
         "riverbox": riverbox(), "seatmark": seatmark(), "banner": banner(),
         "turn": turn(),
@@ -255,11 +198,15 @@ def main():
         "tile_sel32": (272,176), "tile_front16": (370,186),
         "tile_back16": (397,186), "btn": (276,224), "panel": (24,264),
     }
+    tiles = Image.open(OUT / "jan_tiles.png").convert("RGBA")
+    for name, x, y, w, h in TILE_RECTS:
+        assets[name] = tiles.crop((x, y, x + w, y + h))
     for name, position in positions.items():
         sheet.alpha_composite(assets[name], position)
     assets["sheet"] = sheet
     for name, img in assets.items():
-        img.save(OUT / f"jan_{name}.png")
+        if not name.startswith("tile_"):
+            img.save(OUT / f"jan_{name}.png")
 
 
 if __name__ == "__main__":
