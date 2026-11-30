@@ -389,7 +389,7 @@ soccercfg reuse ok=1 info=1 win=5 teams=0 tactic1=1
 soccercfg doc-default-tactics same=1
 soccercfg reuse stop type=0 active=0
 soccercfg cleanup count-same=1
-soccerhear default count=18 same=1 empty=0 cmd=作戦/試合/終了/リセット toss=コイントス 裏 あおが先攻です greet=よろしくお願いします/ありがとうございました reply=あかの作戦を守り重視型に変えました。 unknown-key=[]
+soccerhear default count=24 same=1 empty=0 cmd=作戦/試合/終了/リセット toss=コイントス 裏 あおが先攻です greet=よろしくお願いします/ありがとうございました reply=あかの作戦を守り重視型に変えました。 unknown-key=[]
 soccerhear explain-raw-vars-removed=1
 soccerhear parse [あか作戦守り重視型] -> tactic team=あか tactic=守り重視型 id=2
 soccerhear parse [あお作戦押し継ぎ型。] -> tactic team=あお tactic=押し継ぎ型 id=1
@@ -436,6 +436,30 @@ soccerhear toss-heads toss=[おもてが出ました。あおから]
 soccerhear finish ticks=157 state=7 p00=[またね]
 soccerhear talk cap=1 explain=1 page=1 result=1 order=1 state=1 range=1 teams=1 tactics=1 end2=1
 soccerhear cleanup count-same=1 range=5
+practice cfg default mode=1 leave=10 mark=（助） bad-ng=7 count-same=1
+practice left1 r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA（助）,あかB（助）,あおA,あおB,あおC
+practice left1 names-ok=1 strict-start=4
+practice right2 r=0 practice=1 humans=0/2 npc=3/1 helpers=0/1 state=1 names=あかA,あかB,あかC,あおA（助）
+practice left3 r=0 practice=1 humans=3/0 npc=0/3 helpers=0/0 state=1 names=あおA,あおB,あおC
+practice both-1-2 r=0 practice=1 humans=1/2 npc=2/1 helpers=2/1 state=1 names=あかA（助）,あかB（助）,あおA（助）
+practice center1 r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA（助）,あかB（助）,あおA,あおB,あおC
+practice center-balance r=0 practice=1 humans=1/1 npc=2/2 helpers=2/2 state=1 names=あかA（助）,あかB（助）,あおA（助）,あおB（助）
+practice both-3-3 r=0 practice=1 humans=3/3 npc=0/0 helpers=0/0 state=1 names=
+practice left4 r=7 practice=0 humans=0/0 npc=0/0 helpers=0/0 state=0 names=
+practice left4 state=0 players=0
+practice none r=0 practice=0 humans=0/0 npc=3/3 helpers=0/0 state=1 names=あかA,あかB,あかC,あおA,あおB,あおC
+practice mode0-left1 r=0 practice=1 humans=1/0 npc=0/3 helpers=0/0 state=1 names=あおA,あおB,あおC
+practice mode0-both r=0 practice=1 humans=1/1 npc=0/0 helpers=0/0 state=1 names=
+practice mode1-mark r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA[助],あかB[助],あおA,あおB,あおC
+practice cfg mode0=1 mode0-both=1 mark-changed=1
+practice leave r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA（助）,あかB（助）,あおA,あおB,あおC
+practice leave play-ticks=19 grace-state=3 back-state=3 finish-ticks=21 finish=1 forced=4 idle=1 players=0 score=3
+practice full r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA（助）,あかB（助）,あおA,あおB,あおC
+practice full state=7 forced=0 out=0 played=1 acts=1
+practice reception start heard=1 practice=1 state=1 humans=1/0 reply=練習試合を始めます。あか（人1・NPC2）対 あお（人0・NPC3）。人が足りない側は、名前に（助）が付いた味方NPCが入ります。
+practice reception tactics=2/1 reply=あおの作戦を押し継ぎ型に変えました。
+practice reception talk practice=1 has-reply=1
+practice reception too-many state=0 reply=練習試合は片側3人までです。コートの人数を減らしてください。
 env restored chars=1 save=1
 == SOCCER REAL MAP ==
 real enter reception-on-path start=0 ticks=33 state=2 via-gate=1 on-reception=0 natural=1

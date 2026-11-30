@@ -36,21 +36,24 @@ BOOL						s_bNoticeOne = TRUE;
 struct TuneDef {
 	const char	*pszKey;
 	int			nDef, nMin, nMax;
+	int			nBias;											/* 保存値 = 値 + nBias（0 を「未設定＝既定」と区別したい項目用。helperMode は 0 が有効な値なので 1 を足して持つ） */
 };
 const TuneDef s_aTuneDef[SOCCERTUNE_MAX] = {
-	{"judgeMs",				500,	300,	5000},
-	{"enterSec",			30,		5,		600},
-	{"lineupSec",			10,		2,		600},
-	{"leaveSec",			30,		5,		600},
-	{"stallSec",			20,		5,		600},
-	{"stalemateSec",		6,		2,		300},
-	{"stalemateRange",		2,		1,		10},
-	{"stalemateRestartSec",	20,		5,		600},
-	{"yieldBeats",			8,		1,		200},
-	{"restartMax",			5,		1,		99},
-	{"matchExtraSec",		240,	30,		3600},
-	{"resetAfterSec",		180,	30,		3600},
-	{"hearRange",			5,		1,		20}
+	{"judgeMs",				500,	300,	5000,	0},
+	{"enterSec",			30,		5,		600,	0},
+	{"lineupSec",			10,		2,		600,	0},
+	{"leaveSec",			30,		5,		600,	0},
+	{"stallSec",			20,		5,		600,	0},
+	{"stalemateSec",		6,		2,		300,	0},
+	{"stalemateRange",		2,		1,		10,		0},
+	{"stalemateRestartSec",	20,		5,		600,	0},
+	{"yieldBeats",			8,		1,		200,	0},
+	{"restartMax",			5,		1,		99,		0},
+	{"matchExtraSec",		240,	30,		3600,	0},
+	{"resetAfterSec",		180,	30,		3600,	0},
+	{"hearRange",			5,		1,		20,		0},
+	{"helperMode",			1,		0,		1,		1},				/* 練習試合で人間が足りない側を味方 NPC で埋めるか（0=埋めない・1=埋める）。保存は 1 or 2 */
+	{"helperLeaveSec",		10,		1,		600,	0}				/* 練習試合で、コートから人間が全員いなくなってから試合を終えるまでの秒数 */
 };
 DWORD						s_adwTune[SOCCERTUNE_MAX];						/* 今の調整値（Refresh で入れる。始めは既定） */
 bool						s_bTuneInit = false;
@@ -80,11 +83,19 @@ const TextDef s_aTextDef[] = {
 	{"greetEnd",		"ありがとうございました",									SOCCERCFG_TEXT_SENT_MAX, false},
 	{"coinHeads",		"表",			SOCCERCFG_TEXT_WORD_MAX, true},
 	{"coinTails",		"裏",			SOCCERCFG_TEXT_WORD_MAX, true},
-	{"coinToss",		"コイントス {coin} {first}が先攻です",						SOCCERCFG_TEXT_SENT_MAX, false}
+	{"coinToss",		"コイントス {coin} {first}が先攻です",						SOCCERCFG_TEXT_SENT_MAX, false},
+	/* 練習試合（段階3-c：コートに人間がいる時の開始） */
+	{"helperMark",		"（助）",		SOCCERCFG_TEXT_MARK_MAX, true},
+	{"replyPractice",	"練習試合を始めます。{left}（人{leftHumans}・NPC{leftNpc}）対 {right}（人{rightHumans}・NPC{rightNpc}）。{helperNote}", SOCCERCFG_TEXT_SENT_MAX, false},
+	{"replyHelperOn",	"人が足りない側は、名前に{helperMark}が付いた味方NPCが入ります。",	SOCCERCFG_TEXT_SENT_MAX, false},
+	{"replyHelperOff",	"人が足りない側は、そのままの人数で試合します。",			SOCCERCFG_TEXT_SENT_MAX, false},
+	{"replyTooMany",	"練習試合は片側3人までです。コートの人数を減らしてください。",	SOCCERCFG_TEXT_SENT_MAX, false},
+	{"practiceLeave",	"コートに人がいなくなったので、練習試合を終わります。",		SOCCERCFG_TEXT_SENT_MAX, false}
 };
 const int s_nTextDef = (int)(sizeof (s_aTextDef) / sizeof (s_aTextDef[0]));
 /* 文の中で使える {名前} */
-const char *const s_apszTextVar[] = { "team", "tactic", "tactics", "teams", "coin", "first", "range", "cmdTactic", "cmdStart", "cmdEnd", "cmdReset", NULL };
+const char *const s_apszTextVar[] = { "team", "tactic", "tactics", "teams", "coin", "first", "range", "cmdTactic", "cmdStart", "cmdEnd", "cmdReset",
+	"left", "right", "leftHumans", "rightHumans", "leftNpc", "rightNpc", "helperNote", "helperMark", NULL };
 std::map<std::string, std::string>	s_mapText;						/* 設定で変えた文（項目名→文。無い項目は既定） */
 
 std::vector<SoccerTeam>		s_aTeam;										/* 設定のチーム（空 = 既定の 2 チーム） */
@@ -93,7 +104,12 @@ bool						s_bActive = false;								/* サブゲーム情報の設定を使っ�
 /* 保存値を範囲に収める（範囲外・0 は既定） */
 int TuneValue(int nValue, int k)
 {
-	return ((nValue >= s_aTuneDef[k].nMin) && (nValue <= s_aTuneDef[k].nMax)) ? nValue : s_aTuneDef[k].nDef;
+	int nReal = nValue - s_aTuneDef[k].nBias;
+
+	if (nValue < s_aTuneDef[k].nBias) {
+		return s_aTuneDef[k].nDef;
+	}
+	return ((nReal >= s_aTuneDef[k].nMin) && (nReal <= s_aTuneDef[k].nMax)) ? nReal : s_aTuneDef[k].nDef;
 }
 
 void Init(void)
@@ -832,7 +848,7 @@ void SoccerConfigSetDefault(PSUBGAME_SOCCERINFO pInfo)
 	pInfo->byNoticeFive = 1;
 	pInfo->byNoticeOne = 1;
 	for (int k = 0; k < SOCCERTUNE_MAX; k ++) {
-		pInfo->wTune[k] = (WORD)s_aTuneDef[k].nDef;
+		pInfo->wTune[k] = (WORD)(s_aTuneDef[k].nDef + s_aTuneDef[k].nBias);
 	}
 }
 
@@ -930,7 +946,7 @@ BOOL ApplyRules(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 {
 	static const char *const apszKey[] = { "byWinScore", "timeSec", "noticeFive", "noticeOne",
 		"judgeMs", "enterSec", "lineupSec", "leaveSec", "stallSec", "stalemateSec", "stalemateRange", "stalemateRestartSec",
-		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", NULL };
+		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", NULL };
 	int k;
 	const JVal *p;
 	int n;
@@ -971,7 +987,7 @@ BOOL ApplyRules(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 			if (!GetInt (*p, s_aTuneDef[k].nMin, s_aTuneDef[k].nMax, n, std::string ("rules.") + s_aTuneDef[k].pszKey, strErr)) {
 				return FALSE;
 			}
-			W.wTune[k] = (WORD)n;
+			W.wTune[k] = (WORD)(n + s_aTuneDef[k].nBias);
 		}
 	}
 	return TRUE;
