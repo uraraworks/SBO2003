@@ -79,6 +79,7 @@ typedef struct _LANDWATCH {
 	DWORD		dwChar;												/* キャラのテーブルID */
 	DWORD		dwPID;												/* 接続の ID（ログアウト・再ログインで別人になったら無効にする） */
 	BYTE		byKind;												/* LANDWATCH_* */
+	int			nSig;												/* 送った待機中の盤の募集の状況（LandRecruitSig）。変わったら送り直す */
 } LANDWATCH;
 static std::vector<LANDWATCH> s_aLandWatch;							/* 送ってある人（全ての盤ぶん） */
 static std::map<PSUBGAME_SUGOROKUINFO, DWORD> s_mapLandWatchTime;	/* 盤ごとの、最後に見直した時刻 */
@@ -95,6 +96,7 @@ static void LandPump(PLANDSVR pL, DWORD dwTime);
 static BOOL LandCpuReady(PLANDSVR pL, DWORD dwTime);										/* CPU が動く時刻になったか（最初に呼ぶと 1〜2 秒後の時刻を決め、TRUE を返す時に待ちを閉じる） */
 static void LandBeginLeg(PLANDSVR pL, int nTurn, DWORD dwTime);								/* 次のコマへの 3 歩を予定に入れる */											/* 歩く予定のマスを、時刻が来た人から 1 歩ずつ進める */
 static void LandBuildState(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nMe, CMDPARA_LANDSTATE *pSt);	/* 通信の構造体を作る */
+static void LandBuildIdle(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwOriginX, DWORD dwOriginY, CMDPARA_LANDSTATE *pSt);	/* 開始前（待機中）の盤の状態を作る（募集中なら募集の状況も載せる） */
 static void LandBroadcast(PSUBGAME_SUGOROKUINFO pSugoroku);									/* 遊んでいる人・観戦者・盤の近くの人全員へ盤の状態を送る */
 static void LandWalkTile(PLANDSVR pL, int nIdx, int nX, int nY);							/* 駒を隣のマップのマスへ 1 歩歩かせる */
 static void LandJump(PLANDSVR pL, int nIdx, int nCell, int nSlot);							/* 駒を指定のコマへフェードで移す */
@@ -368,6 +370,56 @@ void SubLand_SendTo(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTblID)
 }
 
 /* ========================================================================= */
+/* 関数名：SubLand_SendRecruit												 */
+/* 内容：募集中の参加者・観戦者へ、待機中の盤に募集の状況（参加した人数・CPU の数・残り秒）を載せて送る。	 */
+/*		 クライアントの帯が「他のプレイヤーの参加を待っています（あと○秒）」と出せる。	 */
+/*		 盤の近くの参加していない人へは SubLand_Watch が人数の変化を見て送り直す	 */
+/* ========================================================================= */
+void SubLand_SendRecruit(PSUBGAME_SUGOROKUINFO pSugoroku)
+{
+	CMDPARA_LANDSTATE Idle;
+	DWORD dwX = 0, dwY = 0;
+	int i, nCount;
+
+	if ((pSugoroku->byRule != SUBGAME_SUGOROKU_RULE_LAND) || (pSugoroku->byState != SUBGAME_SUGOROKU_STATE_JOIN)) {
+		return;
+	}
+	SubSugoroku_GetStartPos (pSugoroku, &dwX, &dwY);
+	LandBuildIdle (pSugoroku, dwX, dwY, &Idle);
+	for (i = 0; i < 2; i ++) {
+		CmyArray<DWORD, DWORD> &aTbl = (i == 0) ? pSugoroku->adwPlayerTblID : pSugoroku->adwViewerTblID;
+
+		nCount = aTbl.GetSize ();
+		for (int j = 0; j < nCount; j ++) {
+			if ((aTbl[j] < (DWORD)g_aCharInfo.GetSize ()) && g_aCharInfo[aTbl[j]]) {
+				SendCmdLANDSTATE (g_aCharInfo[aTbl[j]]->pID, &Idle);
+			}
+		}
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：SubLand_CanStartNow												 */
+/* 内容：募集中でも今すぐ始めてよいか。SBO じゃんの「決定で開始・満員で即開始」と同じ体験にする。	 */
+/*		 CPU を選んだ人がいる（空席は CPU で埋める）か、人間が盤の定員で満員なら TRUE（合計 2 席以上）	 */
+/* ========================================================================= */
+BOOL SubLand_CanStartNow(PSUBGAME_SUGOROKUINFO pSugoroku)
+{
+	BOOL bRet = FALSE;
+	int nHuman;
+
+	if ((pSugoroku->byRule != SUBGAME_SUGOROKU_RULE_LAND) || (pSugoroku->byState != SUBGAME_SUGOROKU_STATE_JOIN)) {
+		return bRet;
+	}
+	nHuman = pSugoroku->adwPlayerTblID.GetSize ();
+	if (nHuman + SubLand_CpuWanted (pSugoroku) < 2) {
+		return bRet;
+	}
+	bRet = (SubLand_CpuWanted (pSugoroku) > 0) || (nHuman >= LAND_MAX_PLAYERS) || (nHuman >= (int)pSugoroku->byMaxCount);
+	return bRet;
+}
+
+/* ========================================================================= */
 /* 関数名：SubLand_SendNone													 */
 /* 内容：盤の重ね描きを消させる（ゲームを抜けた・終わった）					 */
 /* ========================================================================= */
@@ -424,7 +476,17 @@ static void LandBroadcast(PSUBGAME_SUGOROKUINFO pSugoroku)
 /* 関数名：LandBuildIdle													 */
 /* 内容：開始前（待機中）の盤の状態を作る（全部未購入・参加者 0。土地表は差し替えファイルも読む）	 */
 /* ========================================================================= */
-static void LandBuildIdle(DWORD dwOriginX, DWORD dwOriginY, CMDPARA_LANDSTATE *pSt)
+static int LandRecruitSig(PSUBGAME_SUGOROKUINFO pSugoroku)
+{
+	int nRet = 0;
+
+	if (pSugoroku->byState == SUBGAME_SUGOROKU_STATE_JOIN) {
+		nRet = 1 + pSugoroku->adwPlayerTblID.GetSize () * 8 + SubLand_CpuWanted (pSugoroku);
+	}
+	return nRet;
+}
+
+static void LandBuildIdle(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwOriginX, DWORD dwOriginY, CMDPARA_LANDSTATE *pSt)
 {
 	LandBoard Board;
 	int i;
@@ -438,6 +500,17 @@ static void LandBuildIdle(DWORD dwOriginX, DWORD dwOriginY, CMDPARA_LANDSTATE *p
 	pSt->wOriginX = (WORD)dwOriginX;
 	pSt->wOriginY = (WORD)dwOriginY;
 	pSt->wMaxLaps = (WORD)LAND_LAPS;
+	/* 募集中なら、何を待っているかを載せる（wRound=参加した人数・byTurn=選ばれた CPU の数・wSecLeft=募集の残り秒。募集中でなければ全部 0） */
+	if (pSugoroku->byState == SUBGAME_SUGOROKU_STATE_JOIN) {
+		int nSec = SUBSUGOROKU_WAITTIME_JOIN - (int)((timeGetTime () - pSugoroku->dwFirstTimeProc) / 1000);
+
+		if (nSec < 0) {
+			nSec = 0;
+		}
+		pSt->wRound = (WORD)pSugoroku->adwPlayerTblID.GetSize ();
+		pSt->byTurn = (BYTE)SubLand_CpuWanted (pSugoroku);
+		pSt->wSecLeft = (WORD)nSec;
+	}
 	for (i = 0; i < LAND_CELLS; i ++) {
 		const LandCellDef &C = Board.aCell[i];
 		pSt->aCell[i].byKind = (BYTE)C.nKind;
@@ -532,9 +605,11 @@ void SubLand_Watch(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 		W.dwChar = pChar->dwTblID;
 		W.dwPID = pChar->pID;
 		W.byKind = LANDWATCH_NONE;
+		W.nSig = 0;
 		for (j = 0; j < (int)s_aLandWatch.size (); j ++) {
 			if ((s_aLandWatch[j].pSugoroku == pSugoroku) && (s_aLandWatch[j].dwChar == W.dwChar) && (s_aLandWatch[j].dwPID == W.dwPID)) {
 				W.byKind = s_aLandWatch[j].byKind;
+				W.nSig = s_aLandWatch[j].nSig;
 				bOld = TRUE;
 				break;
 			}
@@ -543,17 +618,18 @@ void SubLand_Watch(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 		if (!LandWatchNear (pSugoroku, dwOriginX, dwOriginY, pChar, bOld ? LAND_WATCH_LEAVE : LAND_WATCH_ENTER)) {
 			continue;
 		}
-		if (W.byKind != byWant) {
+		if ((W.byKind != byWant) || (!bActive && (W.nSig != LandRecruitSig (pSugoroku)))) {
 			if (bActive) {
 				SubLand_SendTo (pSugoroku, W.dwChar);
 			} else {
 				if (!bIdleBuilt) {
-					LandBuildIdle (dwOriginX, dwOriginY, &Idle);
+					LandBuildIdle (pSugoroku, dwOriginX, dwOriginY, &Idle);
 					bIdleBuilt = TRUE;
 				}
 				SendCmdLANDSTATE (pChar->pID, &Idle);
 			}
 			W.byKind = byWant;
+			W.nSig = bActive ? 0 : LandRecruitSig (pSugoroku);
 		}
 		aNew.push_back (W);
 	}
@@ -805,6 +881,9 @@ void SubLand_Start(PSUBGAME_SUGOROKUINFO pSugoroku)
 		LandJump (pL, i, 0, i);
 	}
 
+	/* 誰と遊ぶかを最初に知らせる（CPU の席は何人か分かるように） */
+	wsprintf (szMsg, "参加者は人間%d人・CPU%d人の計%d人です。", nHuman, nCpu, nCount);
+	SubSugoroku_Msg (pSugoroku, szMsg);
 	wsprintf (szMsg, "土地取りすごろく！お金は%dG。空き地を買って、他人の土地では通行料を払います。", LAND_START_GOLD);
 	SubSugoroku_Msg (pSugoroku, szMsg);
 	wsprintf (szMsg, "%d周で総資産（現金＋土地）が一番多い人の勝ち。通行料が払えないと脱落です。", pL->Game.nMaxLaps);

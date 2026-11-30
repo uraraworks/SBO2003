@@ -18,6 +18,7 @@ extern void SubSugoroku_Msg(PSUBGAME_SUGOROKUINFO, LPCSTR);					/* メッセー�
 extern void SubSugoroku_GetStartPos(PSUBGAME_SUGOROKUINFO, PDWORD, PDWORD);	/* スタート地点を取得 */
 extern void SubSugoroku_GetGoalPos(PSUBGAME_SUGOROKUINFO, PDWORD, PDWORD);		/* ゴール地点を取得 */
 extern void SubSugoroku_Quit(PSUBGAME_SUGOROKUINFO);							/* ゲーム終了 */
+extern void SubSugoroku_BeginGame(PSUBGAME_SUGOROKUINFO);						/* 募集を締めてゲームを始める */
 extern int SubSugoroku_GetNo(PSUBGAME_SUGOROKUINFO, DWORD);					/* テーブル番号を取得 */
 extern int SubSugoroku_GetNextDirection(PSUBGAME_SUGOROKUINFO, BYTE);			/* 次の進行方向を取得 */
 extern void SubSugoroku_Move(PSUBGAME_SUGOROKUINFO, BYTE);						/* 移動 */
@@ -29,6 +30,8 @@ extern void SubSugoroku_GoalProc(PSUBGAME_SUGOROKUINFO, BYTE);					/* ゴール�
 /* すごろくの土地取りルール（SboSvrSubGameProcLand.cpp。仕様は docs/land-sugoroku.md） */
 extern void SubLand_AddCpu(PSUBGAME_SUGOROKUINFO, int);							/* 参加時に選ばれた CPU の数を覚える（多い方） */
 extern int SubLand_CpuWanted(PSUBGAME_SUGOROKUINFO);							/* 募集中に選ばれた CPU の数（土地取りでなければ 0） */
+extern BOOL SubLand_CanStartNow(PSUBGAME_SUGOROKUINFO);						/* 募集中でも今すぐ始めてよいか（CPU 選択・満員） */
+extern void SubLand_SendRecruit(PSUBGAME_SUGOROKUINFO);						/* 参加者・観戦者へ募集の状況（人数・残り秒）を送る */
 extern void SubLand_Start(PSUBGAME_SUGOROKUINFO);								/* 土地取りを始める */
 extern void SubLand_Stop(PSUBGAME_SUGOROKUINFO);								/* 進行を止める（終了処理の最初） */
 extern void SubLand_Release(PSUBGAME_SUGOROKUINFO);								/* 進行の情報を捨てる（終了処理の最後） */

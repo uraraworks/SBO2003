@@ -3754,7 +3754,12 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 			PuzFrame (hDC, x0, y0, nWidth, nHeight, RGB (230, 200, 120), 150);
 		}
 		if (bIdle) {
-			_snprintf (szTmp, sizeof (szTmp) - 1, "土地取り　参加待ち（%d周で終了）", (int)St.wMaxLaps);
+			/* 募集中は何を待っているかを出す（wRound=参加した人数）。詳しい残り秒は下の行へ。募集が始まる前は案内だけ */
+			if (St.wRound > 0) {
+				_snprintf (szTmp, sizeof (szTmp) - 1, "土地取り　他のプレイヤーの参加を待っています");
+			} else {
+				_snprintf (szTmp, sizeof (szTmp) - 1, "土地取り　まだ誰も参加していません（%d周で終了）", (int)St.wMaxLaps);
+			}
 		} else if (St.byPhase == LANDPHASE_OVER) {
 			_snprintf (szTmp, sizeof (szTmp) - 1, "土地取り　ゲーム終了！");
 		} else {
@@ -3763,7 +3768,12 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 		szTmp[sizeof (szTmp) - 1] = 0;
 		PuzText (hDC, x0 + 8, y0 + nPad + (bArt ? 5 : 0), szTmp, RGB (255, 235, 120), 14, FALSE);
 		if (bIdle) {
-			/* 待機中は残り時間・出目を出さない */
+			/* 待機中は出目を出さない。募集中は 2 行目に「あと何秒・何人参加」（wSecLeft は届いた時刻から減らした nSec） */
+			if (St.wRound > 0) {
+				_snprintf (szTmp, sizeof (szTmp) - 1, "あと%d秒で締め切り（参加%d人／最大%d人）", nSec, (int)St.wRound, LAND_MAX_PLAYERS);
+				szTmp[sizeof (szTmp) - 1] = 0;
+				PuzText (hDC, x0 + 8, y0 + nPad + nTitleH, szTmp, RGB (255, 255, 255), 14, FALSE);
+			}
 		} else if ((St.byPhase == LANDPHASE_ROLL) || (St.byPhase == LANDPHASE_BUY)) {
 			_snprintf (szTmp, sizeof (szTmp) - 1, "残り%d秒", nSec);
 			szTmp[sizeof (szTmp) - 1] = 0;
