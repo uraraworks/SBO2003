@@ -23,6 +23,11 @@ typedef struct _PINBALLDRAW {
 	BOOL		bOver;								/* 「GAME OVER」を出す */
 	int			nSpring;							/* 打ち出しのバネの沈み（ドット。0〜PBART_SPRING_DEPTH。頭と、休み位置にいる球をこれだけ下へずらして描く） */
 	BOOL		bBallReady;							/* 球が打ち出しレーンで待っている（沈みの分だけ球も下へ描く） */
+	BOOL		bReplay;							/* リプレイ再生中の台（遊んでいる台と同じに描き、右下に再生中の表示を出す） */
+	BYTE		bySeatHint;							/* リプレイ再生中の台で、本人が座る場所に立っている時の案内（PINBALLIDLE_SEAT・FREE の bit） */
+	int			nReplayRank;						/* リプレイの順位 */
+	char		szReplayName[PINBALLREPLAY_NAME];	/* 記録したプレイヤー名 */
+	char		szReplayDate[PINBALLREPLAY_DATE];	/* 記録した日時 */
 	int			nCamY;								/* 窓（高さ PB_VIEW_H）の上端が、盤の上端から何ドット下か（0〜PB_YOFS。待機中・打ち出し前は下端 PB_YOFS）。クライアントだけで決める */
 } PINBALLDRAW, *PPINBALLDRAW;
 

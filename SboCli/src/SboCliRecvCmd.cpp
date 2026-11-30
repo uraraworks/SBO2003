@@ -8975,6 +8975,9 @@ typedef struct _PUZZLEVIEW {
 	CMDPARA_PUZZLESTATE		St;										/* 最後に届いた状態 */
 	BYTE					abyBoard[PUZZLE_MAX_COLS * PUZZLE_MAX_ROWS];	/* 最後に届いた盤面 */
 	BOOL					bBoard;									/* 盤面を持っているか */
+	BOOL					bReplay;								/* リプレイ再生中の台（byIdle に PUZZLEIDLE_REPLAY が付く FULL の末尾に再生の情報が付いていた。St.byIdle は 0 にして、遊んでいる台を見ているのと同じに描く） */
+	BYTE					byRepSeat;								/* リプレイ再生中の台で、自分が座る場所に立っている時の案内（PUZZLEIDLE_SEAT・PUZZLEIDLE_FREE の bit） */
+	CMDPARA_PUZZLEREPLAY	Rep;									/* リプレイの順位・名前・日時 */
 	DWORD					dwOverTime;								/* ゲームオーバーを受けた時刻（0=まだ） */
 	int						nSvRot, nSvX, nSvY;						/* サーバーが最後に知らせた操作中の落ち物の向き・位置（St の位置は先読みで先に進んでいることがある） */
 	int						nPred;									/* 先読み中のキーの数 */
@@ -9107,6 +9110,7 @@ void RecvDataProcPUZZLESTATE(PBYTE pData, DWORD dwDataSize)
 	PCMDPARA_PUZZLESTATE pPara = (PCMDPARA_PUZZLESTATE)pData;
 	PUZZLEVIEW *pView;
 	int nCells;
+	BOOL bRepTail;
 
 	if (dwDataSize < sizeof (CMDPARA_PUZZLESTATE)) {
 		return;
@@ -9121,14 +9125,29 @@ void RecvDataProcPUZZLESTATE(PBYTE pData, DWORD dwDataSize)
 	case PUZZLESTATE_FULL:
 	case PUZZLESTATE_OVER:
 		nCells = (int)pPara->byCols * (int)pPara->byRows;
+		/* リプレイ再生中の台の FULL は、盤面の後ろに再生の情報（CMDPARA_PUZZLEREPLAY）が付く */
+		bRepTail = (pPara->byKind == PUZZLESTATE_FULL) && (pPara->byIdle & PUZZLEIDLE_REPLAY) &&
+			(dwDataSize == sizeof (CMDPARA_PUZZLESTATE) + nCells + sizeof (CMDPARA_PUZZLEREPLAY));
 		if ((pPara->byCols < 4) || (pPara->byCols > PUZZLE_MAX_COLS) || (pPara->byRows < 4) || (pPara->byRows > PUZZLE_MAX_ROWS) ||
-			(dwDataSize != sizeof (CMDPARA_PUZZLESTATE) + nCells)) {
+			((dwDataSize != sizeof (CMDPARA_PUZZLESTATE) + nCells) && !bRepTail)) {
 			return;
 		}
 		pView = PuzzleViewFind (pPara->dwNpc, TRUE);
 		memcpy (&pView->St, pData, sizeof (CMDPARA_PUZZLESTATE));
 		memcpy (pView->abyBoard, pData + sizeof (CMDPARA_PUZZLESTATE), nCells);
 		pView->bBoard = TRUE;
+		pView->bReplay = FALSE;
+		pView->byRepSeat = 0;
+		if (bRepTail) {
+			memcpy (&pView->Rep, pData + sizeof (CMDPARA_PUZZLESTATE) + nCells, sizeof (CMDPARA_PUZZLEREPLAY));
+			pView->Rep.szName[PUZZLEREPLAY_NAME - 1] = 0;
+			pView->Rep.szDate[PUZZLEREPLAY_DATE - 1] = 0;
+			if (pView->Rep.byVersion == PUZZLEREPLAY_VERSION) {
+				pView->bReplay = TRUE;
+				pView->byRepSeat = (BYTE)(pPara->byIdle & (PUZZLEIDLE_SEAT | PUZZLEIDLE_FREE));
+				pView->St.byIdle = 0;		/* 遊んでいる台を見ているのと同じに描く（座る場所の案内だけ別に持つ） */
+			}
+		}
 		if (pPara->byKind == PUZZLESTATE_OVER) {
 			pView->dwOverTime = timeGetTime ();
 			if (pView->dwOverTime == 0) {
@@ -9156,7 +9175,11 @@ void RecvDataProcPUZZLESTATE(PBYTE pData, DWORD dwDataSize)
 		pView->St.byVs = pPara->byVs;
 		pView->St.byGarbage = pPara->byGarbage;
 		pView->St.byCount = pPara->byCount;
-		pView->St.byIdle = pPara->byIdle;
+		if (!(pPara->byIdle & PUZZLEIDLE_REPLAY)) {
+			pView->bReplay = FALSE;
+			pView->byRepSeat = 0;
+		}
+		pView->St.byIdle = pView->bReplay ? 0 : pPara->byIdle;		/* リプレイ再生中の台は、遊んでいる台と同じ扱い（0） */
 		pView->St.byOver = pPara->byOver;
 		pView->St.byStreak = pPara->byStreak;
 		PuzzleViewReconcile (pView, pPara->dwAck);
@@ -9172,6 +9195,8 @@ void RecvDataProcPUZZLESTATE(PBYTE pData, DWORD dwDataSize)
 /* 内容：受信データ処理(土地取りすごろくの盤の状態)							 */
 /*		 サーバーは状態が変わるたびに盤の全体（各マスの持ち主・各自の所持金・周回・手番）を送ってくる。	 */
 /*		 最後に届いたものを覚え、DrawScreen が盤の各マスの上と帯に重ね描きする（DrawLand）。	 */
+/*		 開始前（待機中）や参加していない人には、盤の近くに来た時に LANDSTATE_IDLE（参加者 0・全部未購入）が届く。	 */
+/*		 盤の絵と 28 コマの一覧だけ描き、帯は「参加待ち」。離れると NONE が届いて消える	 */
 /*		 byAsk が付いていれば、本人に「買いますか？」の確認を出す（はい・いいえ。IDCONFIRMTYPE_LANDBUY）。	 */
 /*		 手番や段階が変わって byAsk が付かなくなったら（時間切れ・他の人の脱落など）その確認を閉じる。	 */
 /*		 自分の番でなくなったらコマンド（サイコロ）の窓も閉じる。NONE が届いたら全部消す	 */
@@ -9209,7 +9234,12 @@ void RecvDataProcLANDSTATE(PBYTE pData, DWORD dwDataSize)
 		g_bDraw = TRUE;
 		return;
 	}
-	if ((pPara->byKind != LANDSTATE_FULL) || (pPara->byPlayers < 1) || (pPara->byPlayers > LAND_MAX_PLAYERS) ||
+	/* 開始前（待機中）の盤は参加者 0 で届く（盤の絵・土地名・値段・一覧だけ見せる。手番も確認も無い） */
+	if (pPara->byKind == LANDSTATE_IDLE) {
+		if (pPara->byPlayers != 0) {
+			return;
+		}
+	} else if ((pPara->byKind != LANDSTATE_FULL) || (pPara->byPlayers < 1) || (pPara->byPlayers > LAND_MAX_PLAYERS) ||
 		(pPara->byTurn >= pPara->byPlayers)) {
 		return;
 	}
@@ -9226,6 +9256,13 @@ void RecvDataProcLANDSTATE(PBYTE pData, DWORD dwDataSize)
 	s_bLandValid = TRUE;
 	s_dwLandRecv = timeGetTime ();
 	s_dwLandMapID = g_pMapInfo ? g_pMapInfo->dwID : 0;
+
+	/* 待機中の盤は見せるだけ。前のゲームの購入の確認が残っていれば閉じる（ほかの窓には触らない） */
+	if (s_Land.byKind == LANDSTATE_IDLE) {
+		LandEraseWindows (TRUE, FALSE, -1);
+		g_bDraw = TRUE;
+		return;
+	}
 
 	/* 自分の番でサイコロ待ちではない間は、コマンドの窓（サイコロ）を閉じる（時間切れで自動で振られた時など） */
 	if (!((s_Land.byMe == s_Land.byTurn) && (s_Land.byPhase == LANDPHASE_ROLL))) {
@@ -9268,7 +9305,7 @@ void RecvDataProcLANDSTATE(PBYTE pData, DWORD dwDataSize)
 	g_bDraw = TRUE;
 }
 
-/* 重ね描きする状態を取得（遊んでいる間・観戦中だけ TRUE） */
+/* 重ね描きする状態を取得（遊んでいる間・観戦中・盤の近くで待機中の盤を見ている間だけ TRUE） */
 BOOL GetLandState(PCMDPARA_LANDSTATE pOut, DWORD *pdwRecvTime)
 {
 	if (!s_bLandValid || (g_byGameState != GAMESTATE_MOVE)) {
@@ -9369,6 +9406,30 @@ BOOL GetPuzzleState(int nIdx, PCMDPARA_PUZZLESTATE pOut, const BYTE **ppBoard, B
 	*ppBoard = pView->abyBoard;
 	*pbOver = (pView->dwOverTime != 0) || (pView->St.byOver != 0);
 	return TRUE;
+}
+
+/* GetPuzzleState で取れた台 nIdx の、リプレイ再生の情報（リプレイ再生中でなければ bReplay=FALSE）。
+   座る場所に立っている人には GAME OVER の代わりに INSERT COIN の案内を出すので、その時は pbOver を FALSE にする */
+void GetPuzzleReplay(int nIdx, PPUZZLEREPLAYDRAW pOut, BOOL *pbOver)
+{
+	PUZZLEVIEW *pView;
+
+	ZeroMemory (pOut, sizeof (PUZZLEREPLAYDRAW));
+	if ((nIdx < 0) || (nIdx >= PUZZLE_VIEW_MAX)) {
+		return;
+	}
+	pView = &s_aPuzView[nIdx];
+	if (!pView->bUse || !pView->bBoard || !pView->bReplay) {
+		return;
+	}
+	pOut->bReplay = TRUE;
+	pOut->bySeatHint = pView->byRepSeat;
+	pOut->nRank = pView->Rep.byRank;
+	memcpy (pOut->szName, pView->Rep.szName, sizeof (pOut->szName));
+	memcpy (pOut->szDate, pView->Rep.szDate, sizeof (pOut->szDate));
+	if (pView->byRepSeat) {
+		*pbOver = FALSE;
+	}
 }
 
 /* ========================================================================= */

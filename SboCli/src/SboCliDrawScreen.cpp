@@ -627,7 +627,7 @@ static void PuzzleDrawBlock(HDC hDC, int x, int y, int nKind)
 }
 
 /* 盤面 1 つ（自分の台・対戦相手の台・近くで遊んでいる台）を描く。sx, sy は画面上のフィールドの左上 */
-static void DrawPuzzleOne(HDC hDC, const CMDPARA_PUZZLESTATE &St, const BYTE *pBoard, BOOL bOver, int sx, int sy, BOOL bTop)
+static void DrawPuzzleOne(HDC hDC, const CMDPARA_PUZZLESTATE &St, const BYTE *pBoard, BOOL bOver, const PUZZLEREPLAYDRAW &Rep, int sx, int sy, BOOL bTop)
 {
 	char szTmp[64];
 	int x, y, i, nCols = St.byCols, nRows = St.byRows, nW, nH, px, py, anC[4][2];
@@ -738,10 +738,22 @@ static void DrawPuzzleOne(HDC hDC, const CMDPARA_PUZZLESTATE &St, const BYTE *pB
 	/* 座る場所に立っている時の案内（待機中の台の、本人にだけ。サーバーが PUZZLEIDLE_SEAT を付ける）。
 	   盤面の中央に「INSERT COIN」「道具→コイン」（コマンドの道具からコインを使う）を約 1 秒周期で点滅させる
 	   （必要な枚数が 0 の台は「PUSH START」「（Sキー）」）。GAME OVER の字が出ている間は出さない */
-	if ((St.byIdle & PUZZLEIDLE_SEAT) && !bOver) {
+	if (Rep.bReplay) {
+		/* リプレイ再生中の表示（盤面の右下。順位・名前・日時。帯の側と同じ側の盤面の横に出す）。遊んでいる台と同じ盤面の上に、半透明の枠で重ねる（ピンボールと同じ見た目） */
+		const int nRepW = 122, nRepH = 54;
+		int rx = (St.bySide == PUZZLESIDE_LEFT) ? (sx - 6 - nRepW) : (sx + nW + 6), ry = sy + nH - nRepH;
+
+		PuzFrame (hDC, rx, ry, nRepW, nRepH, RGB (200, 120, 120), 150);
+		wsprintf (szTmp, "REPLAY %d位", Rep.nRank);
+		PuzText (hDC, rx + 6, ry + 3, szTmp, RGB (255, 150, 120), 14, FALSE);
+		PuzText (hDC, rx + 6, ry + 19, (LPSTR)Rep.szName, RGB (255, 255, 255), 14, FALSE);
+		PuzText (hDC, rx + 6, ry + 35, (LPSTR)Rep.szDate, RGB (200, 200, 200), 14, FALSE);
+		g_bDraw = TRUE;
+	}
+	if (((St.byIdle | Rep.bySeatHint) & PUZZLEIDLE_SEAT) && !bOver) {
 		g_bDraw = TRUE;		/* 点滅のため、出ている間は描き続ける */
 		if (((timeGetTime () / 500) & 1) == 0) {
-			BOOL bFree = (St.byIdle & PUZZLEIDLE_FREE) ? TRUE : FALSE;
+			BOOL bFree = ((St.byIdle | Rep.bySeatHint) & PUZZLEIDLE_FREE) ? TRUE : FALSE;
 			PuzText (hDC, sx + nW / 2, sy + nH / 2 - 18, (LPSTR)(bFree ? "PUSH START" : "INSERT COIN"), RGB (255, 235, 120), 16, TRUE);
 			/* 有料の台は「道具→コイン」を下に小さく。無料の台は今まで通り「（Sキー）」 */
 			if (bFree) {
@@ -767,6 +779,7 @@ static void DrawPuzzleOne(HDC hDC, const CMDPARA_PUZZLESTATE &St, const BYTE *pB
 static void DrawPuzzle(int nX, int nY, BOOL bTop)
 {
 	CMDPARA_PUZZLESTATE St;
+	PUZZLEREPLAYDRAW Rep;
 	const BYTE *pBoard;
 	PCHARINFO pChar;
 	HDC hDC = NULL;
@@ -782,6 +795,7 @@ static void DrawPuzzle(int nX, int nY, BOOL bTop)
 		if (!GetPuzzleState (i, &St, &pBoard, &bOver)) {
 			continue;
 		}
+		GetPuzzleReplay (i, &Rep, &bOver);		/* リプレイ再生中の台なら、右下の表示と座る場所の案内（座る場所に立っていれば GAME OVER の代わりに案内） */
 		/* マップのドット座標 → 描画用の画面（地図のパーツ・キャラと同じ座標。自分のマスが (DRAW_PARTS_X+1)*32）。
 		   歩きのずれ（nX,nY = 32 - BowOffset）は画面の切り取り範囲だけに効かせ、盤面の位置には足さない
 		   （以前は盤面の位置に nX を足していたため歩きのずれが地図と合わず、1 マスごとにカクカクした） */
@@ -789,7 +803,7 @@ static void DrawPuzzle(int nX, int nY, BOOL bTop)
 		sy = (DRAW_PARTS_Y + 1) * 32 + (int)St.sFieldY - CamTileY () * 32;
 		/* 画面に少しもかからない台は描かない（帯・バーが出る台はそのぶん広く見る。画面にかかる分だけ切り取って描く） */
 		{
-			int nExtra = (St.byIdle ? 0 : 110) + 6;
+			int nExtra = (Rep.bReplay ? 128 : St.byIdle ? 0 : 110) + 6;		/* 帯・バーの幅（リプレイの表示は 122 ドット） */
 			if ((sx + St.byCols * PUZZLE_BLOCK_DOT + nExtra <= nX) || (sx - nExtra >= nX + SCRSIZEX) ||
 				(sy + St.byRows * PUZZLE_BLOCK_DOT + 6 <= nY) || (sy - 6 >= nY + SCRSIZEY)) {
 				continue;
@@ -804,7 +818,7 @@ static void DrawPuzzle(int nX, int nY, BOOL bTop)
 			hFontOld = (HFONT)SelectObject (hDC, g_hFont14);
 			SetBkMode (hDC, TRANSPARENT);
 		}
-		DrawPuzzleOne (hDC, St, pBoard, bOver, sx, sy, bTop);
+		DrawPuzzleOne (hDC, St, pBoard, bOver, Rep, sx, sy, bTop);
 	}
 	if (hDC) {
 		SelectObject (hDC, hFontOld);
@@ -1240,10 +1254,22 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 		g_bDraw = TRUE;
 	}
 	/* 座る場所に立っている時の案内（待機中の台の、本人にだけ） */
-	if ((St.byIdle & PINBALLIDLE_SEAT) && !D.bOver) {
+	if (D.bReplay) {
+		/* リプレイ再生中の表示（盤の右下。順位・名前・日時。帯の側と同じ側の盤の横に出す）。遊んでいる台と同じ盤の絵の上に、半透明の枠で重ねる */
+		const int nPanelW = 122, nPanelH = 54;
+		int px = (St.bySide == PUZZLESIDE_LEFT) ? (sx - 6 - nPanelW) : (sx + nW + 6), py = sy + nH - nPanelH;
+
+		PuzFrame (hDC, px, py, nPanelW, nPanelH, RGB (200, 120, 120), 150);
+		wsprintf (szTmp, "REPLAY %d位", D.nReplayRank);
+		PuzText (hDC, px + 6, py + 3, szTmp, RGB (255, 150, 120), 14, FALSE);
+		PuzText (hDC, px + 6, py + 19, (LPSTR)D.szReplayName, RGB (255, 255, 255), 14, FALSE);
+		PuzText (hDC, px + 6, py + 35, (LPSTR)D.szReplayDate, RGB (200, 200, 200), 14, FALSE);
+		g_bDraw = TRUE;
+	}
+	if (((St.byIdle | D.bySeatHint) & PINBALLIDLE_SEAT) && !D.bOver) {
 		g_bDraw = TRUE;
 		if (((timeGetTime () / 500) & 1) == 0) {
-			BOOL bFree = (St.byIdle & PINBALLIDLE_FREE) ? TRUE : FALSE;
+			BOOL bFree = ((St.byIdle | D.bySeatHint) & PINBALLIDLE_FREE) ? TRUE : FALSE;
 			PuzText (hDC, sx + nW / 2, sy + nH / 2 - 18, (LPSTR)(bFree ? "PUSH START" : "INSERT COIN"), RGB (255, 235, 120), 16, TRUE);
 			if (bFree) {
 				PuzText (hDC, sx + nW / 2, sy + nH / 2 + 2, (LPSTR)"（Sキー）", RGB (255, 255, 255), 16, TRUE);
@@ -3229,6 +3255,7 @@ static void DrawMaze(int nX, int nY, BOOL bTop)
 /*		 下の層（bTop=FALSE。キャラより前＝地図のパーツの後）がマスの上の重ね描き、					 */
 /*		 上の層（bTop=TRUE。ウィンドウの下）が帯HUD（各自の所持金・周回・手番・残り時間）。		 */
 /*		 切り取りは落ち物パズルと同じ（画面にかかる分だけ描く）。									 */
+/*		 開始前（待機中）の盤（LANDSTATE_IDLE。参加者 0・全部未購入）も同じ描き方。帯は「参加待ち」だけ	 */
 /*		 素材（land_cells.png のコマ絵・land_ui.png の枠・旗・ポインタ・サイコロ）が読めていれば		 */
 /*		 コマの背景に絵、帯HUD に 9 スライス枠・ポインタ・サイコロの目を描く。読めない時は単色と文字だけ	 */
 /* ========================================================================= */
@@ -3306,7 +3333,7 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 	const int nTextW = 336;						/* 文字の欄の幅。その右に 28 コマの一覧（輪）を置く */
 	const int nRing = 9;						/* 一覧の 1 コマの大きさ（8 ドットの四角＋すきま 1） */
 	int nWidth, x0, y0, nPad, nTitleH, nHeight;
-	BOOL bMyTurn;
+	BOOL bMyTurn, bIdle;
 
 	if ((g_nMyCharID < 0) || (g_nMyCharID >= g_aCharInfo.GetSize ()) || !GetLandState (&St, &dwRecv)) {
 		return;
@@ -3322,7 +3349,9 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 	}
 
 	bArt = LandArtReady ();
-	bMyTurn = (St.byMe == St.byTurn) && (St.byPhase == LANDPHASE_ROLL);
+	/* 開始前（待機中）の盤：参加者 0。帯は「参加待ち」の 1 行だけにして、マスの重ね描きと 28 コマの一覧は同じに出す */
+	bIdle = (St.byPlayers == 0);
+	bMyTurn = !bIdle && (St.byMe == St.byTurn) && (St.byPhase == LANDPHASE_ROLL);
 	nPad = bArt ? 6 : 4;
 	nTitleH = bArt ? 24 : 16;
 	nWidth = nTextW + 8 * nRing + 5 + (bArt ? 4 : 0);
@@ -3475,14 +3504,18 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 		if (!bArt) {
 			PuzFrame (hDC, x0, y0, nWidth, nHeight, RGB (230, 200, 120), 150);
 		}
-		if (St.byPhase == LANDPHASE_OVER) {
+		if (bIdle) {
+			_snprintf (szTmp, sizeof (szTmp) - 1, "土地取り　参加待ち（%d周で終了）", (int)St.wMaxLaps);
+		} else if (St.byPhase == LANDPHASE_OVER) {
 			_snprintf (szTmp, sizeof (szTmp) - 1, "土地取り　ゲーム終了！");
 		} else {
 			_snprintf (szTmp, sizeof (szTmp) - 1, "土地取り　%d周で終了　%sの番", (int)St.wMaxLaps, St.aPlayer[St.byTurn].szName);
 		}
 		szTmp[sizeof (szTmp) - 1] = 0;
 		PuzText (hDC, x0 + 8, y0 + nPad + (bArt ? 5 : 0), szTmp, RGB (255, 235, 120), 14, FALSE);
-		if ((St.byPhase == LANDPHASE_ROLL) || (St.byPhase == LANDPHASE_BUY)) {
+		if (bIdle) {
+			/* 待機中は残り時間・出目を出さない */
+		} else if ((St.byPhase == LANDPHASE_ROLL) || (St.byPhase == LANDPHASE_BUY)) {
 			_snprintf (szTmp, sizeof (szTmp) - 1, "残り%d秒", nSec);
 			szTmp[sizeof (szTmp) - 1] = 0;
 			PuzText (hDC, x0 + nTextW - 8 - 60, y0 + nPad + (bArt ? 5 : 0), szTmp, (nSec <= 10) ? RGB (255, 130, 110) : RGB (255, 255, 255), 14, FALSE);
@@ -3573,7 +3606,7 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 		/* 残り秒が減るので、秒が変わったら次も描き直す（毎フレームは描かない） */
 		{
 			static int s_nLandSec = -1;
-			if (((St.byPhase == LANDPHASE_ROLL) || (St.byPhase == LANDPHASE_BUY)) && (nSec != s_nLandSec)) {
+			if (!bIdle && ((St.byPhase == LANDPHASE_ROLL) || (St.byPhase == LANDPHASE_BUY)) && (nSec != s_nLandSec)) {
 				g_bDraw = TRUE;
 			}
 			s_nLandSec = nSec;

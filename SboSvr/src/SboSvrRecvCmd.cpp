@@ -4515,8 +4515,19 @@ static void SendMsgMostCrowdedMap(DWORD pIDSend)
 
 	for (i = 0; i < g_aMapInfo.GetSize (); i ++) {
 		PMAPINFO pMap = g_aMapInfo[i];
-		if (pMap->dwCountTblNoPC > dwCount) {
-			dwCount = pMap->dwCountTblNoPC;
+		DWORD dwNow = 0;
+		/* BOT は人数に数えない（BOT宣言をしたキャラは byBot が立っている） */
+		for (DWORD j = 0; pMap->paTblNoPC && (j < pMap->dwCountTblNoPC); j ++) {
+			if (pMap->paTblNoPC[j] == (DWORD)-1) {
+				break;
+			}
+			PCHARINFO pChar = g_aCharInfo[pMap->paTblNoPC[j]];
+			if (pChar && !pChar->byBot) {
+				dwNow ++;
+			}
+		}
+		if (dwNow > dwCount) {
+			dwCount = dwNow;
 			dwMap = i;
 		}
 	}
@@ -5120,6 +5131,11 @@ void RecvDataProcSPEECH(PBYTE pData, DWORD dwDataSize)
 	pChar->pszSpeech = pszTmp;
 	pChar->byFlg |= CHARINFOFLG_SPEECH;
 	pChar->bySpeechFlg = pPara->byType;
+
+	/* サッカー受付（台詞が「@s」）の近くでの通常の発言は、受付が聞き取る（コマンドなら実行して、受付が返事を発言する） */
+	if (pPara->byType == SPEECHCMD_AROUND) {
+		SoccerReceptionHear (pChar, pszTmp);
+	}
 
 	/* 発言内容の設定？ */
 	if (pPara->byType == SPEECHCMD_SPEECHEDIT) {
@@ -8208,7 +8224,8 @@ BOOL CharPushByChar(PCHARINFO pChar, PCHARINFO pCharPush)
 			if (dwTmp != -1) {
 				PCHARINFO pCharCheck = g_aCharInfo[dwTmp];
 				if (pCharPush->dwTblID != pCharCheck->dwTblID) {
-					if (pCharCheck->byNpcType != NPCTYPE_NOBLOCK) {
+					/* サッカー選手とは重なれる（押されたボールは選手のいるマスにも入る。選手に押し返されて動けなくなるのを避ける） */
+					if ((pCharCheck->byNpcType != NPCTYPE_NOBLOCK) && (pCharCheck->byNpcType != NPCTYPE_SOCCER)) {
 						/* 跳ね返りチェック */
 						pCharPush->byDirection = abyDirectionTbl[pCharPush->byDirection];
 						x = pCharPush->dwX + anPosAddTblX[pCharPush->byDirection];
@@ -8538,14 +8555,16 @@ void RecvDataProcTALKRAND(PBYTE pData, DWORD dwDataSize)
 	/* 落ち物パズルの台（台詞が「@p」で始まる）？ 座る場所のマスに立っていれば、座る（無料の台だけ始まる。有料の台は道具のコインを使う案内だけ。コイン使用は ItemProc → PuzzleUseItem）
 	   （台NPCは見えず目の前でなくてよい。座る場所かどうかは PuzzleSit が見る） */
 	if (PuzzleIsTableNpc (pChar)) {
-		if (s_nCharNoRecv >= 0) {
+		/* 座る場所のマス以外（台NPCの近く）で話しかけた時は、座らずにリプレイの順番のメニューを出す（PuzzleReplayTalk が TRUE を返した時）。座る場所のマスなら今まで通り座る */
+		if ((s_nCharNoRecv >= 0) && !PuzzleReplayTalk (g_aCharInfo[s_nCharNoRecv], pChar)) {
 			PuzzleSit (g_aCharInfo[s_nCharNoRecv], pChar);
 		}
 		return;
 	}
 	/* ピンボールの台（台詞が「@i<サブゲーム情報の番号>」）？ 座る場所のマスに立っていれば座る（落ち物パズルの台と同じ作り） */
 	if (PinballIsTableNpc (pChar)) {
-		if (s_nCharNoRecv >= 0) {
+		/* 座る場所のマス以外（台NPCの近く）で話しかけた時は、座らずにリプレイの順番のメニューを出す（PinballReplayTalk が TRUE を返した時）。座る場所のマスなら今まで通り座る */
+		if ((s_nCharNoRecv >= 0) && !PinballReplayTalk (g_aCharInfo[s_nCharNoRecv], pChar)) {
 			PinballSit (g_aCharInfo[s_nCharNoRecv], pChar);
 		}
 		return;
@@ -10332,6 +10351,9 @@ void RecvDataProcSUBGAMEINFO(PBYTE pData, DWORD dwDataSize)
 
 			if (s_dwRecvSize >= sizeof (CMDPARA_DATA1) + sizeof (SUBGAME_PINBALLINFOSAVE)) {
 				CopyMemory (pPinball, pPinballRecv, sizeof (SUBGAME_PINBALLINFOSAVE));
+			} else if (s_dwRecvSize >= sizeof (CMDPARA_DATA1) + offsetof (SUBGAME_PINBALLINFOSAVE, byBoardCount)) {
+				/* 版 4 より前の管理者ウィンドウ：選べる盤を知らないので、前の項目だけ写し、選べる盤は今のまま残す */
+				CopyMemory (pPinball, pPinballRecv, offsetof (SUBGAME_PINBALLINFOSAVE, byBoardCount));
 			} else if (s_dwRecvSize >= sizeof (CMDPARA_DATA1) + offsetof (SUBGAME_PINBALLINFOSAVE, byArt)) {
 				/* 版 3 より前の管理者ウィンドウ：盤の形・絵のセットを知らないので、前の項目だけ写し、盤の形・絵は今のまま残す */
 				CopyMemory (pPinball, pPinballRecv, offsetof (SUBGAME_PINBALLINFOSAVE, byArt));

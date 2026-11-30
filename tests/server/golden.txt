@@ -308,7 +308,7 @@ soccer ball after goal=37,65
 soccer start=38,64 ball=37,65 goal=2 ticks=27 out=0 ballout=0
 soccer ball after goal=37,65
 == SOCCER MATCH ==
-tactic defaults=2 id1 roles=3 rules=4 id2 roles=3 rules=5
+tactic defaults=2 id1 roles=3 rules=6 id2 roles=3 rules=7
 tactic load=1 get7=1 name7=y get1=0 get8=0
 tactic cond cases=23 ok
 tactic nearest q-near=0 q-far=1 tie=1
@@ -318,21 +318,24 @@ tactic left-attack hold=step3 home=41,65
 tactic blocked-step=step1
 tactic ball-blocked=step0
 tactic sidestep down=push other-lane=push
+tactic3b act cases=28 ok
+tactic3b cond cases=18 ok
+tactic3b names cond=ballAt,enemyAt,mateAt,pushFailed act=stand,pushDir,waitAt home=35,64 old-left=39,64 limit=111
 start nohuman=3 human-in-court=4 state=0 players=0 chars=0
 match start=0 state=1 players=6 spawn-row=6 names=6 parent=6 nosave=1 save-same=1
-match enter ticks=32 state=2 in-court=6 via-gate=1 kick-chaser=36,65 other-chaser=39,63
+match enter ticks=29 state=2 in-court=6 via-gate=1 kick-chaser=36,65 other-chaser=39,63
 match greet ticks=6 state=3 elapsed=0
 match goal1 ticks=10 state=4 score=1-0 board=1,0 kickoff=1 out=0 ballout=0
 match restart ticks=29 ball-at-spot=1 play=1 kickoff=1 team0-chaser=35,65 team1-chaser=39,63
 match finish ticks=137 state=7 score=5-0 boards=5,0
-match leave ticks=38 state=0 players=0 walked-out=1 ball=37,65 boards=0,0 save-same=1
+match leave ticks=36 state=0 players=0 walked-out=1 ball=37,65 boards=0,0 save-same=1
 timeup notice5=300 notice1=540 finish=610 state=7 score=0-0 stall>0=1
 timeup leave ticks=33 state=0 players=0 ball=37,65
-default tactics end-state=0 play>0=1 out=0 goals=1 ticks=1304
+default tactics end-state=0 play>0=1 out=0 goals=9 ticks=487
 alone case=0 before-state=1 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
 alone case=1 before-state=3 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
-top-gate enter ticks=54 state=2 min-y=61 first-via-gate=6
-top-gate leave ticks=38 state=0 players=0 via-gate=1
+top-gate enter ticks=29 state=2 min-y=61 first-via-gate=6
+top-gate leave ticks=36 state=0 players=0 via-gate=1
 closed-gate ticks=60 state=2 in-court=6
 soccercfg none soccer-infos=0 active=0 win=5 time=600000 teams=0 court-scoreY=62
 soccercfg bad unknown-cond ng=1 reason=1
@@ -349,9 +352,25 @@ soccercfg bad team-one ng=1 reason=1
 soccercfg bad gate-inside ng=1 reason=1
 soccercfg bad unknown-key ng=1 reason=1
 soccercfg bad unknown-top ng=1 reason=1
-soccercfg bad total ng=14 reason=14 count-same=1 tactic7=0 first={"ok":false,"error":"tactics[0].rules[0].when[0].type の「ballMid」は知らない条件です（使えるのは ballOwn, ballEnemy, ballWall, ballCenter, pusherOwn, pusherEnemy, pusherNone, nearest, remainLe, remainGe, diffGe, diffLe）"}
+soccercfg bad total ng=14 reason=14 count-same=1 tactic7=0 first={"ok":false,"error":"tactics[0].rules[0].when[0].type の「ballMid」は知らない条件です（使えるのは ballOwn, ballEnemy, ballWall, ballCenter, pusherOwn, pusherEnemy, pusherNone, nearest, remainLe, remainGe, diffGe, diffLe, stalemate, ballAt, enemyAt, mateAt, pushFailed）"}
 soccercfg preview ok=1 count-same=1 tactic7=0 win=5
 soccercfg rules-32 ok=1
+soccercfg3b bad ballat-no-param ng=1 reason=1
+soccercfg3b bad ballat-undefined ng=1 reason=1
+soccercfg3b bad ballat-typo-cell ng=1 reason=1
+soccercfg3b bad mateat-negative ng=1 reason=1
+soccercfg3b bad ballat-value-21 ng=1 reason=1
+soccercfg3b bad stand-no-param ng=1 reason=1
+soccercfg3b bad stand-undefined ng=1 reason=1
+soccercfg3b bad waitat-undefined ng=1 reason=1
+soccercfg3b bad pushdir-no-dir ng=1 reason=1
+soccercfg3b bad pushdir-own-side ng=1 reason=1
+soccercfg3b bad gx-1 ng=1 reason=1
+soccercfg3b bad gx-100 ng=1 reason=1
+soccercfg3b bad gy-0 ng=1 reason=1
+soccercfg3b bad face-6 ng=1 reason=1
+soccercfg3b bad dir-neg ng=1 reason=1
+soccercfg3b bad total ng=15 reason=15 of=15 ok-valid=1 count-same=1
 soccercfg add ok=1 info=1 win=2 time=120 court-map=7 gate=37,62 tactic7=1 tactic8=1 tactic1=0 teams=2 active=1
 soccercfg get typeName=1 teams=1 tactics=1 rules=1
 soccercfg admin-window sent=1 size=1 type=9 still=1
@@ -359,7 +378,7 @@ soccercfg parse a=1(1,0) none=0(-1) bad=0 is-reception=1
 soccercfg match state=1 teams=つき/ほし tactics=7/8 win=2 time=120000 court-scoreY=62
 soccercfg players つきA grp=6 / ほしC grp=5
 soccercfg change-in-match ok=1 win=2 court-scoreY=62 tactic7-name=追う型2 config-win=3
-soccercfg finish ticks=94 state=7 score=2-0
+soccercfg finish ticks=91 state=7 score=2-0
 soccercfg after-match state=0 win=3 court-scoreY=61
 soccercfg match2 state=1 teams=ほし/つき win=3
 soccercfg match3 state=1 teams=ほし/つき
@@ -370,7 +389,150 @@ soccercfg reuse ok=1 info=1 win=5 teams=0 tactic1=1
 soccercfg doc-default-tactics same=1
 soccercfg reuse stop type=0 active=0
 soccercfg cleanup count-same=1
+soccerhear default count=28 same=1 empty=0 cmd=作戦/試合/終了/リセット toss=コイントス 裏 あおが先攻です greet=よろしくお願いします/ありがとうございました reply=あかの作戦を守り重視型に変えました。 unknown-key=[]
+soccerhear explain-raw-vars-removed=1
+soccerhear parse [あか作戦守り重視型] -> tactic team=あか tactic=守り重視型 id=2
+soccerhear parse [あお作戦押し継ぎ型。] -> tactic team=あお tactic=押し継ぎ型 id=1
+soccerhear parse [  あか作戦 守り重視型 ] -> tactic team=あか tactic=守り重視型 id=2
+soccerhear parse [あか作戦ほげ] -> tactic team=あか tactic=ほげ id=-1
+soccerhear parse [あか作戦] -> none team= tactic= id=-1
+soccerhear parse [あかね作戦押し継ぎ型] -> tactic team=あかね tactic=押し継ぎ型 id=1
+soccerhear parse [きいろ作戦守り重視型] -> none team= tactic= id=-1
+soccerhear parse [試合] -> start team= tactic= id=-1
+soccerhear parse [あお試合] -> start team=あお tactic= id=-1
+soccerhear parse [あかね試合！] -> start team=あかね tactic= id=-1
+soccerhear parse [終了] -> end team= tactic= id=-1
+soccerhear parse [リセット] -> end team= tactic= id=-1
+soccerhear parse [リセットして] -> none team= tactic= id=-1
+soccerhear parse [こんにちは] -> none team= tactic= id=-1
+soccerhear parse [作戦守り重視型] -> none team= tactic= id=-1
+soccerhear parse [] -> none team= tactic= id=-1
+soccerhear parse [あか試合を始めて] -> none team= tactic= id=-1
+soccerhear bad unknown-key ng=1 reason=1
+soccerhear bad unknown-var ng=1 reason=1
+soccerhear bad unclosed-var ng=1 reason=1
+soccerhear bad word-brace ng=1 reason=1
+soccerhear bad word-long ng=1 reason=1
+soccerhear bad not-string ng=1 reason=1
+soccerhear bad same-word ng=1 reason=1
+soccerhear bad not-object ng=1 reason=1
+soccerhear bad array-nonempty ng=1 reason=1
+soccerhear bad hear-range ng=1 reason=1
+soccerhear bad total ng=10 reason=10 count-same=1
+soccerhear add ok=1 info=1 range=8 start=キックオフ tactic=の戦法 reply-default-kept=1 json-texts=1
+soccerhear parse-custom none,none,start,start,none,end,none,end,
+soccerhear reset one-ok=1 start-default=1 end-kept=1 all-ok=1 all-default=1 range-kept=8
+soccerhear json-roundtrip apply=1 same=1
+soccerhear idle heard=1 reply=いまは試合中ではありません。
+soccerhear ignore 00000 silent=1
+soccerhear range near(8)=1 far(9)=0 far-silent=1
+soccerhear start heard=1 state=1 reply=キックオフしますよ！ coin=1 kickoff=1 teams=あか/あお
+soccerhear in-match busy=1[いまは試合中です。] tactic-b=1[あおの作戦を押し継ぎ型に変えました。] tactic-a=1 tactics=2/1 none=1[あかにはほげという作戦はありません。（押し継ぎ型・守り重視型）] other-team=0 silent=1
+soccerhear greet ticks=27 state=2 toss=[うらが出ました。あおから] p00=[あか、いきます！] p12=[あお、いきます！]
+soccerhear end early=1[いまは中断できません。コートに人がいなくなって、しばらくすると中断できます。] state=1 late=1 state-before=5 reply=[試合を中断しました。] state-after=0 forced=3
+soccerhear end-idle reply=いまは試合中ではありません。
+soccerhear start-team heard=1 teams=あお/あか coin=0 kickoff=0
+soccerhear toss-heads toss=[おもてが出ました。あおから]
+soccerhear finish ticks=157 state=7 p00=[またね]
+soccerhear talk cap=1 explain=1 page=1 result=1 order=1 state=1 range=1 teams=1 tactics=1 end2=1
+soccerhear cleanup count-same=1 range=5
+practice cfg default mode=1 leave=10 mark=（助） bad-ng=7 count-same=1
+practice left1 r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA（助）,あかB（助）,あおA,あおB,あおC
+practice left1 names-ok=1 strict-start=4
+practice right2 r=0 practice=1 humans=0/2 npc=3/1 helpers=0/1 state=1 names=あかA,あかB,あかC,あおA（助）
+practice left3 r=0 practice=1 humans=3/0 npc=0/3 helpers=0/0 state=1 names=あおA,あおB,あおC
+practice both-1-2 r=0 practice=1 humans=1/2 npc=2/1 helpers=2/1 state=1 names=あかA（助）,あかB（助）,あおA（助）
+practice center1 r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA（助）,あかB（助）,あおA,あおB,あおC
+practice center-balance r=0 practice=1 humans=1/1 npc=2/2 helpers=2/2 state=1 names=あかA（助）,あかB（助）,あおA（助）,あおB（助）
+practice both-3-3 r=0 practice=1 humans=3/3 npc=0/0 helpers=0/0 state=1 names=
+practice left4 r=7 practice=0 humans=0/0 npc=0/0 helpers=0/0 state=0 names=
+practice left4 state=0 players=0
+practice none r=0 practice=0 humans=0/0 npc=3/3 helpers=0/0 state=1 names=あかA,あかB,あかC,あおA,あおB,あおC
+practice mode0-left1 r=0 practice=1 humans=1/0 npc=0/3 helpers=0/0 state=1 names=あおA,あおB,あおC
+practice mode0-both r=0 practice=1 humans=1/1 npc=0/0 helpers=0/0 state=1 names=
+practice mode1-mark r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA[助],あかB[助],あおA,あおB,あおC
+practice cfg mode0=1 mode0-both=1 mark-changed=1
+practice leave r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA（助）,あかB（助）,あおA,あおB,あおC
+practice leave play-ticks=19 grace-state=3 back-state=3 finish-ticks=21 finish=1 forced=4 idle=1 players=0 score=3
+practice full r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA（助）,あかB（助）,あおA,あおB,あおC
+practice full state=7 forced=0 out=0 played=1 acts=1
+practice reception start heard=1 practice=1 state=1 humans=1/0 reply=練習試合を始めます。あか（人1・NPC2）対 あお（人0・NPC3）。人が足りない側は、名前に（助）が付いた味方NPCが入ります。
+practice reception tactics=2/1 reply=あおの作戦を押し継ぎ型に変えました。
+practice reception talk practice=1 has-reply=1
+practice reception too-many state=0 reply=練習試合は片側3人までです。コートの人数を減らしてください。
+sheet check ok=1111 id0=1 name=1 desc=1 id2-name=1,1
+sheet check bad empty-name ng=1 reason=1
+sheet check bad at-name ng=1 reason=1
+sheet check bad lead-space ng=1 reason=1
+sheet check bad trail-wide-space ng=1 reason=1
+sheet check bad ctrl-name ng=1 reason=1
+sheet check bad long-name ng=1 reason=1
+sheet check bad long-desc ng=1 reason=1
+sheet check bad not-json ng=1 reason=1
+sheet check bad not-object ng=1 reason=1
+sheet check bad unknown-key ng=1 reason=1
+sheet check bad no-roles ng=1 reason=1
+sheet check bad bad-act ng=1 reason=1
+sheet check bad rules-33 ng=1 reason=1
+sheet check bad bad-id ng=1 reason=1
+sheet check bad too-big ng=1 reason=1
+sheet check bad no-cell ng=1 reason=1
+sheet check bad total ng=16 reason=16 of=16 null-ng=1
+sheet texts same-word ng=1 reason=1 count-same=1 default-word=指示書
+sheet load count=4 count-now=4 not-array=-1 kept=4 reason=1
+sheet find mine=A公 public-others=B公 anon-public=B公 mine-private=1 others-private-hoshi(b)=1 others-private-hoshi(a)=0 none=1 nonpublic-hidden=1 empty-acc-mine=1
+sheet parse [あか指示書ほし] -> kind=4 team=あか name=ほし
+sheet parse [あお指示書 つき。] -> kind=4 team=あお name=つき
+sheet parse [あか指示書] -> kind=0 team= name=
+sheet parse [あか指示書 ] -> kind=0 team= name=
+sheet parse [指示書ほし] -> kind=0 team= name=
+sheet parse [きいろ指示書ほし] -> kind=0 team= name=
+sheet parse [あか作戦押し継ぎ型] -> kind=1 team=あか name=押し継ぎ型
+sheet parse [あか指示書あか指示書] -> kind=4 team=あか name=あか指示書
+sheet hear idle heard=1 reply=いまは試合中ではありません。
+sheet hear a-own-private heard=1 reply=あかの作戦を指示書「ほし」に変えました。 team0=ほし/A私
+sheet hear a-own-over-public heard=1 reply=あおの作戦を指示書「つき」に変えました。 team1=つき/A公
+sheet hear b-own-over-others heard=1 reply=あかの作戦を指示書「つき」に変えました。 team0=つき/B公
+sheet hear b-others-private heard=1 reply=「ほし」は他の人の非公開の指示書なので使えません。 team1=つき/A公
+sheet hear a-others-private heard=1 reply=「かげ」は他の人の非公開の指示書なので使えません。 team1=つき/A公
+sheet hear b-own-private heard=1 reply=あおの作戦を指示書「かげ」に変えました。 team1=かげ/B私
+sheet hear none heard=1 reply=あかには「ほげ」という指示書はありません。（基本：押し継ぎ型・守り重視型） team0=つき/B公
+sheet hear anon-public heard=1 reply=あおの作戦を指示書「つき」に変えました。 team1=つき/B公
+sheet hear anon-private heard=1 reply=「ほし」は他の人の非公開の指示書なので使えません。 team1=つき/B公
+sheet hear base heard=1 reply=あかの作戦を指示書「守り重視型」に変えました。 sheet=[] id=2
+sheet hear tactic-after-sheet sheet=[] id=1
+sheet hear other-team heard=0 silent=1
+sheet hear reload kept=A私 new=A私2 after-delete=A私2/A私 gone-reply=あかには「ほし」という指示書はありません。（基本：押し継ぎ型・守り重視型） sheet0=ほし
+sheet hear after-abort name0=[] desc1=[]
+sheet same-vs-same same=1 played=1 out=0 act0>0=1 act1>0=1
+sheet cleanup count=0
 env restored chars=1 save=1
+== SOCCER REAL MAP ==
+real enter reception-on-path start=0 ticks=33 state=2 via-gate=1 on-reception=0 natural=1
+real enter reception-on-path abort state=0 players=0 ball=37,65 save-same=1
+real enter no-reception start=0 ticks=28 state=2 via-gate=1 on-reception=0 natural=1
+real enter no-reception abort state=0 players=0 ball=37,65 save-same=1
+real play kickoff state=4 score=1-0 stall=0 ball-moves=15 ball-cells=6 player-moves=14 bad=0
+real play ball-in-corner state=4 score=0-1 stall=0 ball-moves=2 ball-cells=3 player-moves=22 bad=0
+real overlap pushed=1 ball=38,65 overlap-with-first=1
+real overlap step player=1 reception=0 ball=0
+real stalemate stale-seen=0 out-tick=4 state=4 score=1-0 stall=0 forced=0
+real stalemate corner stale-seen=1 left-corner-tick=17 stall=0 count=1
+real sample load ok=1 tactics=2 t3=押し継ぎ型・先読み rules=7 t4=ニダディフェンス rules=9
+real sample 3-vs-1 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=248 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=65) t1(stand=0 pushDir=0 waitAt=0)
+real sample 1-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=246 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=0 pushDir=0 waitAt=52)
+real sample 4-vs-2 state=7 score=5-4 stall=0 forced=0 ball-moves=101 player-moves=400 bad=0 new-acts t0(stand=77 pushDir=0 waitAt=28) t1(stand=0 pushDir=0 waitAt=0)
+real sample 2-vs-4 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=184 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=60 pushDir=0 waitAt=75)
+real sample 3-vs-4 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=258 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=65) t1(stand=60 pushDir=0 waitAt=75)
+real sample 4-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=77 player-moves=387 bad=0 new-acts t0(stand=77 pushDir=8 waitAt=28) t1(stand=4 pushDir=4 waitAt=53)
+real sample used stand=1 pushDir=1 waitAt=1
+real sample push-failed early-stand=0 late-stand=1 at-cell=1 ball=37,65
+real sample cleanup tactics=2 t3=0
+real tune default=1 set=1 refused=1 json=1 back=1
+real safety total-time ticks=120 forced=1 clean=1
+real safety restarts ticks=77 forced=2 run-max=2 clean=1
+real safety reset early-refused=1 in-court-refused=1 can=1 forced=3 clean=1
+real safety reset restart=0
 == world chars=884 pc=0 npc=884 maps=116 ==
 npctype 1 count 501
 npctype 2 count 35
@@ -2801,6 +2963,32 @@ pinrec after load addLow=0 addHigh=1
 pinrec api scores=1 streaks=1 max=1 top=1 date=1
 pinrec board empty text=2
 pinrec done
+== AV7. Pinball board select ==
+pinboard infos b=0,1 t=2,3,4,5
+pinboard A menu1 talk=1 seated=0 one=1 name=1 mark=0
+pinboard A menu2 talk=1 seated=0 two=1 name=1 skipped=0
+pinboard A allow-ask talk=1 seated=0 text=1
+pinboard A seated=1 gravity=3 vs=0 seats=1
+pinboard B menu1 seated=0 mark=0
+pinboard B other-board talk=1 join-ask=0 allow-ask=1 seated=0
+pinboard B solo seated=1 gravityA=3 gravityB=7 vsA=0 vsB=0 seats=2
+pinboard B left seated=0 seats=1
+pinboard B2 menu2 mark=1 seated=0
+pinboard B2 join-ask talk=1 text=1 seated=0
+pinboard B2 versus seated=1 gravityA=3 gravityB=3 vsA=1 vsB=1 seats=2
+pinboard all left seats=0
+pinboard A cancel seated=0 seats=0 stray=0 msg=1 sys=1 again=0
+pinboard legacy A ask talk=1 seated=0
+pinboard legacy A yes-once seated=1
+pinboard legacy B ask talk=1 seated=0
+pinboard legacy B yes-once seated=1
+pinboard legacy versus gravityA=4 gravityB=6 vsA=1 vsB=1
+pinboard first-board seated=1 gravity=7
+pinboard load ok=1 count=3 info=0,9999,1 name=もり,ゆうれい,うみ ver=4
+pinboard api add ok=1 get=1,1,1 size=1
+pinboard api bad9=1 ref=1 name=1 self=1
+pinboard api after count=1 info0=0 name=もり
+pinboard done seats=0 idle=0
 == AW. SBO Janjan table ==
 jan subgame add ok=1 info=1 ticket=1 x2 cpu=2
 jan speech no=1 old=-1 none=-1
@@ -3077,11 +3265,14 @@ maze done seats=0 idleTables=0
 == AY. Land sugoroku ==
 land join players=2 state=3
 land recruiting state=3 land=0
+land idle C got=1 count+1 kind=2 players=0 me=255 origin=0,0 cells=28 owned=0 town=24 named=24 A+0
+land idle not resent C+1
 land start land=1 state=8 turn=0 phase=0 players=2 gold=1500,1500
 land start corners A=0,0 B=2,0
 land start msg=1 turnmsg=1 stateA=1
+land watcher live at start got=1 count+1 kind=1 players=2 viewer=1
 land late join players=2 viewers=0
-land viewer players=2 viewers=1 state+1
+land viewer players=2 viewers=1 state+2
 land B dice phase=0 turn=0
 land A dice phase=1 state=7 steps>0=1 roll msg=1
 land A waits first step phase=1
@@ -3108,6 +3299,10 @@ land B back to reception=1 notNone=1
 land result state=9 land=1
 land closed state=0 land=0 players=0 viewers=0 A=0 C=0
 land A back to reception=1
+land idle again A=1,kind=2,+1 C=1,kind=2,+1 players=0 owned=0
+land leave near+0 far kind=0 +1
+land far silent +0
+land return kind=2 +1
 == AY2. Land sugoroku events API ==
 land api non-land events refused=1 parts refused=1
 land api land events preview=1 write=1 fit=1

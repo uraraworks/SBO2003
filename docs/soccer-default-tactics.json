@@ -1,0 +1,328 @@
+{
+ "kind": "subGame",
+ "records": [
+  {
+   "byType": 9,
+   "detail": {
+    "tactics": [
+     {
+      "id": 1,
+      "name": "押し継ぎ型",
+      "desc": "追い手と受け手の2人で押し継ぎ、守りの1人はゴール前に残る",
+      "roles": [
+       "chaser",
+       "relay",
+       "keeper"
+      ],
+      "params": {
+       "chaserX": 4,
+       "chaserY": 65,
+       "relayX": 6,
+       "relayY": 64,
+       "backX": 3,
+       "backY": 66,
+       "keeperX": 1,
+       "keeperY": 65
+      },
+      "rules": [
+       {
+        "name": "膠着で押し手を引く",
+        "when": [
+         {
+          "type": "stalemate",
+          "value": 1
+         }
+        ],
+        "do": [
+         {
+          "act": "wait"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "膠着で横へ逃がす",
+        "when": [
+         {
+          "type": "stalemate",
+          "value": 2
+         }
+        ],
+        "do": [
+         {
+          "act": "sidePush"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "敵が押している自陣",
+        "when": [
+         {
+          "type": "pusherEnemy"
+         },
+         {
+          "type": "ballOwn"
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "waitReturn",
+          "param": "back"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "敵陣の壁際で押し継ぎ",
+        "when": [
+         {
+          "type": "ballEnemy"
+         },
+         {
+          "type": "ballWall",
+          "value": 1
+         },
+         {
+          "type": "pusherOwn"
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "receive"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "受け手が近い",
+        "when": [
+         {
+          "type": "nearest",
+          "role": "relay"
+         },
+         {
+          "type": "ballEnemy"
+         }
+        ],
+        "do": [
+         {
+          "act": "tap"
+         },
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "通常",
+        "when": [],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "switchPush",
+          "param": "relay"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": 2,
+      "name": "守り重視型",
+      "desc": "1人が追い、2人はゴール前と中央に残る",
+      "roles": [
+       "chaser",
+       "keeper",
+       "mid"
+      ],
+      "params": {
+       "chaserX": 4,
+       "chaserY": 65,
+       "keeperX": 1,
+       "keeperY": 64,
+       "midX": 4,
+       "midY": 66,
+       "waitX": 5,
+       "waitY": 65
+      },
+      "rules": [
+       {
+        "name": "膠着で押し手を引く",
+        "when": [
+         {
+          "type": "stalemate",
+          "value": 1
+         }
+        ],
+        "do": [
+         {
+          "act": "wait"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "膠着で横へ逃がす",
+        "when": [
+         {
+          "type": "stalemate",
+          "value": 2
+         }
+        ],
+        "do": [
+         {
+          "act": "sidePush"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "負けていて残りわずか",
+        "when": [
+         {
+          "type": "remainLe",
+          "value": 60
+         },
+         {
+          "type": "diffLe",
+          "value": -1
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "pushAround"
+         }
+        ]
+       },
+       {
+        "name": "壁際で戻り球",
+        "when": [
+         {
+          "type": "ballWall"
+         },
+         {
+          "type": "pusherEnemy"
+         }
+        ],
+        "do": [
+         {
+          "act": "waitReturn",
+          "param": "wait"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "敵に押されている自陣",
+        "when": [
+         {
+          "type": "ballOwn"
+         },
+         {
+          "type": "pusherEnemy"
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "cutBack"
+         }
+        ]
+       },
+       {
+        "name": "中央",
+        "when": [
+         {
+          "type": "ballCenter",
+          "value": 1
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "tap"
+         }
+        ]
+       },
+       {
+        "name": "通常",
+        "when": [],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

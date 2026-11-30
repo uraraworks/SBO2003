@@ -10,11 +10,13 @@
  *   szName（キャラ名。UTF-8）・dwValue（得点または連勝数）・dwDate（日本時間の年月日。20261125 の形）
  *   並びは順位順（1 位から）。読み込む時も PuzzleRecordList::Add で入れ直すので、壊れた並びや重複は整う。
  * ファイルが無い時は 0 件で始める（1 件も無く、ファイルも無い時は保存しても作らない）。
+ * ハイスコアのリプレイ（SboSvrSaveLoadPuzzleReplay.cpp）は、この保存・読み込みと一緒に動く。
  * 知らないカラムは読み飛ばし、無いカラムは 0 のまま読める。
  */
 #include "include.h"
 #include "Glbldata.h"
 #include "SboSvrPuzzle.h"
+#include "SboSvrSaveLoadPuzzleReplay.h"
 #include "../../../common/FallingPuzzle.h"
 #include <stdio.h>
 #include <string.h>
@@ -323,6 +325,7 @@ BOOL SavePuzzleRecord(void)
 	if (nCount == 0) {
 		HANDLE hFile = CreateFile (szFile, GENERIC_READ, 0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
 		if (hFile == INVALID_HANDLE_VALUE) {
+			SavePuzzleReplay ();		/* ランキングが空でも、リプレイがあれば保存する */
 			return TRUE;
 		}
 		CloseHandle (hFile);
@@ -345,7 +348,12 @@ BOOL SavePuzzleRecord(void)
 		p->dwValue = g_PuzzleStreakRec.aRec[i].dwValue;
 		p->dwDate = g_PuzzleStreakRec.aRec[i].dwDate;
 	}
-	return SaveColumns (szFile, s_aPuzzleRecCol, sizeof (s_aPuzzleRecCol) / sizeof (s_aPuzzleRecCol[0]), (const BYTE *)&aData[0], sizeof (PUZZLERECFILE), nCount);
+	{
+		BOOL bRet = SaveColumns (szFile, s_aPuzzleRecCol, sizeof (s_aPuzzleRecCol) / sizeof (s_aPuzzleRecCol[0]), (const BYTE *)&aData[0], sizeof (PUZZLERECFILE), nCount);
+
+		SavePuzzleReplay ();		/* ハイスコアのリプレイも一緒に保存する */
+		return bRet;
+	}
 }
 
 /* ========================================================================= */
@@ -361,6 +369,7 @@ BOOL LoadPuzzleRecord(void)
 	PuzzleRecordClear ();
 	MakeFileName (szFile, "SboDataPuzzleRecord.dat");
 	if (!LoadColumns (szFile, s_aPuzzleRecCol, sizeof (s_aPuzzleRecCol) / sizeof (s_aPuzzleRecCol[0]), sizeof (PUZZLERECFILE), PUZZLERECFILE_MAX, aData, &nCount)) {
+		LoadPuzzleReplay ();
 		return FALSE;
 	}
 	for (i = 0; i < nCount; i ++) {
@@ -376,6 +385,7 @@ BOOL LoadPuzzleRecord(void)
 			g_PuzzleStreakRec.Add (szName, p->dwValue, p->dwDate);
 		}
 	}
+	LoadPuzzleReplay ();		/* リプレイも読む（ランキングとは独立） */
 	return TRUE;
 }
 

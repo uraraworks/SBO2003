@@ -17,12 +17,16 @@
  *
  * きっかけ：台詞が "@s" の NPC（サッカー受付）に話しかけると SoccerReceptionTalk が試合を始める。
  *   受付 NPC の配置は管理者ウィンドウ・データ API から（台詞を "@s" にするだけ）。
- *   コートに人間のプレイヤーがいる間は始めない。試合中にマップから人がいなくなったら、すぐ片付ける。
+ *   受付は近く（rules.hearRange マス以内）の人間の通常の発言も聞き取り（SoccerReceptionHear）、コマンド語（作戦切替・開始・中断）に一致したら実行して返事を発言する。語・返事・説明・あいさつ・コイントスの文は設定の texts（SboSvrSoccerConfig.h）。
+ *   SoccerMatchStart はコートに人間のプレイヤーがいる間は始めない。受付からの開始（SoccerMatchStartPractice）は、人間がいれば練習試合（下の「練習試合」）。試合中にマップから人がいなくなったら、すぐ片付ける。
+ *   選手はほかの選手・人間と重なれる（受付・得点板・ボールなどの NPC と壁は障害物）。ボールが狭い範囲から出ない「膠着」は、片方が押し手を引き、もう片方が横へ逃がす。
+ *   終わらない試合の安全装置：試合全体の時間の上限・ゴール無しの仕切り直しの連続・受付でのリセット（SoccerMatchCanReset）。どれも片付けて待機へ戻す。数値は設定の rules の調整値。
  */
 
 #pragma once
 
 #include <string>
+#include <vector>
 
 /* ========================================================================= */
 /* 登場場所（コートの下の通路。座標はここだけに置く）						 */
@@ -51,7 +55,7 @@ extern const SOCCERENTRY &SoccerGetEntry(void);
 /* 試合の長さ・勝ち点（組み込みの既定。設定があればサブゲーム情報の値を試合開始時に使う） */
 #define SOCCER_TIME_LIMIT_MS	(10 * 60 * 1000)				/* 試合時間（あいさつの後の最初のプレイから数える） */
 #define SOCCER_WIN_SCORE		(5)								/* 先取で終わる点 */
-#define SOCCER_JUDGE_MS			(500)							/* 指揮役の判断の間隔 */
+#define SOCCER_JUDGE_MS			(500)							/* 指揮役の判断の間隔の既定（設定の rules.judgeMs。調整値は SboSvrSoccerConfig.h） */
 
 /* チーム設定（今はコード内の既定 2 チームと、SoccerMatchStart に渡せる形） */
 struct SoccerTeam {
@@ -75,6 +79,15 @@ enum {
 	SOCCERSTATE_LEAVE											/* 退場：登場場所へ歩いて戻って消える */
 };
 
+/* 強制終了の理由（SoccerMatchGetLastForcedEnd） */
+enum {
+	SOCCER_FORCED_NONE = 0,
+	SOCCER_FORCED_TOTALTIME,									/* 試合全体の時間の上限（試合時間＋matchExtraSec）を超えた */
+	SOCCER_FORCED_RESTARTS,										/* ゴール無しの仕切り直しが restartMax 回続いた */
+	SOCCER_FORCED_RESET,										/* 受付に話した人がリセットした */
+	SOCCER_FORCED_PRACTICE_LEAVE								/* 練習試合で、コートから人間が全員いなくなった（終了の表示を経て退場する。片付けの強制ではなく打ち切りの終了） */
+};
+
 /* SoccerMatchStart の結果 */
 enum {
 	SOCCER_START_OK = 0,										/* 始めた */
@@ -83,18 +96,46 @@ enum {
 	SOCCER_START_NOHUMAN,										/* マップに人がいない */
 	SOCCER_START_HUMAN_IN_COURT,								/* コートに人間のプレイヤーがいる */
 	SOCCER_START_NOBALL,										/* ボールが無い */
-	SOCCER_START_NOSPACE										/* 登場場所が空かない */
+	SOCCER_START_NOSPACE,										/* 登場場所が空かない */
+	SOCCER_START_TOOMANY										/* 練習試合で、片側の人間が SOCCER_TEAM_MAX（3）人より多い */
 };
 
 extern SoccerTeam SoccerTeamDefault(int nTeam);									/* 既定のチーム（0=あか・1=あお） */
 extern int  SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1);	/* 試合を始める（SOCCER_START_*）。チーム 0 は左のゴールを守って右へ攻める。始める時に、保留中のコート・ルールの設定へ切り替える */
-extern void SoccerMatchProc(void);												/* 周期処理（メインループから毎回呼ぶ。判断は SOCCER_JUDGE_MS ごと） */
+extern int  SoccerMatchStartPractice(const SoccerTeam &Team0, const SoccerTeam &Team1);	/* 受付からの開始（SOCCER_START_*）。コートに人間がいれば練習試合（下の「練習試合」）、いなければ SoccerMatchStart と同じ NPC 対 NPC */
+extern void SoccerMatchProc(void);												/* 周期処理（メインループから毎回呼ぶ。判断は judgeMs ごと） */
 extern void SoccerMatchAbort(void);												/* 試合を今すぐ片付ける（選手を消してボールを定位置へ） */
 extern BOOL SoccerMatchIsPlayer(PCHARINFO pChar);								/* 試合中の選手か（試合中の選手は指揮役に従う） */
+
+/* 練習試合（段階3-c）。受付で開始する時にコートの床に人間がいると、その位置から左右の人間のチームを決める（床の中央の列より左＝チーム 0・右＝チーム 1。
+ *   中央の列の人は、その時点で人間が少ない側へ（同数なら左）。人間は選手ではなくプレイヤーのままボールを押す）。
+ *   ・人間がいない側は指示書（作戦表）で動く NPC 3 体。人間がいる側は、足りない分（3−人数）を味方 NPC で埋める（rules.helperMode=1。0 なら埋めない）。
+ *   ・埋め NPC は名前に texts.helperMark（既定「（助）」）が付く（選手名は「チーム名＋A/B/C＋目印」）。人間のいない側の指示書 NPC には付けない。
+ *   ・埋め NPC の作戦は、そのチームの tacticId（受付への発言「<チーム名>作戦<作戦名>」で試合中に切り替えられる）。
+ *   ・コートの床から人間が全員いなくなって rules.helperLeaveSec 秒たつと、試合を続けず（登場からゴール後の整列までのどこでも）終了の表示へ進み、退場して片付ける（得点はそのまま。勝敗は付けない）。
+ *   ・片側に人間が 4 人以上いる時は始めない（SOCCER_START_TOOMANY）。コートに人間がいなければ今までの NPC 対 NPC。
+ *   ・選手 NPC の記録（試合結果の保存・ログ）は今のところ存在しない（選手は保存しない・得点はシステムメッセージだけ）。 */
 
 /* 受付（台詞が "@s" の NPC） */
 extern BOOL SoccerIsReceptionNpc(PCHARINFO pNpc);								/* サッカー受付か */
 extern void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc);				/* 話しかけられた：設定のチームから 2 つ選んで試合を始める（始められなければ理由を伝える）。台詞 "@s<左チーム番号>,<右チーム番号>" で指定、無ければ最初の 2 件（設定が無ければ既定の 2 チーム） */
+/* 受付の聞き取り（近くでの発言＝人間の通常の発言から、コマンド語に一致したものを実行して、受付が返事を発言する）。コマンド語・返事・説明は設定の texts */
+enum {
+	SOCCERCMD_NONE = 0,											/* コマンドではない */
+	SOCCERCMD_TACTIC,											/* 「<チーム名>作戦<作戦名>」：そのチームの作戦を切り替える（試合中だけ） */
+	SOCCERCMD_START,											/* 「試合」「<チーム名>試合」：試合を始める（試合が無い時だけ。チーム名ありはそのチームを左に） */
+	SOCCERCMD_END,												/* 「終了」「リセット」：試合を中断する（受付に話しかけてのリセットと同じ条件） */
+	SOCCERCMD_SHEET												/* 「<チーム名>指示書<名前>」：そのチームの作戦をプレイヤーの指示書（SboSvrSoccerConfig.h の SoccerSheet）か基本の作戦の名前に切り替える（試合中だけ。strTactic が名前） */
+};
+struct SoccerCommand {
+	int			nKind;											/* SOCCERCMD_* */
+	std::string	strTeam;										/* チーム名（TACTIC は必ず。START は付けた時だけ） */
+	std::string	strTactic;										/* 作戦名（TACTIC） */
+	int			nTacticID;										/* 作戦名の作戦の番号（TACTIC。表に無ければ -1） */
+	SoccerCommand() : nKind (SOCCERCMD_NONE), nTacticID (-1) {}
+};
+extern int  SoccerReceptionParseCommand(const char *pszSpeech, const std::vector<std::string> &aTeam, SoccerCommand &Cmd);	/* 発言を読む（SOCCERCMD_* を返す）。aTeam は指示の対象にできるチーム名。前後の空白・末尾の句読点は無視、全体が一致した時だけコマンド */
+extern BOOL SoccerReceptionHear(PCHARINFO pChar, const char *pszSpeech);					/* 人間の通常の発言を、近く（rules.hearRange マス以内）の受付が聞き取る（コマンドを実行して返事したら TRUE。受信処理から呼ぶ） */
 extern BOOL SoccerReceptionParse(const char *pszSpeech, int *pnTeam0, int *pnTeam1);	/* 台詞を読む（"@s" だけ=FALSE・番号は -1。"@s1,2"=TRUE・番号） */
 
 /* コートのマスの判定（CCharProcSOCCER の単体練習と、指揮役が共有する） */
@@ -111,6 +152,8 @@ extern int  SoccerMatchGetWinScore(void);										/* 先取で終わる点（�
 extern DWORD SoccerMatchGetTimeLimitMs(void);									/* 試合時間（ミリ秒。同上） */
 extern std::string SoccerMatchGetTeamName(int nTeam);							/* 試合中のチーム名 */
 extern int  SoccerMatchGetTacticID(int nTeam);									/* 試合中のチームの作戦番号 */
+extern std::string SoccerMatchGetSheetDesc(int nTeam);							/* 同上の説明（写した作戦表の desc。テスト用に、どの指示書を写したか見分ける） */
+extern std::string SoccerMatchGetSheetName(int nTeam);							/* 試合中のチームが使っているプレイヤーの指示書の名前（使っていなければ空） */
 
 /* テスト用 */
 extern int  SoccerMatchGetState(void);											/* SOCCERSTATE_* */
@@ -120,4 +163,16 @@ extern int  SoccerMatchGetPlayerCount(void);									/* 今いる選手の数 */
 extern DWORD SoccerMatchGetElapsed(void);										/* プレイを始めてからの経過（ミリ秒。始まる前は 0） */
 extern int  SoccerMatchGetKickoff(void);										/* 次に（今）キックオフするチーム */
 extern int  SoccerMatchGetStallCount(void);										/* ボールが動かず仕切り直した回数 */
+extern int  SoccerMatchGetStalemate(void);										/* 膠着中か（1=膠着中） */
+extern int  SoccerMatchGetActCount(int nTeam, int nAct);							/* 作戦で採用した行動（SACT_*）の回数（チーム nTeam の選手の延べ回数。試合の間の合計。テスト用） */
+extern int  SoccerMatchGetStalemateCount(void);									/* 膠着とみなした回数（試合の間の合計） */
+extern int  SoccerMatchGetRestartRun(void);										/* ゴール無しで連続して仕切り直した回数 */
+extern int  SoccerMatchGetLastForcedEnd(void);									/* 最後の強制終了の理由（SOCCER_FORCED_*。始めると 0 に戻る） */
+extern BOOL SoccerMatchCanReset(void);											/* 受付に話してリセットできる状態か（試合中・コートに人間がいない・試合が resetAfterSec 以上続いている） */
+extern void SoccerMatchSetCoinFix(int nCoin);									/* コイントスの目を決め打つ（-1=ほんとうに投げる・0=表・1=裏） */
+extern std::string SoccerReceptionGetLastTalk(void);							/* 受付が最後に話しかけた人へ送った台詞（説明＋結果） */
+extern BOOL SoccerMatchIsPractice(void);										/* 今の試合は練習試合か（始める時にコートに人間がいた） */
+extern int  SoccerMatchGetHumanCount(int nTeam);								/* 練習試合で、始める時にチーム nTeam の側にいた人間の数 */
+extern BOOL SoccerMatchIsHelper(int nTeam, int nIndex);							/* その選手は埋め NPC（人間のいる側の味方 NPC）か */
+extern int  SoccerMatchGetCoin(void);											/* 今の試合のコイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
 extern int  SoccerMatchGetNoticeFlags(void);									/* 残り時間の案内を済ませたか（1=残り5分 2=残り1分） */

@@ -995,6 +995,9 @@ static void SubGameProc_SUGOROKU(PSUBGAMEINFO pInfo)
 
 	dwTime = timeGetTime ();
 
+	/* 土地取りルール：盤の近くにいる人（参加していない人）へ、開始前の盤・遊んでいる盤を見せる（変化・入室の時だけ送る） */
+	SubLand_Watch (pSugoroku, dwTime);
+
 	/* 土地取りルール：ゲームが始まってからの手番・駒の移動・制限時間は SboSvrSubGameProcLand.cpp が受け持つ */
 	if ((pSugoroku->byRule == SUBGAME_SUGOROKU_RULE_LAND) &&
 		((pSugoroku->byState == SUBGAME_SUGOROKU_STATE_COMMAND) ||

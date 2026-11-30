@@ -15,17 +15,43 @@
 
 #include <string>
 #include <vector>
+#include <map>
 #include "DungeonGen/MiniJson.h"
 #include "SboSvrSoccer.h"
+#include "SboSvrSoccerTactic.h"
 
 #define SOCCERCFG_TEAM_MAX			(4)								/* 設定できるチームの数 */
 #define SOCCERCFG_TACTIC_MAX		(8)								/* 設定できる作戦の数 */
 #define SOCCERCFG_COND_MAX			(8)								/* 1 つのルールの条件の数 */
 #define SOCCERCFG_NAME_MAX			(31)							/* 名前（役割・params・チーム名・作戦名）の長さの上限（バイト） */
 #define SOCCERCFG_DESC_MAX			(200)							/* 作戦の説明の長さの上限（バイト） */
+#define SOCCERCFG_SHEET_JSON_MAX	(SOCCERCFG_TACTICS_JSON / SOCCERCFG_TACTIC_MAX)	/* プレイヤーの指示書 1 件の作戦表（正規化した JSON）の大きさの上限（バイト）。作戦の表 1 つ分の持ち分（64KB÷8） */
 #define SOCCERCFG_WIN_MAX			(99)							/* 勝ちの点数の上限 */
 #define SOCCERCFG_TIME_MIN			(30)							/* 試合時間（秒）の範囲 */
 #define SOCCERCFG_TIME_MAX			(3600)
+
+/* 調整値（rules の項目。省けば既定。範囲つきで検証し、変えると次の判断・次の試合から効く）。SoccerConfigTune で今の値を引く */
+enum {
+	SOCCERTUNE_JUDGE_MS = 0,									/* judgeMs：指揮役の判断の間隔（ミリ秒） */
+	SOCCERTUNE_ENTER_SEC,										/* enterSec：登場の待ち時間（秒。超えたら整列の位置へ置く） */
+	SOCCERTUNE_LINEUP_SEC,										/* lineupSec：再開前の整列の待ち時間（秒） */
+	SOCCERTUNE_LEAVE_SEC,										/* leaveSec：退場の待ち時間（秒） */
+	SOCCERTUNE_STALL_SEC,										/* stallSec：ボールがまったく動かないまま仕切り直すまでの秒数 */
+	SOCCERTUNE_STALEMATE_SEC,									/* stalemateSec：ボールが狭い範囲から出ないまま、膠着とみなす秒数 */
+	SOCCERTUNE_STALEMATE_RANGE,									/* stalemateRange：狭い範囲（膠着の起点からの縦横の距離の和） */
+	SOCCERTUNE_STALEMATE_RESTART_SEC,							/* stalemateRestartSec：膠着が続いて仕切り直すまでの秒数（膠着とみなしてから） */
+	SOCCERTUNE_YIELD_BEATS,										/* yieldBeats：膠着中に押し手を引く拍数（判断の回数。過ぎると引く側と逃がす側が入れ替わる） */
+	SOCCERTUNE_RESTART_MAX,										/* restartMax：ゴール無しで仕切り直しが連続したら強制終了する回数 */
+	SOCCERTUNE_MATCH_EXTRA_SEC,									/* matchExtraSec：試合全体の上限＝試合時間＋この秒数（超えたら強制終了） */
+	SOCCERTUNE_RESET_AFTER_SEC,									/* resetAfterSec：コートに人がいない時、受付に話してリセットできる試合の経過秒数 */
+	SOCCERTUNE_HEAR_RANGE,										/* hearRange：受付が発言を聞き取る距離（マス。縦横の大きい方） */
+	SOCCERTUNE_HELPER_MODE,										/* helperMode：練習試合で人間が足りない側を味方 NPC で埋めるか（0=埋めない・1=埋める。既定 1） */
+	SOCCERTUNE_HELPER_LEAVE_SEC,								/* helperLeaveSec：練習試合で、コートから人間が全員いなくなってから試合を終えるまでの秒数 */
+	SOCCERTUNE_MAX
+};
+extern DWORD SoccerConfigTune(int nIndex);																			/* 調整値の今の値（範囲外の番号は 0） */
+extern const char *SoccerConfigTuneName(int nIndex);																/* 調整値の項目名（範囲外は NULL） */
+extern void SoccerConfigTuneRange(int nIndex, int *pnDef, int *pnMin, int *pnMax);								/* 調整値の既定・最小・最大 */
 
 extern void SoccerConfigSetDefault(PSUBGAME_SOCCERINFO pInfo);														/* 組み込みの既定（コート・ルール。チーム・作戦は空 = 既定） */
 extern BOOL SoccerConfigApply(PSUBGAME_SOCCERINFO pInfo, const DungeonGen::JVal &Detail, std::string &strErr);		/* detail を当てる（失敗なら FALSE で pInfo は変えない） */
@@ -38,3 +64,36 @@ extern SoccerTeam SoccerConfigGetTeam(int nIndex);																/* 設定の�
 extern void SoccerConfigGetRules(int *pnWinScore, DWORD *pdwTimeLimitMs, BOOL *pbNoticeFive, BOOL *pbNoticeOne);	/* 勝ちの点数・試合時間（ミリ秒）・5分/1分の案内 */
 extern void SoccerConfigCommitPending(void);																		/* 保留中のコート・登場場所を今の値にする（試合が始まる時） */
 extern BOOL SoccerConfigIsActive(void);																			/* サブゲーム情報のサッカー設定を使っているか */
+
+/* 受付・選手の台詞（detail.texts。コマンド語・返事・説明・あいさつ・コイントスの文。省いた項目は既定文。反映は SoccerConfigRefresh で即時） */
+#define SOCCERCFG_TEXT_WORD_MAX		(31)							/* コマンド語の長さの上限（バイト） */
+#define SOCCERCFG_TEXT_SENT_MAX		(200)							/* 返事・あいさつなど 1 文の長さの上限（バイト） */
+#define SOCCERCFG_TEXT_MARK_MAX		(20)							/* 埋め NPC の目印の長さの上限（バイト。チーム名 40＋A/B/C 1＋目印がキャラ名の欄（64）に入る長さ） */
+#define SOCCERCFG_TEXT_LONG_MAX		(400)							/* 説明文の長さの上限（バイト） */
+extern int  SoccerConfigTextCount(void);																			/* 台詞の項目の数 */
+extern const char *SoccerConfigTextKey(int nIndex);																/* 項目名（範囲外は NULL） */
+extern std::string SoccerConfigTextDefault(const char *pszKey);														/* 既定文（知らない項目名は空） */
+extern std::string SoccerConfigText(const char *pszKey);															/* 今の文（設定で変えていればそれ、無ければ既定。知らない項目名は空） */
+extern std::string SoccerTextFormat(const std::string &strTmpl, const std::map<std::string, std::string> &mapVar);	/* {名前} を mapVar で置き換える（無い名前は空） */
+extern std::string SoccerConfigTextF(const char *pszKey, const std::map<std::string, std::string> &mapVar);			/* 今の文を置き換えて返す */
+
+/* プレイヤーの指示書（段階 3-d）：作戦表（SOCCERTACTIC 1 件と同じ形式）＋所有者・名前・公開の旗。
+ *   保存と一覧・登録の API は Node（server/node/sbosvr_soccer_sheet.js）が持ち、ここは「検証」と「試合が参照する写し」だけを持つ。
+ *   ・SoccerSheetCheck：登録・更新の前に作戦表を検証して、正規化した JSON（id=0・名前と説明は引数のもの）を返す（既存の作戦表と同じ検証）。
+ *   ・SoccerSheetLoad ：登録されている指示書の全部を丸ごと入れ替える（Node が、起動した後と、変わるたびに渡す。再起動は要らない）。
+ *   ・受付の「<チーム名>指示書<名前>」は、話した人のアカウントで本人の指示書・公開された他人の指示書を引く。試合に入る時は作戦表を写して持つので、
+ *     そのあと指示書が直されても消されても、その試合の作戦は変わらない（同じ指示書を両チームが使っても互いに影響しない）。 */
+struct SoccerSheet {
+	std::string	strID;											/* 指示書の番号（Node が付ける。英数字 32 文字まで） */
+	std::string	strOwner;										/* 持ち主のアカウント名（公開しない。話した人との照合だけに使う） */
+	std::string	strName;										/* 指示書の名前（= Tactic.strName） */
+	bool		bPublic;										/* 公開（他人も使える） */
+	SOCCERTACTIC Tactic;										/* 作戦表（nID は 0） */
+	SoccerSheet() : bPublic (false) {}
+};
+extern BOOL SoccerSheetCheck(const char *pszName, const char *pszDesc, const char *pszTacticJson, std::string &strOut);	/* 検証。通れば TRUE で strOut に正規化した作戦表の JSON、だめなら FALSE で strOut に理由 */
+extern int  SoccerSheetLoad(const char *pszJson, std::string &strErr);				/* 登録の配列 [{id, owner, name, public, tactic}] を丸ごと入れ替える（読めない 1 件は飛ばす。戻り値＝読めた数・配列として読めないなら -1 で何も変えない） */
+extern int  SoccerSheetCount(void);													/* 今の登録の数 */
+extern const SoccerSheet *SoccerSheetFindMine(const char *pszName, const char *pszAcc);		/* アカウント pszAcc の持つ、名前が同じ指示書（公開・非公開どちらも。無ければ NULL。次に Load するまで有効） */
+extern const SoccerSheet *SoccerSheetFindPublic(const char *pszName, const char *pszAcc);	/* pszAcc 以外の人の、公開された名前が同じ指示書（先に登録されたもの） */
+extern BOOL SoccerSheetIsOthersPrivate(const char *pszName, const char *pszAcc);			/* 名前が同じ、他人の非公開の指示書があるか */

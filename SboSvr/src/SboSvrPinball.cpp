@@ -28,6 +28,11 @@
  *   勝った側は席に残ってひとり用に戻り（次の乱入を受け付ける）、負けた側は席を立つ。連勝は台（席）ごと。
  *   両方の盤は、対戦相手と近くの人の全員に届く（相手の盤は後追い補間で描く）。
  *   ゲームの結果（得点・勝敗・連勝）は FinishResult の 1 か所に集めてある（記録＝ランキングはそこで足す）。
+ * リプレイ（ひとり用のゲームで、リプレイ自身の上位 10 件に入った時だけ。docs/pinball.md の「リプレイ」）：
+ *   遊んでいる間、入力（何ステップ目に何のキーか）を台の Rec に記録し、ゲームオーバーでハイスコアに載ったら FinishResult から保存する
+ *   （SboSvrPinballReplay.cpp）。席が空いている台（待機中）の近くに人がいる間だけ、見えない仮想のゲーム（PinballReplayPlay）で
+ *   記録した盤の入力を流し、遊んでいる台と同じ CMD_PINBALLSTATE で配信する（byIdle に PINBALLIDLE_REPLAY を付け、末尾に CMDPARA_PINBALLREPLAY）。
+ *   座ってコインを使うと台の表が作り直されるので再生は止まる。終わったら最後の盤面を残し、次に誰かが座って立つまで始めない。
  * ランキング（落ち物パズルの記録と同じ作り。型は common/FallingPuzzle.h の PuzzleRecordList）：
  *   ハイスコア＝ひとり練習のゲームオーバー時の得点（対戦の得点は含めない）、連勝記録＝対戦の連勝数（2 連勝以上。勝つたびにその連勝数で足す）。
  *   g_PinballScoreRec・g_PinballStreakRec に持つ（上位 10 件・1 キャラ 1 件・同点は先着）。保存は SaveLoad/SboSvrSaveLoadPinballRecord.cpp
@@ -39,6 +44,8 @@
 #include "SboSvrQuest.h"
 #include "SboSvrPinball.h"
 #include "../../common/Pinball.h"
+#include "../../common/PinballReplay.h"
+#include "SboSvrPinballReplay.h"
 #include "../../common/PinballInfo.h"
 #include "../../common/FallingPuzzle.h"
 #include "SboSvrPuzzle.h"
@@ -78,6 +85,12 @@ typedef struct _PINBALLPARAM {
 	int		nArt;							/* 絵のセット番号（0〜PBI_ART_MAX。クライアントの描画だけが使う） */
 	int		nPair;							/* ペア番号（0=ペアなし。同じマップ・同じ番号の台 2 台が対戦できる） */
 	int		nVsSec;							/* 対戦の時間（秒） */
+	int		nBoard;							/* 今遊んでいる盤のサブゲーム情報の番号（盤を選んだ時。-1=盤を選ばない＝この台自身の設定。待機中の台は常に -1） */
+	int		nBoards;						/* 選べる盤の件数（有効な盤だけ詰めた数。0=メニューなし） */
+	struct {
+		int		nInfo;						/* その盤の設定が入っているサブゲーム情報の番号 */
+		char	szName[PINBALLINFO_BOARDNAME];	/* メニューに出す名前（空なら「盤N」） */
+	}		aBoard[PINBALLINFO_BOARDS];
 } PINBALLPARAM;
 
 /* 盤面を送ってある人 */
@@ -117,6 +130,10 @@ typedef struct _PINBALLTABLE {
 	DWORD		dwEndTime;					/* 対戦が終わる時刻（時間切れ） */
 	int			nCountSent;					/* 最後に知らせたカウントダウンの数 */
 	int			nWinStreak;					/* この席の連勝数（勝つと +1。席を立つ・切断・負け・ひとり用の結果で 0） */
+	/* リプレイ */
+	PinballReplayRec	Rec;				/* 遊んでいる間の入力の記録（ゲームを始め直す時に Clear） */
+	PinballReplayPlay	Rep;				/* 待機中の台で流している仮想のゲーム（Rep.bOn の間だけ有効。席に座ると台の表ごと作り直されて止まる） */
+	BOOL		bRepWant = FALSE;			/* 見ている人がいれば次のリプレイを始めたい（新しく表に載った時・席を立った後） */
 } PINBALLTABLE;
 
 /* ゲームの結果（記録を足す時は FinishResult にだけ足せばよい） */
@@ -134,6 +151,7 @@ typedef struct _PINBALLRESULT {
 	int			nStreak;					/* 結果が出た後の連勝数（負け・ひとり用は 0） */
 	DWORD		dwNpc;						/* 台NPCのテーブルID */
 	int			nInfo;						/* 台のサブゲーム情報の番号 */
+	const PINBALLTABLE	*pTable;			/* 結果が出た台（リプレイの保存で入力の記録とゲームの設定を読む。FinishResult の間だけ有効） */
 } PINBALLRESULT;
 
 /* 「乱入しますか？」の問い（座ろうとした人ごとに 1 つ。答えは PinballAnswer。時間がたったら捨てる） */
@@ -142,7 +160,19 @@ typedef struct _PINBALLASK {
 	DWORD	dwTime;							/* 問いを出した時刻 */
 	BOOL	bCoinUsed;						/* 道具のコインから座ろうとしたか */
 	BOOL	bAllowAsk;						/* TRUE=「乱入されてもよいか」の問い、FALSE=「乱入するか」の問い */
+	BOOL	bBoardAsk;						/* TRUE=盤のメニューの問い（nBoardIdx 番目の盤で遊ぶか。いいえなら次の盤）。この時 bAllowAsk は使わない */
+	int		nBoardIdx;						/* 盤のメニューで今聞いている盤（選べる盤の並びの添字） */
+	int		nBoard;							/* 乱入・乱入されてもよいかの問いの時：選んだ盤（選べる盤の並びの添字。-1=盤を選んでいない） */
+	BOOL	bRepAsk;						/* TRUE=リプレイの順番のメニューの問い（nRepStep 番目。この時ほかのフラグは使わない） */
+	int		nRepStep;						/* リプレイのメニューで今聞いていること（REPSTEP_*。REPSTEP_RANK + k＝k 位） */
 } PINBALLASK;
+enum {
+	REPSTEP_ORDER = 0,						/* 順番で流しますか */
+	REPSTEP_RANDOM,							/* ランダムで流しますか */
+	REPSTEP_RANKASK,						/* 順位を指定しますか（はい＝1 位から順に聞く） */
+	REPSTEP_STOP,							/* 止めますか（デモしない） */
+	REPSTEP_RANK = 10,						/* REPSTEP_RANK + k：k 位を繰り返しますか（k=1〜PBR_KEEP_MAX） */
+};
 static std::map<DWORD, PINBALLASK> s_mapAsk;
 
 static std::vector<PINBALLTABLE> s_aTable;
@@ -152,11 +182,12 @@ static std::vector<PINBALLTABLE> s_aTable;
 /* ========================================================================= */
 
 /* 台NPC（台詞 "@i<番号>"）の設定をサブゲーム情報から読む。台でない（番号が無い・情報が無い・種別が違う）なら FALSE */
+static BOOL BoardInfoOK(int nNo);
 static BOOL LoadParam(PCHARINFO pNpc, PINBALLPARAM *pParam)
 {
 	SUBGAME_PINBALLINFO Info;
 	PSUBGAMEINFO pSub;
-	int nNo;
+	int nNo, i;
 
 	if ((pNpc == NULL) || (pNpc->byNpcType == NPCTYPE_INIT) || (pNpc->pszNpcSpeech == NULL)) {
 		return FALSE;
@@ -186,7 +217,43 @@ static BOOL LoadParam(PCHARINFO pNpc, PINBALLPARAM *pParam)
 		pParam->nArt		= Info.byArt;
 		pParam->nPair		= Info.byPair;
 		pParam->nVsSec		= Info.wVsSec;
+		pParam->nBoard		= -1;
+		/* 選べる盤：サブゲーム情報が無い・ピンボールでない欄は飛ばして詰める */
+		for (i = 0; i < Info.byBoardCount; i ++) {
+			if (BoardInfoOK ((int)Info.awBoardInfo[i])) {
+				pParam->aBoard[pParam->nBoards].nInfo = (int)Info.awBoardInfo[i];
+				strncpy (pParam->aBoard[pParam->nBoards].szName, Info.aszBoardName[i], PINBALLINFO_BOARDNAME - 1);
+				pParam->nBoards ++;
+			}
+		}
 	}
+	return TRUE;
+}
+
+/* 盤の設定のサブゲーム情報（byType 6）として使える番号か */
+static BOOL BoardInfoOK(int nNo)
+{
+	PSUBGAMEINFO pSub;
+
+	if ((nNo < 0) || (nNo >= g_aSubaGameInfo.GetSize ())) {
+		return FALSE;
+	}
+	pSub = g_aSubaGameInfo[nNo];
+	return (pSub != NULL) && (pSub->byType == SUBGAMEID_PINBALL) && (pSub->pInfo != NULL);
+}
+
+/* 盤 nNo の形・物理と絵のセット番号を読む（範囲に丸めた値）。使えない番号なら FALSE */
+static BOOL LoadBoard(int nNo, PinballShape *pShape, int *pnArt)
+{
+	SUBGAME_PINBALLINFO Info;
+
+	if (!BoardInfoOK (nNo)) {
+		return FALSE;
+	}
+	memcpy (&Info, g_aSubaGameInfo[nNo]->pInfo, sizeof (Info));
+	PinballInfoClamp (&Info);
+	PinballInfoToShape (&Info, pShape);
+	*pnArt = Info.byArt;
 	return TRUE;
 }
 
@@ -216,10 +283,13 @@ static void VsClear(PINBALLTABLE &Table)
 
 /* ゲームの結果（得点・勝敗・連勝）。ゲームが終わる時に必ずここを通る。記録（ランキング）はここで足す：
    ひとり用のゲームオーバーの得点→ハイスコア、対戦の勝ちの連勝数（2 以上）→連勝記録（同じ名前は良い方だけ残るので、勝つたびに足してよい） */
+static void ReplaySave(const PINBALLRESULT &R);
+
 static void FinishResult(const PINBALLRESULT &R)
 {
 	if (R.nKind == PBRESULT_SOLO) {
 		PinballRecordScore (R.szName, R.dwScore);
+		ReplaySave (R);			/* リプレイは、ランキングとは別に、リプレイ自身の上位 10 件に入るかで保存する */
 	} else if (R.nKind == PBRESULT_WIN) {
 		PinballRecordStreak (R.szName, (DWORD)R.nStreak);
 	}
@@ -240,7 +310,33 @@ static void ReportResult(const PINBALLTABLE &Table, PCHARINFO pChar, int nKind, 
 	R.nStreak = nStreak;
 	R.dwNpc = Table.dwNpc;
 	R.nInfo = Table.Param.nInfo;
+	R.pTable = &Table;
 	FinishResult (R);
+}
+
+/* ひとり用のゲームのリプレイを保存する（リプレイの上位 10 件に入る時）。盤の種類（盤番号・絵・設定・形）と物理の版も記録する。
+   入力が多すぎる・再生して得点が合わない記録は保存しない（PinballReplayAdd が確かめる） */
+static void ReplaySave(const PINBALLRESULT &R)
+{
+	const PINBALLTABLE *pT = R.pTable;
+	PinballReplayData D;
+
+	if ((pT == NULL) || pT->Rec.bOverflow || pT->Rec.aKey.empty () || pT->Game.bVs || (pT->Game.nPhase != PB_PHASE_OVER)) {
+		return;
+	}
+	D.nPhysVer = PB_PHYSICS_VER;
+	D.nGame = PBR_GAME_PINBALL;
+	strncpy (D.szName, R.szName, sizeof (D.szName) - 1);
+	D.szName[sizeof (D.szName) - 1] = 0;
+	PinballReplayDateString (D.szDate, sizeof (D.szDate));
+	D.dwScore = R.dwScore;
+	D.dwSeed = pT->Game.nSeed;
+	D.nBoard = PinballBoardKey (pT->Param.nBoard, R.nInfo);		/* 選んで確定した盤の番号（盤を選んでいなければ台自身） */
+	D.nArt = pT->Param.nArt;
+	D.Cfg = pT->Game.Cfg;
+	D.Shape = pT->Game.Tbl.Shape;
+	D.aKey = pT->Rec.aKey;
+	PinballReplayAdd (D);
 }
 
 static PCHARINFO SeatChar(const PINBALLTABLE &Table)
@@ -313,6 +409,10 @@ static int CountRemain(const PINBALLTABLE &Table)
 }
 
 static DWORD FindPartnerNpc(PCHARINFO pNpc, const PINBALLPARAM &Param);
+static void AskBoard(PCHARINFO pChar, PCHARINFO pNpc, const PINBALLPARAM &Param, BOOL bCoinUsed, int nIdx);
+static void BoardRestoreOwn(PINBALLTABLE &Table);
+static void BoardAnswer(PCHARINFO pChar, PCHARINFO pNpc, const PINBALLASK &Ask, BOOL bYes);
+static BOOL ResolveBoardInfo(PCHARINFO pChar, PCHARINFO pNpc, PINBALLPARAM *pParam, BOOL bCoinUsed, int *pnBoard);
 
 /* 得点の帯を出す側。ペアの台は、隣の台の盤に重ならないよう、左の台は左・右の台は右に出す（台の設定の帯の側より優先）。ペアが無ければ台の設定どおり */
 static int BandSide(const PINBALLTABLE &Table, PCHARINFO pNpc)
@@ -335,18 +435,22 @@ static int BandSide(const PINBALLTABLE &Table, PCHARINFO pNpc)
 /* 台の状態のパケットを作る。byKind: FULL=状態 OVER=終わり（本人向け） NONE=消す。byMine は送る相手ごとに書き換える */
 static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf, BOOL bFlash)
 {
-	const PinballGame &g = Table.Game;
+	BOOL bRep = Table.bIdle && Table.Rep.bOn && (byKind == PINBALLSTATE_FULL);		/* リプレイ再生中の台（遊んでいる台と同じに送る） */
+	const PinballGame &g = bRep ? Table.Rep.Game : Table.Game;
+	const PinballConfig &Cf = bRep ? Table.Rep.Game.Cfg : Table.Param.Cfg;		/* 再生は記録した盤の設定 */
+	const PinballShape &Shp = bRep ? Table.Rep.Game.Tbl.Shape : Table.Param.Shape;
+	const int nArtNo = bRep ? Table.Rep.nArt : Table.Param.nArt;
 	CMDPARA_PINBALLSTATE Head;
 	PCHARINFO pNpc = NpcOf (Table);
-	BOOL bIdle = Table.bIdle && (byKind != PINBALLSTATE_OVER);
+	BOOL bIdle = Table.bIdle && !bRep && (byKind != PINBALLSTATE_OVER);
 	int nX, nY;
 
 	ZeroMemory (&Head, sizeof (Head));
 	Head.byCmd		= CMD_PINBALLSTATE;
 	Head.byKind		= byKind;
 	Head.bySide		= (BYTE)BandSide (Table, pNpc);
-	Head.byIdle		= (BYTE)(bIdle ? PINBALLIDLE_ON : 0);
-	Head.byOver		= (BYTE)((bIdle && Table.bOverShow) ? 1 : 0);
+	Head.byIdle		= (BYTE)(bIdle ? PINBALLIDLE_ON : bRep ? (PINBALLIDLE_ON | PINBALLIDLE_REPLAY) : 0);
+	Head.byOver		= (BYTE)(bRep ? (Table.Rep.bDone ? 1 : 0) : (bIdle && Table.bOverShow) ? 1 : 0);
 	Head.byPhase	= (BYTE)g.nPhase;
 	Head.byBalls	= (BYTE)g.nBallsLeft;
 	Head.byTargets	= (BYTE)g.nTargetMask;
@@ -354,8 +458,8 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 	Head.byCombo	= (BYTE)((g.nCombo > 255) ? 255 : g.nCombo);
 	Head.byAngL		= (BYTE)g.nAngL;
 	Head.byAngR		= (BYTE)g.nAngR;
-	Head.byHeld		= (BYTE)((g.bHoldL ? 1 : 0) | (g.bHoldR ? 2 : 0) | (Table.bCharging ? 4 : 0));
-	Head.byCharge	= (BYTE)(Table.bCharging ? PinballGame::ChargePercent ((int)(g_dwTime - Table.dwChargeStart)) : 0);
+	Head.byHeld		= (BYTE)((g.bHoldL ? 1 : 0) | (g.bHoldR ? 2 : 0) | ((bRep ? Table.Rep.bCharging : Table.bCharging) ? 4 : 0));
+	Head.byCharge	= (BYTE)(bRep ? Table.Rep.ChargePercent () : Table.bCharging ? PinballGame::ChargePercent ((int)(g_dwTime - Table.dwChargeStart)) : 0);
 	Head.bySave		= (BYTE)((g.nSaveSteps + PB_STEP_HZ - 1) / PB_STEP_HZ);
 	Head.nBallX		= g.nX;
 	Head.nBallY		= g.nY;
@@ -366,14 +470,14 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 	Head.dwStep		= g.dwStep;
 	Head.dwAck		= Table.dwAck;
 	/* 台の設定（クライアントの先読み・帯・座る場所の判定用。待機中も同じ） */
-	Head.byBallsMax		= (BYTE)Table.Param.Cfg.nBalls;
-	Head.bySaveSecMax	= (BYTE)(Table.Param.Cfg.nSaveMs / 1000);
+	Head.byBallsMax		= (BYTE)Cf.nBalls;
+	Head.bySaveSecMax	= (BYTE)(Cf.nSaveMs / 1000);
 	Head.cSeatDx		= (signed char)Table.Param.nSdx;
 	Head.cSeatDy		= (signed char)Table.Param.nSdy;
-	Head.wComboMs		= (WORD)Table.Param.Cfg.nComboMs;
-	Head.wScoreBumper	= (WORD)Table.Param.Cfg.nScoreBumper;
-	Head.wScoreTarget	= (WORD)Table.Param.Cfg.nScoreTarget;
-	Head.wScoreBonus	= (WORD)Table.Param.Cfg.nScoreBonus;
+	Head.wComboMs		= (WORD)Cf.nComboMs;
+	Head.wScoreBumper	= (WORD)Cf.nScoreBumper;
+	Head.wScoreTarget	= (WORD)Cf.nScoreTarget;
+	Head.wScoreBonus	= (WORD)Cf.nScoreBonus;
 	/* 対戦（待機中・終わりの本人向けは対戦なし。連勝は席の人の分） */
 	if (!bIdle) {
 		Head.byStreak	= (BYTE)((Table.nWinStreak > 255) ? 255 : Table.nWinStreak);
@@ -411,14 +515,14 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 	memcpy (&aBuf[0], &Head, sizeof (Head));
 	/* 盤の形（配置・物理）と絵のセット。既定のままで絵が 0 番なら付けない（今までと同じ大きさ。付いていなければ、クライアントは既定の形で先読みする）。
 	   消す通知（NONE）には付けない。パケットに付けるのは、台の今の設定（Table.Param。遊んでいる間は変わらない） */
-	if ((byKind != PINBALLSTATE_NONE) && (!PinballShapeIsDefault (Table.Param.Shape) || (Table.Param.nArt != 0))) {
+	if ((byKind != PINBALLSTATE_NONE) && (!PinballShapeIsDefault (Shp) || (nArtNo != 0))) {
 		CMDPARA_PINBALLSHAPE Sh;
-		const PinballShape &S = Table.Param.Shape;
+		const PinballShape &S = Shp;
 		int i;
 
 		ZeroMemory (&Sh, sizeof (Sh));
 		Sh.byVersion	= PINBALLSHAPE_VERSION;
-		Sh.byArt		= (BYTE)Table.Param.nArt;
+		Sh.byArt		= (BYTE)nArtNo;
 		Sh.wGravity		= (WORD)S.nGravity;		Sh.wEWall		= (WORD)S.nEWall;		Sh.wEArch		= (WORD)S.nEArch;
 		Sh.wETarget		= (WORD)S.nETarget;		Sh.wEBumper		= (WORD)S.nEBumper;		Sh.wEFlipper	= (WORD)S.nEFlipper;
 		Sh.wBumperKick	= (WORD)S.nBumperKick;	Sh.wFlipPower	= (WORD)S.nFlipPower;	Sh.wLaunchPct	= (WORD)S.nLaunchPct;
@@ -434,6 +538,26 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 		}
 		aBuf.resize (sizeof (Head) + sizeof (Sh));
 		memcpy (&aBuf[sizeof (Head)], &Sh, sizeof (Sh));
+	}
+	/* リプレイ再生中：一番末尾に再生の情報（順位・名前・日時）を付ける。古いクライアントは形の位置が変わらないので影響を受けない */
+	if (bRep) {
+		CMDPARA_PINBALLREPLAY Rp;
+		std::string strName = RecordShortName (Table.Rep.szName);
+		size_t nLen = strName.size ();
+
+		ZeroMemory (&Rp, sizeof (Rp));
+		Rp.byVersion = PINBALLREPLAY_VERSION;
+		Rp.byRank = (BYTE)Table.Rep.nRank;
+		if (nLen > PINBALLREPLAY_NAME - 1) {
+			nLen = PINBALLREPLAY_NAME - 1;
+			while ((nLen > 0) && (((BYTE)strName[nLen] & 0xC0) == 0x80)) {
+				nLen --;		/* UTF-8 の文字の途中で切らない */
+			}
+		}
+		memcpy (Rp.szName, strName.c_str (), nLen);
+		strncpy (Rp.szDate, Table.Rep.szDate, PINBALLREPLAY_DATE - 1);
+		aBuf.resize (aBuf.size () + sizeof (Rp));
+		memcpy (&aBuf[aBuf.size () - sizeof (Rp)], &Rp, sizeof (Rp));
 	}
 }
 
@@ -461,7 +585,7 @@ static BYTE SendStateTo(const PINBALLTABLE &Table, PCHARINFO pChar, std::vector<
 	if ((pHead->byKind == PINBALLSTATE_FULL) && (pHead->byIdle & PINBALLIDLE_ON)) {
 		byFlag = SeatFlag (Table, pChar);
 	}
-	pHead->byIdle = (BYTE)((pHead->byIdle & PINBALLIDLE_ON) | byFlag);
+	pHead->byIdle = (BYTE)((pHead->byIdle & (PINBALLIDLE_ON | PINBALLIDLE_REPLAY)) | byFlag);
 	SendCmdPINBALLSTATE (pChar->pID, &aBuf[0], (DWORD)aBuf.size ());
 	return byFlag;
 }
@@ -482,6 +606,7 @@ static void SendTable(int nTable, BYTE byKind, PCHARINFO pSkip = NULL)
 		Table.aWatch[i].byFlag = SendStateTo (Table, pChar, aBuf);
 	}
 	Table.Game.nFlash = 0;
+	Table.Rep.Game.nFlash = 0;
 	Table.dwLastSend = g_dwTime;
 }
 
@@ -626,6 +751,10 @@ static void ToIdle(int nTable, BOOL bOver)
 	Table.dwOverTime = g_dwTime;
 	Table.bCharging = FALSE;
 	VsClear (Table);		/* 席を立つ・負け・ひとり用の結果で連勝は 0 に戻る */
+	Table.Rec.Clear ();
+	Table.Rep.Stop ();
+	Table.bRepWant = TRUE;		/* 席を立った後は、見ている人がいればリプレイを始める（字を出している間は待つ） */
+	BoardRestoreOwn (Table);		/* 待機中の台は、選んだ盤ではなく台自身の形・絵に戻す */
 	Table.Game.Start (&Table.Param.Cfg, &Table.Param.Shape);
 }
 
@@ -640,6 +769,7 @@ static void EndVs(int nTable, PCHARINFO pSkip)
 	Table.bCount = FALSE;
 	Table.nCountSent = 0;
 	Table.bCharging = FALSE;
+	Table.Rec.Clear ();		/* 対戦の入力はリプレイにしない（ここから先のひとり用の記録だけ） */
 	Table.Game.Start (&Table.Param.Cfg, &Table.Param.Shape);
 	Table.dwLastTick = g_dwTime;
 	SendTable (nTable, PINBALLSTATE_FULL, pSkip);
@@ -864,6 +994,212 @@ int PinballIdleCount(void)
 	return (int)s_aTable.size () - PinballSeatCount ();
 }
 
+/* ペアの台（先に遊んでいる人がいて、乱入を受けられる状態）が遊んでいる盤の見分け（PinballBoardKey）。いなければ -1 */
+static int PartnerPlayingBoard(PCHARINFO pNpc, const PINBALLPARAM &Param)
+{
+	DWORD dwPartnerNpc = FindPartnerNpc (pNpc, Param);
+	int nPartner;
+
+	if (dwPartnerNpc == PINBALL_NOCHAR) {
+		return -1;
+	}
+	nPartner = FindTable (dwPartnerNpc, pNpc->dwMapID);
+	if ((nPartner < 0) || s_aTable[nPartner].bVs || s_aTable[nPartner].bIdle || (SeatChar (s_aTable[nPartner]) == NULL)) {
+		return -1;
+	}
+	return PinballBoardKey (s_aTable[nPartner].Param.nBoard, s_aTable[nPartner].Param.nInfo);
+}
+
+/* 盤のメニューの問い（nIdx 番目の盤で遊ぶか。「はい・いいえ」を順に聞く。いいえで次の盤）。ペアの台の先客が遊んでいる盤には目印を付ける */
+static void AskBoard(PCHARINFO pChar, PCHARINFO pNpc, const PINBALLPARAM &Param, BOOL bCoinUsed, int nIdx)
+{
+	PINBALLASK Ask;
+	char szLabel[PINBALLINFO_BOARDNAME + 8];
+	char szAsk[240];
+	BOOL bLast = (nIdx + 1 >= Param.nBoards);
+
+	memset (&Ask, 0, sizeof (Ask));
+	Ask.dwNpc = pNpc->dwTblID;
+	Ask.dwTime = g_dwTime;
+	Ask.bCoinUsed = bCoinUsed;
+	Ask.bBoardAsk = TRUE;
+	Ask.nBoardIdx = nIdx;
+	Ask.nBoard = -1;
+	s_mapAsk[pChar->dwTblID] = Ask;
+	PinballBoardLabel (Param.aBoard[nIdx].szName, nIdx, szLabel, sizeof (szLabel));
+	sprintf (szAsk, "盤を選びます（%d/%d）。「%s」%sで遊びますか？（「いいえ」で%s）@y", nIdx + 1, Param.nBoards, szLabel,
+		(PartnerPlayingBoard (pNpc, Param) == Param.aBoard[nIdx].nInfo) ? "（遊んでいる盤）" : "",
+		bLast ? "座るのをやめます" : "次の盤");
+	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szAsk);
+}
+
+/* 選べる盤の確定（座る時に PinballSit が 1 か所だけ呼ぶ。盤の選択はここに集めてある）。
+   *pnBoard は選んだ盤（選べる盤の並びの添字。-1=まだ選んでいない）。
+   ・選べる盤が 2 件以上で未選択：盤のメニューの最初の問いを出して FALSE（呼んだ側は座るのをやめる。答えは PinballAnswer→BoardAnswer が PinballSit をやり直す）
+   ・1 件なら自動でその盤。0 件なら何もしない（今まで通り、台自身の設定）
+   ・選んだ盤が決まったら、台の設定 *pParam の盤の見分け（nBoard＝盤のサブゲーム情報の番号）・形（Shape）・絵（nArt）をその盤のものにして TRUE。
+     この 1 ゲームがどの盤の設定で始まったかは、始まった台の Table.Param（nBoard・Shape・nArt）を見ればよい */
+static BOOL ResolveBoardInfo(PCHARINFO pChar, PCHARINFO pNpc, PINBALLPARAM *pParam, BOOL bCoinUsed, int *pnBoard)
+{
+	PinballShape BoardShape;
+	int nBoardArt;
+
+	if ((*pnBoard < 0) || (*pnBoard >= pParam->nBoards)) {
+		*pnBoard = -1;
+		if (pParam->nBoards >= 2) {
+			AskBoard (pChar, pNpc, *pParam, bCoinUsed, 0);
+			return FALSE;
+		}
+		if (pParam->nBoards == 1) {
+			*pnBoard = 0;
+		}
+	}
+	if (*pnBoard >= 0) {
+		if (LoadBoard (pParam->aBoard[*pnBoard].nInfo, &BoardShape, &nBoardArt)) {
+			pParam->nBoard = pParam->aBoard[*pnBoard].nInfo;
+			pParam->Shape = BoardShape;
+			pParam->nArt = nBoardArt;
+		} else {
+			*pnBoard = -1;		/* 盤の情報が消えていた：この台自身の設定で始める */
+		}
+	}
+	return TRUE;
+}
+
+/* 盤のメニューへの答え（PinballAnswer から）。はい=その盤で座る（このあと乱入の問いなどが続くことがある）、いいえ=次の盤。最後の盤でもいいえなら座らない */
+static void BoardAnswer(PCHARINFO pChar, PCHARINFO pNpc, const PINBALLASK &Ask, BOOL bYes)
+{
+	PINBALLPARAM Param;
+
+	if (!LoadParam (pNpc, &Param) || (Ask.nBoardIdx < 0) || (Ask.nBoardIdx >= Param.nBoards)) {
+		return;
+	}
+	if (bYes) {
+		PinballSit (pChar, pNpc, Ask.bCoinUsed, 0, Ask.nBoardIdx);
+	} else if (Ask.nBoardIdx + 1 < Param.nBoards) {
+		AskBoard (pChar, pNpc, Param, Ask.bCoinUsed, Ask.nBoardIdx + 1);
+	} else {
+		SendCmdSYSMSG (pChar->pID, "盤を選ばなかったので、座りませんでした。");
+	}
+}
+
+/* 席が空いた台を、台自身の設定（形・絵）に戻す（遊んでいる間だけ選んだ盤の設定が入っている） */
+static void BoardRestoreOwn(PINBALLTABLE &Table)
+{
+	PINBALLPARAM Np;
+
+	if (LoadParam (NpcOf (Table), &Np)) {
+		Table.Param = Np;
+	} else {
+		Table.Param.nBoard = -1;
+	}
+}
+
+static void ReplayAnswer(PCHARINFO pChar, PCHARINFO pNpc, int nStep, BOOL bYes);
+
+/* ---- リプレイの順番のメニュー（台ごと。座る場所以外で台NPCに話しかけると出る。座る・コインの処理とは無関係） ----
+   「はい・いいえ」しか無いので、順番→ランダム→順位指定→停止の順に聞く（盤のメニューと同じ作り）。順位指定は、はいの後に 1 位から順に聞く */
+static void ReplayAsk(PCHARINFO pChar, PCHARINFO pNpc, int nStep)
+{
+	PINBALLASK Ask;
+	char szAsk[160];
+
+	memset (&Ask, 0, sizeof (Ask));
+	Ask.dwNpc = pNpc->dwTblID;
+	Ask.dwTime = g_dwTime;
+	Ask.bRepAsk = TRUE;
+	Ask.nRepStep = nStep;
+	s_mapAsk[pChar->dwTblID] = Ask;
+	if (nStep >= REPSTEP_RANK) {
+		sprintf (szAsk, "%d位のリプレイを繰り返し流しますか？（「いいえ」で次の順位）@y", nStep - REPSTEP_RANK);
+	} else if (nStep == REPSTEP_ORDER) {
+		int nRank = 1, nMode = PinballReplayGetMode (pNpc->dwTblID, pNpc->dwMapID, &nRank);
+		char szNow[48];
+
+		if (nMode == PBREPLAY_MODE_RANDOM)		strcpy (szNow, "ランダム");
+		else if (nMode == PBREPLAY_MODE_RANK)	sprintf (szNow, "%d位を繰り返し", nRank);
+		else if (nMode == PBREPLAY_MODE_STOP)	strcpy (szNow, "停止");
+		else									strcpy (szNow, "順番");
+		sprintf (szAsk, "この台のリプレイの流し方を選びます（今は「%s」）。上位から順番に流しますか？（「いいえ」で次の選択肢）@y", szNow);
+	} else if (nStep == REPSTEP_RANDOM) {
+		strcpy (szAsk, "ランダムに流しますか？（「いいえ」で次の選択肢）@y");
+	} else if (nStep == REPSTEP_RANKASK) {
+		strcpy (szAsk, "順位を指定して、同じリプレイを繰り返し流しますか？（「いいえ」で次の選択肢）@y");
+	} else {
+		strcpy (szAsk, "リプレイを止めますか？（止めると、この台ではリプレイを流しません）@y");
+	}
+	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szAsk);
+}
+
+/* 答え：はい＝その順番に決めて（待機中なら流し始めて）終わり。いいえ＝次の選択肢（最後もいいえなら変えない） */
+static void ReplayAnswer(PCHARINFO pChar, PCHARINFO pNpc, int nStep, BOOL bYes)
+{
+	int nMode, nRank = 0, nNext = -1;
+	char szMsg[96];
+
+	if (!PinballIsTableNpc (pNpc) || (pChar->dwMapID != pNpc->dwMapID) || (abs ((int)pChar->dwX - (int)pNpc->dwX) > 2) || (abs ((int)pChar->dwY - (int)pNpc->dwY) > 2)) {
+		return;		/* 台の近くを離れた */
+	}
+	if (!bYes) {
+		if (nStep == REPSTEP_ORDER)			nNext = REPSTEP_RANDOM;
+		else if (nStep == REPSTEP_RANDOM)	nNext = REPSTEP_RANKASK;
+		else if (nStep == REPSTEP_RANKASK)	nNext = REPSTEP_STOP;
+		else if ((nStep >= REPSTEP_RANK) && (nStep - REPSTEP_RANK < PinballReplayCount ()) && (nStep - REPSTEP_RANK < PBR_KEEP_MAX)) {
+			nNext = nStep + 1;
+		}
+		if (nNext >= 0) {
+			ReplayAsk (pChar, pNpc, nNext);
+		} else {
+			SendCmdSYSMSG (pChar->pID, "リプレイの流し方は変えませんでした。");
+		}
+		return;
+	}
+	if (nStep == REPSTEP_RANKASK) {
+		ReplayAsk (pChar, pNpc, REPSTEP_RANK + 1);
+		return;
+	}
+	if (nStep >= REPSTEP_RANK) {
+		nMode = PBREPLAY_MODE_RANK;
+		nRank = nStep - REPSTEP_RANK;
+		sprintf (szMsg, "リプレイを%d位の繰り返しにしました。", nRank);
+	} else if (nStep == REPSTEP_RANDOM) {
+		nMode = PBREPLAY_MODE_RANDOM;
+		strcpy (szMsg, "リプレイをランダムにしました。");
+	} else if (nStep == REPSTEP_STOP) {
+		nMode = PBREPLAY_MODE_STOP;
+		strcpy (szMsg, "リプレイを止めました。");
+	} else {
+		nMode = PBREPLAY_MODE_ORDER;
+		strcpy (szMsg, "リプレイを上位から順番にしました。");
+	}
+	PinballReplayStartAt (pNpc->dwTblID, pNpc->dwMapID, nMode, nRank);
+	SendCmdSYSMSG (pChar->pID, szMsg);
+}
+
+BOOL PinballReplayTalk(PCHARINFO pChar, PCHARINFO pNpc)
+{
+	int anIdx[PBR_KEEP_MAX];
+
+	if (!PinballIsTableNpc (pNpc) || (pChar->byNpcType != NPCTYPE_INIT)) {
+		return FALSE;
+	}
+	if (OnSeatCell (pChar, pNpc)) {
+		return FALSE;		/* 座る場所のマス：今まで通り座る（PinballSit） */
+	}
+	/* 台の近く（2 マス以内・同じ空間）の、どこにも座っていない人だけ。それ以外は何も起きない（今まで通り） */
+	if (PinballIsSeated (pChar) || PuzzleIsSeated (pChar) || MazeIsSeated (pChar) || JanIsSeated (pChar) ||
+		(pChar->dwMapID != pNpc->dwMapID) || !IsSameSpace (pNpc, pChar) ||
+		(abs ((int)pChar->dwX - (int)pNpc->dwX) > 2) || (abs ((int)pChar->dwY - (int)pNpc->dwY) > 2)) {
+		return TRUE;
+	}
+	if (PinballReplayPlaylist (anIdx, NULL, PBR_KEEP_MAX) <= 0) {
+		SendCmdSYSMSG (pChar->pID, "リプレイはまだありません。");
+		return TRUE;
+	}
+	ReplayAsk (pChar, pNpc, REPSTEP_ORDER);
+	return TRUE;
+}
+
 /* 「乱入しますか？」「乱入されてもよいですか？」への答え（CMD_TALKANSWER から。問いを出していなければ FALSE） */
 BOOL PinballAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
 {
@@ -884,9 +1220,17 @@ BOOL PinballAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
 		return TRUE;
 	}
 	pNpc = g_aCharInfo[dwNpcTblID];
+	if (Ask.bBoardAsk) {
+		BoardAnswer (pChar, pNpc, Ask, bYes);		/* 盤のメニューへの答え */
+		return TRUE;
+	}
+	if (Ask.bRepAsk) {
+		ReplayAnswer (pChar, pNpc, Ask.nRepStep, bYes);		/* リプレイの順番のメニューへの答え（座らない） */
+		return TRUE;
+	}
 	/* 座る条件は PinballSit が改めて確かめる（その間に台が使われた・立つ場所を離れた時は座らない）。
 	   乱入の問い：はい=乱入、いいえ=ひとりで。乱入されてもよいかの問い：はい=乱入OK、いいえ=乱入NG */
-	PinballSit (pChar, pNpc, Ask.bCoinUsed, Ask.bAllowAsk ? (bYes ? 3 : 4) : (bYes ? 1 : 2));
+	PinballSit (pChar, pNpc, Ask.bCoinUsed, Ask.bAllowAsk ? (bYes ? 3 : 4) : (bYes ? 1 : 2), Ask.nBoard);
 	return TRUE;
 }
 
@@ -953,7 +1297,7 @@ BOOL PinballUseItem(PCHARINFO pChar, WORD wItem)
 	return FALSE;
 }
 
-void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
+void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice, int nBoard)
 {
 	PINBALLPARAM Param;
 	int i, nTable, nPartner = -1;
@@ -983,6 +1327,10 @@ void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
 		SendCmdSYSMSG (pChar->pID, "コインを使って始めます。コマンドの道具からコインを使ってください。");
 		return;
 	}
+	/* 選べる盤の確定（メニューを出した時は、答えが来てからやり直す） */
+	if (!ResolveBoardInfo (pChar, pNpc, &Param, bCoinUsed, &nBoard)) {
+		return;
+	}
 	/* ペアの台でひとりが遊んでいれば、対戦になる */
 	dwPartnerNpc = FindPartnerNpc (pNpc, Param);
 	if (dwPartnerNpc != PINBALL_NOCHAR) {
@@ -990,6 +1338,10 @@ void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
 		if ((nPartner >= 0) && (s_aTable[nPartner].bVs || s_aTable[nPartner].bIdle || (SeatChar (s_aTable[nPartner]) == NULL))) {
 			nPartner = -1;
 		}
+	}
+	/* 先に遊んでいる人と違う盤を選んだ時は、乱入の問いは出さず、それぞれの台でひとり用に遊ぶ */
+	if ((nPartner >= 0) && !PinballBoardMatch (Param.nBoard, Param.nInfo, s_aTable[nPartner].Param.nBoard, s_aTable[nPartner].Param.nInfo)) {
+		nPartner = -1;
 	}
 	/* ペアの台があるのに乱入できない（ひとりで遊んでいる人が乱入NGを選んでいる）時は、対戦にならない */
 	if ((nPartner >= 0) && !s_aTable[nPartner].bAllowVs) {
@@ -1004,10 +1356,12 @@ void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
 		char szAsk[160];
 		PCHARINFO pOther = SeatChar (s_aTable[nPartner]);
 
+		memset (&Ask, 0, sizeof (Ask));
 		Ask.dwNpc = pNpc->dwTblID;
 		Ask.dwTime = g_dwTime;
 		Ask.bCoinUsed = bCoinUsed;
 		Ask.bAllowAsk = FALSE;
+		Ask.nBoard = nBoard;
 		s_mapAsk[pChar->dwTblID] = Ask;
 		sprintf (szAsk, "%sさんが遊んでいます。乱入して対戦しますか？（「いいえ」でひとりで遊びます）@y", pOther ? pOther->szName : "だれか");
 		SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szAsk);
@@ -1017,10 +1371,12 @@ void PinballSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed, int nChoice)
 	if ((nPartner < 0) && (nChoice == 0) && (Param.nPair > 0) && (FindPartnerNpc (pNpc, Param) != PINBALL_NOCHAR)) {
 		PINBALLASK Ask;
 
+		memset (&Ask, 0, sizeof (Ask));
 		Ask.dwNpc = pNpc->dwTblID;
 		Ask.dwTime = g_dwTime;
 		Ask.bCoinUsed = bCoinUsed;
 		Ask.bAllowAsk = TRUE;
+		Ask.nBoard = nBoard;
 		s_mapAsk[pChar->dwTblID] = Ask;
 		SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, "遊んでいる途中で乱入されてもよいですか？（「いいえ」だと乱入されずにひとりで遊べます）@y");
 		return;
@@ -1144,20 +1500,22 @@ void PinballKey(PCHARINFO pChar, BYTE byKey, DWORD dwSerial)
 	PINBALLTABLE &Table = s_aTable[nTable];
 	PinballGame &g = Table.Game;
 	switch (byKey) {
-	case PINBALLKEY_LEFT_DOWN:	g.SetFlipper (0, 1);	bSend = TRUE;	break;
-	case PINBALLKEY_LEFT_UP:	g.SetFlipper (0, 0);	bSend = TRUE;	break;
-	case PINBALLKEY_RIGHT_DOWN:	g.SetFlipper (1, 1);	bSend = TRUE;	break;
-	case PINBALLKEY_RIGHT_UP:	g.SetFlipper (1, 0);	bSend = TRUE;	break;
+	case PINBALLKEY_LEFT_DOWN:	g.SetFlipper (0, 1);	Table.Rec.Add (g.dwStep, PBR_KEY_LEFT_DOWN, 0);		bSend = TRUE;	break;
+	case PINBALLKEY_LEFT_UP:	g.SetFlipper (0, 0);	Table.Rec.Add (g.dwStep, PBR_KEY_LEFT_UP, 0);		bSend = TRUE;	break;
+	case PINBALLKEY_RIGHT_DOWN:	g.SetFlipper (1, 1);	Table.Rec.Add (g.dwStep, PBR_KEY_RIGHT_DOWN, 0);	bSend = TRUE;	break;
+	case PINBALLKEY_RIGHT_UP:	g.SetFlipper (1, 0);	Table.Rec.Add (g.dwStep, PBR_KEY_RIGHT_UP, 0);		bSend = TRUE;	break;
 	case PINBALLKEY_LAUNCH_DOWN:
 		if ((g.nPhase == PB_PHASE_READY) && !Table.bCharging) {
 			Table.bCharging = TRUE;
 			Table.dwChargeStart = g_dwTime;
+			Table.Rec.Add (g.dwStep, PBR_KEY_LAUNCH_DOWN, 0);
 			bSend = TRUE;
 		}
 		break;
 	case PINBALLKEY_LAUNCH_UP:
 		if (Table.bCharging) {
 			Table.bCharging = FALSE;
+			Table.Rec.Add (g.dwStep, PBR_KEY_LAUNCH_UP, (int)(g_dwTime - Table.dwChargeStart));
 			if (g.Launch ((int)(g_dwTime - Table.dwChargeStart))) {
 				nEv |= PB_EV_LAUNCH;
 			}
@@ -1251,6 +1609,7 @@ static void IdleScan(void)
 				Table.dwOverTime = 0;
 				Table.dwOverScore = 0;
 				VsClear (Table);
+				Table.bRepWant = TRUE;		/* 近くに人がいる間は、リプレイを流す */
 				s_aTable.push_back (Table);
 				WatchRefresh ((int)s_aTable.size () - 1);
 			}
@@ -1276,6 +1635,47 @@ static void VsTimeUp(int nTable)
 		Leave (nOpp, TRUE, TRUE, FALSE);
 	} else if (nJudge == PB_VS_WIN_B) {
 		Leave (nTable, TRUE, TRUE, FALSE);
+	}
+}
+
+/* 待機中の台のリプレイ：始めたい時は次のを選んで始め、流している間は経過時間ぶん進めて見ている人へ送る。終わったら最後の盤面を残して止まる */
+static void ReplayProc(int nTable)
+{
+	PINBALLTABLE &Table = s_aTable[nTable];
+
+	if (!Table.bIdle) {
+		return;
+	}
+	if (!Table.Rep.bOn) {
+		const PinballReplayData *pD;
+		int nRank = 0;
+
+		if (!Table.bRepWant || Table.bOverShow) {
+			return;
+		}
+		Table.bRepWant = FALSE;
+		pD = PinballReplayPick (Table.dwNpc, Table.dwMapID, &nRank);
+		if (pD == NULL) {
+			return;
+		}
+		Table.Rep.Start (*pD, nRank);
+		Table.dwLastTick = g_dwTime;
+		SendTable (nTable, PINBALLSTATE_FULL);
+		return;
+	}
+	if (Table.Rep.bDone) {
+		return;
+	}
+	{
+		DWORD dwDt = (DWORD)(g_dwTime - Table.dwLastTick);
+		int nEv;
+
+		Table.dwLastTick = g_dwTime;
+		nEv = Table.Rep.Update (dwDt);
+		if ((nEv & (PB_EV_BUMPER | PB_EV_TARGET | PB_EV_BONUS | PB_EV_DRAIN | PB_EV_LAUNCH | PB_EV_NEXT | PB_EV_SAVE | PB_EV_STALL | PB_EV_OVER)) ||
+			((DWORD)(g_dwTime - Table.dwLastSend) >= PINBALL_SEND_MS)) {
+			SendTable (nTable, PINBALLSTATE_FULL);
+		}
 	}
 }
 
@@ -1330,6 +1730,8 @@ void PinballProc(void)
 			}
 			if (Table.aWatch.empty ()) {
 				s_aTable.erase (s_aTable.begin () + i);
+			} else {
+				ReplayProc (i);		/* 近くに人がいる間だけリプレイを進める（誰もいなければ表ごと消えて止まる） */
 			}
 			continue;
 		}
@@ -1387,6 +1789,46 @@ void PinballProc(void)
 	}
 }
 
+/* 指定の台（待機中のもの）で、指定の順番のリプレイを始める（S キーのメニューなどから。席に誰かいる・台が表に無い・リプレイが無い時は FALSE） */
+BOOL PinballReplayStartAt(DWORD dwNpc, DWORD dwMapID, int nMode, int nRank)
+{
+	int nTable = FindTable (dwNpc, dwMapID), nPickRank = 0;
+	const PinballReplayData *pD;
+
+	PinballReplaySetMode (dwNpc, dwMapID, nMode, nRank);		/* 順番は台ごとに覚える（台が表に無い・遊ばれている時も覚え、次に待機中になった時から効く） */
+	if ((nTable < 0) || !s_aTable[nTable].bIdle) {
+		return FALSE;
+	}
+	if (nMode == PBREPLAY_MODE_STOP) {
+		s_aTable[nTable].Rep.Stop ();		/* 流している途中でも止めて、待機中の台に戻す */
+		s_aTable[nTable].bRepWant = FALSE;
+		SendTable (nTable, PINBALLSTATE_FULL);
+		return FALSE;
+	}
+	pD = PinballReplayPick (dwNpc, dwMapID, &nPickRank);
+	if (pD == NULL) {
+		return FALSE;
+	}
+	s_aTable[nTable].Rep.Start (*pD, nPickRank);
+	s_aTable[nTable].bRepWant = FALSE;
+	s_aTable[nTable].dwLastTick = g_dwTime;
+	SendTable (nTable, PINBALLSTATE_FULL);
+	return TRUE;
+}
+
+/* 台のリプレイの様子（テスト用）。再生中か最後の盤面を残している間は順位（1〜）、そうでなければ 0。pbDone に終わったか、pdwStep に仮想のゲームのステップ数 */
+int PinballReplayTableState(DWORD dwNpc, DWORD dwMapID, BOOL *pbDone, DWORD *pdwStep)
+{
+	int nTable = FindTable (dwNpc, dwMapID);
+
+	if ((nTable < 0) || !s_aTable[nTable].bIdle || !s_aTable[nTable].Rep.bOn) {
+		return 0;
+	}
+	if (pbDone) *pbDone = s_aTable[nTable].Rep.bDone ? TRUE : FALSE;
+	if (pdwStep) *pdwStep = s_aTable[nTable].Rep.Game.dwStep;
+	return s_aTable[nTable].Rep.nRank;
+}
+
 void PinballOnLeave(PCHARINFO pChar)
 {
 	int nTable;
@@ -1409,6 +1851,7 @@ void PinballRecordClear(void)
 {
 	g_PinballScoreRec.Clear ();
 	g_PinballStreakRec.Clear ();
+	PinballReplayClear ();		/* リプレイも空にする（読み込みで入れ直す） */
 }
 
 int PinballRecordScore(LPCSTR pszName, DWORD dwScore)

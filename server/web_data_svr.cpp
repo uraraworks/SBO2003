@@ -2323,6 +2323,16 @@ static const DATAFIELD s_aFieldSgPinball[] = {
 	FLDA(SUBGAME_PINBALLINFO, awTargetX1,	"ターゲットの左端x",	FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。横線の左端の x。8〜139。0〜2=下側・3〜5=上側。既定 [28,66,104,28,66,104]"),
 	FLDA(SUBGAME_PINBALLINFO, awTargetX2,	"ターゲットの右端x",	FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。横線の右端の x。8〜139。左端より小さければ入れ替わる。既定 [44,82,120,44,82,120]"),
 	FLDA(SUBGAME_PINBALLINFO, awTargetY,	"ターゲットのy",		FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。盤の上端からのドット。20〜388。既定 [354,354,354,150,150,150]"),
+	FLD (SUBGAME_PINBALLINFO, byBoardCount,	"選べる盤の件数",		FT_U8, 0, "0〜8。0=今まで通り（メニューなし・この台自身の形・絵で始まる）。1=その盤の形・絵で始まる（メニューなし）。2 以上=座る時（コインを使う時・無料なら S キー）に盤のメニューが出て、選んだ盤の形・物理・絵でその 1 ゲームを始める（球数・得点・コイン・盤の位置などはこの台のまま）。メニューは「はい・いいえ」を順に聞く形（いいえで次の盤。最後でいいえなら座らない）。件数ぶんの awBoardInfo と szBoardName1〜8 を指定する"),
+	FLDA(SUBGAME_PINBALLINFO, awBoardInfo,	"盤の設定のサブゲーム情報の番号",	FT_U16ARR, WORD, 0, "8 個（必ず全部指定。使わない欄は 0）。盤の形・物理・絵が入っている subGame の番号（byType 6 のもの。この台自身の番号も可）。byBoardCount 件ぶんは、ピンボールの subGame の番号であること。同じ盤を選んだ 2 人（ペアの台）だけが乱入・対戦できる"),
+	{ "szBoardName1", "盤1の名前", FT_STR, offsetof(SUBGAME_PINBALLINFO, aszBoardName) + 0 * PINBALLINFO_BOARDNAME, PINBALLINFO_BOARDNAME, 0, "メニューに出す名前。全角 8 文字ほど（UTF-8 で最大 31 バイト）。空なら「盤1」" },
+	{ "szBoardName2", "盤2の名前", FT_STR, offsetof(SUBGAME_PINBALLINFO, aszBoardName) + 1 * PINBALLINFO_BOARDNAME, PINBALLINFO_BOARDNAME, 0, "同（空なら「盤2」）" },
+	{ "szBoardName3", "盤3の名前", FT_STR, offsetof(SUBGAME_PINBALLINFO, aszBoardName) + 2 * PINBALLINFO_BOARDNAME, PINBALLINFO_BOARDNAME, 0, "同（空なら「盤3」）" },
+	{ "szBoardName4", "盤4の名前", FT_STR, offsetof(SUBGAME_PINBALLINFO, aszBoardName) + 3 * PINBALLINFO_BOARDNAME, PINBALLINFO_BOARDNAME, 0, "同（空なら「盤4」）" },
+	{ "szBoardName5", "盤5の名前", FT_STR, offsetof(SUBGAME_PINBALLINFO, aszBoardName) + 4 * PINBALLINFO_BOARDNAME, PINBALLINFO_BOARDNAME, 0, "同（空なら「盤5」）" },
+	{ "szBoardName6", "盤6の名前", FT_STR, offsetof(SUBGAME_PINBALLINFO, aszBoardName) + 5 * PINBALLINFO_BOARDNAME, PINBALLINFO_BOARDNAME, 0, "同（空なら「盤6」）" },
+	{ "szBoardName7", "盤7の名前", FT_STR, offsetof(SUBGAME_PINBALLINFO, aszBoardName) + 6 * PINBALLINFO_BOARDNAME, PINBALLINFO_BOARDNAME, 0, "同（空なら「盤7」）" },
+	{ "szBoardName8", "盤8の名前", FT_STR, offsetof(SUBGAME_PINBALLINFO, aszBoardName) + 7 * PINBALLINFO_BOARDNAME, PINBALLINFO_BOARDNAME, 0, "同（空なら「盤8」）" },
 };
 
 static const DATAFIELD s_aFieldSgJanjan[] = {
@@ -2412,6 +2422,37 @@ static std::string EfcJson(PEFCINFO pEfc)
 /* JS（HTTP の受付）から呼ばれる												 */
 /* ------------------------------------------------------------------------- */
 static std::string s_strResult;
+
+/* サッカーの指示書（プレイヤーが登録する作戦表。保存と API は server/node/sbosvr_soccer_sheet.js、検証と試合での参照は SboSvrSoccerConfig.cpp） */
+/* 登録・更新の前の検証。通れば {"ok":true,"tactic":{正規化した作戦表}}、だめなら {"ok":false,"error":"理由"} */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSheetCheck(const char *pszName, const char *pszDesc, const char *pszTacticJson)
+{
+	std::string strOut;
+
+	if (SoccerSheetCheck(pszName, pszDesc, pszTacticJson, strOut)) {
+		s_strResult = "{\"ok\":true,\"tactic\":" + strOut + "}";
+	} else {
+		s_strResult = "{\"ok\":false,\"error\":" + JsonStr(strOut.c_str()) + "}";
+	}
+	return s_strResult.c_str();
+}
+
+/* 登録されている指示書の全部を試合側へ渡す（丸ごと入れ替え。再起動は要らない）。{"ok":true,"count":読めた数} か {"ok":false,"error":"理由"} */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSheetsLoad(const char *pszJson)
+{
+	std::string strErr;
+	int nCount = SoccerSheetLoad(pszJson, strErr);
+
+	if (nCount < 0) {
+		s_strResult = "{\"ok\":false,\"error\":" + JsonStr(strErr.c_str()) + "}";
+	} else {
+		char sz[32];
+
+		snprintf(sz, sizeof(sz), "%d", nCount);
+		s_strResult = std::string("{\"ok\":true,\"count\":") + sz + "}";
+	}
+	return s_strResult.c_str();
+}
 
 /* 扱えるデータの種類と項目の一覧 */
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
@@ -2578,9 +2619,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 			}
 			/* サッカー（9）は入れ子の設定なので項目表ではなく説明で返す（詳しくは docs/soccer.md・docs/ai-data.md） */
 			out += ",\"9\":[{\"name\":\"court\",\"type\":\"object\",\"label\":\"コート\",\"note\":\"mapId・x1,y1,x2,y2（床の範囲）・goalY1,goalY2・ballX,ballY・gateX,gateY（入口）・spawnY,spawnX0,spawnX1（登場場所）・scoreY（得点板NPCの行）。変えたい項目だけでよい\"}"
-					",{\"name\":\"rules\",\"type\":\"object\",\"label\":\"ルール\",\"note\":\"byWinScore（先取点 1〜99）・timeSec（試合時間 30〜3600）・noticeFive・noticeOne（残り5分・1分の案内 0/1）\"}"
+					",{\"name\":\"rules\",\"type\":\"object\",\"label\":\"ルール\",\"note\":\"byWinScore（先取点 1〜99）・timeSec（試合時間 30〜3600）・noticeFive・noticeOne（残り5分・1分の案内 0/1）。調整値（省くと既定）judgeMs・enterSec・lineupSec・leaveSec・stallSec・stalemateSec・stalemateRange・stalemateRestartSec・yieldBeats・restartMax・matchExtraSec・resetAfterSec・hearRange（受付が発言を聞き取る距離 1〜20。既定 5。範囲は docs/soccer.md）\"}"
 					",{\"name\":\"teams\",\"type\":\"object[]\",\"label\":\"チーム（2〜4）\",\"note\":\"name・wGrpID・tacticId。配列で丸ごと置き換え。[] で既定の 2 チーム（あか・あお）\"}"
-					",{\"name\":\"tactics\",\"type\":\"object[]\",\"label\":\"作戦の表（最大8）\",\"note\":\"id・name・desc・roles・params・rules（ルールは最大32個。条件・行動の名前は docs/soccer.md の一覧のものだけ）。配列で丸ごと置き換え。[] で既定の 2 種\"}]";
+					",{\"name\":\"texts\",\"type\":\"object\",\"label\":\"受付・選手の台詞\",\"note\":\"コマンド語 cmdTactic・cmdSheet・cmdStart・cmdEnd・cmdReset、返事 replyTactic・replyTacticNone・replySheet・replySheetNone・replySheetPrivate・replyIdle・replyStart・replyBusy・replyStartFail・replyEnd・replyEndNg、説明 talkExplain、あいさつ greetPlayer・greetEnd、コイントス coinHeads・coinTails・coinToss。書いた項目だけ変わる（空文字でその項目を既定に戻す・[] で全部既定）。文の {team} {tactic} {tactics} {teams} {coin} {first} {range} {cmdTactic} {cmdSheet} などは試合の中身に置き換わる（docs/soccer.md）\"},{\"name\":\"tactics\",\"type\":\"object[]\",\"label\":\"作戦の表（最大8）\",\"note\":\"id・name・desc・roles・params・rules（ルールは最大32個。条件・行動の名前は docs/soccer.md の一覧のものだけ）。配列で丸ごと置き換え。[] で既定の 2 種\"}]";
 			out += "}";
 			break;
 		}
@@ -4884,7 +4925,7 @@ static bool CheckMazeDetail(const SUBGAME_MAZEINFO *p, std::string &strErr)
 }
 
 /* ピンボールの設定が範囲に収まっているか確かめる（管理者ウィンドウ・保存データはサーバーが範囲に丸めるが、データ API は断る） */
-static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, std::string &strErr)
+static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, int nSelf, std::string &strErr)
 {
 	if (p->byCoinCount > PBI_COIN_MAX) {
 		strErr = "detail.byCoinCount は 0〜" + JsonNum(PBI_COIN_MAX) + " にしてください";
@@ -4945,6 +4986,22 @@ static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, std::string &strErr
 				strErr = "ターゲット " + JsonNum(i) + " の位置（awTargetX1・awTargetX2・awTargetY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_TX_MIN) + "〜" + JsonNum(PB_SH_TX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください（6 個とも指定）";
 				return false;
 			}
+		}
+	}
+	/* 選べる盤：件数は 0〜8。件数ぶんは、ピンボール（byType 6）のサブゲームの番号（自分自身の番号も可） */
+	if (p->byBoardCount > PINBALLINFO_BOARDS) {
+		strErr = "detail.byBoardCount は 0〜" + JsonNum(PINBALLINFO_BOARDS) + " にしてください";
+		return false;
+	}
+	for (int i = 0; i < (int)p->byBoardCount; i ++) {
+		int nNo = (int)p->awBoardInfo[i];
+		bool bSelf = (nNo == nSelf);
+		bool bOk = bSelf || (nNo < g_aSubaGameInfo.GetSize() && g_aSubaGameInfo[nNo] != NULL &&
+							g_aSubaGameInfo[nNo]->byType == SUBGAMEID_PINBALL && g_aSubaGameInfo[nNo]->pInfo != NULL);
+
+		if (!bOk) {
+			strErr = "detail.awBoardInfo の " + JsonNum(i) + " 番目（" + JsonNum(nNo) + "）は、ピンボール（byType 6）のサブゲームの番号にしてください";
+			return false;
 		}
 	}
 	if (p->cDx < -PBP_SEAT_LIMIT || p->cDx > PBP_SEAT_LIMIT || p->cDy < -PBP_SEAT_LIMIT || p->cDy > PBP_SEAT_LIMIT ||
@@ -5182,7 +5239,7 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 	if (nTypeNew == SUBGAMEID_DUNGEON && pDetail && !CheckDungeonDetail((const SUBGAME_DUNGEONINFO *)&aWork[0], strErr)) {
 		return false;
 	}
-	if (nTypeNew == SUBGAMEID_PINBALL && !CheckPinballDetail((const SUBGAME_PINBALLINFO *)&aWork[0], strErr)) {
+	if (nTypeNew == SUBGAMEID_PINBALL && !CheckPinballDetail((const SUBGAME_PINBALLINFO *)&aWork[0], nID, strErr)) {
 		return false;
 	}
 	if (nTypeNew == SUBGAMEID_JANJAN && !CheckJanjanDetail((const SUBGAME_JANJANINFO *)&aWork[0], strErr)) {

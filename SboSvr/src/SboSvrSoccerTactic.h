@@ -11,6 +11,11 @@
  *   ・params の名前は「行動の strParam（空なら役割名）」+ "X" / "Y"。
  *     X は自分のゴールラインからの距離（右へ攻めるチームも左へ攻めるチームも同じ数字で、向きは自動で反転）、
  *     Y はマップの行（絶対値）。例：strParam="keeper" なら keeperX・keeperY の位置。
+ *   ・格子位置（段階 3-b）：params の「<名前>GX」「<名前>GY」でも持ち場を書ける。
+ *     GX は自陣ゴール基準の列（GX2＝ゴールの列・GX3＝ゴール前 1 マス。攻める向きを正として、左右どちらのチームも同じ数字）、
+ *     GY はゴール行の中央を Y3 とした行（GY1〜GY5 が既定のコートの上から下。向きは反転しない）。
+ *     GX・GY が無ければ従来の「<名前>X」「<名前>Y」（X＝ゴールラインからの距離・Y＝マップの行）を使う。
+ *     「<名前>Face」「<名前>Dir」は向きの符号（0=上 1=下 2=ゴール方向 3=自陣側 4=壁側 5=中央側）。
  *   ・作戦の表はゲームデータ（データ API）から読めるようにする予定なので、読み込みは
  *     SoccerTacticLoad（JSON 相当の構造の配列を渡す）、引くのは SoccerTacticGet(id)。組み込みの既定は
  *     SoccerTacticDefaults() が返す 2 種（id1 押し継ぎ型・id2 守り重視型）。
@@ -42,6 +47,11 @@ enum {
 	SCOND_REMAIN_GE,											/* 残り時間が nValue 秒以上 */
 	SCOND_DIFF_GE,												/* 点差（自チーム−相手）が nValue 以上 */
 	SCOND_DIFF_LE,												/* 点差（自チーム−相手）が nValue 以下 */
+	SCOND_STALEMATE,											/* ボールが狭い範囲から出ない膠着中（nValue 0=どちらも 1=自チームが押し手を引く側 2=自チームが横へ逃がす側） */
+	SCOND_BALL_AT,												/* ボールが strParam の格子マスにある（nValue＝そのマスからの許容の距離。縦横の大きい方。既定 0 = そのマスだけ） */
+	SCOND_ENEMY_AT,												/* 相手の選手が strParam の格子マスにいる（nValue は同上） */
+	SCOND_MATE_AT,												/* 味方の選手が strParam の格子マスにいる（nValue は同上。自分も数える） */
+	SCOND_PUSH_FAILED,											/* 直前の押しが失敗：ボールが nValue 秒（既定 3）以上、動いていない */
 	SCOND_MAX
 };
 
@@ -55,6 +65,10 @@ enum {
 	SACT_WAIT_RETURN,											/* 戻り球を待つ（strParam のマスで待ち、ボールが戻ってきたら押す） */
 	SACT_HOLD,													/* 持ち場に残る（strParam の位置へ戻る） */
 	SACT_CUT_BACK,												/* 折り返しを切る（ボールの行と反対側の列に入る） */
+	SACT_SIDE_PUSH,												/* 横へ逃がす（ボールの縦隣から、中央の行の方へボールを 1 つ押して、押し合いの行から外す） */
+	SACT_STAND,													/* 立つ（strParam の格子マスへ歩き、着いたら <名前>Face の向きを合わせて待つ。マスが無く Face だけなら、その場で向きだけ合わせる） */
+	SACT_PUSH_DIR,												/* 向きを決めて押す（<名前>Dir の向きへボールを押せるマスへ回り込んで押す） */
+	SACT_WAIT_AT,												/* 先読み待ち（strParam の格子マスで待ち、隣にボールが来たら押す。<名前>Dir があればその向きへ押す時だけ） */
 	SACT_MAX
 };
 
@@ -70,6 +84,7 @@ enum {
 typedef struct _SOCCERCOND {
 	int			nType;											/* SCOND_* */
 	std::string	strRole;										/* SCOND_NEAREST の役割名 */
+	std::string	strParam;										/* 格子マスの params の名前（SCOND_BALL_AT・ENEMY_AT・MATE_AT） */
 	int			nValue;											/* 数値（条件による） */
 	bool		bNot;											/* true なら、当てはまらない時に満たす */
 	_SOCCERCOND() : nType (SCOND_BALL_OWN), nValue (0), bNot (false) {}
@@ -102,12 +117,20 @@ extern void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic);			/* 組�
 extern int  SoccerTacticLoad(const std::vector<SOCCERTACTIC> &aTactic);			/* 表を丸ごと入れ替える（役割の無い作戦・番号が負の作戦は捨てる。戻り値＝読めた数）。読み込み前は既定が入っている */
 extern const SOCCERTACTIC *SoccerTacticGet(int nID);							/* 最新の表から引く（無ければ NULL。次に Load するまで有効） */
 extern const SOCCERTACTIC *SoccerTacticFirst(void);								/* 表の先頭（空なら NULL。引く番号が表に無い時の代わり） */
+extern const SOCCERTACTIC *SoccerTacticFindByName(const char *pszName);			/* 名前（strName）が同じ作戦を引く（表の並びで最初の 1 つ。無ければ NULL。受付の「作戦<名前>」の聞き取り用） */
+extern int  SoccerTacticCount(void);											/* 表の作戦の数 */
+extern const SOCCERTACTIC *SoccerTacticAt(int nIndex);							/* 表の nIndex 番目（範囲外は NULL） */
 
 /* 部品の名前（データ API・設定の JSON で使う名前。未知の名前は -1 / NULL） */
 extern const char *SoccerCondName(int nType);									/* SCOND_* → 名前（範囲外は NULL） */
 extern int  SoccerCondFromName(const char *pszName);							/* 名前 → SCOND_*（無ければ -1） */
 extern const char *SoccerActName(int nType);									/* SACT_* → 名前 */
 extern int  SoccerActFromName(const char *pszName);								/* 名前 → SACT_* */
+
+/* 格子位置・向きの params の検証（名前の末尾が GX・GY・Face・Dir の時の範囲。当てはまる名前なら true で nMin・nMax を返す） */
+extern bool SoccerTacticParamLimit(const std::string &strName, int &nMin, int &nMax);
+/* 持ち場 strName が決まっているか（bBoth＝X・Y の両方。false なら片方でよい。GX・GY も数える） */
+extern bool SoccerTacticCellDefined(const SOCCERTACTIC &Tactic, const char *pszName, bool bBoth);
 
 /* 指揮役の判断 */
 class SoccerField
@@ -125,11 +148,16 @@ typedef struct _SOCCERCTX {
 	int		nPusher;											/* ボールを押している（直近）のは 0=味方 1=敵 -1=誰も */
 	int		nRemainSec;											/* 残り時間（秒） */
 	int		nDiff;												/* 点差（自チーム−相手） */
+	int		nStalemate;											/* 膠着：0=していない 1=自チームが押し手を引く側 2=自チームが横へ逃がす側 */
 	int		nCount;												/* 選手の数（SOCCER_TEAM_MAX まで） */
 	int		anX[SOCCER_TEAM_MAX];								/* 選手の位置・向き */
 	int		anY[SOCCER_TEAM_MAX];
 	int		anDir[SOCCER_TEAM_MAX];
 	bool	abTapDone[SOCCER_TEAM_MAX];							/* ちょん押しを済ませている（行動が変わるまで押し直さない） */
+	int		nEnemyCount;										/* 相手の選手の数（SOCCER_TEAM_MAX まで） */
+	int		anEnemyX[SOCCER_TEAM_MAX];							/* 相手の選手の位置 */
+	int		anEnemyY[SOCCER_TEAM_MAX];
+	int		nBallStillMs;										/* ボールが動いていない時間（ミリ秒。SCOND_PUSH_FAILED 用） */
 	const SoccerField	*pField;
 } SOCCERCTX;
 
