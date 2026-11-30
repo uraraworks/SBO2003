@@ -43,6 +43,8 @@ enum {
 	SOCCERTUNE_MATCH_EXTRA_SEC,									/* matchExtraSec：試合全体の上限＝試合時間＋この秒数（超えたら強制終了） */
 	SOCCERTUNE_RESET_AFTER_SEC,									/* resetAfterSec：コートに人がいない時、受付に話してリセットできる試合の経過秒数 */
 	SOCCERTUNE_HEAR_RANGE,										/* hearRange：受付が発言を聞き取る距離（マス。縦横の大きい方） */
+	SOCCERTUNE_HELPER_MODE,										/* helperMode：練習試合で人間が足りない側を味方 NPC で埋めるか（0=埋めない・1=埋める。既定 1） */
+	SOCCERTUNE_HELPER_LEAVE_SEC,								/* helperLeaveSec：練習試合で、コートから人間が全員いなくなってから試合を終えるまでの秒数 */
 	SOCCERTUNE_MAX
 };
 extern DWORD SoccerConfigTune(int nIndex);																			/* 調整値の今の値（範囲外の番号は 0） */
@@ -64,6 +66,7 @@ extern BOOL SoccerConfigIsActive(void);																			/* サブゲーム情�
 /* 受付・選手の台詞（detail.texts。コマンド語・返事・説明・あいさつ・コイントスの文。省いた項目は既定文。反映は SoccerConfigRefresh で即時） */
 #define SOCCERCFG_TEXT_WORD_MAX		(31)							/* コマンド語の長さの上限（バイト） */
 #define SOCCERCFG_TEXT_SENT_MAX		(200)							/* 返事・あいさつなど 1 文の長さの上限（バイト） */
+#define SOCCERCFG_TEXT_MARK_MAX		(20)							/* 埋め NPC の目印の長さの上限（バイト。チーム名 40＋A/B/C 1＋目印がキャラ名の欄（64）に入る長さ） */
 #define SOCCERCFG_TEXT_LONG_MAX		(400)							/* 説明文の長さの上限（バイト） */
 extern int  SoccerConfigTextCount(void);																			/* 台詞の項目の数 */
 extern const char *SoccerConfigTextKey(int nIndex);																/* 項目名（範囲外は NULL） */

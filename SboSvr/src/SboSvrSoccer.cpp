@@ -281,6 +281,11 @@ struct Match {
 	int			nRestartRun;									/* ゴール無しで仕切り直した連続回数 */
 	DWORD		dwReception;									/* 試合を始めた受付 NPC のキャラ番号（-1=受付からではない）。コイントスの発言などをここから出す */
 	int			nCoin;											/* コイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
+	bool		bPractice;										/* 練習試合（始める時にコートの床に人間がいた） */
+	int			anHuman[2];										/* 練習試合で、始める時に各チームの側にいた人間の数 */
+	bool		abHelper[2][SOCCER_TEAM_MAX];					/* 埋め NPC（人間のいる側の味方 NPC。名前に目印が付く） */
+	bool		bNoHuman;										/* 練習試合で、コートの床に人間がいない状態が続いている */
+	DWORD		dwNoHumanTime;									/* その状態になった時刻 */
 	Match() { Clear (); }
 	void Clear(void) {
 		int i, j;
@@ -301,6 +306,10 @@ struct Match {
 		ZeroMemory (anActCount, sizeof (anActCount));
 		dwReception = (DWORD)-1;
 		nCoin = 0;
+		bPractice = false;
+		anHuman[0] = anHuman[1] = 0;
+		bNoHuman = false;
+		dwNoHumanTime = 0;
 		nWinner = -1;
 		nWinScore = SOCCER_WIN_SCORE;
 		dwTimeLimitMs = SOCCER_TIME_LIMIT_MS;
@@ -310,6 +319,7 @@ struct Match {
 				adwTblID[i][j] = (DWORD)-1;
 				anLineX[i][j] = anLineY[i][j] = 0;
 				abTapDone[i][j] = false;
+				abHelper[i][j] = false;
 				aPlan[i][j].Reset ();
 			}
 		}
@@ -373,6 +383,39 @@ static int CountHuman(PMAPINFO pMap, int *pnInCourt = NULL)
 		}
 	}
 	return nCount;
+}
+
+/* コートの床にいる人間を、左右のチームの側に分けて数える（練習試合の人数）。中央の列より左＝チーム 0・右＝チーム 1。
+   中央の列の人は、左右が決まった後で人間が少ない側へ（同数なら左）。戻り値は床にいる人間の合計 */
+static int CountHumanSides(PMAPINFO pMap, int *panSide)
+{
+	int i, nMid = (Court ().nX1 + Court ().nX2) / 2, nCenter = 0;
+	PCHARINFO pCharTmp;
+
+	panSide[0] = panSide[1] = 0;
+	if ((pMap == NULL) || (pMap->paTblNoPC == NULL)) {
+		return 0;
+	}
+	for (i = 0; i < (int)pMap->dwCountTblNoPC; i ++) {
+		if (pMap->paTblNoPC[i] == -1) {
+			break;
+		}
+		pCharTmp = g_aCharInfo[pMap->paTblNoPC[i]];
+		if ((pCharTmp->byNpcType != NPCTYPE_INIT) || (pCharTmp->byGameState < GAMESTATE_MOVE) || !SoccerInCourt ((int)pCharTmp->dwX, (int)pCharTmp->dwY)) {
+			continue;
+		}
+		if ((int)pCharTmp->dwX < nMid) {
+			panSide[0] ++;
+		} else if ((int)pCharTmp->dwX > nMid) {
+			panSide[1] ++;
+		} else {
+			nCenter ++;
+		}
+	}
+	for (; nCenter > 0; nCenter --) {
+		panSide[(panSide[1] < panSide[0]) ? 1 : 0] ++;
+	}
+	return panSide[0] + panSide[1];
 }
 
 /* 選手として有効か（消されたり、別のキャラに入れ替わっていない） */
@@ -558,7 +601,7 @@ static void SetState(int nState, DWORD dwNow)
 /* ========================================================================= */
 
 /* 選手を作る（保存しない。dwParentTblID を自分の番号にして、NPC発生の子と同じく保存の対象から外す） */
-static PCHARINFO CreatePlayer(int nTeam, int nIndex, int x, int y)
+static PCHARINFO CreatePlayer(int nTeam, int nIndex, int x, int y, bool bHelper)
 {
 	PCHARINFO pChar = new CHARINFO;
 	char szName[MAX_CHARNAMEBUF];
@@ -575,7 +618,7 @@ static PCHARINFO CreatePlayer(int nTeam, int nIndex, int x, int y)
 	pChar->byDirection		= 0;
 	pChar->wGrpID			= g_Match.aTeam[nTeam].wGrpID;
 	pChar->wGrpMain			= CHARGRP_MAIN_NORMAL;
-	snprintf (szName, sizeof (szName), "%s%c", g_Match.aTeam[nTeam].strName.c_str (), (char)('A' + nIndex));
+	snprintf (szName, sizeof (szName), "%s%c%s", g_Match.aTeam[nTeam].strName.c_str (), (char)('A' + nIndex), bHelper ? SoccerConfigText ("helperMark").c_str () : "");
 	szName[sizeof (szName) - 1] = 0;
 	strcpy (pChar->szName, szName);
 
@@ -1057,10 +1100,12 @@ BOOL SoccerMatchIsPlayer(PCHARINFO pChar)
 /* 開始																		 */
 /* ========================================================================= */
 
-int SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1)
+/* 試合を始める。bPractice=TRUE なら、コートの床に人間がいても練習試合として始める（人間がいなければ NPC 対 NPC） */
+static int MatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1, BOOL bPractice)
 {
 	PMAPINFO pMap;
 	int nInCourt = 0, t, i, x, y, k;
+	int anSide[2] = {0, 0}, anNpc[2] = {SOCCER_TEAM_MAX, SOCCER_TEAM_MAX};
 	PCHARINFO pBall, pChar;
 	DWORD dwNow = timeGetTime ();
 	int nWin;
@@ -1077,8 +1122,20 @@ int SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1)
 	if (CountHuman (pMap, &nInCourt) == 0) {
 		return SOCCER_START_NOHUMAN;
 	}
-	if (nInCourt > 0) {
+	if ((nInCourt > 0) && !bPractice) {
 		return SOCCER_START_HUMAN_IN_COURT;
+	}
+	if (nInCourt > 0) {
+		/* 練習試合：左右の人間の数を決める（片側が 4 人以上なら始めない）。人間がいない側は指示書の NPC 3 体、いる側は足りない分を味方 NPC で埋める（helperMode=0 なら埋めない） */
+		CountHumanSides (pMap, anSide);
+		if ((anSide[0] > SOCCER_TEAM_MAX) || (anSide[1] > SOCCER_TEAM_MAX)) {
+			return SOCCER_START_TOOMANY;
+		}
+		for (t = 0; t < 2; t ++) {
+			if (anSide[t] > 0) {
+				anNpc[t] = SoccerConfigTune (SOCCERTUNE_HELPER_MODE) ? SOCCER_TEAM_MAX - anSide[t] : 0;
+			}
+		}
 	}
 	g_Match.Clear ();
 	g_nLastForcedEnd = 0;
@@ -1103,7 +1160,7 @@ int SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1)
 	/* 登場場所に選手を作る（誰かがいて空いていなければ、通路を離れる向きへ数マスずらす） */
 	SoccerResetBall (pBall, FALSE);
 	for (t = 0; t < 2; t ++) {
-		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+		for (i = 0; i < anNpc[t]; i ++) {								/* 選手は 0 番から詰めて作る（作戦の役割も 0 番から順に付く） */
 			SpawnCell (t, i, x, y);
 			for (k = 0; k < 6; k ++) {
 				if (SoccerCellTerrain (Court ().dwMapID, x, y) && !CheckEventBlock (Court ().dwMapID, (DWORD)x, (DWORD)y) && SoccerNoChar (pBall, (DWORD)-1, x, y, TRUE)) {
@@ -1115,11 +1172,15 @@ int SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1)
 				Cleanup ();
 				return SOCCER_START_NOSPACE;
 			}
-			pChar = CreatePlayer (t, i, x, y);
+			pChar = CreatePlayer (t, i, x, y, anSide[t] > 0);
 			g_Match.adwTblID[t][i] = pChar->dwTblID;
+			g_Match.abHelper[t][i] = (anSide[t] > 0);
 		}
 	}
 	g_Match.dwMatchStart = dwNow;
+	g_Match.bPractice = (nInCourt > 0);
+	g_Match.anHuman[0] = anSide[0];
+	g_Match.anHuman[1] = anSide[1];
 	g_Match.dwReception = g_dwStartReception;
 	/* コイントス：表ならチーム 0・裏ならチーム 1 が先攻（最初のキックオフ）。投げる目は開始時刻から決める */
 	g_Match.nCoin = (g_nCoinFix >= 0) ? (g_nCoinFix ? 1 : 0) : (int)(((dwNow * 2654435761u) >> 20) & 1);
@@ -1130,6 +1191,16 @@ int SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1)
 	SetState (SOCCERSTATE_ENTER, dwNow);
 	g_Match.dwLastJudge = dwNow;
 	return SOCCER_START_OK;
+}
+
+int SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1)
+{
+	return MatchStart (Team0, Team1, FALSE);
+}
+
+int SoccerMatchStartPractice(const SoccerTeam &Team0, const SoccerTeam &Team1)
+{
+	return MatchStart (Team0, Team1, TRUE);
 }
 
 /* ========================================================================= */
@@ -1293,6 +1364,40 @@ static void BeginFinish(DWORD dwNow)
 	SetState (SOCCERSTATE_FINISH, dwNow);
 }
 
+/* 練習試合で人間が全員コートから出た：試合を続けず、終了の表示へ（勝敗は付けない。そのあと選手は退場して片付く） */
+static void BeginPracticeLeave(DWORD dwNow)
+{
+	Say (SoccerConfigText ("practiceLeave").c_str ());
+	g_Match.nWinner = -1;
+	g_nLastForcedEnd = SOCCER_FORCED_PRACTICE_LEAVE;
+	SetState (SOCCERSTATE_FINISH, dwNow);
+}
+
+/* 練習試合の見張り：登場からゴール後の整列まで、コートの床に人間が 1 人もいない状態が helperLeaveSec 秒続いたら終わらせる。
+   人間が戻れば数え直す。終了の表示・退場の間は見ない（もう終わりに向かっている）。終わらせたら TRUE */
+static BOOL WatchPracticeHumans(PMAPINFO pMap, DWORD dwNow)
+{
+	int nInCourt = 0;
+
+	if (!g_Match.bPractice || (g_Match.nState == SOCCERSTATE_FINISH) || (g_Match.nState == SOCCERSTATE_LEAVE)) {
+		return FALSE;
+	}
+	CountHuman (pMap, &nInCourt);
+	if (nInCourt > 0) {
+		g_Match.bNoHuman = false;
+		return FALSE;
+	}
+	if (!g_Match.bNoHuman) {
+		g_Match.bNoHuman = true;
+		g_Match.dwNoHumanTime = dwNow;
+	}
+	if ((DWORD)(dwNow - g_Match.dwNoHumanTime) < SoccerConfigTune (SOCCERTUNE_HELPER_LEAVE_SEC) * 1000) {
+		return FALSE;
+	}
+	BeginPracticeLeave (dwNow);
+	return TRUE;
+}
+
 /* 試合の時間が尽きたか */
 static BOOL TimeIsUp(DWORD dwNow)
 {
@@ -1429,6 +1534,9 @@ void SoccerMatchProc(void)
 	if ((g_Match.nState != SOCCERSTATE_FINISH) && (g_Match.nState != SOCCERSTATE_LEAVE) &&
 		((DWORD)(dwNow - g_Match.dwMatchStart) >= g_Match.dwTimeLimitMs + SoccerConfigTune (SOCCERTUNE_MATCH_EXTRA_SEC) * 1000)) {
 		ForceEnd (SOCCER_FORCED_TOTALTIME, "試合が長引いたので、打ち切ります。");
+		return;
+	}
+	if (WatchPracticeHumans (pMap, dwNow)) {
 		return;
 	}
 	if ((DWORD)(dwNow - g_Match.dwLastJudge) < SoccerConfigTune (SOCCERTUNE_JUDGE_MS)) {
@@ -1654,7 +1762,7 @@ static int StartByReception(PCHARINFO pNpc, const std::string &strLead)
 
 	ChooseTeams (pNpc, strLead, Team0, Team1);
 	g_dwStartReception = pNpc->dwTblID;
-	nRet = SoccerMatchStart (Team0, Team1);
+	nRet = SoccerMatchStartPractice (Team0, Team1);					/* コートに人間がいれば練習試合・いなければ NPC 対 NPC */
 	g_dwStartReception = (DWORD)-1;
 	return nRet;
 }
@@ -1682,12 +1790,41 @@ static std::map<std::string, std::string> TextVars(void)
 	mapVar["cmdStart"] = SoccerConfigText ("cmdStart");
 	mapVar["cmdEnd"] = SoccerConfigText ("cmdEnd");
 	mapVar["cmdReset"] = SoccerConfigText ("cmdReset");
+	mapVar["helperMark"] = SoccerConfigText ("helperMark");
 	return mapVar;
+}
+
+/* 練習試合を始めた時の返事（texts.replyPractice。人数・埋めの説明を差し込む） */
+static std::string PracticeReply(void)
+{
+	std::map<std::string, std::string> mapVar = TextVars (), mapNote = TextVars ();
+	int t, i, anNpc[2] = {0, 0};
+	bool bShort = false;
+	char szNum[16];
+
+	for (t = 0; t < 2; t ++) {
+		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+			if (GetPlayer (t, i)) {
+				anNpc[t] ++;
+			}
+		}
+		if ((g_Match.anHuman[t] > 0) && (g_Match.anHuman[t] < SOCCER_TEAM_MAX)) {
+			bShort = true;													/* 人間がいて 3 人に満たない側がある */
+		}
+	}
+	mapVar["left"] = g_Match.aTeam[0].strName;
+	mapVar["right"] = g_Match.aTeam[1].strName;
+	snprintf (szNum, sizeof (szNum), "%d", g_Match.anHuman[0]);		mapVar["leftHumans"] = szNum;
+	snprintf (szNum, sizeof (szNum), "%d", g_Match.anHuman[1]);		mapVar["rightHumans"] = szNum;
+	snprintf (szNum, sizeof (szNum), "%d", anNpc[0]);				mapVar["leftNpc"] = szNum;
+	snprintf (szNum, sizeof (szNum), "%d", anNpc[1]);				mapVar["rightNpc"] = szNum;
+	mapVar["helperNote"] = bShort ? SoccerConfigTextF (SoccerConfigTune (SOCCERTUNE_HELPER_MODE) ? "replyHelperOn" : "replyHelperOff", mapNote) : std::string ();
+	return SoccerConfigTextF ("replyPractice", mapVar);
 }
 
 void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
 {
-	const char *pszText;
+	std::string strText;
 	std::string strMsg, strExplain;
 	int nInCourt = 0;
 
@@ -1696,27 +1833,30 @@ void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
 	}
 	switch (StartByReception (pNpc, std::string ())) {
 	case SOCCER_START_OK:
-		pszText = "サッカーの試合を始めます。コートから離れて見ていてください。";
+		strText = g_Match.bPractice ? PracticeReply () : std::string ("サッカーの試合を始めます。コートから離れて見ていてください。");
+		break;
+	case SOCCER_START_TOOMANY:
+		strText = SoccerConfigText ("replyTooMany");
 		break;
 	case SOCCER_START_BUSY:
 		/* 試合が長く続いていて、コートに人間が誰もいなければ、リセット（強制終了して片付け）を受け付ける */
 		if (SoccerMatchCanReset ()) {
 			ForceEnd (SOCCER_FORCED_RESET, NULL);
-			pszText = "試合を片付けました。もう一度話しかけると、新しい試合を始められます。";
+			strText = "試合を片付けました。もう一度話しかけると、新しい試合を始められます。";
 		} else if (CountHuman (GetCourtMap (), &nInCourt) > 0 && nInCourt > 0) {
-			pszText = "いまは試合中です。コートに人がいなくなって、しばらくすると片付けられます。";
+			strText = "いまは試合中です。コートに人がいなくなって、しばらくすると片付けられます。";
 		} else {
-			pszText = "いまは試合中です。終わるまで待ってください。";
+			strText = "いまは試合中です。終わるまで待ってください。";
 		}
 		break;
 	case SOCCER_START_HUMAN_IN_COURT:
-		pszText = "コートに人がいるので始められません。コートから出てください。";
+		strText = "コートに人がいるので始められません。コートから出てください。";
 		break;
 	case SOCCER_START_NOSPACE:
-		pszText = "選手の入り口がふさがっているので始められません。";
+		strText = "選手の入り口がふさがっているので始められません。";
 		break;
 	default:
-		pszText = "いまは試合を始められません。";
+		strText = "いまは試合を始められません。";
 		break;
 	}
 	/* 先にコマンドの出し方の説明（設定の texts.talkExplain）、そのあと従来の結果の台詞 */
@@ -1726,7 +1866,7 @@ void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
 		strExplain.resize (strExplain.size () - 2);							/* 末尾の入力待ちの印は、続きがあるので外す */
 	}
 	strMsg = strExplain.empty () ? std::string () : strExplain + "@n";
-	strMsg += std::string (pszText) + "@2";
+	strMsg += strText + "@2";
 	g_strLastTalk = strMsg;
 	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, strMsg.c_str ());
 }
@@ -1906,7 +2046,17 @@ BOOL SoccerReceptionHear(PCHARINFO pChar, const char *pszSpeech)
 			strReply = SoccerConfigTextF ("replyBusy", mapVar);
 			break;
 		}
-		strReply = SoccerConfigTextF ((StartByReception (pNpc, Cmd.strTeam) == SOCCER_START_OK) ? "replyStart" : "replyStartFail", mapVar);
+		{
+			int nStart = StartByReception (pNpc, Cmd.strTeam);
+
+			if ((nStart == SOCCER_START_OK) && g_Match.bPractice) {
+				strReply = PracticeReply ();
+			} else if (nStart == SOCCER_START_TOOMANY) {
+				strReply = SoccerConfigTextF ("replyTooMany", mapVar);
+			} else {
+				strReply = SoccerConfigTextF ((nStart == SOCCER_START_OK) ? "replyStart" : "replyStartFail", mapVar);
+			}
+		}
 		break;
 	case SOCCERCMD_END:
 		if (g_Match.nState == SOCCERSTATE_IDLE) {
@@ -2050,6 +2200,21 @@ std::string SoccerReceptionGetLastTalk(void)
 int SoccerMatchGetCoin(void)
 {
 	return g_Match.nCoin;
+}
+
+BOOL SoccerMatchIsPractice(void)
+{
+	return g_Match.bPractice;
+}
+
+int SoccerMatchGetHumanCount(int nTeam)
+{
+	return ((nTeam >= 0) && (nTeam < 2)) ? g_Match.anHuman[nTeam] : 0;
+}
+
+BOOL SoccerMatchIsHelper(int nTeam, int nIndex)
+{
+	return (g_Match.nState != SOCCERSTATE_IDLE) && (nTeam >= 0) && (nTeam < 2) && (nIndex >= 0) && (nIndex < SOCCER_TEAM_MAX) && g_Match.abHelper[nTeam][nIndex];
 }
 
 int SoccerMatchGetNoticeFlags(void)

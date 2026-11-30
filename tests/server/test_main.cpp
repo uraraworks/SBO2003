@@ -1612,7 +1612,7 @@ static void TestSoccerReception(TestSoccerEnv &E)
 		printf("soccerhear default count=%d same=%d empty=%d cmd=%s/%s/%s/%s toss=%s greet=%s/%s reply=%s unknown-key=[%s]\n", nCount, nSame, nEmpty,
 			SoccerConfigText("cmdTactic").c_str(), SoccerConfigText("cmdStart").c_str(), SoccerConfigText("cmdEnd").c_str(), SoccerConfigText("cmdReset").c_str(), strToss.c_str(),
 			SoccerConfigText("greetPlayer").c_str(), SoccerConfigText("greetEnd").c_str(), SoccerConfigTextF("replyTactic", mapRep).c_str(), SoccerConfigText("nothing").c_str());
-		if (nCount != 18 || !nSame || nEmpty || strToss != "コイントス 裏 あおが先攻です") abort();
+		if (nCount != 24 || !nSame || nEmpty || strToss != "コイントス 裏 あおが先攻です") abort();
 		/* 説明文の既定は、コマンドの出し方（コマンド語・距離・チームと作戦の一覧）を含む */
 		std::string strEx = SoccerConfigTextF("talkExplain", std::map<std::string, std::string>());
 		printf("soccerhear explain-raw-vars-removed=%d\n", strEx.find('{') == std::string::npos);
@@ -1846,6 +1846,248 @@ static void TestSoccerReception(TestSoccerEnv &E)
 	std::vector<SOCCERTACTIC> aDefBack;
 	SoccerTacticDefaults(aDefBack);
 	SoccerTacticLoad(aDefBack);
+}
+
+
+/* ========================================================================= */
+/* 関数名：	TestSoccerPractice												 */
+/* 内容：	練習試合（段階3-c）：コートの人間の位置から左右の人間チームを決め、足りない側を埋め NPC で埋める */
+/* ========================================================================= */
+static void TestSoccerKillHuman(PCHARINFO p)
+{
+	DeleteTblNoPC((int)p->dwTblID);
+	p->dwMapID = 0;
+	p->dwX = p->dwY = 0;
+}
+
+/* 選手の名前を「,」でつなぐ（チーム 0 → 1 の順。いない枠は飛ばす） */
+static std::string TestSoccerPlayerNames(void)
+{
+	std::string str;
+	for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+		PCHARINFO p = SoccerMatchGetPlayer(t, i);
+		if (p) str += std::string(str.empty() ? "" : ",") + p->szName;
+	}
+	return str;
+}
+
+/* 人間を床に置いて練習試合を始め、人数・目印・名前を出す。返り値は SoccerMatchStartPractice の結果。人間は呼び出し側が片付ける */
+static int TestSoccerPracticeStart(const char *pszLabel, const std::vector<std::pair<int, int> > &aHuman, std::vector<PCHARINFO> &aKeep, const SoccerTeam &T0, const SoccerTeam &T1)
+{
+	for (size_t i = 0; i < aHuman.size(); i ++) {
+		aKeep.push_back(TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, aHuman[i].first, aHuman[i].second));
+	}
+	int r = SoccerMatchStartPractice(T0, T1);
+	int anNpc[2] = {0, 0}, anHelper[2] = {0, 0};
+	for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+		if (SoccerMatchGetPlayer(t, i)) anNpc[t] ++;
+		if (SoccerMatchGetPlayer(t, i) && SoccerMatchIsHelper(t, i)) anHelper[t] ++;
+	}
+	printf("practice %s r=%d practice=%d humans=%d/%d npc=%d/%d helpers=%d/%d state=%d names=%s\n", pszLabel, r, SoccerMatchIsPractice(), SoccerMatchGetHumanCount(0), SoccerMatchGetHumanCount(1),
+		anNpc[0], anNpc[1], anHelper[0], anHelper[1], SoccerMatchGetState(), TestSoccerPlayerNames().c_str());
+	return r;
+}
+
+static void TestSoccerPracticeEnd(std::vector<PCHARINFO> &aKeep)
+{
+	SoccerMatchAbort();
+	for (size_t i = 0; i < aKeep.size(); i ++) TestSoccerKillHuman(aKeep[i]);
+	aKeep.clear();
+}
+
+static void TestSoccerPractice(TestSoccerEnv &E)
+{
+	const SOCCERCOURT &Court = SoccerGetCourt();
+	SoccerTeam Def0 = SoccerTeamDefault(0), Def1 = SoccerTeamDefault(1);
+	std::vector<PCHARINFO> aKeep;
+	typedef std::pair<int, int> XY;
+	std::vector<XY> aH;
+	SoccerConfigRefresh();
+	SoccerMatchSetCoinFix(0);
+
+	/* 既定値：helperMode=1・helperLeaveSec=10・目印「（助）」。範囲外・長すぎる目印・知らない差し込みは断る */
+	{
+		int nSub = g_aSubaGameInfo.GetSize();
+		const char *apszBad[] = {
+			"{\"byType\":9,\"detail\":{\"rules\":{\"helperMode\":2}}}",
+			"{\"byType\":9,\"detail\":{\"rules\":{\"helperMode\":-1}}}",
+			"{\"byType\":9,\"detail\":{\"rules\":{\"helperLeaveSec\":0}}}",
+			"{\"byType\":9,\"detail\":{\"texts\":{\"helperMark\":\"123456789012345678901\"}}}",
+			"{\"byType\":9,\"detail\":{\"texts\":{\"helperMark\":\"{team}\"}}}",
+			"{\"byType\":9,\"detail\":{\"texts\":{\"replyPractice\":\"{foo}\"}}}",
+			"{\"byType\":9,\"detail\":{\"texts\":{\"replyTooMany\":5}}}"
+		};
+		int nNg = 0;
+		for (size_t i = 0; i < sizeof(apszBad) / sizeof(apszBad[0]); i ++) {
+			if (FlagGroupApi("subGame", nSub, apszBad[i]).find("\"ok\":false") != std::string::npos) nNg ++;
+		}
+		printf("practice cfg default mode=%u leave=%u mark=%s bad-ng=%d count-same=%d\n", (unsigned)SoccerConfigTune(SOCCERTUNE_HELPER_MODE), (unsigned)SoccerConfigTune(SOCCERTUNE_HELPER_LEAVE_SEC),
+			SoccerConfigText("helperMark").c_str(), nNg, g_aSubaGameInfo.GetSize() == nSub);
+		if (SoccerConfigTune(SOCCERTUNE_HELPER_MODE) != 1 || SoccerConfigTune(SOCCERTUNE_HELPER_LEAVE_SEC) != 10 || SoccerConfigText("helperMark") != "（助）" || nNg != 7 || g_aSubaGameInfo.GetSize() != nSub) abort();
+	}
+
+	/* 人間 1 人（左）：右は指示書 NPC 3 体・左は味方 NPC 2 体（目印つき）。従来の SoccerMatchStart はコートに人がいれば断る */
+	aH.clear(); aH.push_back(XY(35, 65));
+	{
+		int r = TestSoccerPracticeStart("left1", aH, aKeep, Def0, Def1);
+		bool bName = TestSoccerPlayerNames() == "あかA（助）,あかB（助）,あおA,あおB,あおC";
+		SoccerMatchAbort();
+		int rStrict = SoccerMatchStart(Def0, Def1);
+		printf("practice left1 names-ok=%d strict-start=%d\n", bName, rStrict);
+		if (r != SOCCER_START_OK || !bName || rStrict != SOCCER_START_HUMAN_IN_COURT) abort();
+		TestSoccerPracticeEnd(aKeep);
+	}
+	/* 人間 2 人（右）・3 人（左）・左 1 人＋右 2 人・中央の列 */
+	aH.clear(); aH.push_back(XY(39, 65)); aH.push_back(XY(40, 64));
+	if (TestSoccerPracticeStart("right2", aH, aKeep, Def0, Def1) != SOCCER_START_OK || TestSoccerPlayerNames() != "あかA,あかB,あかC,あおA（助）") abort();
+	TestSoccerPracticeEnd(aKeep);
+	aH.clear(); aH.push_back(XY(33, 64)); aH.push_back(XY(34, 65)); aH.push_back(XY(35, 66));
+	if (TestSoccerPracticeStart("left3", aH, aKeep, Def0, Def1) != SOCCER_START_OK || TestSoccerPlayerNames() != "あおA,あおB,あおC") abort();
+	TestSoccerPracticeEnd(aKeep);
+	aH.clear(); aH.push_back(XY(35, 65)); aH.push_back(XY(39, 65)); aH.push_back(XY(40, 66));
+	if (TestSoccerPracticeStart("both-1-2", aH, aKeep, Def0, Def1) != SOCCER_START_OK || TestSoccerPlayerNames() != "あかA（助）,あかB（助）,あおA（助）") abort();
+	TestSoccerPracticeEnd(aKeep);
+	aH.clear(); aH.push_back(XY(37, 65));
+	if (TestSoccerPracticeStart("center1", aH, aKeep, Def0, Def1) != SOCCER_START_OK || SoccerMatchGetHumanCount(0) != 1 || SoccerMatchGetHumanCount(1) != 0) abort();
+	TestSoccerPracticeEnd(aKeep);
+	aH.clear(); aH.push_back(XY(39, 65)); aH.push_back(XY(37, 65));
+	if (TestSoccerPracticeStart("center-balance", aH, aKeep, Def0, Def1) != SOCCER_START_OK || SoccerMatchGetHumanCount(0) != 1 || SoccerMatchGetHumanCount(1) != 1) abort();
+	TestSoccerPracticeEnd(aKeep);
+	/* 3 人ずつ（両側が埋まっている）：選手 NPC は 0 体。人間が両側に 3 人ずついても始まる */
+	aH.clear();
+	for (int i = 0; i < 3; i ++) { aH.push_back(XY(34, 64 + i)); aH.push_back(XY(40, 64 + i)); }
+	if (TestSoccerPracticeStart("both-3-3", aH, aKeep, Def0, Def1) != SOCCER_START_OK || SoccerMatchGetPlayerCount() != 0) abort();
+	TestSoccerPracticeEnd(aKeep);
+	/* 片側 4 人は始めない */
+	aH.clear();
+	for (int i = 0; i < 4; i ++) aH.push_back(XY(33 + i % 2, 63 + i));
+	{
+		int r = TestSoccerPracticeStart("left4", aH, aKeep, Def0, Def1);
+		printf("practice left4 state=%d players=%d\n", SoccerMatchGetState(), SoccerMatchGetPlayerCount());
+		if (r != SOCCER_START_TOOMANY || SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerMatchGetPlayerCount() != 0) abort();
+		TestSoccerPracticeEnd(aKeep);
+	}
+	/* 人間 0 人（コートの外だけ）：従来どおり NPC 対 NPC（目印なし・練習試合ではない） */
+	aH.clear();
+	if (TestSoccerPracticeStart("none", aH, aKeep, Def0, Def1) != SOCCER_START_OK || SoccerMatchIsPractice() || SoccerMatchGetPlayerCount() != 6 ||
+		TestSoccerPlayerNames() != "あかA,あかB,あかC,あおA,あおB,あおC") abort();
+	TestSoccerPracticeEnd(aKeep);
+
+	/* helperMode=0（埋めない）：人間 1 人（左）は左の NPC 0 体・右は 3 体のまま。helperMark を変えると名前に出る。helperMode=1 に戻すと埋める */
+	{
+		TestSoccerTuneSet("\"helperMode\":0,\"helperLeaveSec\":4", NULL);
+		aH.clear(); aH.push_back(XY(35, 65));
+		int r = TestSoccerPracticeStart("mode0-left1", aH, aKeep, Def0, Def1);
+		bool bOK = r == SOCCER_START_OK && TestSoccerPlayerNames() == "あおA,あおB,あおC";
+		TestSoccerPracticeEnd(aKeep);
+		aH.clear(); aH.push_back(XY(35, 65)); aH.push_back(XY(40, 65));
+		int r2 = TestSoccerPracticeStart("mode0-both", aH, aKeep, Def0, Def1);
+		bool bOK2 = r2 == SOCCER_START_OK && TestSoccerPlayerNames() == "";
+		/* 練習試合の返事：人数。埋めない時は説明が「そのままの人数」 */
+		std::string strMode0 = "";
+		TestSoccerPracticeEnd(aKeep);
+		FlagGroupApi("subGame", s_nTuneSub, "{\"detail\":{\"rules\":{\"helperMode\":1},\"texts\":{\"helperMark\":\"[助]\"}}}");
+		aH.clear(); aH.push_back(XY(35, 65));
+		int r3 = TestSoccerPracticeStart("mode1-mark", aH, aKeep, Def0, Def1);
+		bool bOK3 = r3 == SOCCER_START_OK && TestSoccerPlayerNames() == "あかA[助],あかB[助],あおA,あおB,あおC";
+		TestSoccerPracticeEnd(aKeep);
+		printf("practice cfg mode0=%d mode0-both=%d mark-changed=%d%s\n", bOK, bOK2, bOK3, strMode0.c_str());
+		if (!bOK || !bOK2 || !bOK3) abort();
+		TestSoccerTuneClear(NULL);
+	}
+
+	/* 人間が途中で抜ける：戻れば続く・全員いなくなって helperLeaveSec（既定 10 秒）たつと終了の表示へ進み、退場して片付く */
+	{
+		aH.clear(); aH.push_back(XY(35, 65));
+		if (TestSoccerPracticeStart("leave", aH, aKeep, Def0, Def1) != SOCCER_START_OK) abort();
+		int nTick = 0;
+		for (; nTick < 300 && SoccerMatchGetState() != SOCCERSTATE_PLAY; nTick ++) TestSoccerTick(500);
+		if (SoccerMatchGetState() != SOCCERSTATE_PLAY) abort();
+		int nPlay = 0;
+		for (nTick = 0; nTick < 40; nTick ++) {
+			TestSoccerTick(500);
+			if (SoccerMatchGetState() == SOCCERSTATE_PLAY) nPlay ++;
+		}
+		/* 5 秒だけ出て戻る（猶予内）：試合は続く */
+		aKeep[0]->dwX = 46; aKeep[0]->dwY = 70;
+		for (nTick = 0; nTick < 10; nTick ++) TestSoccerTick(500);
+		int nStateGrace = SoccerMatchGetState();
+		aKeep[0]->dwX = 35; aKeep[0]->dwY = 65;
+		for (nTick = 0; nTick < 60; nTick ++) TestSoccerTick(500);
+		int nStateBack = SoccerMatchGetState();
+		/* 出たまま 10 秒たつ：終了へ（終了の表示 → 退場 → 待機） */
+		aKeep[0]->dwX = 46; aKeep[0]->dwY = 70;
+		int nLeaveTick = 0, nFinish = 0;
+		for (; nLeaveTick < 40 && SoccerMatchGetState() != SOCCERSTATE_FINISH; nLeaveTick ++) TestSoccerTick(500);
+		nFinish = SoccerMatchGetState() == SOCCERSTATE_FINISH;
+		int nScoreAtEnd = SoccerMatchGetScore(0) + SoccerMatchGetScore(1);
+		for (nTick = 0; nTick < 300 && SoccerMatchGetState() != SOCCERSTATE_IDLE; nTick ++) TestSoccerTick(500);
+		printf("practice leave play-ticks=%d grace-state=%d back-state=%d finish-ticks=%d finish=%d forced=%d idle=%d players=%d score=%d\n", nPlay, nStateGrace, nStateBack, nLeaveTick, nFinish,
+			SoccerMatchGetLastForcedEnd(), SoccerMatchGetState() == SOCCERSTATE_IDLE, SoccerMatchGetPlayerCount(), nScoreAtEnd);
+		if (nPlay < 10 || nStateGrace != SOCCERSTATE_PLAY || nStateBack != SOCCERSTATE_PLAY || !nFinish || nLeaveTick < 19 || nLeaveTick > 22 ||
+			SoccerMatchGetLastForcedEnd() != SOCCER_FORCED_PRACTICE_LEAVE || SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerMatchGetPlayerCount() != 0) abort();
+		TestSoccerPracticeEnd(aKeep);
+	}
+
+	/* 練習試合の最後まで：人間が出ずに時間が来れば普通に終わる（人間 1 人・NPC 同士がボールを追う）。選手・ボールがコートの外へ出ない */
+	{
+		TestSoccerTuneSet("\"timeSec\":60,\"byWinScore\":99", NULL);
+		aH.clear(); aH.push_back(XY(35, 65));
+		if (TestSoccerPracticeStart("full", aH, aKeep, Def0, Def1) != SOCCER_START_OK) abort();
+		int nOut = 0, nTick = 0, nPlayed = 0;
+		for (; nTick < 1200 && SoccerMatchGetState() != SOCCERSTATE_FINISH; nTick ++) {
+			TestSoccerTick(500);
+			if (SoccerMatchGetState() == SOCCERSTATE_PLAY) nPlayed ++;
+			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (p && SoccerMatchGetState() >= SOCCERSTATE_PLAY && !SoccerInCourt((int)p->dwX, (int)p->dwY)) nOut ++;
+			}
+			if (!SoccerInCourt((int)E.pBall->dwX, (int)E.pBall->dwY)) nOut ++;
+		}
+		int nForced = SoccerMatchGetLastForcedEnd();
+		printf("practice full state=%d forced=%d out=%d played=%d acts=%d\n", SoccerMatchGetState(), nForced, nOut, nPlayed >= 40, SoccerMatchGetActCount(0, SACT_PUSH_AROUND) + SoccerMatchGetActCount(1, SACT_PUSH_AROUND) > 0);
+		if (SoccerMatchGetState() != SOCCERSTATE_FINISH || nForced != 0 || nOut || nPlayed < 40) abort();
+		TestSoccerPracticeEnd(aKeep);
+		TestSoccerTuneClear(NULL);
+	}
+
+	/* 受付から：「試合」の発言で練習試合・返事に人数と目印・作戦の切り替え（埋め NPC の作戦）・4 人は断る・受付に直接話しかけても始まる */
+	{
+		PCHARINFO pNpc = TestSoccerNewChar(NPCTYPE_SCORE, GAMESTATE_NPC, 35, 70);
+		pNpc->pszNpcSpeech = new char[8];
+		strcpy(pNpc->pszNpcSpeech, "@s");
+		aH.clear(); aH.push_back(XY(35, 65));
+		aKeep.push_back(TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, aH[0].first, aH[0].second));
+		BOOL bHeard = SoccerReceptionHear(aKeep[0], "試合");
+		std::string strReply = TestSoccerSpeech(pNpc);
+		printf("practice reception start heard=%d practice=%d state=%d humans=%d/%d reply=%s\n", bHeard, SoccerMatchIsPractice(), SoccerMatchGetState(), SoccerMatchGetHumanCount(0), SoccerMatchGetHumanCount(1), strReply.c_str());
+		if (!bHeard || !SoccerMatchIsPractice() || SoccerMatchGetState() != SOCCERSTATE_ENTER ||
+			strReply != "練習試合を始めます。あか（人1・NPC2）対 あお（人0・NPC3）。人が足りない側は、名前に（助）が付いた味方NPCが入ります。") abort();
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		SoccerReceptionHear(aKeep[0], "あか作戦守り重視型");
+		SoccerReceptionHear(aKeep[0], "あお作戦押し継ぎ型");
+		printf("practice reception tactics=%d/%d reply=%s\n", SoccerMatchGetTacticID(0), SoccerMatchGetTacticID(1), TestSoccerSpeech(pNpc).c_str());
+		if (SoccerMatchGetTacticID(0) != 2 || SoccerMatchGetTacticID(1) != 1) abort();
+		SoccerMatchAbort();
+		/* 受付に直接話しかける（@s）：説明のあと練習試合の返事 */
+		SoccerReceptionTalk(aKeep[0], pNpc);
+		std::string strTalk = SoccerReceptionGetLastTalk();
+		printf("practice reception talk practice=%d has-reply=%d\n", SoccerMatchIsPractice(), strTalk.find("練習試合を始めます") != std::string::npos);
+		if (!SoccerMatchIsPractice() || strTalk.find("練習試合を始めます") == std::string::npos) abort();
+		SoccerMatchAbort();
+		/* 4 人：断る返事（試合は始まらない） */
+		for (int i = 0; i < 3; i ++) aKeep.push_back(TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, 33 + i, 64 + i));
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		SoccerReceptionHear(aKeep[0], "試合");
+		printf("practice reception too-many state=%d reply=%s\n", SoccerMatchGetState(), TestSoccerSpeech(pNpc).c_str());
+		if (SoccerMatchGetState() != SOCCERSTATE_IDLE || TestSoccerSpeech(pNpc).find("片側3人まで") == std::string::npos) abort();
+		TestSoccerPracticeEnd(aKeep);
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		delete [] pNpc->pszNpcSpeech;
+		pNpc->pszNpcSpeech = NULL;
+	}
+	(void)Court;
+	(void)E;
 }
 
 static void TestSoccerMatch(void)
@@ -2141,6 +2383,11 @@ static void TestSoccerMatch(void)
 	/* 受付の聞き取り（段階3-a）：コマンドの解析・texts の検証・コイントス・あいさつ */
 	{
 		TestSoccerReception(E);
+	}
+
+	/* 練習試合（段階3-c）：人間のいる側の判定・埋め NPC・目印・途中退場 */
+	{
+		TestSoccerPractice(E);
 	}
 
 	TestSoccerEnvEnd(E);
