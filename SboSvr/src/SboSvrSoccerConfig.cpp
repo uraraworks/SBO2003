@@ -39,7 +39,7 @@ struct TuneDef {
 	int			nBias;											/* 保存値 = 値 + nBias（0 を「未設定＝既定」と区別したい項目用。helperMode は 0 が有効な値なので 1 を足して持つ） */
 };
 const TuneDef s_aTuneDef[SOCCERTUNE_MAX] = {
-	{"judgeMs",				320,	300,	5000,	0},				/* 既定 320：クライアントの 1 歩（約 280ms）が終わってすぐ次の 1 歩になり、止まらず歩いて見える。ボールの押し直しの間隔（300ms）以上にしておく */
+	{"judgeMs",				320,	300,	5000,	0},				/* 膠着の「拍」の長さ（yieldBeats の基準）。選手の歩きの速さには効かない（歩きは stepMs。判断は常に細かく見て、1 歩の時刻が来た選手から動かす） */
 	{"enterSec",			30,		5,		600,	0},
 	{"lineupSec",			5,		2,		600,	0},				/* 整列の待ち。経路探索で歩くので、行けない時だけ時間切れの配置になる（短め） */
 	{"leaveSec",			30,		5,		600,	0},
@@ -60,7 +60,8 @@ const TuneDef s_aTuneDef[SOCCERTUNE_MAX] = {
 	{"whistleWaitMs",		700,	0,		5000,	1},				/* キックオフの笛の吹き出しを出してから動き出すまでの待ちのミリ秒（0=待たない）。保存は 1〜5001 */
 	{"scoreboardMode",		1,		0,		1,		1},				/* 得点板の書き換え方（0=従来どおり自動・1=選手が歩いていって操作）。保存は 1 or 2 */
 	{"scoreboardPushMs",	400,	200,	2000,	0},				/* 歩いて書き換える時の「押す」の間隔のミリ秒 */
-	{"scoreboardMaxSec",	30,		0,		120,	1}				/* 歩いて書き換える動きの上限の秒数（超えたら自動書き換えに退避。0=最初から自動）。保存は 1〜121 */
+	{"scoreboardMaxSec",	30,		0,		120,	1},				/* 歩いて書き換える動きの上限の秒数（超えたら自動書き換えに退避。0=最初から自動）。保存は 1〜121 */
+	{"stepMs",				280,	200,	1000,	0}				/* 選手の 1 歩の間隔のミリ秒。クライアントは 1 マスを約 253ms（歩き始めを 27ms 先に進めるので 280−27）で歩き終えるので、280ms なら止まらず次の 1 歩になる（これより短いと、前の歩きの途中で次の位置が届いて飛ぶ） */
 };
 DWORD						s_adwTune[SOCCERTUNE_MAX];						/* 今の調整値（Refresh で入れる。始めは既定） */
 bool						s_bTuneInit = false;
@@ -965,7 +966,7 @@ BOOL ApplyRules(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 {
 	static const char *const apszKey[] = { "byWinScore", "timeSec", "noticeFive", "noticeOne",
 		"judgeMs", "enterSec", "lineupSec", "leaveSec", "stallSec", "stalemateSec", "stalemateRange", "stalemateRestartSec",
-		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", "ballReturnSec", "greetJitterMs", "kickoffWaitMs", "whistleWaitMs", "scoreboardMode", "scoreboardPushMs", "scoreboardMaxSec", NULL };
+		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", "ballReturnSec", "greetJitterMs", "kickoffWaitMs", "whistleWaitMs", "scoreboardMode", "scoreboardPushMs", "scoreboardMaxSec", "stepMs", NULL };
 	int k;
 	const JVal *p;
 	int n;

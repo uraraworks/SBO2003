@@ -57,7 +57,7 @@ extern const SOCCERENTRY &SoccerGetEntry(void);
 /* 試合の長さ・勝ち点（組み込みの既定。設定があればサブゲーム情報の値を試合開始時に使う） */
 #define SOCCER_TIME_LIMIT_MS	(10 * 60 * 1000)				/* 試合時間（あいさつの後の最初のプレイから数える） */
 #define SOCCER_WIN_SCORE		(5)								/* 先取で終わる点 */
-#define SOCCER_JUDGE_MS			(500)							/* 指揮役の判断の間隔の既定（設定の rules.judgeMs。調整値は SboSvrSoccerConfig.h） */
+#define SOCCER_JUDGE_MS			(500)							/* 膠着で押し手を引く 1 拍の長さの既定（設定の rules.judgeMs。歩きの間隔は rules.stepMs。調整値は SboSvrSoccerConfig.h） */
 
 /* チーム設定（今はコード内の既定 2 チームと、SoccerMatchStart に渡せる形） */
 struct SoccerTeam {
@@ -182,7 +182,7 @@ extern BOOL SoccerMatchIsPractice(void);										/* 今の試合は練習試合
 extern int  SoccerMatchGetHumanCount(int nTeam);								/* 練習試合で、始める時にチーム nTeam の側にいた人間の数 */
 extern BOOL SoccerMatchIsHelper(int nTeam, int nIndex);							/* その選手は埋め NPC（人間のいる側の味方 NPC）か */
 extern int  SoccerMatchGetCoin(void);											/* 今の試合のコイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
-extern int  SoccerMatchGetReturnCount(int nKind);								/* ゴールのあとのボールの戻し方の回数（試合を始めると 0 に戻る。nKind 0=選手が押して戻した・1=時間切れでワープで戻した） */
+extern int  SoccerMatchGetReturnCount(int nKind);								/* ゴールのあとのボールの戻し方の回数（試合を始めると 0 に戻る。nKind 0=選手が押して戻した・1=時間切れでワープで戻した・2=押せる人が立てず最後の手段でサーバーが 1 マス転がした） */
 extern int  SoccerMatchGetBoardCount(int nKind);								/* 得点板の書き換えの回数（試合を始めると 0 に戻る。nKind 0=選手（受付）が歩いて書き換え終えた板・1=押した回数・2=歩けず自動書き換えに退避した回数） */
 extern int  SoccerMatchGetBoardBusy(void);										/* 得点板を歩いて書き換えている最中か（1=最中。終わるまで再開のキックオフを待つ） */
 extern int  SoccerMatchGetNoticeFlags(void);									/* 残り時間の案内を済ませたか（1=残り5分 2=残り1分） */
