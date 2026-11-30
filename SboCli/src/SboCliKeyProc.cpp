@@ -274,6 +274,7 @@ BYTE m_byKeyOnX = 0,
 	 m_byKeyOnZ = 0,
 	 m_byKeyOnS = 0,
 	 m_byKeyOnC = 0,
+	 m_byKeyOnH = 0,
 	 m_byKeyOnM = 0,
 	 m_byKeyOnReturn = 0,
 	 m_byKeyOnUp = 0,
@@ -541,6 +542,8 @@ static void JanKeyProc(BYTE byEvent, BYTE byCode)
 	case VK_DOWN:		nKey = JANKEY_DOWN;		break;
 	case 'A':			nKey = JANKEY_DECIDE;	break;		/* X キー（スマホの決定） */
 	case VK_ESCAPE:		nKey = JANKEY_LEAVE;	break;		/* ESC キー（スマホのキャンセルも ESC を送る） */
+	case 'H':			JanHelpToggle ();	return;			/* ？・H キー（役の一覧。スマホの「遊び方」＝S も同じ） */
+	case 'Y':			JanHelpToggle ();	return;
 	}
 	if (nKey == 0) {
 		return;
@@ -649,6 +652,18 @@ static void MazeKeyProc(BYTE byEvent, BYTE byCode)
 
 static void KeyProcDispatch(BYTE byEvent, BYTE byCode)
 {
+	/* SBOじゃんの役の一覧（遊び方）を開いている間は、キーをここで受ける（歩かない・打牌しない。ESC・H・S・決定で閉じる。
+	   手番のゲージは進むので、閉じたあとすぐ打てる）。観戦中（座っていない）も、近くの卓があれば H で開ける */
+	if (IsJanHelpOpen ()) {
+		if ((byEvent == KEY_DOWN) && ((byCode == VK_ESCAPE) || (byCode == 'H') || (byCode == 'Y') || (byCode == 'A') || (byCode == 'B'))) {
+			JanHelpToggle ();
+		}
+		return;
+	}
+	if ((byEvent == KEY_DOWN) && (byCode == 'H') && !IsJanSeated () && JanHelpCanOpen () && !g_dwActiveMsgID && !g_bSpeech) {
+		JanHelpToggle ();
+		return;
+	}
 	/* SBOじゃんの席に座っている間も、キーを全部ゲーム側へ送る */
 	if (IsJanSeated ()) {
 		JanKeyProc (byEvent, byCode);
@@ -831,6 +846,19 @@ void KeyProc(void)
 		m_byKeyOnM = 0;
 		byEvent = KEY_UP;
 		byCode = 'M';
+		KeyEvPush (byEvent, byCode);
+	}
+
+	/* Hキー（SBOじゃんの役の一覧。KeyProcDispatch が見る） */
+	if ((g_abyKeyState['H'] & 0x80) && (m_byKeyOnH == 0)) {
+		m_byKeyOnH = 1;
+		byEvent = KEY_DOWN;
+		byCode = 'H';
+		KeyEvPush (byEvent, byCode);
+	} else if (((g_abyKeyState['H'] & 0x80) == 0) && (m_byKeyOnH == 1)) {
+		m_byKeyOnH = 0;
+		byEvent = KEY_UP;
+		byCode = 'H';
 		KeyEvPush (byEvent, byCode);
 	}
 
@@ -10819,7 +10847,7 @@ static int SboWebGetPadStateBase(void)
 	}
 	/* SBOじゃんの席に座っている間は、決定(X)・席を立つ・十字キーだけ */
 	if (IsJanSeated ()) {
-		return PADSTATE_JAN;
+		return PADSTATE_JAN | PADSTATE_SIRABERU;		/* 調べる(S) を「遊び方」（役の一覧）にする */
 	}
 	/* 迷路対戦の席に座っている間は、矢印・かべ(X)・向き(Z)・やめる(S は ESC として送る) */
 	if (IsMazeSeated ()) {
