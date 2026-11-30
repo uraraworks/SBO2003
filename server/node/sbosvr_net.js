@@ -647,6 +647,10 @@ Module['sboNet'] = (function () {
 		if (Module['sboFeedback'] && Module['sboFeedback'].handleHttp(req, res, url)) {
 			return;
 		}
+		/* サッカーのプレイヤーの指示書の API（sbosvr_soccer_sheet.js） */
+		if (Module['sboSoccerSheet'] && Module['sboSoccerSheet'].handleHttp(req, res, url)) {
+			return;
+		}
 		/* ドット絵工房のページと API・画像（sbosvr_kobo.js） */
 		if (url === '/kobo') {
 			url = '/kobo.html';

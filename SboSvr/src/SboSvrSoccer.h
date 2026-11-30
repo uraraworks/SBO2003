@@ -124,7 +124,8 @@ enum {
 	SOCCERCMD_NONE = 0,											/* コマンドではない */
 	SOCCERCMD_TACTIC,											/* 「<チーム名>作戦<作戦名>」：そのチームの作戦を切り替える（試合中だけ） */
 	SOCCERCMD_START,											/* 「試合」「<チーム名>試合」：試合を始める（試合が無い時だけ。チーム名ありはそのチームを左に） */
-	SOCCERCMD_END												/* 「終了」「リセット」：試合を中断する（受付に話しかけてのリセットと同じ条件） */
+	SOCCERCMD_END,												/* 「終了」「リセット」：試合を中断する（受付に話しかけてのリセットと同じ条件） */
+	SOCCERCMD_SHEET												/* 「<チーム名>指示書<名前>」：そのチームの作戦をプレイヤーの指示書（SboSvrSoccerConfig.h の SoccerSheet）か基本の作戦の名前に切り替える（試合中だけ。strTactic が名前） */
 };
 struct SoccerCommand {
 	int			nKind;											/* SOCCERCMD_* */
@@ -151,6 +152,8 @@ extern int  SoccerMatchGetWinScore(void);										/* 先取で終わる点（�
 extern DWORD SoccerMatchGetTimeLimitMs(void);									/* 試合時間（ミリ秒。同上） */
 extern std::string SoccerMatchGetTeamName(int nTeam);							/* 試合中のチーム名 */
 extern int  SoccerMatchGetTacticID(int nTeam);									/* 試合中のチームの作戦番号 */
+extern std::string SoccerMatchGetSheetDesc(int nTeam);							/* 同上の説明（写した作戦表の desc。テスト用に、どの指示書を写したか見分ける） */
+extern std::string SoccerMatchGetSheetName(int nTeam);							/* 試合中のチームが使っているプレイヤーの指示書の名前（使っていなければ空） */
 
 /* テスト用 */
 extern int  SoccerMatchGetState(void);											/* SOCCERSTATE_* */

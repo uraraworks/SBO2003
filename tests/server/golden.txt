@@ -389,7 +389,7 @@ soccercfg reuse ok=1 info=1 win=5 teams=0 tactic1=1
 soccercfg doc-default-tactics same=1
 soccercfg reuse stop type=0 active=0
 soccercfg cleanup count-same=1
-soccerhear default count=24 same=1 empty=0 cmd=作戦/試合/終了/リセット toss=コイントス 裏 あおが先攻です greet=よろしくお願いします/ありがとうございました reply=あかの作戦を守り重視型に変えました。 unknown-key=[]
+soccerhear default count=28 same=1 empty=0 cmd=作戦/試合/終了/リセット toss=コイントス 裏 あおが先攻です greet=よろしくお願いします/ありがとうございました reply=あかの作戦を守り重視型に変えました。 unknown-key=[]
 soccerhear explain-raw-vars-removed=1
 soccerhear parse [あか作戦守り重視型] -> tactic team=あか tactic=守り重視型 id=2
 soccerhear parse [あお作戦押し継ぎ型。] -> tactic team=あお tactic=押し継ぎ型 id=1
@@ -460,6 +460,52 @@ practice reception start heard=1 practice=1 state=1 humans=1/0 reply=練習試�
 practice reception tactics=2/1 reply=あおの作戦を押し継ぎ型に変えました。
 practice reception talk practice=1 has-reply=1
 practice reception too-many state=0 reply=練習試合は片側3人までです。コートの人数を減らしてください。
+sheet check ok=1111 id0=1 name=1 desc=1 id2-name=1,1
+sheet check bad empty-name ng=1 reason=1
+sheet check bad at-name ng=1 reason=1
+sheet check bad lead-space ng=1 reason=1
+sheet check bad trail-wide-space ng=1 reason=1
+sheet check bad ctrl-name ng=1 reason=1
+sheet check bad long-name ng=1 reason=1
+sheet check bad long-desc ng=1 reason=1
+sheet check bad not-json ng=1 reason=1
+sheet check bad not-object ng=1 reason=1
+sheet check bad unknown-key ng=1 reason=1
+sheet check bad no-roles ng=1 reason=1
+sheet check bad bad-act ng=1 reason=1
+sheet check bad rules-33 ng=1 reason=1
+sheet check bad bad-id ng=1 reason=1
+sheet check bad too-big ng=1 reason=1
+sheet check bad no-cell ng=1 reason=1
+sheet check bad total ng=16 reason=16 of=16 null-ng=1
+sheet texts same-word ng=1 reason=1 count-same=1 default-word=指示書
+sheet load count=4 count-now=4 not-array=-1 kept=4 reason=1
+sheet find mine=A公 public-others=B公 anon-public=B公 mine-private=1 others-private-hoshi(b)=1 others-private-hoshi(a)=0 none=1 nonpublic-hidden=1 empty-acc-mine=1
+sheet parse [あか指示書ほし] -> kind=4 team=あか name=ほし
+sheet parse [あお指示書 つき。] -> kind=4 team=あお name=つき
+sheet parse [あか指示書] -> kind=0 team= name=
+sheet parse [あか指示書 ] -> kind=0 team= name=
+sheet parse [指示書ほし] -> kind=0 team= name=
+sheet parse [きいろ指示書ほし] -> kind=0 team= name=
+sheet parse [あか作戦押し継ぎ型] -> kind=1 team=あか name=押し継ぎ型
+sheet parse [あか指示書あか指示書] -> kind=4 team=あか name=あか指示書
+sheet hear idle heard=1 reply=いまは試合中ではありません。
+sheet hear a-own-private heard=1 reply=あかの作戦を指示書「ほし」に変えました。 team0=ほし/A私
+sheet hear a-own-over-public heard=1 reply=あおの作戦を指示書「つき」に変えました。 team1=つき/A公
+sheet hear b-own-over-others heard=1 reply=あかの作戦を指示書「つき」に変えました。 team0=つき/B公
+sheet hear b-others-private heard=1 reply=「ほし」は他の人の非公開の指示書なので使えません。 team1=つき/A公
+sheet hear a-others-private heard=1 reply=「かげ」は他の人の非公開の指示書なので使えません。 team1=つき/A公
+sheet hear b-own-private heard=1 reply=あおの作戦を指示書「かげ」に変えました。 team1=かげ/B私
+sheet hear none heard=1 reply=あかには「ほげ」という指示書はありません。（基本：押し継ぎ型・守り重視型） team0=つき/B公
+sheet hear anon-public heard=1 reply=あおの作戦を指示書「つき」に変えました。 team1=つき/B公
+sheet hear anon-private heard=1 reply=「ほし」は他の人の非公開の指示書なので使えません。 team1=つき/B公
+sheet hear base heard=1 reply=あかの作戦を指示書「守り重視型」に変えました。 sheet=[] id=2
+sheet hear tactic-after-sheet sheet=[] id=1
+sheet hear other-team heard=0 silent=1
+sheet hear reload kept=A私 new=A私2 after-delete=A私2/A私 gone-reply=あかには「ほし」という指示書はありません。（基本：押し継ぎ型・守り重視型） sheet0=ほし
+sheet hear after-abort name0=[] desc1=[]
+sheet same-vs-same same=1 played=1 out=0 act0>0=1 act1>0=1
+sheet cleanup count=0
 env restored chars=1 save=1
 == SOCCER REAL MAP ==
 real enter reception-on-path start=0 ticks=33 state=2 via-gate=1 on-reception=0 natural=1
