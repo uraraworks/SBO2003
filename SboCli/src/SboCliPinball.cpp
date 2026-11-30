@@ -140,6 +140,7 @@ static void SimFromState(PinballGame *pG, const CMDPARA_PINBALLSTATE &St, const 
 	}
 	pG->nAngL = St.byAngL;
 	pG->nAngR = St.byAngR;
+	pG->bRampOk = (St.byCharge & PB_CHARGE_RAMPOK) ? 1 : 0;
 	pG->bHoldL = (St.byHeld & 1) ? 1 : 0;
 	pG->bHoldR = (St.byHeld & 2) ? 1 : 0;
 	pG->nTargetMask = St.byTargets;
@@ -791,7 +792,7 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 		g_bDraw = TRUE;		/* 先読みの動きを描き続ける */
 	} else {
 		Interpolate (pView, dwNow, pOut);
-		pOut->nCharge = (pView->St.byHeld & 4) ? pView->St.byCharge : 0;
+		pOut->nCharge = (pView->St.byHeld & 4) ? (pView->St.byCharge & ~PB_CHARGE_RAMPOK) : 0;
 		bPlay = (pView->St.byPhase == PB_PHASE_PLAY);
 		bReady = (pView->St.byPhase == PB_PHASE_READY);
 		bRamp = (pView->St.byHeld & PB_HELD_RAMP) ? TRUE : FALSE;

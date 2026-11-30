@@ -118,7 +118,7 @@ static unsigned int PbHash(const PinballGame &g)
 {
 	unsigned int h = 2166136261u;
 	const int an[] = { g.nX, g.nY, g.nVx, g.nVy, g.nAngL, g.nAngR, g.bHoldL, g.bHoldR, (int)g.nTargetMask, (int)g.dwScore,
-		g.nBallsLeft, g.nCombo, g.nSaveSteps, g.nPhase, g.nStall, (int)g.dwStep, g.nRamp, g.nRampNo };
+		g.nBallsLeft, g.nCombo, g.nSaveSteps, g.nPhase, g.nStall, (int)g.dwStep, g.nRamp, g.nRampNo, g.bRampOk };
 	for (size_t i = 0; i < sizeof (an) / sizeof (an[0]); i ++) {
 		h = (h ^ (unsigned int)an[i]) * 16777619u;
 	}
@@ -590,7 +590,7 @@ int main()
 		{
 			PinballGame g;
 			int nHold = 0, nVert = 0;
-			s_dwRnd = 27;		/* ランプ・中段の狙い的で物理の版が 5 になったので、同じ「縦のはまり」が起きる種を探し直した（以前は 98・959・781） */
+			s_dwRnd = 75;		/* ランプ・入口は打ち返した球だけで物理の版が 6 になったので、同じ「縦のはまり」が起きる種を探し直した（以前は 27・98・959・781） */
 			g.Start ();
 			for (i = 0; i < 120 * 120; i ++) {
 				if ((Rnd () % 90) == 0) g.SetFlipper (0, Rnd () & 1);
@@ -1353,7 +1353,7 @@ int main()
 			int nScoreRamp = PB_SCORE_TARGET * PB_RAMP_SCORE_NUM / PB_RAMP_SCORE_DEN;
 
 			D.SetDefault ();
-			CHECK (PB_RAMPS == 2 && PB_SHAPE_RAMPS == 2 && PB_RAMP_STEPS == 40 && PB_PHYSICS_VER == 5 && (PB_EV_RAMP & (PB_EV_STALL | PB_EV_WALL | PB_EV_FLIPHIT | PB_EV_LAUNCH)) == 0);
+			CHECK (PB_RAMPS == 2 && PB_SHAPE_RAMPS == 2 && PB_RAMP_STEPS == 40 && PB_PHYSICS_VER == 6 && (PB_EV_RAMP & (PB_EV_STALL | PB_EV_WALL | PB_EV_FLIPHIT | PB_EV_LAUNCH)) == 0);
 			CHECK (nScoreRamp == 500);
 			/* 既定：入口は壁ぎわの横線（左右は 147-x の鏡。右端はレーンの仕切りの手前）、出口は盤の中ほどで、ほぼ真上へ出る。範囲に丸めても変わらない */
 			CHECK (D.aRampX1[0] == 8 && D.aRampX2[0] == 53 && D.aRampX1[1] == 94 && D.aRampX2[1] == 139 && D.aRampY[0] == 330 && D.aRampY[1] == 330);
@@ -1379,7 +1379,7 @@ int main()
 				PinballGame g;
 				int nEv, x0 = (D.aRampX1[k] + D.aRampX2[k]) / 2, i2, nOut = 0;
 
-				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000;
+				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000; g.bRampOk = 1;
 				g.nX = PbX (x0); g.nY = PbY (D.aRampY[k]) + 3 * PB_FP; g.nVx = 10; g.nVy = -200;
 				nEv = g.Step ();
 				CHECK (nEv & PB_EV_RAMP);
@@ -1415,7 +1415,7 @@ int main()
 					PinballGame g;
 					int nEv = 0, x0 = (D.aRampX1[k] + D.aRampX2[k]) / 2;
 
-					g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000;
+					g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000; g.bRampOk = 1;
 					g.nX = PbX (x0); g.nY = PbY (D.aRampY[k]); g.nVx = 0; g.nVy = -200;
 					if (c == 0) g.nVy = 200;											/* 下向き */
 					if (c == 1) g.nX = PbX (D.aRampX1[k] - 3);							/* 入口の左端の外 */
@@ -1425,13 +1425,51 @@ int main()
 					CHECK (!(nEv & PB_EV_RAMP) && g.nRamp == 0);
 				}
 			}
+			/* 反射したあとの球は入口に入れない（バンパーに当たったあと、またはランプを使ったあと。入れるのはフリッパーで打ち返した直後の球だけ） */
+			{
+				PinballGame g;
+				int k2 = 0, x0 = (D.aRampX1[k2] + D.aRampX2[k2]) / 2, nEv;
+
+				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000;
+				CHECK (g.bRampOk == 0);
+				g.nX = PbX (x0); g.nY = PbY (D.aRampY[k2]) + 3 * PB_FP; g.nVx = 0; g.nVy = -200;
+				nEv = g.Step ();
+				CHECK (!(nEv & PB_EV_RAMP) && g.nRamp == 0);									/* 打ち返していない球は入れない */
+				/* フリッパーで打ち返すと入れる */
+				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000;
+				g.nX = PbX (50); g.nY = PbY (PB_PIVOT_Y) - 4 * PB_FP; g.nVx = 0; g.nVy = 200; g.SetFlipper (0, 1);
+				for (int i3 = 0; i3 < 30; i3 ++) { if (g.Step () & PB_EV_FLIPHIT) break; }
+				CHECK (g.bRampOk == 1);
+				/* バンパーに当たると入れなくなる（そのあと入口を上向きに通っても入らない） */
+				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000; g.bRampOk = 1;
+				g.nX = g.Tbl.aBumper[0].x + 2 * PB_FP; g.nY = g.Tbl.aBumper[0].y - 22 * PB_FP; g.nVx = 0; g.nVy = 200;
+				nEv = 0;
+				for (int i3 = 0; i3 < 40 && !(nEv & PB_EV_BUMPER); i3 ++) nEv |= g.Step ();
+				CHECK ((nEv & PB_EV_BUMPER) && g.bRampOk == 0);
+				g.nX = PbX (x0); g.nY = PbY (D.aRampY[k2]) + 3 * PB_FP; g.nVx = 0; g.nVy = -200; g.nRamp = 0;
+				nEv = g.Step ();
+				CHECK (!(nEv & PB_EV_RAMP) && g.nRamp == 0);
+				/* ランプを使ったあと（出口から出た球）は、また入口に入れない */
+				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000; g.bRampOk = 1;
+				g.nX = PbX (x0); g.nY = PbY (D.aRampY[k2]) + 3 * PB_FP; g.nVx = 0; g.nVy = -200;
+				nEv = g.Step ();
+				CHECK ((nEv & PB_EV_RAMP) && g.bRampOk == 0);
+				g.nRamp = 0; g.nX = PbX (x0); g.nY = PbY (D.aRampY[k2]) + 3 * PB_FP; g.nVx = 0; g.nVy = -200;
+				nEv = g.Step ();
+				CHECK (!(nEv & PB_EV_RAMP));
+				/* 壁の反射は数えない（壁ぎわを通る打ち返しも入れる） */
+				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000; g.bRampOk = 1;
+				g.nX = PbX (PB_WALL_L) + PB_BALL_R + PB_FP; g.nY = PbY (D.aRampY[k2] + 40); g.nVx = -300; g.nVy = -200;
+				for (int i3 = 0; i3 < 3; i3 ++) g.Step ();
+				CHECK (g.bRampOk == 1);
+			}
 			/* 入口の縦の範囲は、球の中心が線から PB_RAMP_IN_R（球の半径）以内（上向きに通る時。1 ステップで重力 5・移動 45 ほど動く） */
 			{
 				PinballGame g;
-				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000;
+				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000; g.bRampOk = 1;
 				g.nX = PbX (30); g.nY = PbY (330) + PB_RAMP_IN_R + 100; g.nVx = 0; g.nVy = -50;		/* 1 ステップ後もまだ半径の外 */
 				CHECK (!(g.Step () & PB_EV_RAMP));
-				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000;
+				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000; g.bRampOk = 1;
 				g.nX = PbX (30); g.nY = PbY (330) + PB_RAMP_IN_R + 20; g.nVx = 0; g.nVy = -100;		/* 1 ステップで半径の中へ */
 				CHECK (g.Step () & PB_EV_RAMP);
 			}
@@ -1441,7 +1479,7 @@ int main()
 				int nEv = 0, i2, nFirst = 0, nAt = -1;
 				int x0 = (D.aRampX1[k] + D.aRampX2[k]) / 2;
 
-				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000;
+				g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000; g.bRampOk = 1;
 				g.nX = PbX (x0); g.nY = PbY (D.aRampY[k]) + 3 * PB_FP; g.nVx = 0; g.nVy = -200;
 				for (i2 = 0; i2 < 1 + PB_RAMP_STEPS; i2 ++) g.Step ();
 				CHECK (g.nRamp == 0 && g.nVy == D.aRampVy[k]);
@@ -1464,7 +1502,7 @@ int main()
 				for (k = 0; k < PB_RAMPS; k ++) {
 					int x0 = (D.aRampX1[k] + D.aRampX2[k]) / 2;
 
-					a.Start (); a.nPhase = PB_PHASE_PLAY; a.nSaveSteps = 100000;
+					a.Start (); a.nPhase = PB_PHASE_PLAY; a.nSaveSteps = 100000; a.bRampOk = 1;
 					a.nX = PbX (x0); a.nY = PbY (D.aRampY[k]) + 3 * PB_FP; a.nVx = 0; a.nVy = -200;
 					for (i2 = 0; i2 < 17; i2 ++) a.Step ();							/* ランプの中の途中 */
 					CHECK (a.nRamp == PB_RAMP_STEPS - 16);
@@ -1472,6 +1510,7 @@ int main()
 						/* 通信に載せる（サーバー BuildState）→ クライアントが読む（SimFromState） */
 						unsigned char byHeld = (unsigned char)((a.bHoldL ? 1 : 0) | (a.bHoldR ? 2 : 0));
 						short sVx = (short)a.nVx, sVy = (short)a.nVy;
+						unsigned char byCharge = (unsigned char)(a.bRampOk ? PB_CHARGE_RAMPOK : 0);
 						if (a.nRamp > 0) { byHeld |= (unsigned char)(PB_HELD_RAMP | (a.nRampNo ? PB_HELD_RAMP_R : 0)); sVx = (short)a.nRamp; sVy = 0; }
 						b.Start (NULL, &a.Tbl.Shape);
 						b.nPhase = a.nPhase; b.nX = a.nX; b.nY = a.nY; b.nVx = sVx; b.nVy = sVy;
@@ -1480,6 +1519,7 @@ int main()
 						b.bPredict = 1;
 						b.nSaveSteps = a.nSaveSteps;
 						b.nCombo = a.nCombo; b.nComboSteps = a.nComboSteps;
+						b.bRampOk = (byCharge & PB_CHARGE_RAMPOK) ? 1 : 0;
 					}
 					CHECK (PbHash (a) == PbHash (b));
 					for (i2 = 0; i2 < 100; i2 ++) {
@@ -1517,7 +1557,7 @@ int main()
 					}
 				}
 				CHECK (bOk);
-				CHECK (nRamps >= 20);
+				CHECK (nRamps >= 10);
 			}
 			/* 通信・保存：サブゲーム情報の既定値は盤の既定の形と同じ。範囲外は丸める。往復する。古い保存データ（0）でも盤は壊れない */
 			{

@@ -4864,7 +4864,7 @@ typedef struct _CMDPARA_PINBALLSTATE {
 	BYTE		byAngL;												/* 左フリッパーの段階（0〜PB_FLIP_STEPS） */
 	BYTE		byAngR;												/* 右フリッパーの段階 */
 	BYTE		byHeld;												/* bit0=左を上げている・bit1=右を上げている・bit2=打ち出しを溜めている・bit3〜5=当たった印の 17〜19 ビット目（bit3 が 17 ビット目＝狙い的 1。wFlash に入りきらない分）・bit6=ランプの中（PB_HELD_RAMP。残りステップ数を sVx に入れる）・bit7=ランプの中で右のランプ（PB_HELD_RAMP_R） */
-	BYTE		byCharge;											/* 溜めている打ち出しの強さ（0〜100 ％） */
+	BYTE		byCharge;											/* 溜めている打ち出しの強さ（0〜100 ％。bit0〜6）。bit7（PB_CHARGE_RAMPOK）=ランプの入口に入れる球（打ち返したあと、バンパー・ターゲット・ランプに当たっていない） */
 	BYTE		bySave;												/* ボールセーブの残り秒（0=なし） */
 	short		sFieldX;											/* 盤の左上（マップのドット座標。台の席の座標から決める） */
 	short		sFieldY;

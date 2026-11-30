@@ -463,6 +463,9 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 		Head.byHeld |= (BYTE)(((g.nFlash >> 16) & ((1u << (PB_FLASH_BITS - 16)) - 1)) << PB_FLASH_HELD_SHIFT);		/* 当たった印の 17 ビット目以降（wFlash に入りきらない分。狙い的 1 つ目から。ランプの印まで） */
 	}
 	Head.byCharge	= (BYTE)(bRep ? Table.Rep.ChargePercent () : Table.bCharging ? PinballGame::ChargePercent ((int)(g_dwTime - Table.dwChargeStart)) : 0);
+	if (g.bRampOk) {
+		Head.byCharge |= PB_CHARGE_RAMPOK;		/* ランプの入口に入れる球（先読みが同じ判定をするため） */
+	}
 	Head.bySave		= (BYTE)((g.nSaveSteps + PB_STEP_HZ - 1) / PB_STEP_HZ);
 	Head.nBallX		= g.nX;
 	Head.nBallY		= g.nY;
