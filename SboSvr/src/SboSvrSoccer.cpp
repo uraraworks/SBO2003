@@ -277,6 +277,7 @@ struct Match {
 	DWORD		dwStalemateStart;								/* 膠着とみなした時刻 */
 	int			nStalemateCount;								/* 膠着とみなした回数（試合の間の合計） */
 	int			nStalemateBase;									/* 膠着で最初に押し手を引くチーム */
+	int			anActCount[2][SACT_MAX];						/* 作戦で採用した行動の延べ回数（チームごと。テスト用） */
 	int			nRestartRun;									/* ゴール無しで仕切り直した連続回数 */
 	DWORD		dwReception;									/* 試合を始めた受付 NPC のキャラ番号（-1=受付からではない）。コイントスの発言などをここから出す */
 	int			nCoin;											/* コイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
@@ -297,6 +298,7 @@ struct Match {
 		nAnchorX = nAnchorY = 0;
 		bStalemate = false;
 		nStalemateCount = nStalemateBase = nRestartRun = 0;
+		ZeroMemory (anActCount, sizeof (anActCount));
 		dwReception = (DWORD)-1;
 		nCoin = 0;
 		nWinner = -1;
@@ -1174,6 +1176,18 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 		return;
 	}
 	Ctx.nCount = nCount;
+	/* 相手の選手の位置（条件「enemyAt」用） */
+	for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+		PCHARINFO pEnemy = GetPlayer (1 - nTeam, i);
+
+		if (pEnemy != NULL) {
+			Ctx.anEnemyX[Ctx.nEnemyCount] = (int)pEnemy->dwX;
+			Ctx.anEnemyY[Ctx.nEnemyCount] = (int)pEnemy->dwY;
+			Ctx.nEnemyCount ++;
+		}
+	}
+	/* ボールが動いていない時間（条件「pushFailed」用。ボールが最後に動いてから） */
+	Ctx.nBallStillMs = (dwNow >= g_Match.dwBallMoveTime) ? (int)((dwNow - g_Match.dwBallMoveTime) > 3600000 ? 3600000 : (dwNow - g_Match.dwBallMoveTime)) : 0;
 	Ctx.nAttackDir = (nTeam == 0) ? 1 : -1;
 	Ctx.nBallX = (int)pBall->dwX;
 	Ctx.nBallY = (int)pBall->dwY;
@@ -1196,6 +1210,9 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 		PCHARINFO pChar = apPlayer[i];
 		int nIndex = anIndex[i];
 
+		if ((aMove[i].nAct >= 0) && (aMove[i].nAct < SACT_MAX)) {
+			g_Match.anActCount[nTeam][aMove[i].nAct] ++;
+		}
 		if (aMove[i].nAct != SACT_TAP) {
 			g_Match.abTapDone[nTeam][nIndex] = false;
 		}
@@ -1998,6 +2015,11 @@ int SoccerMatchGetStallCount(void)
 int SoccerMatchGetStalemate(void)
 {
 	return g_Match.bStalemate ? 1 : 0;
+}
+
+int SoccerMatchGetActCount(int nTeam, int nAct)
+{
+	return ((nTeam >= 0) && (nTeam < 2) && (nAct >= 0) && (nAct < SACT_MAX)) ? g_Match.anActCount[nTeam][nAct] : 0;
 }
 
 int SoccerMatchGetStalemateCount(void)

@@ -149,6 +149,7 @@ extern DWORD SoccerMatchGetElapsed(void);										/* プレイを始めてか�
 extern int  SoccerMatchGetKickoff(void);										/* 次に（今）キックオフするチーム */
 extern int  SoccerMatchGetStallCount(void);										/* ボールが動かず仕切り直した回数 */
 extern int  SoccerMatchGetStalemate(void);										/* 膠着中か（1=膠着中） */
+extern int  SoccerMatchGetActCount(int nTeam, int nAct);							/* 作戦で採用した行動（SACT_*）の回数（チーム nTeam の選手の延べ回数。試合の間の合計。テスト用） */
 extern int  SoccerMatchGetStalemateCount(void);									/* 膠着とみなした回数（試合の間の合計） */
 extern int  SoccerMatchGetRestartRun(void);										/* ゴール無しで連続して仕切り直した回数 */
 extern int  SoccerMatchGetLastForcedEnd(void);									/* 最後の強制終了の理由（SOCCER_FORCED_*。始めると 0 に戻る） */

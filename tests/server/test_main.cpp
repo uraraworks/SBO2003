@@ -875,6 +875,9 @@ static void TestSoccerEnvEnd(TestSoccerEnv &E)
 	*pMap = E.Saved;
 }
 
+/* 起動した時の作業場所（リポジトリの直下。docs の JSON を読むために、データの場所へ chdir する前に控える） */
+static char g_szStartDir[1024];
+
 /* 作戦の判断 1 回分を作る */
 static void TestSoccerCtx(SOCCERCTX &C, const SoccerField *pField, int nDir, int bx, int by, int x0, int y0, int x1, int y1, int x2, int y2)
 {
@@ -1120,6 +1123,137 @@ static void TestSoccerTactic(void)
 }
 
 /* ========================================================================= */
+/* 関数名：	TestSoccerParts3b												 */
+/* 内容：	作戦の部品（段階3-b）：格子位置・stand・pushDir・waitAt・ballAt・enemyAt・mateAt・pushFailed */
+/* ========================================================================= */
+static void TestSoccerParts3b(void)
+{
+	TestSoccerField Field;
+	Field.Blocked.insert(std::make_pair(37, 65));					/* ボール（37,65）のマスは通れない（本物のコートと同じ） */
+	SOCCERTACTIC Tb;
+	Tb.nID = 1; Tb.aRole.push_back("p");
+	/* 格子位置：GX3＝ゴール前 1 マス（チーム 0 は x33・チーム 1 は x41）・GY3＝ゴール行の中央（y65）。X・Y は従来の書き方 */
+	Tb.mapParam["sGX"] = 5;  Tb.mapParam["sGY"] = 2;  Tb.mapParam["sFace"] = 2;			/* (35,64) ゴール方向を向く */
+	Tb.mapParam["fFace"] = 0;															/* 位置なし・向きだけ（上） */
+	Tb.mapParam["bGX"] = 6;  Tb.mapParam["bGY"] = 3;										/* (36,65) */
+	Tb.mapParam["oldX"] = 3; Tb.mapParam["oldY"] = 64;									/* 従来の書き方：ゴールから 3 マス・行 64 → (35,64) */
+	Tb.mapParam["u0Dir"] = 0; Tb.mapParam["u1Dir"] = 1; Tb.mapParam["u4Dir"] = 4; Tb.mapParam["u5Dir"] = 5; Tb.mapParam["u2Dir"] = 2; Tb.mapParam["u3Dir"] = 3;
+	Tb.mapParam["wGX"] = 5;  Tb.mapParam["wGY"] = 3;  Tb.mapParam["wDir"] = 2;			/* (35,65) ゴール方向へ押す */
+	Tb.mapParam["vGX"] = 5;  Tb.mapParam["vGY"] = 3;										/* 向き指定なし */
+	Tb.mapParam["vFace"] = 1;
+	struct Case { int nAct; const char *pszParam; int nDir; int bx, by, x, y, nPlayerDir; const char *pszExpect; };
+	const Case aCase[] = {
+		/* stand：歩く・着いたら向きを合わせる・向いていれば待つ・従来の X・Y も使える */
+		{SACT_STAND, "s", 1, 37, 65, 38, 64, 3, "step2"},
+		{SACT_STAND, "s", 1, 37, 65, 35, 64, 0, "turn3"},
+		{SACT_STAND, "s", 1, 37, 65, 35, 64, 3, "wait"},
+		{SACT_STAND, "s", -1, 37, 65, 41, 64, 2, "step2"},
+		{SACT_STAND, "s", -1, 37, 65, 39, 64, 3, "turn2"},
+		{SACT_STAND, "old", 1, 37, 65, 35, 66, 3, "step0"},
+		{SACT_STAND, "f", 1, 37, 65, 36, 66, 3, "turn0"},
+		{SACT_STAND, "f", 1, 37, 65, 36, 66, 0, "wait"},
+		/* pushDir：上へ（ボールの下から）・下へ・壁側・中央側・ゴール方向・自陣側は押さない */
+		{SACT_PUSH_DIR, "u0", 1, 37, 65, 37, 66, 0, "push"},
+		{SACT_PUSH_DIR, "u0", 1, 37, 65, 36, 66, 0, "step3"},
+		{SACT_PUSH_DIR, "u0", 1, 37, 65, 37, 64, 1, "step2"},
+		{SACT_PUSH_DIR, "u1", 1, 37, 65, 37, 64, 1, "push"},
+		{SACT_PUSH_DIR, "u4", 1, 37, 64, 37, 65, 0, "push"},
+		{SACT_PUSH_DIR, "u5", 1, 37, 64, 37, 63, 1, "push"},
+		{SACT_PUSH_DIR, "u5", 1, 37, 66, 37, 67, 0, "push"},
+		{SACT_PUSH_DIR, "u5", 1, 37, 65, 36, 65, 3, "push"},
+		{SACT_PUSH_DIR, "u2", 1, 37, 65, 36, 65, 3, "push"},
+		{SACT_PUSH_DIR, "u2", -1, 37, 65, 38, 65, 2, "push"},
+		{SACT_PUSH_DIR, "u3", 1, 37, 65, 38, 65, 2, "wait"},
+		{SACT_PUSH_DIR, "u0", 1, 37, 63, 37, 64, 0, "wait"},
+		/* waitAt：持ち場へ・向きを合わせて待つ・隣に来たら押す（Dir があればその向きに来た時だけ） */
+		{SACT_WAIT_AT, "w", 1, 40, 65, 34, 65, 3, "step3"},
+		{SACT_WAIT_AT, "w", 1, 40, 65, 35, 65, 1, "turn3"},
+		{SACT_WAIT_AT, "w", 1, 40, 65, 35, 65, 3, "wait"},
+		{SACT_WAIT_AT, "w", 1, 36, 65, 35, 65, 3, "push"},
+		{SACT_WAIT_AT, "w", 1, 35, 64, 35, 65, 1, "turn3"},
+		{SACT_WAIT_AT, "w", 1, 34, 65, 35, 65, 3, "wait"},
+		{SACT_WAIT_AT, "v", 1, 35, 64, 35, 65, 3, "push"},
+		{SACT_WAIT_AT, "v", 1, 40, 65, 35, 65, 3, "turn1"},
+	};
+	for (size_t i = 0; i < sizeof(aCase) / sizeof(aCase[0]); i ++) {
+		const Case &K = aCase[i];
+		SOCCERRULE R;
+		SOCCERACTION A; A.nType = K.nAct; A.strParam = K.pszParam;
+		R.aAct.push_back(A);
+		SOCCERTACTIC Tx = Tb;
+		Tx.aRule.push_back(R);
+		SOCCERCTX C;
+		TestSoccerCtx(C, &Field, K.nDir, K.bx, K.by, K.x, K.y, K.x, K.y, K.x, K.y);
+		C.nCount = 1;
+		C.anDir[0] = K.nPlayerDir;
+		Field.Blocked.clear();
+		Field.Blocked.insert(std::make_pair(K.bx, K.by));
+		SOCCERMOVE aM[3];
+		SoccerTacticDecide(Tx, C, aM);
+		const char *pszGot = TestSoccerKind(aM[0]);
+		if (strcmp(pszGot, K.pszExpect) != 0) { printf("PARTS FAIL case %d got %s want %s\n", (int)i, pszGot, K.pszExpect); abort(); }
+	}
+	printf("tactic3b act cases=%d ok\n", (int)(sizeof(aCase) / sizeof(aCase[0])));
+
+	/* 条件：当てはまれば rule0（採用は 0）・外れれば rule1（採用は 1） */
+	struct CondCase { int nType; const char *pszParam; int nValue; int nDir; int bx, by; int nEnemy; int ex, ey; int mx, my; int nStill; int nExpect; };
+	const CondCase aCond[] = {
+		{SCOND_BALL_AT, "b", 0, 1, 36, 65, 0, 0, 0, 35, 65, 0, 0},
+		{SCOND_BALL_AT, "b", 0, 1, 37, 65, 0, 0, 0, 35, 65, 0, 1},
+		{SCOND_BALL_AT, "b", 1, 1, 37, 66, 0, 0, 0, 35, 65, 0, 0},
+		{SCOND_BALL_AT, "b", 1, 1, 38, 65, 0, 0, 0, 35, 65, 0, 1},
+		{SCOND_BALL_AT, "b", 0, -1, 38, 65, 0, 0, 0, 35, 65, 0, 0},			/* 左へ攻めるチームは GX6 が x38 */
+		{SCOND_BALL_AT, "b", 0, -1, 36, 65, 0, 0, 0, 35, 65, 0, 1},
+		{SCOND_BALL_AT, "old", 0, 1, 35, 64, 0, 0, 0, 40, 65, 0, 0},			/* 従来の X・Y の名前も使える */
+		{SCOND_ENEMY_AT, "b", 0, 1, 40, 65, 1, 36, 65, 40, 65, 0, 0},
+		{SCOND_ENEMY_AT, "b", 0, 1, 40, 65, 1, 36, 66, 36, 65, 0, 1},			/* 味方がいても相手ではない */
+		{SCOND_ENEMY_AT, "b", 1, 1, 40, 65, 1, 37, 66, 40, 65, 0, 0},
+		{SCOND_ENEMY_AT, "b", 0, 1, 40, 65, 0, 36, 65, 40, 65, 0, 1},			/* 相手がいない */
+		{SCOND_MATE_AT, "b", 0, 1, 40, 65, 0, 0, 0, 36, 65, 0, 0},
+		{SCOND_MATE_AT, "b", 0, 1, 40, 65, 1, 36, 65, 40, 65, 0, 1},			/* 相手がいても味方ではない */
+		{SCOND_MATE_AT, "b", 1, -1, 40, 65, 0, 0, 0, 39, 64, 0, 0},
+		{SCOND_PUSH_FAILED, "", 0, 1, 40, 65, 0, 0, 0, 40, 65, 3000, 0},		/* 省くと 3 秒 */
+		{SCOND_PUSH_FAILED, "", 0, 1, 40, 65, 0, 0, 0, 40, 65, 2999, 1},
+		{SCOND_PUSH_FAILED, "", 5, 1, 40, 65, 0, 0, 0, 40, 65, 4000, 1},
+		{SCOND_PUSH_FAILED, "", 5, 1, 40, 65, 0, 0, 0, 40, 65, 5000, 0},
+	};
+	for (size_t i = 0; i < sizeof(aCond) / sizeof(aCond[0]); i ++) {
+		const CondCase &K = aCond[i];
+		SOCCERTACTIC Tx = Tb;
+		SOCCERRULE R0, R1;
+		SOCCERCOND Cond;
+		Cond.nType = K.nType; Cond.strParam = K.pszParam; Cond.nValue = K.nValue;
+		R0.aCond.push_back(Cond);
+		R0.aAct.resize(1);
+		R1.aAct.resize(1);
+		Tx.aRule.push_back(R0);
+		Tx.aRule.push_back(R1);
+		SOCCERCTX C;
+		TestSoccerCtx(C, &Field, K.nDir, K.bx, K.by, K.mx, K.my, K.mx, K.my, K.mx, K.my);
+		C.nCount = 1;
+		C.nEnemyCount = K.nEnemy;
+		C.anEnemyX[0] = K.ex; C.anEnemyY[0] = K.ey;
+		C.nBallStillMs = K.nStill;
+		SOCCERMOVE aM[3];
+		int nRule = SoccerTacticDecide(Tx, C, aM);
+		if (nRule != K.nExpect) { printf("PARTS COND FAIL case %d got %d want %d\n", (int)i, nRule, K.nExpect); abort(); }
+	}
+	printf("tactic3b cond cases=%d ok\n", (int)(sizeof(aCond) / sizeof(aCond[0])));
+
+	/* 名前・格子位置の読み取り：既存の部品の名前は変わらず、新しい名前が増える */
+	{
+		int nHX, nHY;
+		SoccerTacticHome(Tb, "s", 1, 3, 65, nHX, nHY);
+		int nOldX, nOldY;
+		SoccerTacticHome(Tb, "old", -1, 3, 65, nOldX, nOldY);
+		printf("tactic3b names cond=%s,%s,%s,%s act=%s,%s,%s home=%d,%d old-left=%d,%d limit=%d%d%d\n", SoccerCondName(SCOND_BALL_AT), SoccerCondName(SCOND_ENEMY_AT), SoccerCondName(SCOND_MATE_AT), SoccerCondName(SCOND_PUSH_FAILED),
+			SoccerActName(SACT_STAND), SoccerActName(SACT_PUSH_DIR), SoccerActName(SACT_WAIT_AT), nHX, nHY, nOldX, nOldY,
+			SoccerCondFromName("stalemate") == SCOND_STALEMATE, SoccerActFromName("sidePush") == SACT_SIDE_PUSH, SoccerActFromName("waitAt") == SACT_WAIT_AT);
+		if (nHX != 35 || nHY != 64 || nOldX != 39 || nOldY != 64) abort();
+	}
+}
+
+/* ========================================================================= */
 /* 関数名：	TestSoccerConfig												 */
 /* 内容：	サッカーの設定（サブゲーム情報 byType 9）。TestSoccerMatch の環境（作り物のコート）の中で流す */
 /* ========================================================================= */
@@ -1230,6 +1364,40 @@ static void TestSoccerConfig(TestSoccerEnv &E)
 		std::string strOk32 = SboWebDataApply("subGame", nSub, ("{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":9,\"roles\":[\"a\"],\"rules\":[" + strRules32 + "]}]}}").c_str(), 0, "test");
 		printf("soccercfg rules-32 ok=%d\n", strOk32.find("\"ok\":true") != std::string::npos);
 		if (strOk32.find("\"ok\":true") == std::string::npos) abort();
+	}
+
+	/* 作戦の部品（段階3-b）の検証：格子マス・向きの名前の書き間違い・範囲外は下見で断る（何も書き込まない） */
+	{
+		struct { const char *pszLabel; const char *pszParams; const char *pszWhen; const char *pszDo; const char *pszWant; } aBad3[] = {
+			{ "ballat-no-param", "", "{\"type\":\"ballAt\"}", "\"wait\"", "param" },
+			{ "ballat-undefined", "\"bGX\":6", "{\"type\":\"ballAt\",\"param\":\"b\"}", "\"wait\"", "両方" },
+			{ "ballat-typo-cell", "\"bGX\":6,\"bGY\":3", "{\"type\":\"enemyAt\",\"param\":\"bb\"}", "\"wait\"", "両方" },
+			{ "mateat-negative", "\"bGX\":6,\"bGY\":3", "{\"type\":\"mateAt\",\"param\":\"b\",\"value\":-1}", "\"wait\"", "value" },
+			{ "ballat-value-21", "\"bGX\":6,\"bGY\":3", "{\"type\":\"ballAt\",\"param\":\"b\",\"value\":21}", "\"wait\"", "value" },
+			{ "stand-no-param", "", "", "{\"act\":\"stand\"}", "param" },
+			{ "stand-undefined", "", "", "{\"act\":\"stand\",\"param\":\"q\"}", "持ち場" },
+			{ "waitat-undefined", "\"qFace\":1", "", "{\"act\":\"waitAt\",\"param\":\"q\"}", "持ち場" },
+			{ "pushdir-no-dir", "\"qGX\":5,\"qGY\":3", "", "{\"act\":\"pushDir\",\"param\":\"q\"}", "Dir" },
+			{ "pushdir-own-side", "\"qDir\":3", "", "{\"act\":\"pushDir\",\"param\":\"q\"}", "自陣側" },
+			{ "gx-1", "\"aGX\":1,\"aGY\":3", "", "\"wait\"", "aGX" },
+			{ "gx-100", "\"aGX\":100,\"aGY\":3", "", "\"wait\"", "aGX" },
+			{ "gy-0", "\"aGX\":3,\"aGY\":0", "", "\"wait\"", "aGY" },
+			{ "face-6", "\"aFace\":6", "", "\"wait\"", "aFace" },
+			{ "dir-neg", "\"aDir\":-1", "", "\"wait\"", "aDir" },
+		};
+		int nNg3 = 0, nWhy3 = 0;
+		for (size_t i = 0; i < sizeof(aBad3) / sizeof(aBad3[0]); i ++) {
+			std::string strRule = std::string("{\"when\":[") + aBad3[i].pszWhen + "],\"do\":[" + aBad3[i].pszDo + "]}";
+			std::string strJson = std::string("{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"params\":{") + aBad3[i].pszParams + "},\"rules\":[" + strRule + "]}]}}";
+			std::string strRes = SboWebDataApply("subGame", nSub, strJson.c_str(), 0, "test");
+			bool bNg = strRes.find("\"ok\":false") != std::string::npos, bWhy = strRes.find(aBad3[i].pszWant) != std::string::npos;
+			nNg3 += bNg; nWhy3 += bWhy;
+			printf("soccercfg3b bad %s ng=%d reason=%d\n", aBad3[i].pszLabel, bNg, bWhy);
+		}
+		/* 正しい書き方は通る（確かめだけ） */
+		std::string strOk3 = SboWebDataApply("subGame", nSub, "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"params\":{\"bGX\":6,\"bGY\":3,\"sGX\":5,\"sGY\":2,\"sFace\":2,\"uDir\":5,\"fFace\":0},\"rules\":[{\"when\":[{\"type\":\"ballAt\",\"param\":\"b\",\"value\":1},{\"type\":\"enemyAt\",\"param\":\"b\"},{\"type\":\"mateAt\",\"param\":\"s\"},{\"type\":\"pushFailed\",\"value\":4}],\"do\":[{\"act\":\"stand\",\"param\":\"s\"}]},{\"do\":[{\"act\":\"pushDir\",\"param\":\"u\"}]},{\"do\":[{\"act\":\"stand\",\"param\":\"f\"}]},{\"do\":[{\"act\":\"waitAt\",\"param\":\"s\"}]}]}]}}", 0, "test");
+		printf("soccercfg3b bad total ng=%d reason=%d of=%d ok-valid=%d count-same=%d\n", nNg3, nWhy3, (int)(sizeof(aBad3) / sizeof(aBad3[0])), strOk3.find("\"ok\":true") != std::string::npos, g_aSubaGameInfo.GetSize() == nSub);
+		if (nNg3 != (int)(sizeof(aBad3) / sizeof(aBad3[0])) || nWhy3 != nNg3 || strOk3.find("\"ok\":true") == std::string::npos || g_aSubaGameInfo.GetSize() != nSub) abort();
 	}
 
 	/* 足す */
@@ -1691,6 +1859,7 @@ static void TestSoccerMatch(void)
 	DWORD dwNowBack = s_dwFakeNow, dwTimeBack = g_dwTime;
 	int nProcCharBack = g_nProcChar;
 	TestSoccerTactic();
+	TestSoccerParts3b();
 
 	std::vector<SOCCERTACTIC> aDef, aTest;
 	SoccerTacticDefaults(aDef);
@@ -2365,6 +2534,150 @@ static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1,
 	(void)aDef;
 }
 
+/* docs/soccer-sample-tactics.json（押し継ぎ型・先読み＝id3、ニダディフェンス＝id4）を設定の API で入れて（検証を通す）、本物のマップ7で動かす */
+static std::string TestSoccerReadSample(void)
+{
+	std::string strFile, strRec;
+	char szPath[1100];
+	snprintf(szPath, sizeof(szPath), "%s/docs/soccer-sample-tactics.json", g_szStartDir);
+	FILE *fp = fopen(szPath, "rb");
+	if (!fp) { printf("real sample file open failed: %s\n", szPath); return ""; }
+	char szBuf[4096];
+	size_t n;
+	while ((n = fread(szBuf, 1, sizeof(szBuf), fp)) > 0) strFile.append(szBuf, n);
+	fclose(fp);
+	/* {"kind":…,"records":[{…}]} の最初のレコード（括弧の対応を数えて切り出す） */
+	size_t pos = strFile.find('{', strFile.find("\"records\""));
+	int nDepth = 0;
+	bool bStr = false;
+	for (size_t i = pos; pos != std::string::npos && i < strFile.size(); i ++) {
+		char c = strFile[i];
+		if (bStr) { if (c == '\\') i ++; else if (c == '"') bStr = false; continue; }
+		if (c == '"') bStr = true;
+		else if (c == '{') nDepth ++;
+		else if (c == '}' && -- nDepth == 0) { strRec = strFile.substr(pos, i - pos + 1); break; }
+	}
+	return strRec;
+}
+
+static void TestSoccerRealSample(const SoccerTeam &Def0, const SoccerTeam &Def1)
+{
+	std::string strRec = TestSoccerReadSample();
+	/* チームも作戦 3・4 にして、検証を通して入れる（作戦の表は 3・4 だけになる） */
+	std::string strDetail = strRec;
+	size_t nEnd = strDetail.empty() ? std::string::npos : strDetail.rfind('}');			/* レコードの閉じ括弧 */
+	if (nEnd != std::string::npos && nEnd > 0) nEnd = strDetail.rfind('}', nEnd - 1);	/* detail の閉じ括弧 */
+	if (strRec.empty() || nEnd == std::string::npos) { printf("real sample file not found\n"); abort(); }
+	strDetail = strDetail.substr(0, nEnd) + ",\"teams\":[{\"name\":\"あか\",\"wGrpID\":2,\"tacticId\":3},{\"name\":\"あお\",\"wGrpID\":3,\"tacticId\":4}]" + strDetail.substr(nEnd);
+	std::string strRet = FlagGroupApi("subGame", 0 + g_aSubaGameInfo.GetSize(), strDetail.c_str());
+	int nOK = strRet.find("\"ok\":true") != std::string::npos;
+	int nSub = g_aSubaGameInfo.GetSize() - 1;
+	const SOCCERTACTIC *p3 = SoccerTacticGet(3), *p4 = SoccerTacticGet(4);
+	printf("real sample load ok=%d tactics=%d t3=%s rules=%d t4=%s rules=%d\n", nOK, SoccerTacticCount(), p3 ? p3->strName.c_str() : "-", p3 ? (int)p3->aRule.size() : -1, p4 ? p4->strName.c_str() : "-", p4 ? (int)p4->aRule.size() : -1);
+	if (!nOK || !p3 || !p4) { printf("%s\n", strRet.c_str()); abort(); }
+	/* 既定の 2 種も並べて、対戦相手にできるようにする */
+	std::vector<SOCCERTACTIC> aAll;
+	SoccerTacticDefaults(aAll);
+	aAll.push_back(*p3);
+	aAll.push_back(*p4);
+	/* 押しの失敗の確かめ用：92＝ボールが 3 秒動かなければ全員が (34,65)（GX4・GY3）へ立つ・それまでは待つ。91＝全員待つ */
+	{
+		SOCCERTACTIC T91, T92;
+		T91.nID = 91; T91.aRole.push_back("a"); T91.aRole.push_back("b"); T91.aRole.push_back("c");
+		T91.aRule.push_back(SOCCERRULE());
+		T91.aRule[0].aAct.resize(3);
+		T92 = T91;
+		T92.nID = 92;
+		T92.mapParam["aGX"] = 4; T92.mapParam["aGY"] = 3;
+		SOCCERRULE W;
+		SOCCERCOND Cf; Cf.nType = SCOND_PUSH_FAILED; Cf.nValue = 3;
+		W.aCond.push_back(Cf);
+		W.aAct.resize(3);
+		for (int i = 0; i < 3; i ++) { W.aAct[i].nType = SACT_STAND; W.aAct[i].strParam = "a"; }
+		T92.aRule.clear();
+		T92.aRule.push_back(W);
+		T92.aRule.push_back(SOCCERRULE());
+		T92.aRule[1].aAct.resize(3);
+		aAll.push_back(T91);
+		aAll.push_back(T92);
+	}
+	SoccerTacticLoad(aAll);
+
+	static const int aMatch[][2] = {{3, 1}, {1, 3}, {4, 2}, {2, 4}, {3, 4}, {4, 3}};
+	int anUsed[SACT_MAX] = {0};
+	for (size_t m = 0; m < sizeof(aMatch) / sizeof(aMatch[0]); m ++) {
+		TestSoccerRealEnv R;
+		TestSoccerRealBegin(R, 34, 61);
+		TestSoccerAddHuman(R.E, 46, 70);
+		SoccerTeam T0 = Def0, T1 = Def1;
+		T0.nTacticID = aMatch[m][0]; T1.nTacticID = aMatch[m][1];
+		TestSoccerRealToPlay(T0, T1);
+		int nStall0 = SoccerMatchGetStallCount(), nBallMoves = 0, nMoves = 0, nBadPos = 0;
+		DWORD adwPos[6] = {0, 0, 0, 0, 0, 0};
+		for (int k = 0; k < 480 && SoccerMatchGetState() >= SOCCERSTATE_PLAY && SoccerMatchGetState() <= SOCCERSTATE_READY; k ++) {
+			DWORD dwBX = R.E.pBall->dwX, dwBY = R.E.pBall->dwY;
+			TestSoccerTick(500);
+			if (R.E.pBall->dwX != dwBX || R.E.pBall->dwY != dwBY) nBallMoves ++;
+			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (!p) continue;
+				DWORD dwPos = p->dwX * 100 + p->dwY;
+				if (dwPos != adwPos[t * 3 + i]) { nMoves ++; adwPos[t * 3 + i] = dwPos; }
+				if (!SoccerInCourt((int)p->dwX, (int)p->dwY)) nBadPos ++;
+			}
+		}
+		/* 新しい行動が実際に使われたか（チームごと）：stand・pushDir・waitAt */
+		int a0 = SoccerMatchGetActCount(0, SACT_STAND), b0 = SoccerMatchGetActCount(0, SACT_PUSH_DIR), c0 = SoccerMatchGetActCount(0, SACT_WAIT_AT);
+		int a1 = SoccerMatchGetActCount(1, SACT_STAND), b1 = SoccerMatchGetActCount(1, SACT_PUSH_DIR), c1 = SoccerMatchGetActCount(1, SACT_WAIT_AT);
+		printf("real sample %d-vs-%d state=%d score=%d-%d stall=%d forced=%d ball-moves=%d player-moves=%d bad=%d new-acts t0(stand=%d pushDir=%d waitAt=%d) t1(stand=%d pushDir=%d waitAt=%d)\n", aMatch[m][0], aMatch[m][1],
+			SoccerMatchGetState(), SoccerMatchGetScore(0), SoccerMatchGetScore(1), SoccerMatchGetStallCount() - nStall0, SoccerMatchGetLastForcedEnd(), nBallMoves, nMoves, nBadPos, a0, b0, c0, a1, b1, c1);
+		if (s_bRealStrict && (nBadPos || nMoves < 6 || nBallMoves < 1 || SoccerMatchGetLastForcedEnd() != 0)) abort();
+		for (int t = 0; t < 2; t ++) for (int a = 0; a < SACT_MAX; a ++) anUsed[a] += SoccerMatchGetActCount(t, a);
+		SoccerMatchAbort();
+		TestSoccerRealEnd(R);
+	}
+	/* 6 試合のどこかで、新しい行動 3 つがどれも使われている */
+	printf("real sample used stand=%d pushDir=%d waitAt=%d\n", anUsed[SACT_STAND] > 0, anUsed[SACT_PUSH_DIR] > 0, anUsed[SACT_WAIT_AT] > 0);
+	if (s_bRealStrict && (!anUsed[SACT_STAND] || !anUsed[SACT_PUSH_DIR] || !anUsed[SACT_WAIT_AT])) abort();
+	/* 押しの失敗：ボールが動かない（相手は全員待つ）と、3 秒たつまでは待ち、たつと条件 pushFailed が当てはまって全員が立つ位置へ向かう */
+	{
+		TestSoccerRealEnv R;
+		TestSoccerRealBegin(R, 34, 61);
+		TestSoccerAddHuman(R.E, 46, 70);
+		SoccerTeam T0 = Def0, T1 = Def1;
+		T0.nTacticID = 92; T1.nTacticID = 91;
+		TestSoccerRealToPlay(T0, T1);
+		int nEarly = 0, nLate = 0, nAt = 0;
+		for (int k = 0; k < 24 && SoccerMatchGetState() == SOCCERSTATE_PLAY; k ++) {
+			TestSoccerTick(500);
+			if (k == 3) nEarly = SoccerMatchGetActCount(0, SACT_STAND);			/* 2 秒：まだ */
+			if (k == 11) nLate = SoccerMatchGetActCount(0, SACT_STAND);			/* 6 秒：もう */
+		}
+		for (int i = 0; i < 3; i ++) {
+			PCHARINFO p = SoccerMatchGetPlayer(0, i);
+			nAt += (p && (int)p->dwX == 34 && (int)p->dwY == 65);
+		}
+		printf("real sample push-failed early-stand=%d late-stand=%d at-cell=%d ball=%u,%u\n", nEarly, nLate > 0, nAt > 0, (unsigned)R.E.pBall->dwX, (unsigned)R.E.pBall->dwY);
+		if (s_bRealStrict && (nEarly != 0 || nLate == 0 || nAt == 0)) abort();
+		SoccerMatchAbort();
+		TestSoccerRealEnd(R);
+	}
+	/* 後始末：設定の枠を消して、作戦の表を既定へ戻す */
+	FlagGroupApi("subGame", nSub, "{\"byType\":0}");
+	{
+		PSUBGAMEINFO pDel = g_aSubaGameInfo[nSub];
+		g_aSubaGameInfo.RemoveAt(nSub);
+		SAFE_DELETE_ARRAY(pDel->pInfo);
+		delete pDel;
+		SaveSubGameInfo();
+		SoccerConfigRefresh();
+	}
+	std::vector<SOCCERTACTIC> aDef;
+	SoccerTacticDefaults(aDef);
+	SoccerTacticLoad(aDef);
+	printf("real sample cleanup tactics=%d t3=%d\n", SoccerTacticCount(), SoccerTacticGet(3) != NULL);
+}
+
 static void TestSoccerReal(void)
 {
 	printf("== SOCCER REAL MAP ==\n");
@@ -2377,6 +2690,7 @@ static void TestSoccerReal(void)
 	TestSoccerRealPlay(Def0, Def1, 33, 66, "ball-in-corner", 120);
 	TestSoccerRealOverlap(Def0, Def1);
 	TestSoccerRealStalemate(Def0, Def1);
+	TestSoccerRealSample(Def0, Def1);
 	{
 		std::vector<SOCCERTACTIC> aDef, aTest;
 		SoccerTacticDefaults(aDef);
@@ -15766,6 +16080,7 @@ static void TestMapSwapSave(const std::vector<int> &aLogin)
 int main(int argc, char **argv)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	if (getcwd(g_szStartDir, sizeof(g_szStartDir)) == NULL) g_szStartDir[0] = '\0';
 	const char *pszData = (argc >= 2) ? argv[1] : NULL;
 	if (pszData && chdir(pszData) != 0) {
 		fprintf(stderr, "chdir failed\n");
