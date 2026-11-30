@@ -325,8 +325,8 @@ start nohuman=3 human-in-court=4 state=0 players=0 chars=0
 match start=0 state=1 players=6 spawn-row=6 names=6 parent=6 nosave=1 save-same=1
 match enter ticks=29 state=2 in-court=6 via-gate=1 kick-chaser=36,65 other-chaser=39,63
 match greet ticks=14 state=3 elapsed=0
-match goal1 ticks=10 state=4 score=1-0 board=1,0 kickoff=1 out=0 ballout=0
-match restart ticks=31 ball-at-spot=1 play=1 kickoff=1 team0-chaser=35,65 team1-chaser=39,63
+match goal1 ticks=10 state=4 score=1-0 board=0,0 kickoff=1 out=0 ballout=0
+match restart ticks=31 ball-at-spot=1 play=1 kickoff=1 team0-chaser=35,65 team1-chaser=39,63 board-before-kickoff=1 board=1,0
 match finish ticks=143 state=7 score=5-0 boards=5,0
 match leave ticks=36 state=0 players=0 walked-out=1 ball=37,65 boards=0,0 save-same=1
 timeup notice5=300 notice1=540 finish=610 state=7 score=0-0 stall>0=1
@@ -429,7 +429,7 @@ soccerhear range near(8)=1 far(9)=0 far-silent=1
 soccerhear start heard=1 state=1 reply=キックオフしますよ！ coin=1 kickoff=1 teams=あか/あお
 soccerhear in-match busy=1[いまは試合中です。] tactic-b=1[あおの作戦を押し継ぎ型に変えました。] tactic-a=1 tactics=2/1 none=1[あかにはほげという作戦はありません。（押し継ぎ型・守り重視型）] other-team=0 silent=1
 soccerhear greet ticks=27 state=2 toss=[うらが出ました。あおから] p00=[あか、いきます！] p12=[あお、いきます！]
-soccerhear end early=1[いまは中断できません。コートに人がいなくなって、しばらくすると中断できます。] state=1 late=1 state-before=9 reply=[試合を中断しました。] state-after=0 forced=3
+soccerhear end early=1[いまは中断できません。コートに人がいなくなって、しばらくすると中断できます。] state=1 late=1 state-before=4 reply=[試合を中断しました。] state-after=0 forced=3
 soccerhear end-idle reply=いまは試合中ではありません。
 soccerhear start-team heard=1 teams=あお/あか coin=0 kickoff=0
 soccerhear toss-heads toss=[おもてが出ました。あおから]
@@ -519,12 +519,12 @@ real overlap step player=1 reception=0 ball=0
 real stalemate stale-seen=0 out-tick=9 state=4 score=0-1 stall=0 forced=0
 real stalemate corner stale-seen=1 left-corner-tick=17 stall=0 count=1
 real sample load ok=1 tactics=2 t3=押し継ぎ型・先読み rules=7 t4=ニダディフェンス rules=9
-real sample 3-vs-1 state=7 score=5-4 stall=0 forced=0 ball-moves=175 player-moves=397 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=65) t1(stand=0 pushDir=0 waitAt=0)
-real sample 1-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=175 player-moves=397 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=0 pushDir=0 waitAt=52)
-real sample 4-vs-2 state=7 score=5-4 stall=0 forced=0 ball-moves=145 player-moves=394 bad=0 new-acts t0(stand=73 pushDir=4 waitAt=44) t1(stand=0 pushDir=0 waitAt=0)
-real sample 2-vs-4 state=7 score=4-5 stall=0 forced=0 ball-moves=149 player-moves=402 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=62 pushDir=4 waitAt=55)
-real sample 3-vs-4 state=7 score=4-5 stall=0 forced=0 ball-moves=149 player-moves=456 bad=0 new-acts t0(stand=2 pushDir=2 waitAt=64) t1(stand=62 pushDir=4 waitAt=55)
-real sample 4-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=145 player-moves=454 bad=0 new-acts t0(stand=73 pushDir=4 waitAt=44) t1(stand=2 pushDir=2 waitAt=53)
+real sample 3-vs-1 state=7 score=5-4 stall=0 forced=0 ball-moves=175 player-moves=437 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=65) t1(stand=0 pushDir=0 waitAt=0)
+real sample 1-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=175 player-moves=437 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=0 pushDir=0 waitAt=52)
+real sample 4-vs-2 state=7 score=5-4 stall=0 forced=0 ball-moves=145 player-moves=418 bad=0 new-acts t0(stand=73 pushDir=4 waitAt=44) t1(stand=0 pushDir=0 waitAt=0)
+real sample 2-vs-4 state=7 score=4-5 stall=0 forced=0 ball-moves=149 player-moves=426 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=62 pushDir=4 waitAt=55)
+real sample 3-vs-4 state=7 score=4-5 stall=0 forced=0 ball-moves=149 player-moves=496 bad=0 new-acts t0(stand=2 pushDir=2 waitAt=64) t1(stand=62 pushDir=4 waitAt=55)
+real sample 4-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=145 player-moves=494 bad=0 new-acts t0(stand=73 pushDir=4 waitAt=44) t1(stand=2 pushDir=2 waitAt=53)
 real sample used stand=1 pushDir=1 waitAt=1
 real sample push-failed early-stand=0 late-stand=1 at-cell=1 ball=37,65
 real sample cleanup tactics=2 t3=0
@@ -544,7 +544,7 @@ new balloon loaded=1 cheer=25 sad=26
 new balloon zero=0/0 other=34/26
 new return off pushed=0 warp=0 ball-warp=1 back-to-play=1
 new return timeout pushed=0 warp=1 ball-warp=1 back-to-play=1
-new greet jitter=default all-spoke=1 distinct=5 span-ms=1200 max<=1
+new greet jitter=default all-spoke=1 distinct=5 span-ms=1300 max<=1
 new greet jitter=0 all-spoke=1 distinct=1 span-ms=0 max<=1
 new all-move tactics=1/2 min-moves>=5=1 (37 38 24 / 38 20 23) state=4
 new all-move tactics=2/1 min-moves>=5=1 (53 25 28 / 46 61 25) state=4
@@ -562,6 +562,22 @@ new kickoff case=4 round=1 dots=0 whistle=1 dots-balloon=0 whistle-balloon=19 do
 new kickoff case=5 round=0 dots=1 whistle=1 dots-balloon=34 whistle-balloon=35 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=0
 new kickoff case=5 round=1 dots=1 whistle=1 dots-balloon=34 whistle-balloon=35 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=1
 new step interval enough-steps=1 most-320ms=1 none-under-300=1
+== SOCCER BOARD (walk to the scoreboard and press) ==
+board config default=1 bad-ng=9 of 9 min-ok=1 max-ok=1 reset=1
+board walk default at-goal=0 final=1,0 seq=[1] pushes=1 walked=1 fallback=0 walker-at-cell=1 play=1 before-board=0 busy=0
+board wrap 2->1 seq=[3,4,5,0,1] pushes=5 walked=1 gap=400..400 final=1 play=1 before-board=0
+board wrap 4->1 pushMs=1000 seq=[5,0,1] pushes=3 gap=1000..1000 final=1 play=1 before-board=0
+board same pushes=0 walked=0 fallback=0 final=1
+board mode0 at-goal=1 final=1 seq=[1] pushes=0 walked=0 fallback=0 walker-at-cell=0 play=1
+board fallback maxsec0 at-goal=1 final=1 pushes=0 walked=0 fallback=1 play=1
+board fallback maxsec1 final=1 pushes=0 walked=0 fallback=1 play=1 before-board=0
+board fallback no-cell at-goal=1 final=1 pushes=0 walked=0 fallback=1 play=1
+board fallback unreachable at-goal=2 final=1 pushes=0 walked=0 fallback=1 play=1 before-board=0
+board fallback no-player-no-reception team0-npc=0 at-goal=1 final=1 pushes=0 walked=0 fallback=1 play=1
+board reception team0-npc=0 at-goal=2 final=1 seq=[3,4,5,0,1] pushes=5 walked=1 fallback=0 moved=1 at-cell=1 home=1 play=1 busy=0
+board finish at-goal=0 state=7 board=1,0 busy=0 walked=0
+board finish leave state=0 board=0,0
+board abort mid-walk away=1 state=0 board=0,0 (before-abort=0) reception=34,61 busy=0
 == world chars=884 pc=0 npc=884 maps=116 ==
 npctype 1 count 501
 npctype 2 count 35

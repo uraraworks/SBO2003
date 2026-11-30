@@ -246,6 +246,30 @@ struct WalkPlan {
 	void Reset(void) { vDir.clear (); nPos = 0; nReplan = 0; bPlanned = bGiveUp = false; nGX = nGY = -1; }
 };
 
+/* 得点板を歩いて書き換える仕事（ゴールのあと、得点した側のチームの選手が板の前へ歩き、目標の数になるまで押す。押す操作は人間の操作 RecvDataProcADDSCORE と同じ：押すたび 1 つ増え、6 になると 0 に戻る） */
+struct BoardJob {
+	bool		bActive;										/* 仕事がある（終わるまで再開のキックオフを待つ） */
+	bool		bStarted;										/* 歩き始めた（上限 scoreboardMaxSec の起点 dwStart を決めた） */
+	DWORD		dwStart;										/* 歩き始めた時刻 */
+	int			nPrefer;										/* 先に書き換える板（得点した側。0/1） */
+	int			nPhase;											/* 0=次の板を決める・1=板の前のマスへ歩く・2=押している・3=受付が元の場所へ帰る */
+	int			nBoard;											/* いま書き換えている板（0=左=チーム 0・1=右=チーム 1） */
+	int			nWalkTeam, nWalkIdx;							/* 歩く選手（受付が歩く時は -1） */
+	bool		bReception;										/* 歩くのは受付 */
+	int			nCellX, nCellY, nFaceDir;						/* 板の前に立つマスと、そこで向く向き（板の方） */
+	DWORD		dwNextPush;										/* 次に押す時刻 */
+	WalkPlan	Plan;											/* 歩く道 */
+	BoardJob() { Reset (); }
+	void Reset(void) {
+		bActive = bStarted = bReception = false;
+		dwStart = dwNextPush = 0;
+		nPrefer = nPhase = nBoard = 0;
+		nWalkTeam = nWalkIdx = -1;
+		nCellX = nCellY = nFaceDir = 0;
+		Plan.Reset ();
+	}
+};
+
 struct Match {
 	int			nState;											/* SOCCERSTATE_* */
 	DWORD		dwStateTime;									/* 今の状態になった時刻 */
@@ -296,6 +320,10 @@ struct Match {
 	std::string	strGreetText;									/* 言うあいさつの文（チーム名を差し込む前。{team}） */
 	int			nDotsCount;										/* キックオフの「...」の吹き出しを出した回数（テスト用） */
 	int			nWhistleCount;									/* キックオフの笛の吹き出しを出した回数（テスト用） */
+	BoardJob	Board;											/* 得点板を歩いて書き換える仕事 */
+	DWORD		dwBoardDone;									/* 最後に書き換えが終わった時刻（整列の待ちはここから数える。0=まだ） */
+	bool		bRecvAway;										/* 受付が得点板へ歩いて、元の場所にいない */
+	int			nRecvHomeX, nRecvHomeY;							/* 受付の元の場所 */
 	Match() { Clear (); }
 	void Clear(void) {
 		int i, j;
@@ -323,6 +351,10 @@ struct Match {
 		nRetTeam = nRetIdx = -1;
 		strGreetText.clear ();
 		nDotsCount = nWhistleCount = 0;
+		Board.Reset ();
+		dwBoardDone = 0;
+		bRecvAway = false;
+		nRecvHomeX = nRecvHomeY = 0;
 		for (i = 0; i < 2; i ++) {
 			abSheet[i] = false;
 			aSheet[i] = SOCCERTACTIC ();
@@ -351,6 +383,7 @@ int g_nLastForcedEnd = 0;										/* 最後に強制終了した理由（SOCCER
 DWORD g_dwStartReception = (DWORD)-1;							/* SoccerMatchStart を呼ぶ受付 NPC のキャラ番号（呼ぶ側が決めて、始まったら Match に写す） */
 std::string g_strLastTalk;										/* 受付が最後に話しかけられた人へ送った台詞（テスト用） */
 int g_anReturnCount[2] = {0, 0};								/* ゴールのあとのボールの戻し方の回数（0=選手が押して戻した・1=時間切れでワープ。試合を始めると 0。テスト用） */
+int g_anBoardCount[3] = {0, 0, 0};								/* 得点板の書き換えの回数（0=歩いて書き換え終えた板・1=押した回数・2=歩けず自動書き換えに退避した回数。試合を始めると 0。テスト用） */
 int g_nCoinFix = -1;											/* コイントスの結果を決め打つ（-1=ほんとうに投げる・0=表・1=裏。テスト用） */
 
 } /* namespace */
@@ -650,10 +683,16 @@ static std::string ElapsedText(DWORD dwNow)
 	return szTmp;
 }
 
+static BOOL BoardIsWalker(int nTeam, int nIndex);
+static void BoardAbort(void);
+
 static void SetState(int nState, DWORD dwNow)
 {
 	int t, i;
 
+	if ((nState == SOCCERSTATE_FINISH) || (nState == SOCCERSTATE_LEAVE)) {
+		BoardAbort ();											/* 終わりの表示・退場の前に、歩きかけの書き換えは自動で済ませる（最後の点を正しく出す） */
+	}
 	g_Match.nState = nState;
 	g_Match.dwStateTime = dwNow;
 	for (t = 0; t < 2; t ++) {
@@ -1068,8 +1107,8 @@ static void WalkToLineup(BOOL bForce, int nSkipTeam = -1, int nSkipIdx = -1)
 	for (t = 0; t < 2; t ++) {
 		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
 			pChar = GetPlayer (t, i);
-			if ((pChar == NULL) || ((t == nSkipTeam) && (i == nSkipIdx))) {
-				continue;
+			if ((pChar == NULL) || ((t == nSkipTeam) && (i == nSkipIdx)) || BoardIsWalker (t, i)) {
+				continue;											/* 得点板を書き換えに歩いている選手は、終わるまで整列に呼ばない */
 			}
 			if (((int)pChar->dwX == g_Match.anLineX[t][i]) && ((int)pChar->dwY == g_Match.anLineY[t][i])) {
 				continue;
@@ -1100,6 +1139,315 @@ static void FaceForward(void)
 }
 
 /* ========================================================================= */
+/* 得点板を歩いて書き換える													 */
+/*   得点板（マップ007の (35,62)=チーム 0 の左の板・(39,62)=チーム 1 の右の板。NPCTYPE_SCORE）は、人間が前に立って「調べる」（S キーなど。	 */
+/*   CMD_ADDSCORE → RecvDataProcADDSCORE）と、押すたびに byEfect が 1 つ増え、6 になると 0 に戻る（0〜5 の 6 通りで一周）。	 */
+/*   板の 2 マス以内・300ms に 1 回。選手も同じ操作（BoardPress）で、目標の数（点。5 が最大）になるまで 1 回ずつ押す。	 */
+/*   行きすぎている時は、一周して 0 から数え直すので、(目標 − 今 + 6) % 6 回押す。							 */
+/*   scoreboardMode=1 の時、ゴールのあと、得点した側のチームの選手 1 人（板に一番近い人。いなければ受付）が板の前のマスへ歩く。	 */
+/*   歩いて書き換えている間も、ボールの押し戻し（RETURN）と整列（LINEUP）はそのまま並行して動かし、書き換えが終わるまで再開（キックオフ）だけを待つ。	 */
+/*   ゴール直後の GOAL（3 秒の喜び・悲しみ）は今までどおり止まり、そのあとの RETURN から歩き出す。					 */
+/*   scoreboardMaxSec を超えた・歩けない・受付もいない時は、従来の自動書き換え（ShowScore）に退避する。					 */
+/*   試合の終わり・退場・片付け・強制終了では、歩きかけの書き換えを自動で済ませ、片付けの 0 戻しは従来どおり自動。		 */
+/* ========================================================================= */
+
+/* 板の目標の数（点。表示は 5 まで） */
+static int BoardTarget(int nBoard)
+{
+	return (g_Match.anScore[nBoard] > 5) ? 5 : g_Match.anScore[nBoard];
+}
+
+/* 板の表示が目標と違うか */
+static BOOL BoardMismatch(PCHARINFO *ppBoard, int nBoard)
+{
+	return ppBoard[nBoard]->byEfect != (BYTE)BoardTarget (nBoard);
+}
+
+/* 板を 1 回押す（人間の操作 RecvDataProcADDSCORE と同じ：1 つ増え、6 以上になると 0 に戻る） */
+static void BoardPress(PCHARINFO pBoard)
+{
+	pBoard->byEfect ++;
+	if (pBoard->byEfect >= 6) {
+		pBoard->byEfect = 0;
+	}
+	SendCmdEFECTCHG (pBoard->pID, pBoard->dwTblID, pBoard->byEfect);
+}
+
+/* 歩いている人（受付なら受付。いなければ NULL） */
+static PCHARINFO BoardWalker(void)
+{
+	if (g_Match.Board.bReception) {
+		return GetReception ();
+	}
+	return (g_Match.Board.nWalkTeam < 0) ? NULL : GetPlayer (g_Match.Board.nWalkTeam, g_Match.Board.nWalkIdx);
+}
+
+static BOOL BoardIsWalker(int nTeam, int nIndex)
+{
+	return g_Match.Board.bActive && !g_Match.Board.bReception && (g_Match.Board.nWalkTeam == nTeam) && (g_Match.Board.nWalkIdx == nIndex);
+}
+
+/* 受付を元の場所へ戻す（歩いていって戻れない時・片付けの時は、置いて戻す） */
+static void BoardRestoreReception(void)
+{
+	PCHARINFO pRecv = GetReception ();
+
+	if (g_Match.bRecvAway && pRecv && (((int)pRecv->dwX != g_Match.nRecvHomeX) || ((int)pRecv->dwY != g_Match.nRecvHomeY))) {
+		PlaceChar (pRecv, g_Match.nRecvHomeX, g_Match.nRecvHomeY);
+	}
+	g_Match.bRecvAway = false;
+}
+
+/* 歩く人を決める（板のチームの選手で、板に一番近い人。押し戻しの人は除く。いなければ受付）。決められなければ FALSE */
+static BOOL BoardPickWalker(int nBoard, PCHARINFO pBoard)
+{
+	BoardJob &J = g_Match.Board;
+	int i, nDist, nBest = 0x7FFFFFFF;
+	PCHARINFO pChar, pRecv;
+
+	J.nWalkTeam = J.nWalkIdx = -1;
+	J.bReception = false;
+	for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+		pChar = GetPlayer (nBoard, i);
+		if ((pChar == NULL) || ((nBoard == g_Match.nRetTeam) && (i == g_Match.nRetIdx))) {
+			continue;
+		}
+		nDist = abs ((int)pChar->dwX - (int)pBoard->dwX) + abs ((int)pChar->dwY - (int)pBoard->dwY);
+		if (nDist < nBest) {
+			nBest = nDist;
+			J.nWalkTeam = nBoard;
+			J.nWalkIdx = i;
+		}
+	}
+	if (J.nWalkTeam >= 0) {
+		return TRUE;
+	}
+	pRecv = GetReception ();
+	if ((pRecv == NULL) || (pRecv->dwMapID != pBoard->dwMapID) || (pRecv->dwSpaceID != pBoard->dwSpaceID)) {
+		return FALSE;
+	}
+	J.bReception = true;
+	if (!g_Match.bRecvAway) {
+		g_Match.bRecvAway = true;
+		g_Match.nRecvHomeX = (int)pRecv->dwX;
+		g_Match.nRecvHomeY = (int)pRecv->dwY;
+	}
+	return TRUE;
+}
+
+/* 板の前に立つマスを決める（板の上下左右で歩いて立てるマス。コートの床の中を先に、同じなら歩く人に近い方）。無ければ FALSE */
+static BOOL BoardPickCell(PCHARINFO pBoard, PCHARINFO pWalker, BoardJob &J)
+{
+	int nDir, nScore, nBest = 0x7FFFFFFF;
+
+	for (nDir = 0; nDir < 4; nDir ++) {
+		int x = (int)pBoard->dwX + anPosAddTblX[nDir], y = (int)pBoard->dwY + anPosAddTblY[nDir];
+
+		if (!SoccerCellTerrain (pBoard->dwMapID, x, y) || CheckEventBlock (pBoard->dwMapID, (DWORD)x, (DWORD)y) ||
+			!SoccerNoChar (pBoard, (DWORD)-1, x, y, TRUE)) {
+			continue;
+		}
+		nScore = (SoccerInCourt (x, y) ? 0 : 1000) + abs ((int)pWalker->dwX - x) + abs ((int)pWalker->dwY - y);
+		if (nScore < nBest) {
+			nBest = nScore;
+			J.nCellX = x;
+			J.nCellY = y;
+			J.nFaceDir = nDir ^ 1;								/* 板から見て nDir にあるマスに立つので、板の向きは逆（0↔1・2↔3） */
+		}
+	}
+	return nBest != 0x7FFFFFFF;
+}
+
+/* 自動で書き換えて、仕事を終える（退避・試合の終わり・片付け） */
+static void BoardAbort(void)
+{
+	if (g_Match.Board.bActive) {
+		ShowScore ();
+	}
+	BoardRestoreReception ();
+	g_Match.Board.Reset ();
+}
+
+/* 退避：歩けない・間に合わない。従来の自動書き換えにして仕事を終える（回数を数える） */
+static void BoardFallback(void)
+{
+	g_anBoardCount[2] ++;
+	BoardAbort ();
+}
+
+/* 仕事を終える（歩いて書き換えた） */
+static void BoardFinish(DWORD dwNow)
+{
+	g_Match.Board.Reset ();
+	g_Match.dwBoardDone = dwNow;
+}
+
+/* 次に書き換える板を決める。0=書き換えるものが無い・1=決めた（歩き始める）・-1=歩けない */
+static int BoardSelect(void)
+{
+	BoardJob &J = g_Match.Board;
+	PCHARINFO apBoard[2], pWalker;
+	int k, nBoard = -1;
+
+	if (!FindScoreboards (apBoard)) {
+		return 0;
+	}
+	for (k = 0; (k < 2) && (nBoard < 0); k ++) {
+		int n = (k == 0) ? J.nPrefer : 1 - J.nPrefer;
+
+		if (BoardMismatch (apBoard, n)) {
+			nBoard = n;
+		}
+	}
+	if (nBoard < 0) {
+		return 0;
+	}
+	J.nBoard = nBoard;
+	J.Plan.Reset ();
+	if (!BoardPickWalker (nBoard, apBoard[nBoard])) {
+		return -1;
+	}
+	pWalker = BoardWalker ();
+	if ((pWalker == NULL) || !BoardPickCell (apBoard[nBoard], pWalker, J)) {
+		return -1;
+	}
+	J.nPhase = 1;
+	return 1;
+}
+
+/* ゴールのあと、得点板の書き換えを始める（scoreboardMode=0・scoreboardMaxSec=0・歩く人も立つマスも無い時は、今までどおり自動で書き換える） */
+static void BoardOnScore(int nTeam)
+{
+	BoardJob &J = g_Match.Board;
+	int nRet;
+
+	if (SoccerConfigTune (SOCCERTUNE_SCOREBOARD_MODE) == 0) {
+		ShowScore ();
+		return;
+	}
+	BoardAbort ();												/* 前の仕事が残っていたら片付ける（ゴールの前に必ず終わっているはずの安全策） */
+	if (SoccerConfigTune (SOCCERTUNE_SCOREBOARD_MAX_SEC) == 0) {
+		g_anBoardCount[2] ++;
+		ShowScore ();
+		return;
+	}
+	J.Reset ();
+	J.bActive = true;
+	J.nPrefer = nTeam;
+	nRet = BoardSelect ();
+	if (nRet == 0) {
+		J.Reset ();												/* もう合っている */
+	} else if (nRet < 0) {
+		BoardFallback ();
+	}
+}
+
+/* 押す（ゴールのあとの RETURN〜LINEUP の間、判断の間隔を待たず scoreboardPushMs ごと）。板の前で板の方を向いている時だけ */
+static void BoardPush(DWORD dwNow)
+{
+	BoardJob &J = g_Match.Board;
+	PCHARINFO apBoard[2], pWalker;
+
+	if (!J.bActive || (J.nPhase != 2)) {
+		return;
+	}
+	pWalker = BoardWalker ();
+	if ((pWalker == NULL) || !FindScoreboards (apBoard) || ((int)pWalker->dwX != J.nCellX) || ((int)pWalker->dwY != J.nCellY) ||
+		(dwNow < J.dwNextPush) || !BoardMismatch (apBoard, J.nBoard)) {
+		return;
+	}
+	TurnChar (pWalker, J.nFaceDir);
+	BoardPress (apBoard[J.nBoard]);
+	g_anBoardCount[1] ++;
+	J.dwNextPush = dwNow + SoccerConfigTune (SOCCERTUNE_SCOREBOARD_PUSH_MS);
+}
+
+/* 歩く側の 1 回の判断（RETURN・LINEUP・READY の判断のたびに）。歩く・向く・受付が帰る。上限を超えたら退避 */
+static void BoardWalk(DWORD dwNow)
+{
+	BoardJob &J = g_Match.Board;
+	PCHARINFO apBoard[2], pWalker;
+	int nRet;
+
+	if (!J.bActive) {
+		return;
+	}
+	if (!J.bStarted) {
+		J.bStarted = true;
+		J.dwStart = dwNow;
+	}
+	if (!FindScoreboards (apBoard) || ((DWORD)(dwNow - J.dwStart) >= SoccerConfigTune (SOCCERTUNE_SCOREBOARD_MAX_SEC) * 1000)) {
+		BoardFallback ();
+		return;
+	}
+	if (J.nPhase == 2) {
+		if (!BoardMismatch (apBoard, J.nBoard)) {
+			g_anBoardCount[0] ++;								/* この板は歩いて書き換え終えた */
+			J.nPhase = 0;
+		}
+	}
+	if (J.nPhase == 0) {
+		nRet = BoardSelect ();
+		if (nRet < 0) {
+			BoardFallback ();
+			return;
+		}
+		if (nRet == 0) {
+			if (g_Match.bRecvAway) {
+				J.nPhase = 3;									/* 受付は元の場所へ帰る */
+				J.bReception = true;
+				J.Plan.Reset ();
+			} else {
+				BoardFinish (dwNow);
+				return;
+			}
+		}
+	}
+	pWalker = BoardWalker ();
+	if (pWalker == NULL) {
+		BoardFallback ();
+		return;
+	}
+	if (J.nPhase == 3) {
+		if (((int)pWalker->dwX == g_Match.nRecvHomeX) && ((int)pWalker->dwY == g_Match.nRecvHomeY)) {
+			g_Match.bRecvAway = false;
+			BoardFinish (dwNow);
+		} else {
+			PathWalk (pWalker, J.Plan, g_Match.nRecvHomeX, g_Match.nRecvHomeY);
+			if (J.Plan.bGiveUp) {
+				BoardRestoreReception ();						/* 帰れない：置いて戻す */
+				BoardFinish (dwNow);
+			}
+		}
+		return;
+	}
+	if (BoardMismatch (apBoard, J.nBoard) == FALSE) {
+		return;													/* ちょうど合った（次の判断で次の板か帰りへ） */
+	}
+	if (J.nPhase == 1) {
+		if (((int)pWalker->dwX == J.nCellX) && ((int)pWalker->dwY == J.nCellY)) {
+			TurnChar (pWalker, J.nFaceDir);						/* 板の方を向く。押すのは scoreboardPushMs あと（着いてすぐ押さない） */
+			J.nPhase = 2;
+			J.dwNextPush = dwNow + SoccerConfigTune (SOCCERTUNE_SCOREBOARD_PUSH_MS);
+		} else {
+			PathWalk (pWalker, J.Plan, J.nCellX, J.nCellY);
+			if (J.Plan.bGiveUp) {
+				BoardFallback ();								/* 近づけない */
+			}
+		}
+	} else if (((int)pWalker->dwX != J.nCellX) || ((int)pWalker->dwY != J.nCellY)) {
+		J.nPhase = 1;											/* 押している途中で動かされた：もう一度歩く */
+		J.Plan.Reset ();
+	}
+}
+
+/* 再開を待たせるか（歩いて書き換えている間） */
+static BOOL BoardBusy(void)
+{
+	return g_Match.Board.bActive;
+}
+
+/* ========================================================================= */
 /* 片付け																	 */
 /* ========================================================================= */
 
@@ -1109,6 +1457,7 @@ static void Cleanup(void)
 	int t, i;
 	PCHARINFO pBall;
 
+	BoardAbort ();												/* 歩きかけの書き換えを止め、受付を元の場所へ戻す（得点板の 0 戻しはこの下で従来どおり自動） */
 	for (t = 0; t < 2; t ++) {
 		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
 			RemovePlayer (t, i);
@@ -1202,6 +1551,7 @@ static int MatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1, BOOL bPr
 	g_Match.Clear ();
 	g_nLastForcedEnd = 0;
 	g_anReturnCount[0] = g_anReturnCount[1] = 0;
+	g_anBoardCount[0] = g_anBoardCount[1] = g_anBoardCount[2] = 0;
 	SoccerConfigGetRules (&nWin, &g_Match.dwTimeLimitMs, &bFive, &bOne);
 	g_Match.nWinScore = nWin;
 	g_Match.bNoticeFive = (bFive != FALSE);
@@ -1433,8 +1783,8 @@ static BOOL ChooseReturnPusher(PCHARINFO pBall)
 			PCHARINFO pChar = GetPlayer (t, i);
 			int nDist;
 
-			if (pChar == NULL) {
-				continue;
+			if ((pChar == NULL) || BoardIsWalker (t, i)) {
+				continue;											/* 得点板へ歩いている選手は押し戻しに使わない */
 			}
 			nDist = abs ((int)pChar->dwX - (int)pBall->dwX) + abs ((int)pChar->dwY - (int)pBall->dwY);
 			if (nDist < nBest) {
@@ -1691,7 +2041,7 @@ static void ProcPlay(PCHARINFO pBall, DWORD dwNow)
 		g_Match.nRestartRun = 0;								/* ゴールが入ったので、連続の仕切り直しは数え直し */
 		snprintf (szTmp, sizeof (szTmp), "ゴール！ %s（%s）　%s %d点目", ScoreText ().c_str (), ElapsedText (dwNow).c_str (), g_Match.aTeam[nTeam].strName.c_str (), g_Match.anScore[nTeam]);
 		Say (szTmp);
-		ShowScore ();
+		BoardOnScore (nTeam);									/* 得点板：選手が歩いて書き換える（scoreboardMode=0 や歩けない時は自動で） */
 		/* 得点した側は喜び、失点した側は悲しむ吹き出し（番号は texts の cheerBalloon・sadBalloon。0=出さない） */
 		for (nPlayer = 0; nPlayer < SOCCER_TEAM_MAX; nPlayer ++) {
 			Emote (GetPlayer (nTeam, nPlayer), SoccerConfigTextNum ("cheerBalloon"));
@@ -1780,6 +2130,7 @@ void SoccerMatchProc(void)
 		return;
 	}
 	ProcGreet (dwNow);												/* ずらしたあいさつ（判断の間隔を待たず、時刻が来たら） */
+	BoardPush (dwNow);												/* 得点板を押す（scoreboardPushMs ごと。判断の間隔を待たない） */
 	if ((DWORD)(dwNow - g_Match.dwLastJudge) < SoccerConfigTune (SOCCERTUNE_JUDGE_MS)) {
 		return;
 	}
@@ -1841,12 +2192,15 @@ void SoccerMatchProc(void)
 		break;
 
 	case SOCCERSTATE_RETURN:
+		BoardWalk (dwNow);										/* 得点板へ歩く選手（ボールの押し戻しと並行） */
 		ProcReturn (pBall, dwNow);
 		break;
 
 	case SOCCERSTATE_LINEUP:
+		BoardWalk (dwNow);
 		WalkToLineup (FALSE);
-		if (AllLinedUp () || ((dwNow - g_Match.dwStateTime) >= (DWORD)SOCCER_LINEUP_TIMEOUT_MS)) {
+		/* 得点板の書き換えが終わるまで再開しない（終わってから、選手が整列へ戻る時間 lineupSec を数える） */
+		if (!BoardBusy () && (AllLinedUp () || ((DWORD)(dwNow - ((g_Match.dwBoardDone > g_Match.dwStateTime) ? g_Match.dwBoardDone : g_Match.dwStateTime)) >= (DWORD)SOCCER_LINEUP_TIMEOUT_MS))) {
 			WalkToLineup (TRUE);
 			FaceForward ();
 			SetState (SOCCERSTATE_READY, dwNow);
@@ -1854,7 +2208,8 @@ void SoccerMatchProc(void)
 		break;
 
 	case SOCCERSTATE_READY:
-		if ((dwNow - g_Match.dwStateTime) >= (DWORD)SOCCER_READY_MS) {
+		BoardWalk (dwNow);										/* 通常は LINEUP で済んでいる（安全策） */
+		if (!BoardBusy () && ((dwNow - g_Match.dwStateTime) >= (DWORD)SOCCER_READY_MS)) {
 			BeginKickoff (pBall, dwNow);						/* 「...」→笛→動き出し */
 		}
 		break;
@@ -2547,6 +2902,16 @@ BOOL SoccerMatchIsHelper(int nTeam, int nIndex)
 int SoccerMatchGetReturnCount(int nKind)
 {
 	return ((nKind >= 0) && (nKind < 2)) ? g_anReturnCount[nKind] : 0;
+}
+
+int SoccerMatchGetBoardCount(int nKind)
+{
+	return ((nKind >= 0) && (nKind < 3)) ? g_anBoardCount[nKind] : 0;
+}
+
+int SoccerMatchGetBoardBusy(void)
+{
+	return g_Match.Board.bActive ? 1 : 0;
 }
 
 int SoccerMatchGetNoticeFlags(void)

@@ -6,6 +6,7 @@
 /*
  * 舞台はマップ007のコート（座標は CharProcSOCCER.h の SoccerGetCourt）。
  *   流れ：待機 → 登場（登場場所から歩いて入場して整列）→ あいさつ → プレイ → ゴール（得点側は喜び・失点側は悲しむ吹き出し）→ ボールの押し戻し（失点した側の選手がボールをゴールの口から押し出して中央へ運ぶ。ほかの選手は整列へ歩く）→ 整列（失点した側から再開）→ … → 終了 → 退場。
+ *   得点板は自動で書き換えず、ゴールのあと得点した側の選手が板の前へ歩いて、目標の数になるまで 1 回ずつ押す（rules.scoreboardMode=1。人間の操作と同じ：押すたび +1・6 で 0 に戻る）。押し戻し・整列と並行し、板が合うまで再開だけ待つ。歩けない・間に合わない時は従来の自動書き換えに退避（SboSvrSoccer.cpp の「得点板を歩いて書き換える」）。
  *   選手の移動（入場・整列・退場・押し戻し）は経路探索で、ボールも障害物として迂回する。押し戻しが rules.ballReturnSec を超えたら、ボールを中央へ置いて（ワープ）続ける。
  *   終わりは 5 点先取か 10 分。残り 5 分と 1 分に、ゴールの時と終了の時にシステムメッセージを全員へ送る。
  *   選手（NPCTYPE_SOCCER）は試合の開始時にサーバー内で作り、終わると消す。保存しない：
@@ -182,4 +183,6 @@ extern int  SoccerMatchGetHumanCount(int nTeam);								/* 練習試合で、始
 extern BOOL SoccerMatchIsHelper(int nTeam, int nIndex);							/* その選手は埋め NPC（人間のいる側の味方 NPC）か */
 extern int  SoccerMatchGetCoin(void);											/* 今の試合のコイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
 extern int  SoccerMatchGetReturnCount(int nKind);								/* ゴールのあとのボールの戻し方の回数（試合を始めると 0 に戻る。nKind 0=選手が押して戻した・1=時間切れでワープで戻した） */
+extern int  SoccerMatchGetBoardCount(int nKind);								/* 得点板の書き換えの回数（試合を始めると 0 に戻る。nKind 0=選手（受付）が歩いて書き換え終えた板・1=押した回数・2=歩けず自動書き換えに退避した回数） */
+extern int  SoccerMatchGetBoardBusy(void);										/* 得点板を歩いて書き換えている最中か（1=最中。終わるまで再開のキックオフを待つ） */
 extern int  SoccerMatchGetNoticeFlags(void);									/* 残り時間の案内を済ませたか（1=残り5分 2=残り1分） */

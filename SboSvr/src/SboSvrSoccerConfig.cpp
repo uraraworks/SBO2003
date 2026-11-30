@@ -57,7 +57,10 @@ const TuneDef s_aTuneDef[SOCCERTUNE_MAX] = {
 	{"ballReturnSec",		12,		0,		60,		1},				/* ゴールのあと、ボールを押して中央へ戻す上限の秒数（0=押し戻さずワープ）。保存は 1〜61 */
 	{"greetJitterMs",		1500,	0,		5000,	1},				/* あいさつを選手ごとにずらす最大のミリ秒（0=全員一斉）。保存は 1〜5001 */
 	{"kickoffWaitMs",		3000,	0,		10000,	1},				/* キックオフの「...」の吹き出しを出してから笛を吹くまでの待ちのミリ秒（0=続けて笛）。保存は 1〜10001 */
-	{"whistleWaitMs",		700,	0,		5000,	1}				/* キックオフの笛の吹き出しを出してから動き出すまでの待ちのミリ秒（0=待たない）。保存は 1〜5001 */
+	{"whistleWaitMs",		700,	0,		5000,	1},				/* キックオフの笛の吹き出しを出してから動き出すまでの待ちのミリ秒（0=待たない）。保存は 1〜5001 */
+	{"scoreboardMode",		1,		0,		1,		1},				/* 得点板の書き換え方（0=従来どおり自動・1=選手が歩いていって操作）。保存は 1 or 2 */
+	{"scoreboardPushMs",	400,	200,	2000,	0},				/* 歩いて書き換える時の「押す」の間隔のミリ秒 */
+	{"scoreboardMaxSec",	30,		0,		120,	1}				/* 歩いて書き換える動きの上限の秒数（超えたら自動書き換えに退避。0=最初から自動）。保存は 1〜121 */
 };
 DWORD						s_adwTune[SOCCERTUNE_MAX];						/* 今の調整値（Refresh で入れる。始めは既定） */
 bool						s_bTuneInit = false;
@@ -962,7 +965,7 @@ BOOL ApplyRules(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 {
 	static const char *const apszKey[] = { "byWinScore", "timeSec", "noticeFive", "noticeOne",
 		"judgeMs", "enterSec", "lineupSec", "leaveSec", "stallSec", "stalemateSec", "stalemateRange", "stalemateRestartSec",
-		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", "ballReturnSec", "greetJitterMs", "kickoffWaitMs", "whistleWaitMs", NULL };
+		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", "ballReturnSec", "greetJitterMs", "kickoffWaitMs", "whistleWaitMs", "scoreboardMode", "scoreboardPushMs", "scoreboardMaxSec", NULL };
 	int k;
 	const JVal *p;
 	int n;

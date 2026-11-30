@@ -51,6 +51,9 @@ enum {
 	SOCCERTUNE_GREET_JITTER_MS,									/* greetJitterMs：あいさつを選手ごとにずらす最大のミリ秒（0=全員一斉。既定 1500） */
 	SOCCERTUNE_KICKOFF_WAIT_MS,									/* kickoffWaitMs：キックオフの「...」の吹き出しを出してから笛を吹くまでの待ち（ミリ秒。0=続けて笛。既定 3000） */
 	SOCCERTUNE_WHISTLE_WAIT_MS,									/* whistleWaitMs：キックオフの笛の吹き出しを出してから動き出すまでの待ち（ミリ秒。0=待たない。既定 700） */
+	SOCCERTUNE_SCOREBOARD_MODE,									/* scoreboardMode：得点板の書き換え方（0=従来どおり自動で書き換え・1=チームの選手が板まで歩いていって操作する。既定 1） */
+	SOCCERTUNE_SCOREBOARD_PUSH_MS,								/* scoreboardPushMs：歩いて書き換える時の「押す」の間隔（ミリ秒。既定 400） */
+	SOCCERTUNE_SCOREBOARD_MAX_SEC,								/* scoreboardMaxSec：歩いて書き換える動きの上限の秒数（超えたら従来の自動書き換えに退避。0=最初から自動。既定 30） */
 	SOCCERTUNE_MAX
 };
 extern DWORD SoccerConfigTune(int nIndex);																			/* 調整値の今の値（範囲外の番号は 0） */
