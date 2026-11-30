@@ -5,7 +5,9 @@
 /* ========================================================================= */
 /*
  * 舞台はマップ007のコート（座標は CharProcSOCCER.h の SoccerGetCourt）。
- *   流れ：待機 → 登場（登場場所から歩いて入場して整列）→ あいさつ → プレイ → ゴール → 整列（失点した側から再開）→ … → 終了 → 退場。
+ *   流れ：待機 → 登場（登場場所から歩いて入場して整列）→ あいさつ → プレイ → ゴール（得点側は喜び・失点側は悲しむ吹き出し）→ ボールの押し戻し（失点した側の選手がボールをゴールの口から押し出して中央へ運ぶ。ほかの選手は整列へ歩く）→ 整列（失点した側から再開）→ … → 終了 → 退場。
+ *   得点板は自動で書き換えず、ゴールのあと得点した側の選手が板の前へ歩いて、目標の数になるまで 1 回ずつ押す（rules.scoreboardMode=1。人間の操作と同じ：押すたび +1・6 で 0 に戻る）。押し戻し・整列と並行し、板が合うまで再開だけ待つ。歩けない・間に合わない時は従来の自動書き換えに退避（SboSvrSoccer.cpp の「得点板を歩いて書き換える」）。
+ *   選手の移動（入場・整列・退場・押し戻し）は経路探索で、ボールも障害物として迂回する。押し戻しが rules.ballReturnSec を超えたら、ボールを中央へ置いて（ワープ）続ける。
  *   終わりは 5 点先取か 10 分。残り 5 分と 1 分に、ゴールの時と終了の時にシステムメッセージを全員へ送る。
  *   選手（NPCTYPE_SOCCER）は試合の開始時にサーバー内で作り、終わると消す。保存しない：
  *   NPC発生から出る敵と同じく dwParentTblID を「親あり」にして（自分自身の番号）、保存の対象から外す（CheckSaveChar）。
@@ -76,7 +78,10 @@ enum {
 	SOCCERSTATE_LINEUP,											/* 再開前の整列（ボールは定位置へ戻した後） */
 	SOCCERSTATE_READY,											/* 再開の合図待ち */
 	SOCCERSTATE_FINISH,											/* 終了の表示 */
-	SOCCERSTATE_LEAVE											/* 退場：登場場所へ歩いて戻って消える */
+	SOCCERSTATE_LEAVE,											/* 退場：登場場所へ歩いて戻って消える */
+	SOCCERSTATE_RETURN,											/* ゴールのあとのボールの押し戻し（失点した側の選手がボールを押して中央の定位置へ戻す。ほかの選手は整列へ歩く。ballReturnSec を超えたら今までのワープで戻す。既存の状態の番号を変えないよう末尾） */
+	SOCCERSTATE_WHISTLE,										/* キックオフの笛（笛の吹き出しを出してから、whistleWaitMs だけ待って動き出す。RETURN の次。既存の状態の番号は変えない） */
+	SOCCERSTATE_DOTS										/* キックオフの「...」（キックオフ側の追い手か受付が「...」の吹き出しを出してから、kickoffWaitMs 待って笛を吹く。WHISTLE の次。既存の状態の番号は変えない） */
 };
 
 /* 強制終了の理由（SoccerMatchGetLastForcedEnd） */
@@ -161,6 +166,8 @@ extern int  SoccerMatchGetScore(int nTeam);										/* 得点 */
 extern PCHARINFO SoccerMatchGetPlayer(int nTeam, int nIndex);					/* 選手（いなければ NULL） */
 extern int  SoccerMatchGetPlayerCount(void);									/* 今いる選手の数 */
 extern DWORD SoccerMatchGetElapsed(void);										/* プレイを始めてからの経過（ミリ秒。始まる前は 0） */
+extern int  SoccerMatchGetDotsCount(void);									/* キックオフの「...」の吹き出しを出した回数（試合の間の合計） */
+extern int  SoccerMatchGetWhistleCount(void);									/* キックオフの笛の吹き出しを出した回数（試合の間の合計） */
 extern int  SoccerMatchGetKickoff(void);										/* 次に（今）キックオフするチーム */
 extern int  SoccerMatchGetStallCount(void);										/* ボールが動かず仕切り直した回数 */
 extern int  SoccerMatchGetStalemate(void);										/* 膠着中か（1=膠着中） */
@@ -175,4 +182,7 @@ extern BOOL SoccerMatchIsPractice(void);										/* 今の試合は練習試合
 extern int  SoccerMatchGetHumanCount(int nTeam);								/* 練習試合で、始める時にチーム nTeam の側にいた人間の数 */
 extern BOOL SoccerMatchIsHelper(int nTeam, int nIndex);							/* その選手は埋め NPC（人間のいる側の味方 NPC）か */
 extern int  SoccerMatchGetCoin(void);											/* 今の試合のコイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
+extern int  SoccerMatchGetReturnCount(int nKind);								/* ゴールのあとのボールの戻し方の回数（試合を始めると 0 に戻る。nKind 0=選手が押して戻した・1=時間切れでワープで戻した） */
+extern int  SoccerMatchGetBoardCount(int nKind);								/* 得点板の書き換えの回数（試合を始めると 0 に戻る。nKind 0=選手（受付）が歩いて書き換え終えた板・1=押した回数・2=歩けず自動書き換えに退避した回数） */
+extern int  SoccerMatchGetBoardBusy(void);										/* 得点板を歩いて書き換えている最中か（1=最中。終わるまで再開のキックオフを待つ） */
 extern int  SoccerMatchGetNoticeFlags(void);									/* 残り時間の案内を済ませたか（1=残り5分 2=残り1分） */

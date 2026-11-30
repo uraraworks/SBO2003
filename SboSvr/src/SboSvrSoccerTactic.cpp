@@ -67,17 +67,18 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 
 	aTactic.clear ();
 
-	/* id1 押し継ぎ型：追い手と受け手の 2 人で押し継ぎ、守りの 1 人はゴール前に残る */
+	/* id1 押し継ぎ型：追い手が押し、受け手が先回りして押し継ぎ、守りの 1 人はボールの後ろに付いて自陣を守る（3 人とも動く） */
 	T = SOCCERTACTIC ();
 	T.nID = 1;
 	T.strName = "押し継ぎ型";
 	T.aRole.push_back ("chaser");		/* 追い手：ボールを追って押す */
-	T.aRole.push_back ("relay");		/* 受け手：押し継ぎの相手 */
-	T.aRole.push_back ("keeper");		/* 守り：ゴール前に残る */
+	T.aRole.push_back ("relay");		/* 受け手：ボールの先へ先回りして押し継ぎの相手になる */
+	T.aRole.push_back ("keeper");		/* 守り：ボールの 3 マス後ろに付いていく（整列はゴール前） */
 	T.mapParam["chaserX"]	= 4;	T.mapParam["chaserY"]	= 65;
 	T.mapParam["relayX"]	= 6;	T.mapParam["relayY"]	= 64;
 	T.mapParam["backX"]		= 3;	T.mapParam["backY"]		= 66;
 	T.mapParam["keeperX"]	= 1;	T.mapParam["keeperY"]	= 65;
+	T.mapParam["keeperAhead"]	= -3;	T.mapParam["keeperOff"]	= 0;	/* 付いていく位置：ボールの 3 マス後ろ・同じ行 */
 	/* 膠着（ボールが狭い範囲から出ない）：片方の追い手は押す手を引いて待ち（拍数は設定の yieldBeats。過ぎると入れ替わる）、もう片方の追い手がボールを横へ逃がす（横が詰まっていれば前へ押し出す） */
 	aC[0] = MakeCond (SCOND_STALEMATE, 1);
 	T.aRule.push_back (MakeRule ("膠着で押し手を引く", aC, 1, MakeAct (SACT_WAIT), MakeAct (SACT_HOLD), MakeAct (SACT_HOLD)));
@@ -86,31 +87,33 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	/* 敵がボールを押している自陣では、受け手は下がって戻り球を待つ */
 	aC[0] = MakeCond (SCOND_PUSHER_ENEMY);
 	aC[1] = MakeCond (SCOND_BALL_OWN);
-	T.aRule.push_back (MakeRule ("敵が押している自陣", aC, 2, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_WAIT_RETURN, "back"), MakeAct (SACT_HOLD)));
+	T.aRule.push_back (MakeRule ("敵が押している自陣", aC, 2, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_WAIT_RETURN, "back"), MakeAct (SACT_FOLLOW, "keeper")));
 	/* 敵陣の壁際で味方が押している間は、受け手が先回りして受け位置へ入る */
 	aC[0] = MakeCond (SCOND_BALL_ENEMY);
 	aC[1] = MakeCond (SCOND_BALL_WALL, 1);
 	aC[2] = MakeCond (SCOND_PUSHER_OWN);
-	T.aRule.push_back (MakeRule ("敵陣の壁際で押し継ぎ", aC, 3, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_RECEIVE), MakeAct (SACT_HOLD)));
+	T.aRule.push_back (MakeRule ("敵陣の壁際で押し継ぎ", aC, 3, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_RECEIVE), MakeAct (SACT_FOLLOW, "keeper")));
 	/* 受け手がボールに一番近い時は、受け手が押し、追い手は隣のボールをちょん押し */
 	aC[0] = MakeCond (SCOND_NEAREST, 0, "relay");
 	aC[1] = MakeCond (SCOND_BALL_ENEMY);
-	T.aRule.push_back (MakeRule ("受け手が近い", aC, 2, MakeAct (SACT_TAP), MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_HOLD)));
-	/* それ以外：追い手が追い、受け手は届いたボールを押し替え、守りはゴール前 */
-	T.aRule.push_back (MakeRule ("通常", NULL, 0, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_SWITCH_PUSH, "relay"), MakeAct (SACT_HOLD)));
+	T.aRule.push_back (MakeRule ("受け手が近い", aC, 2, MakeAct (SACT_TAP), MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_FOLLOW, "keeper")));
+	/* それ以外：追い手が追い、受け手はボールの先へ先回りし、守りはボールの後ろに付いていく */
+	T.aRule.push_back (MakeRule ("通常", NULL, 0, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_RECEIVE), MakeAct (SACT_FOLLOW, "keeper")));
 	aTactic.push_back (T);
 
-	/* id2 守り重視型：1 人が追い、2 人はゴール前と中央に残る。ボールが壁際なら戻り球を待つ */
+	/* id2 守り重視型：1 人が追い、残る 2 人はボールの後ろに付いて守る。ボールが壁際なら戻り球を待つ */
 	T = SOCCERTACTIC ();
 	T.nID = 2;
 	T.strName = "守り重視型";
 	T.aRole.push_back ("chaser");		/* 追い手 */
-	T.aRole.push_back ("keeper");		/* ゴール前 */
-	T.aRole.push_back ("mid");			/* 中央 */
+	T.aRole.push_back ("keeper");		/* 守り：ボールの 4 マス後ろ・1 行上に付いていく（整列はゴール前） */
+	T.aRole.push_back ("mid");			/* 中央：ボールの 2 マス後ろ・1 行下に付いていく */
 	T.mapParam["chaserX"]	= 4;	T.mapParam["chaserY"]	= 65;
 	T.mapParam["keeperX"]	= 1;	T.mapParam["keeperY"]	= 64;
 	T.mapParam["midX"]		= 4;	T.mapParam["midY"]		= 66;
 	T.mapParam["waitX"]		= 5;	T.mapParam["waitY"]		= 65;
+	T.mapParam["keeperAhead"]	= -4;	T.mapParam["keeperOff"]	= -1;
+	T.mapParam["midAhead"]	= -2;	T.mapParam["midOff"]	= 1;
 	/* 膠着（ボールが狭い範囲から出ない）：片方の追い手は押す手を引いて待ち（拍数は設定の yieldBeats。過ぎると入れ替わる）、もう片方の追い手がボールを横へ逃がす（横が詰まっていれば前へ押し出す） */
 	aC[0] = MakeCond (SCOND_STALEMATE, 1);
 	T.aRule.push_back (MakeRule ("膠着で押し手を引く", aC, 1, MakeAct (SACT_WAIT), MakeAct (SACT_HOLD), MakeAct (SACT_HOLD)));
@@ -120,19 +123,19 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	aC[0] = MakeCond (SCOND_REMAIN_LE, 60);
 	aC[1] = MakeCond (SCOND_DIFF_LE, -1);
 	T.aRule.push_back (MakeRule ("負けていて残りわずか", aC, 2, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_HOLD), MakeAct (SACT_PUSH_AROUND)));
-	/* 壁際を敵が押している間は、追い手は動かず戻り球を待つ（壁で跳ね返ったボールを押す） */
+	/* 壁際を敵が押している間は、追い手は動かず戻り球を待つ（壁で跳ね返ったボールを押す）。2 人はボールに付いていく */
 	aC[0] = MakeCond (SCOND_BALL_WALL);
 	aC[1] = MakeCond (SCOND_PUSHER_ENEMY);
-	T.aRule.push_back (MakeRule ("壁際で戻り球", aC, 2, MakeAct (SACT_WAIT_RETURN, "wait"), MakeAct (SACT_HOLD), MakeAct (SACT_HOLD)));
+	T.aRule.push_back (MakeRule ("壁際で戻り球", aC, 2, MakeAct (SACT_WAIT_RETURN, "wait"), MakeAct (SACT_FOLLOW, "keeper"), MakeAct (SACT_FOLLOW, "mid")));
 	/* 敵に押されている自陣では、中央の人は折り返しを切る */
 	aC[0] = MakeCond (SCOND_BALL_OWN);
 	aC[1] = MakeCond (SCOND_PUSHER_ENEMY);
-	T.aRule.push_back (MakeRule ("敵に押されている自陣", aC, 2, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_HOLD), MakeAct (SACT_CUT_BACK)));
+	T.aRule.push_back (MakeRule ("敵に押されている自陣", aC, 2, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_FOLLOW, "keeper"), MakeAct (SACT_CUT_BACK)));
 	/* ボールが中央にある時は、中央の人が隣のボールをちょん押し */
 	aC[0] = MakeCond (SCOND_BALL_CENTER, 1);
-	T.aRule.push_back (MakeRule ("中央", aC, 1, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_HOLD), MakeAct (SACT_TAP)));
-	/* それ以外：追い手だけが追う */
-	T.aRule.push_back (MakeRule ("通常", NULL, 0, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_HOLD), MakeAct (SACT_HOLD)));
+	T.aRule.push_back (MakeRule ("中央", aC, 1, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_FOLLOW, "keeper"), MakeAct (SACT_TAP)));
+	/* それ以外：追い手が追い、2 人はボールの後ろに付いていく */
+	T.aRule.push_back (MakeRule ("通常", NULL, 0, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_FOLLOW, "keeper"), MakeAct (SACT_FOLLOW, "mid")));
 	aTactic.push_back (T);
 }
 
@@ -234,7 +237,7 @@ static const char *s_apszCondName[SCOND_MAX] = {
 };
 static const char *s_apszActName[SACT_MAX] = {
 	"wait", "pushAround", "tap", "receive", "switchPush", "waitReturn", "hold", "cutBack", "sidePush",
-	"stand", "pushDir", "waitAt"
+	"stand", "pushDir", "waitAt", "follow"
 };
 
 const char *SoccerCondName(int nType)
@@ -643,6 +646,26 @@ struct Mover {
 		return Face (nFace);
 	}
 
+	/* ボールに付いていく：ボールの <名前>Ahead 列先（攻める向きが正。既定 -2＝2 マス後ろ）・<名前>Off 行ずれ（既定 0）のマスへ歩く。
+	   ボールは押さない（押すのは追い手）。床の列の内側（ゴールの列は除く）・コートの中に収め、ボールのマスなら 1 つ後ろへずらす。着いたら攻める向きを向いて待つ */
+	SOCCERMOVE Follow(const SOCCERACTION &Act) const {
+		const SOCCERCOURT &Court = SoccerGetCourt ();
+		int nTX = C.nBallX + C.nAttackDir * Param (Act, "Ahead", -2), nTY = C.nBallY + Param (Act, "Off", 0);
+
+		nTX = (nTX < Court.nX1 + 1) ? Court.nX1 + 1 : ((nTX > Court.nX2 - 1) ? Court.nX2 - 1 : nTX);
+		nTY = (nTY < Court.nY1) ? Court.nY1 : ((nTY > Court.nY2) ? Court.nY2 : nTY);
+		if ((nTX == C.nBallX) && (nTY == C.nBallY)) {
+			nTX -= C.nAttackDir;
+		}
+		if (!C.pField->IsFloor (nTX, nTY)) {
+			return Wait ();
+		}
+		if ((nPX == nTX) && (nPY == nTY)) {
+			return Face (DirOf (2, nPY));
+		}
+		return Approach (nTX, nTY);
+	}
+
 	/* 行動を 1 手にする */
 	SOCCERMOVE Make(const SOCCERACTION &Act) const {
 		SOCCERMOVE M = Wait ();
@@ -692,6 +715,9 @@ struct Mover {
 			break;
 		case SACT_WAIT_AT:
 			M = WaitAt (Act);
+			break;
+		case SACT_FOLLOW:
+			M = Follow (Act);
 			break;
 		case SACT_CUT_BACK:
 			/* ボールの行と反対側の列（中央の行について対称な行）に入る */

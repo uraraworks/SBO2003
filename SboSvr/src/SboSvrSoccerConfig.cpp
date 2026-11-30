@@ -39,9 +39,9 @@ struct TuneDef {
 	int			nBias;											/* 保存値 = 値 + nBias（0 を「未設定＝既定」と区別したい項目用。helperMode は 0 が有効な値なので 1 を足して持つ） */
 };
 const TuneDef s_aTuneDef[SOCCERTUNE_MAX] = {
-	{"judgeMs",				500,	300,	5000,	0},
+	{"judgeMs",				320,	300,	5000,	0},				/* 既定 320：クライアントの 1 歩（約 280ms）が終わってすぐ次の 1 歩になり、止まらず歩いて見える。ボールの押し直しの間隔（300ms）以上にしておく */
 	{"enterSec",			30,		5,		600,	0},
-	{"lineupSec",			10,		2,		600,	0},
+	{"lineupSec",			5,		2,		600,	0},				/* 整列の待ち。経路探索で歩くので、行けない時だけ時間切れの配置になる（短め） */
 	{"leaveSec",			30,		5,		600,	0},
 	{"stallSec",			20,		5,		600,	0},
 	{"stalemateSec",		6,		2,		300,	0},
@@ -53,7 +53,14 @@ const TuneDef s_aTuneDef[SOCCERTUNE_MAX] = {
 	{"resetAfterSec",		180,	30,		3600,	0},
 	{"hearRange",			5,		1,		20,		0},
 	{"helperMode",			1,		0,		1,		1},				/* 練習試合で人間が足りない側を味方 NPC で埋めるか（0=埋めない・1=埋める）。保存は 1 or 2 */
-	{"helperLeaveSec",		10,		1,		600,	0}				/* 練習試合で、コートから人間が全員いなくなってから試合を終えるまでの秒数 */
+	{"helperLeaveSec",		10,		1,		600,	0},				/* 練習試合で、コートから人間が全員いなくなってから試合を終えるまでの秒数 */
+	{"ballReturnSec",		12,		0,		60,		1},				/* ゴールのあと、ボールを押して中央へ戻す上限の秒数（0=押し戻さずワープ）。保存は 1〜61 */
+	{"greetJitterMs",		1500,	0,		5000,	1},				/* あいさつを選手ごとにずらす最大のミリ秒（0=全員一斉）。保存は 1〜5001 */
+	{"kickoffWaitMs",		3000,	0,		10000,	1},				/* キックオフの「...」の吹き出しを出してから笛を吹くまでの待ちのミリ秒（0=続けて笛）。保存は 1〜10001 */
+	{"whistleWaitMs",		700,	0,		5000,	1},				/* キックオフの笛の吹き出しを出してから動き出すまでの待ちのミリ秒（0=待たない）。保存は 1〜5001 */
+	{"scoreboardMode",		1,		0,		1,		1},				/* 得点板の書き換え方（0=従来どおり自動・1=選手が歩いていって操作）。保存は 1 or 2 */
+	{"scoreboardPushMs",	400,	200,	2000,	0},				/* 歩いて書き換える時の「押す」の間隔のミリ秒 */
+	{"scoreboardMaxSec",	30,		0,		120,	1}				/* 歩いて書き換える動きの上限の秒数（超えたら自動書き換えに退避。0=最初から自動）。保存は 1〜121 */
 };
 DWORD						s_adwTune[SOCCERTUNE_MAX];						/* 今の調整値（Refresh で入れる。始めは既定） */
 bool						s_bTuneInit = false;
@@ -64,6 +71,7 @@ struct TextDef {
 	const char	*pszDef;
 	int			nMax;
 	bool		bWord;													/* コマンド語・短い語（{} 不可） */
+	int			nNumMax;												/* 0 でなければ「数の項目」（0〜nNumMax の整数。JSON では数で書く・文字列の数字でもよい。pszDef は数字の文字列） */
 };
 const TextDef s_aTextDef[] = {
 	{"cmdTactic",		"作戦",			SOCCERCFG_TEXT_WORD_MAX, true},
@@ -94,7 +102,14 @@ const TextDef s_aTextDef[] = {
 	{"replyHelperOn",	"人が足りない側は、名前に{helperMark}が付いた味方NPCが入ります。",	SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyHelperOff",	"人が足りない側は、そのままの人数で試合します。",			SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyTooMany",	"練習試合は片側3人までです。コートの人数を減らしてください。",	SOCCERCFG_TEXT_SENT_MAX, false},
-	{"practiceLeave",	"コートに人がいなくなったので、練習試合を終わります。",		SOCCERCFG_TEXT_SENT_MAX, false}
+	{"practiceLeave",	"コートに人がいなくなったので、練習試合を終わります。",		SOCCERCFG_TEXT_SENT_MAX, false},
+	/* ゴールの吹き出し（COMEFC の番号。0=出さない。25=笑顔（吹き出し情報の番号 24 の絵）・26=泣き顔（同 25）） */
+	{"cheerBalloon",	"25",			SOCCERCFG_TEXT_WORD_MAX, true, MAX_COMEFC},
+	{"sadBalloon",		"26",			SOCCERCFG_TEXT_WORD_MAX, true, MAX_COMEFC},
+	/* キックオフの「...」の吹き出し（75=「.」「..」「...」と変わるアニメの吹き出し。0=出さない） */
+	{"kickoffBalloon",	"75",			SOCCERCFG_TEXT_WORD_MAX, true, MAX_COMEFC},
+	/* キックオフの笛の吹き出し（19=笛の絵。吹き出し情報の番号 19 は efc01.png の笛の絵を指す。0=出さない） */
+	{"whistleBalloon",	"19",			SOCCERCFG_TEXT_WORD_MAX, true, MAX_COMEFC}
 };
 const int s_nTextDef = (int)(sizeof (s_aTextDef) / sizeof (s_aTextDef[0]));
 /* 文の中で使える {名前} */
@@ -950,7 +965,7 @@ BOOL ApplyRules(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 {
 	static const char *const apszKey[] = { "byWinScore", "timeSec", "noticeFive", "noticeOne",
 		"judgeMs", "enterSec", "lineupSec", "leaveSec", "stallSec", "stalemateSec", "stalemateRange", "stalemateRestartSec",
-		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", NULL };
+		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", "ballReturnSec", "greetJitterMs", "kickoffWaitMs", "whistleWaitMs", "scoreboardMode", "scoreboardPushMs", "scoreboardMaxSec", NULL };
 	int k;
 	const JVal *p;
 	int n;
@@ -1010,6 +1025,8 @@ void LoadTextMap(const char *pszBlob, size_t nBufSize, std::map<std::string, std
 	for (i = 0; i < Obj.o.size (); i ++) {
 		if (Obj.o[i].second.t == JVal::STR) {
 			mapText[Obj.o[i].first] = Obj.o[i].second.s;
+		} else if ((Obj.o[i].second.t == JVal::NUM) && (Obj.o[i].second.n >= 0) && (Obj.o[i].second.n <= 9999) && (Obj.o[i].second.n == floor (Obj.o[i].second.n))) {
+			mapText[Obj.o[i].first] = Num ((int)Obj.o[i].second.n);			/* 数の項目（吹き出し番号）は JSON の数で保存する */
 		}
 	}
 }
@@ -1083,6 +1100,30 @@ BOOL ApplyTexts(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 				strErr = "texts." + strKey + " は知らない項目です（使えるのは " + strNames + "）";
 				return FALSE;
 			}
+			if (pDef->nNumMax > 0) {
+				/* 数の項目：整数（または数字の文字列）。空文字でその項目を既定に戻す */
+				const JVal &Val = v.o[i].second;
+				int nNum;
+
+				if ((Val.t == JVal::STR) && Val.s.empty ()) {
+					mapText.erase (strKey);
+					continue;
+				}
+				if (Val.t == JVal::STR) {
+					char *pEnd = NULL;
+					long lNum = strtol (Val.s.c_str (), &pEnd, 10);
+
+					if ((Val.s.size () > 4) || (pEnd == NULL) || (*pEnd != '\0') || (lNum < 0) || (lNum > pDef->nNumMax) || !isdigit ((unsigned char)Val.s[0])) {
+						strErr = "texts." + strKey + " は 0〜" + Num (pDef->nNumMax) + " の整数で指定してください";
+						return FALSE;
+					}
+					nNum = (int)lNum;
+				} else if (!GetInt (Val, 0, pDef->nNumMax, nNum, "texts." + strKey, strErr)) {
+					return FALSE;
+				}
+				mapText[strKey] = Num (nNum);
+				continue;
+			}
 			if (!GetName (v.o[i].second, (size_t)pDef->nMax, TRUE, str, "texts." + strKey, strErr)) {
 				return FALSE;
 			}
@@ -1137,7 +1178,11 @@ BOOL ApplyTexts(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 	Obj = MakeObj ();
 	for (k = 0; k < s_nTextDef; k ++) {
 		if ((it = mapText.find (s_aTextDef[k].pszKey)) != mapText.end ()) {
-			Add (Obj, s_aTextDef[k].pszKey, MakeStr (it->second));
+			if (s_aTextDef[k].nNumMax > 0) {
+				Add (Obj, s_aTextDef[k].pszKey, MakeNum (atoi (it->second.c_str ())));		/* 数の項目は数で出す */
+			} else {
+				Add (Obj, s_aTextDef[k].pszKey, MakeStr (it->second));
+			}
 		}
 	}
 	if (Obj.o.empty ()) {
@@ -1449,6 +1494,20 @@ std::string SoccerConfigText(const char *pszKey)
 		return it->second;
 	}
 	return SoccerConfigTextDefault (pszKey);
+}
+
+int SoccerConfigTextNum(const char *pszKey)
+{
+	int k;
+
+	for (k = 0; k < s_nTextDef; k ++) {
+		if ((strcmp (pszKey, s_aTextDef[k].pszKey) == 0) && (s_aTextDef[k].nNumMax > 0)) {
+			int nNum = atoi (SoccerConfigText (pszKey).c_str ());
+
+			return ((nNum >= 0) && (nNum <= s_aTextDef[k].nNumMax)) ? nNum : atoi (s_aTextDef[k].pszDef);
+		}
+	}
+	return 0;
 }
 
 std::string SoccerTextFormat(const std::string &strTmpl, const std::map<std::string, std::string> &mapVar)

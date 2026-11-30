@@ -35,7 +35,9 @@
        "liftDir": 5,
        "followGX": 9,
        "followGY": 3,
-       "followFace": 2
+       "followFace": 2,
+       "keeperAhead": -3,
+       "keeperOff": 0
       },
       "rules": [
        {
@@ -119,7 +121,8 @@
           "param": "back"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          }
         ]
        },
@@ -145,7 +148,8 @@
           "act": "receive"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          }
         ]
        },
@@ -170,7 +174,8 @@
           "param": "lift"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          }
         ]
        },
@@ -186,7 +191,8 @@
           "param": "relayWait"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          }
         ]
        }
