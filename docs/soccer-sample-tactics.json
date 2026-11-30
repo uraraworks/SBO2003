@@ -1,0 +1,431 @@
+{
+ "kind": "subGame",
+ "records": [
+  {
+   "byType": 9,
+   "detail": {
+    "tactics": [
+     {
+      "id": 3,
+      "name": "押し継ぎ型・先読み",
+      "desc": "押し継ぎの改良版。壁際で受け手が中央へ折り返し、押しが失敗したら守備へ切り替える",
+      "roles": [
+       "chaser",
+       "relay",
+       "keeper"
+      ],
+      "params": {
+       "chaserGX": 6,
+       "chaserGY": 3,
+       "relayGX": 8,
+       "relayGY": 2,
+       "backGX": 5,
+       "backGY": 4,
+       "keeperGX": 3,
+       "keeperGY": 3,
+       "guardAGX": 5,
+       "guardAGY": 2,
+       "guardAFace": 2,
+       "guardBGX": 5,
+       "guardBGY": 4,
+       "guardBFace": 2,
+       "relayWaitGX": 7,
+       "relayWaitGY": 2,
+       "relayWaitFace": 2,
+       "liftDir": 5,
+       "followGX": 9,
+       "followGY": 3,
+       "followFace": 2
+      },
+      "rules": [
+       {
+        "name": "膠着で押し手を引く",
+        "when": [
+         {
+          "type": "stalemate",
+          "value": 1
+         }
+        ],
+        "do": [
+         {
+          "act": "wait"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "膠着で横へ逃がす",
+        "when": [
+         {
+          "type": "stalemate",
+          "value": 2
+         }
+        ],
+        "do": [
+         {
+          "act": "sidePush"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "押しが失敗したら守備",
+        "when": [
+         {
+          "type": "pushFailed",
+          "value": 4
+         }
+        ],
+        "do": [
+         {
+          "act": "stand",
+          "param": "guardA"
+         },
+         {
+          "act": "stand",
+          "param": "guardB"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "敵が押している自陣",
+        "when": [
+         {
+          "type": "pusherEnemy"
+         },
+         {
+          "type": "ballOwn"
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "waitReturn",
+          "param": "back"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "敵陣の壁際で押し継ぎ",
+        "when": [
+         {
+          "type": "ballEnemy"
+         },
+         {
+          "type": "ballWall",
+          "value": 1
+         },
+         {
+          "type": "pusherOwn"
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "receive"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "受け手が近ければ中央へ折り返す",
+        "when": [
+         {
+          "type": "nearest",
+          "role": "relay"
+         },
+         {
+          "type": "ballEnemy"
+         }
+        ],
+        "do": [
+         {
+          "act": "stand",
+          "param": "follow"
+         },
+         {
+          "act": "pushDir",
+          "param": "lift"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "通常",
+        "when": [],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "waitAt",
+          "param": "relayWait"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": 4,
+      "name": "ニダディフェンス",
+      "desc": "壁際役が壁へ逃がし、ゴール側に残る役が待ち、反対側の役が折り返しを切る",
+      "roles": [
+       "wall",
+       "goalside",
+       "cutter"
+      ],
+      "params": {
+       "wallGX": 6,
+       "wallGY": 3,
+       "goalsideGX": 3,
+       "goalsideGY": 3,
+       "goalsideFace": 2,
+       "cutterGX": 6,
+       "cutterGY": 4,
+       "frontGX": 3,
+       "frontGY": 3,
+       "goalsideWaitGX": 4,
+       "goalsideWaitGY": 3,
+       "goalsideWaitDir": 2,
+       "pushOutDir": 5,
+       "slotGX": 4,
+       "slotGY": 3,
+       "readyGX": 5,
+       "readyGY": 3,
+       "readyFace": 2
+      },
+      "rules": [
+       {
+        "name": "膠着で押し手を引く",
+        "when": [
+         {
+          "type": "stalemate",
+          "value": 1
+         }
+        ],
+        "do": [
+         {
+          "act": "wait"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "膠着で横へ逃がす",
+        "when": [
+         {
+          "type": "stalemate",
+          "value": 2
+         }
+        ],
+        "do": [
+         {
+          "act": "sidePush"
+         },
+         {
+          "act": "hold"
+         },
+         {
+          "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "押しが失敗したら壁際役が中央へ上げる",
+        "when": [
+         {
+          "type": "pushFailed",
+          "value": 4
+         },
+         {
+          "type": "ballOwn"
+         },
+         {
+          "type": "ballWall",
+          "value": 1
+         }
+        ],
+        "do": [
+         {
+          "act": "pushDir",
+          "param": "pushOut"
+         },
+         {
+          "act": "stand",
+          "param": "goalside"
+         },
+         {
+          "act": "cutBack"
+         }
+        ]
+       },
+       {
+        "name": "ゴール前に相手が来たら待ち構える",
+        "when": [
+         {
+          "type": "ballOwn"
+         },
+         {
+          "type": "enemyAt",
+          "param": "slot",
+          "value": 1
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "waitAt",
+          "param": "goalsideWait"
+         },
+         {
+          "act": "cutBack"
+         }
+        ]
+       },
+       {
+        "name": "自陣の壁際は壁際役が中央へ上げる",
+        "when": [
+         {
+          "type": "ballOwn"
+         },
+         {
+          "type": "ballWall",
+          "value": 1
+         }
+        ],
+        "do": [
+         {
+          "act": "pushDir",
+          "param": "pushOut"
+         },
+         {
+          "act": "stand",
+          "param": "goalside"
+         },
+         {
+          "act": "cutBack"
+         }
+        ]
+       },
+       {
+        "name": "敵に押されている自陣",
+        "when": [
+         {
+          "type": "ballOwn"
+         },
+         {
+          "type": "pusherEnemy"
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "waitAt",
+          "param": "goalsideWait"
+         },
+         {
+          "act": "cutBack"
+         }
+        ]
+       },
+       {
+        "name": "ボールがゴール前なら残る役が出る",
+        "when": [
+         {
+          "type": "ballAt",
+          "param": "front",
+          "value": 1
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "cutBack"
+         }
+        ]
+       },
+       {
+        "name": "敵陣では壁際役と反対側の役で押す",
+        "when": [
+         {
+          "type": "ballEnemy"
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "stand",
+          "param": "ready"
+         },
+         {
+          "act": "pushAround"
+         }
+        ]
+       },
+       {
+        "name": "通常",
+        "when": [],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "stand",
+          "param": "goalside"
+         },
+         {
+          "act": "hold",
+          "param": "cutter"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

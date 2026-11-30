@@ -318,6 +318,9 @@ tactic left-attack hold=step3 home=41,65
 tactic blocked-step=step1
 tactic ball-blocked=step0
 tactic sidestep down=push other-lane=push
+tactic3b act cases=28 ok
+tactic3b cond cases=18 ok
+tactic3b names cond=ballAt,enemyAt,mateAt,pushFailed act=stand,pushDir,waitAt home=35,64 old-left=39,64 limit=111
 start nohuman=3 human-in-court=4 state=0 players=0 chars=0
 match start=0 state=1 players=6 spawn-row=6 names=6 parent=6 nosave=1 save-same=1
 match enter ticks=29 state=2 in-court=6 via-gate=1 kick-chaser=36,65 other-chaser=39,63
@@ -349,9 +352,25 @@ soccercfg bad team-one ng=1 reason=1
 soccercfg bad gate-inside ng=1 reason=1
 soccercfg bad unknown-key ng=1 reason=1
 soccercfg bad unknown-top ng=1 reason=1
-soccercfg bad total ng=14 reason=14 count-same=1 tactic7=0 first={"ok":false,"error":"tactics[0].rules[0].when[0].type の「ballMid」は知らない条件です（使えるのは ballOwn, ballEnemy, ballWall, ballCenter, pusherOwn, pusherEnemy, pusherNone, nearest, remainLe, remainGe, diffGe, diffLe, stalemate）"}
+soccercfg bad total ng=14 reason=14 count-same=1 tactic7=0 first={"ok":false,"error":"tactics[0].rules[0].when[0].type の「ballMid」は知らない条件です（使えるのは ballOwn, ballEnemy, ballWall, ballCenter, pusherOwn, pusherEnemy, pusherNone, nearest, remainLe, remainGe, diffGe, diffLe, stalemate, ballAt, enemyAt, mateAt, pushFailed）"}
 soccercfg preview ok=1 count-same=1 tactic7=0 win=5
 soccercfg rules-32 ok=1
+soccercfg3b bad ballat-no-param ng=1 reason=1
+soccercfg3b bad ballat-undefined ng=1 reason=1
+soccercfg3b bad ballat-typo-cell ng=1 reason=1
+soccercfg3b bad mateat-negative ng=1 reason=1
+soccercfg3b bad ballat-value-21 ng=1 reason=1
+soccercfg3b bad stand-no-param ng=1 reason=1
+soccercfg3b bad stand-undefined ng=1 reason=1
+soccercfg3b bad waitat-undefined ng=1 reason=1
+soccercfg3b bad pushdir-no-dir ng=1 reason=1
+soccercfg3b bad pushdir-own-side ng=1 reason=1
+soccercfg3b bad gx-1 ng=1 reason=1
+soccercfg3b bad gx-100 ng=1 reason=1
+soccercfg3b bad gy-0 ng=1 reason=1
+soccercfg3b bad face-6 ng=1 reason=1
+soccercfg3b bad dir-neg ng=1 reason=1
+soccercfg3b bad total ng=15 reason=15 of=15 ok-valid=1 count-same=1
 soccercfg add ok=1 info=1 win=2 time=120 court-map=7 gate=37,62 tactic7=1 tactic8=1 tactic1=0 teams=2 active=1
 soccercfg get typeName=1 teams=1 tactics=1 rules=1
 soccercfg admin-window sent=1 size=1 type=9 still=1
@@ -429,6 +448,16 @@ real overlap pushed=1 ball=38,65 overlap-with-first=1
 real overlap step player=1 reception=0 ball=0
 real stalemate stale-seen=0 out-tick=4 state=4 score=1-0 stall=0 forced=0
 real stalemate corner stale-seen=1 left-corner-tick=17 stall=0 count=1
+real sample load ok=1 tactics=2 t3=押し継ぎ型・先読み rules=7 t4=ニダディフェンス rules=9
+real sample 3-vs-1 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=248 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=65) t1(stand=0 pushDir=0 waitAt=0)
+real sample 1-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=246 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=0 pushDir=0 waitAt=52)
+real sample 4-vs-2 state=7 score=5-4 stall=0 forced=0 ball-moves=101 player-moves=400 bad=0 new-acts t0(stand=77 pushDir=0 waitAt=28) t1(stand=0 pushDir=0 waitAt=0)
+real sample 2-vs-4 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=184 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=60 pushDir=0 waitAt=75)
+real sample 3-vs-4 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=258 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=65) t1(stand=60 pushDir=0 waitAt=75)
+real sample 4-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=77 player-moves=387 bad=0 new-acts t0(stand=77 pushDir=8 waitAt=28) t1(stand=4 pushDir=4 waitAt=53)
+real sample used stand=1 pushDir=1 waitAt=1
+real sample push-failed early-stand=0 late-stand=1 at-cell=1 ball=37,65
+real sample cleanup tactics=2 t3=0
 real tune default=1 set=1 refused=1 json=1 back=1
 real safety total-time ticks=120 forced=1 clean=1
 real safety restarts ticks=77 forced=2 run-max=2 clean=1

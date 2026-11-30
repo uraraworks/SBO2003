@@ -229,10 +229,12 @@ const SOCCERTACTIC *SoccerTacticAt(int nIndex)
 
 static const char *s_apszCondName[SCOND_MAX] = {
 	"ballOwn", "ballEnemy", "ballWall", "ballCenter", "pusherOwn", "pusherEnemy", "pusherNone",
-	"nearest", "remainLe", "remainGe", "diffGe", "diffLe", "stalemate"
+	"nearest", "remainLe", "remainGe", "diffGe", "diffLe", "stalemate",
+	"ballAt", "enemyAt", "mateAt", "pushFailed"
 };
 static const char *s_apszActName[SACT_MAX] = {
-	"wait", "pushAround", "tap", "receive", "switchPush", "waitReturn", "hold", "cutBack", "sidePush"
+	"wait", "pushAround", "tap", "receive", "switchPush", "waitReturn", "hold", "cutBack", "sidePush",
+	"stand", "pushDir", "waitAt"
 };
 
 const char *SoccerCondName(int nType)
@@ -273,25 +275,88 @@ int SoccerActFromName(const char *pszName)
 /* 持ち場																	 */
 /* ========================================================================= */
 
-void SoccerTacticHome(const SOCCERTACTIC &Tactic, const char *pszParam, int nAttackDir, int nDefDist, int nDefY, int &nX, int &nY)
+/* 持ち場の読み取り（格子位置 <名前>GX・GY があればそれ、無ければ従来の <名前>X・Y） */
+namespace {
+
+struct CellSpec {
+	bool	bX, bY;												/* X・Y それぞれ params で決まっているか */
+	int		nDist;												/* 自陣ゴールラインからの距離（0＝ゴールの列） */
+	int		nRow;												/* マップの行（絶対値） */
+	CellSpec() : bX (false), bY (false), nDist (0), nRow (0) {}
+};
+
+CellSpec CellOf(const SOCCERTACTIC &Tactic, const char *pszName)
 {
 	const SOCCERCOURT &Court = SoccerGetCourt ();
 	std::map<std::string, int>::const_iterator it;
-	std::string strX = std::string (pszParam) + "X", strY = std::string (pszParam) + "Y";
-	int nDist = nDefDist;
+	std::string strName = pszName;
+	CellSpec Spec;
 
-	nY = nDefY;
-	it = Tactic.mapParam.find (strX);
-	if (it != Tactic.mapParam.end ()) {
-		nDist = it->second;
+	if ((it = Tactic.mapParam.find (strName + "GX")) != Tactic.mapParam.end ()) {
+		Spec.bX = true;
+		Spec.nDist = it->second - 2;							/* GX2＝ゴールの列・GX3＝ゴール前 1 マス */
+	} else if ((it = Tactic.mapParam.find (strName + "X")) != Tactic.mapParam.end ()) {
+		Spec.bX = true;
+		Spec.nDist = it->second;
 	}
-	it = Tactic.mapParam.find (strY);
-	if (it != Tactic.mapParam.end ()) {
-		nY = it->second;
+	if ((it = Tactic.mapParam.find (strName + "GY")) != Tactic.mapParam.end ()) {
+		Spec.bY = true;
+		Spec.nRow = (Court.nGoalY1 + Court.nGoalY2) / 2 + it->second - 3;	/* GY3＝ゴール行の中央 */
+	} else if ((it = Tactic.mapParam.find (strName + "Y")) != Tactic.mapParam.end ()) {
+		Spec.bY = true;
+		Spec.nRow = it->second;
 	}
+	return Spec;
+}
+
+/* 距離・行 → コートの中のマス */
+void CellToXY(const CellSpec &Spec, int nAttackDir, int nDefDist, int nDefY, int &nX, int &nY)
+{
+	const SOCCERCOURT &Court = SoccerGetCourt ();
+	int nDist = Spec.bX ? Spec.nDist : nDefDist;
+
+	nY = Spec.bY ? Spec.nRow : nDefY;
 	nX = (nAttackDir > 0) ? Court.nX1 + nDist : Court.nX2 - nDist;
 	nX = (nX < Court.nX1) ? Court.nX1 : ((nX > Court.nX2) ? Court.nX2 : nX);
 	nY = (nY < Court.nY1) ? Court.nY1 : ((nY > Court.nY2) ? Court.nY2 : nY);
+}
+
+bool EndsWith(const std::string &str, const char *pszTail)
+{
+	size_t n = strlen (pszTail);
+
+	return (str.size () > n) && (str.compare (str.size () - n, n, pszTail) == 0);
+}
+
+} /* namespace */
+
+void SoccerTacticHome(const SOCCERTACTIC &Tactic, const char *pszParam, int nAttackDir, int nDefDist, int nDefY, int &nX, int &nY)
+{
+	CellToXY (CellOf (Tactic, pszParam), nAttackDir, nDefDist, nDefY, nX, nY);
+}
+
+bool SoccerTacticParamLimit(const std::string &strName, int &nMin, int &nMax)
+{
+	if (EndsWith (strName, "GX")) {
+		nMin = 2;
+		nMax = 99;
+	} else if (EndsWith (strName, "GY")) {
+		nMin = 1;
+		nMax = 99;
+	} else if (EndsWith (strName, "Face") || EndsWith (strName, "Dir")) {
+		nMin = 0;
+		nMax = 5;
+	} else {
+		return false;
+	}
+	return true;
+}
+
+bool SoccerTacticCellDefined(const SOCCERTACTIC &Tactic, const char *pszName, bool bBoth)
+{
+	CellSpec Spec = CellOf (Tactic, pszName);
+
+	return bBoth ? (Spec.bX && Spec.bY) : (Spec.bX || Spec.bY);
 }
 
 /* ========================================================================= */
@@ -454,6 +519,130 @@ struct Mover {
 		return GoTo (nRX, nRY);
 	}
 
+	/* 向きの符号（0=上 1=下 2=ゴール方向 3=自陣側 4=壁側 5=中央側）→ 向き（0=上 1=下 2=左 3=右）。決まらなければ -1。nRefY は壁側・中央側の基準の行 */
+	int DirOf(int nCode, int nRefY) const {
+		const SOCCERCOURT &Court = SoccerGetCourt ();
+
+		switch (nCode) {
+		case 0:		return 0;
+		case 1:		return 1;
+		case 2:		return (C.nAttackDir > 0) ? 3 : 2;
+		case 3:		return (C.nAttackDir > 0) ? 2 : 3;
+		case 4:		return (nRefY - Court.nY1 <= Court.nY2 - nRefY) ? 0 : 1;
+		case 5:		return (nRefY > nCY) ? 0 : ((nRefY < nCY) ? 1 : -1);
+		}
+		return -1;
+	}
+
+	/* params の整数（無ければ nDef） */
+	int Param(const SOCCERACTION &Act, const char *pszSuffix, int nDef) const {
+		std::map<std::string, int>::const_iterator it = T.mapParam.find (ActName (Act) + pszSuffix);
+
+		return (it != T.mapParam.end ()) ? it->second : nDef;
+	}
+
+	/* 行動の持ち場の名前（param を省くと役割名） */
+	std::string ActName(const SOCCERACTION &Act) const {
+		return Act.strParam.empty () ? T.aRole[(size_t)nMe < T.aRole.size () ? nMe : T.aRole.size () - 1] : Act.strParam;
+	}
+
+	/* 向きだけ合わせる（もう向いていれば待つ） */
+	SOCCERMOVE Face(int nDir) const {
+		SOCCERMOVE M = Wait ();
+
+		if ((nDir >= 0) && (C.anDir[nMe] != nDir)) {
+			M.nKind = SMOVE_TURN;
+			M.nDir = nDir;
+		}
+		return M;
+	}
+
+	/* 指定のマスへ。まっすぐ行く先がふさがって進めない時は、横へ 1 歩ずれる */
+	SOCCERMOVE Approach(int nTX, int nTY) const {
+		SOCCERMOVE M = GoTo (nTX, nTY);
+
+		if ((M.nKind == SMOVE_WAIT) && ((nPX != nTX) || (nPY != nTY))) {
+			M = (nPX == nTX) ? First (2, 3) : ((nPY == nTY) ? First (0, 1) : M);
+		}
+		return M;
+	}
+
+	/* 隣のボールを nDir へ押してよいか（自分のゴールの方へは押さない。押す先にボールが入れる） */
+	bool CanPushDir(int nDir) const {
+		if ((nDir < 0) || (BallDir () != nDir)) {
+			return false;
+		}
+		if ((s_anAddX[nDir] != 0) && (s_anAddX[nDir] * C.nAttackDir < 0)) {
+			return false;
+		}
+		return C.pField->CanBall (C.nBallX + s_anAddX[nDir], C.nBallY + s_anAddY[nDir]);
+	}
+
+	/* 立つ：持ち場へ歩き、着いたら向きを合わせて待つ（持ち場が無く Face だけなら、その場で向きだけ合わせる） */
+	SOCCERMOVE Stand(const SOCCERACTION &Act) const {
+		CellSpec Spec = CellOf (T, ActName (Act).c_str ());
+		int nTX = nPX, nTY = nPY, nFace = DirOf (Param (Act, "Face", -1), nPY);
+
+		if (Spec.bX || Spec.bY) {
+			CellToXY (Spec, C.nAttackDir, nPX - SoccerGetCourt ().nX1, nPY, nTX, nTY);
+			/* 片方の軸だけ決まっている時は、もう片方は今の場所のまま */
+			nTX = Spec.bX ? nTX : nPX;
+			nTY = Spec.bY ? nTY : nPY;
+		}
+		if ((nPX == nTX) && (nPY == nTY)) {
+			return Face (nFace);
+		}
+		return Approach (nTX, nTY);
+	}
+
+	/* 向きを決めて押す：ボールを nDir へ押せるマス（ボールの反対側）へ回り込んで押す。ゴール方向（または決まらない向き）はふつうの回り込み */
+	SOCCERMOVE PushDir(const SOCCERACTION &Act) const {
+		int nCode = Param (Act, "Dir", 2), nDir = DirOf (nCode, C.nBallY), nSX, nSY;
+
+		if ((nCode == 2) || (nDir < 0)) {
+			return PushAround ();
+		}
+		if ((s_anAddX[nDir] != 0) && (s_anAddX[nDir] * C.nAttackDir < 0)) {
+			return Wait ();										/* 自分のゴールの方へは押さない */
+		}
+		nSX = C.nBallX - s_anAddX[nDir];
+		nSY = C.nBallY - s_anAddY[nDir];
+		if (!C.pField->CanBall (C.nBallX + s_anAddX[nDir], C.nBallY + s_anAddY[nDir]) || !C.pField->IsFloor (nSX, nSY)) {
+			return Wait ();
+		}
+		if ((nPX == nSX) && (nPY == nSY)) {
+			return Push ();
+		}
+		return Approach (nSX, nSY);
+	}
+
+	/* 先読み待ち：持ち場で待ち、隣にボールが来たら押す。Dir があれば、その向きにボールが来た時だけ押す。待つ間は押す向きへ向きを合わせておく */
+	SOCCERMOVE WaitAt(const SOCCERACTION &Act) const {
+		CellSpec Spec = CellOf (T, ActName (Act).c_str ());
+		int nTX = nPX, nTY = nPY, nCode = Param (Act, "Dir", -1), nPush = DirOf (nCode, C.nBallY), nFace;
+
+		if (Spec.bX || Spec.bY) {
+			CellToXY (Spec, C.nAttackDir, nPX - SoccerGetCourt ().nX1, nPY, nTX, nTY);
+			nTX = Spec.bX ? nTX : nPX;
+			nTY = Spec.bY ? nTY : nPY;
+		}
+		if ((nPX != nTX) || (nPY != nTY)) {
+			return Approach (nTX, nTY);
+		}
+		if (nCode >= 0) {
+			if (CanPushDir (nPush)) {
+				return Push ();
+			}
+			nFace = nPush;
+		} else {
+			if (CanPushBall (false)) {
+				return Push ();
+			}
+			nFace = DirOf (Param (Act, "Face", -1), nPY);
+		}
+		return Face (nFace);
+	}
+
 	/* 行動を 1 手にする */
 	SOCCERMOVE Make(const SOCCERACTION &Act) const {
 		SOCCERMOVE M = Wait ();
@@ -494,6 +683,15 @@ struct Mover {
 		case SACT_HOLD:
 			Home (Act, nX, nY);
 			M = GoTo (nX, nY);
+			break;
+		case SACT_STAND:
+			M = Stand (Act);
+			break;
+		case SACT_PUSH_DIR:
+			M = PushDir (Act);
+			break;
+		case SACT_WAIT_AT:
+			M = WaitAt (Act);
 			break;
 		case SACT_CUT_BACK:
 			/* ボールの行と反対側の列（中央の行について対称な行）に入る */
@@ -566,6 +764,31 @@ bool CondMet(const SOCCERTACTIC &T, const SOCCERCOND &Cond, const SOCCERCTX &C, 
 		break;
 	case SCOND_STALEMATE:
 		bMet = (Cond.nValue == 1 || Cond.nValue == 2) ? (C.nStalemate == Cond.nValue) : (C.nStalemate != 0);
+		break;
+	case SCOND_BALL_AT:
+	case SCOND_ENEMY_AT:
+	case SCOND_MATE_AT:
+		/* 格子マス（X・Y の両方が決まっている時だけ）から nValue マス以内（縦横の大きい方）に、ボール・相手・味方がいる */
+		{
+			CellSpec Spec = CellOf (T, Cond.strParam.c_str ());
+			int nCellX, nCellY, nRange = (Cond.nValue > 0) ? Cond.nValue : 0;
+			const int *pnX = (Cond.nType == SCOND_ENEMY_AT) ? C.anEnemyX : C.anX, *pnY = (Cond.nType == SCOND_ENEMY_AT) ? C.anEnemyY : C.anY;
+			int nCount = (Cond.nType == SCOND_ENEMY_AT) ? C.nEnemyCount : C.nCount;
+
+			if (Spec.bX && Spec.bY) {
+				CellToXY (Spec, C.nAttackDir, 0, 0, nCellX, nCellY);
+				if (Cond.nType == SCOND_BALL_AT) {
+					bMet = (abs (C.nBallX - nCellX) <= nRange) && (abs (C.nBallY - nCellY) <= nRange);
+				} else {
+					for (i = 0; (i < nCount) && !bMet; i ++) {
+						bMet = (abs (pnX[i] - nCellX) <= nRange) && (abs (pnY[i] - nCellY) <= nRange);
+					}
+				}
+			}
+		}
+		break;
+	case SCOND_PUSH_FAILED:
+		bMet = (C.nBallStillMs >= ((Cond.nValue > 0) ? Cond.nValue : 3) * 1000);
 		break;
 	}
 	return Cond.bNot ? !bMet : bMet;

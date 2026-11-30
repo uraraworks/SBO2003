@@ -308,9 +308,20 @@ std::string ActNames(void)
 	return str;
 }
 
+/* 格子マスの名前（param）を使う条件・行動 */
+BOOL CondNeedsCell(int nType)
+{
+	return (nType == SCOND_BALL_AT) || (nType == SCOND_ENEMY_AT) || (nType == SCOND_MATE_AT);
+}
+
+BOOL ActNeedsCell(int nType)
+{
+	return (nType == SACT_STAND) || (nType == SACT_PUSH_DIR) || (nType == SACT_WAIT_AT);
+}
+
 BOOL ReadCond(const JVal &v, const std::vector<std::string> &aRole, SOCCERCOND &Cond, const std::string &strPath, std::string &strErr)
 {
-	static const char *const apszKey[] = { "type", "role", "value", "not", NULL };
+	static const char *const apszKey[] = { "type", "role", "param", "value", "not", NULL };
 	const JVal *p;
 	int n;
 
@@ -351,9 +362,19 @@ BOOL ReadCond(const JVal &v, const std::vector<std::string> &aRole, SOCCERCOND &
 			return FALSE;
 		}
 	}
+	Cond.strParam.clear ();
+	if ((p = v.Get ("param")) != NULL) {
+		if (!GetName (*p, SOCCERCFG_NAME_MAX, TRUE, Cond.strParam, strPath + ".param", strErr)) {
+			return FALSE;
+		}
+	}
+	if (CondNeedsCell (Cond.nType) && Cond.strParam.empty ()) {
+		strErr = strPath + ".param に、params の格子マスの名前（<名前>GX・<名前>GY など）を指定してください";
+		return FALSE;
+	}
 	Cond.nValue = 0;
 	if ((p = v.Get ("value")) != NULL) {
-		if (!GetInt (*p, -9999, 9999, Cond.nValue, strPath + ".value", strErr)) {
+		if (!GetInt (*p, CondNeedsCell (Cond.nType) ? 0 : -9999, CondNeedsCell (Cond.nType) ? 20 : 9999, Cond.nValue, strPath + ".value", strErr)) {
 			return FALSE;
 		}
 	}
@@ -400,6 +421,10 @@ BOOL ReadAction(const JVal &v, SOCCERACTION &Act, const std::string &strPath, st
 	Act.nType = SoccerActFromName (strAct.c_str ());
 	if (Act.nType < 0) {
 		strErr = strPath + " の「" + strAct + "」は知らない行動です（使えるのは " + ActNames () + "）";
+		return FALSE;
+	}
+	if (ActNeedsCell (Act.nType) && Act.strParam.empty ()) {
+		strErr = strPath + " の「" + strAct + "」には param（params の持ち場の名前）を指定してください";
 		return FALSE;
 	}
 	return TRUE;
@@ -525,8 +550,14 @@ BOOL ReadTactic(const JVal &v, SOCCERTACTIC &T, const std::string &strPath, std:
 				strErr = strPath + ".params の名前は 1〜" + Num (SOCCERCFG_NAME_MAX) + " バイトにしてください";
 				return FALSE;
 			}
-			if (!GetInt (p->o[i].second, -9999, 9999, n, strPath + ".params." + p->o[i].first, strErr)) {
-				return FALSE;
+			/* 格子位置（GX・GY）・向き（Face・Dir）は名前の末尾で範囲が決まる */
+			{
+				int nMin = -9999, nMax = 9999;
+
+				SoccerTacticParamLimit (p->o[i].first, nMin, nMax);
+				if (!GetInt (p->o[i].second, nMin, nMax, n, strPath + ".params." + p->o[i].first, strErr)) {
+					return FALSE;
+				}
 			}
 			T.mapParam[p->o[i].first] = n;
 		}
@@ -547,6 +578,43 @@ BOOL ReadTactic(const JVal &v, SOCCERTACTIC &T, const std::string &strPath, std:
 			return FALSE;
 		}
 		T.aRule.push_back (Rule);
+	}
+	/* 格子マス・向きの名前が params にあるか（条件と行動が引く先。書き間違いを下見で断る） */
+	for (i = 0; i < T.aRule.size (); i ++) {
+		const SOCCERRULE &R = T.aRule[i];
+		std::string strRule = strPath + ".rules[" + Num ((int)i) + "]";
+
+		for (j = 0; j < R.aCond.size (); j ++) {
+			if (CondNeedsCell (R.aCond[j].nType) && !SoccerTacticCellDefined (T, R.aCond[j].strParam.c_str (), true)) {
+				strErr = strRule + ".when[" + Num ((int)j) + "].param の「" + R.aCond[j].strParam + "」は、params に " + R.aCond[j].strParam + "GX と " + R.aCond[j].strParam + "GY（または " + R.aCond[j].strParam + "X と " + R.aCond[j].strParam + "Y）の両方がありません";
+				return FALSE;
+			}
+		}
+		for (j = 0; j < R.aAct.size (); j ++) {
+			const SOCCERACTION &A = R.aAct[j];
+			std::map<std::string, int>::const_iterator it;
+
+			if (!ActNeedsCell (A.nType)) {
+				continue;
+			}
+			strErr = strRule + ".do[" + Num ((int)j) + "].param の「" + A.strParam + "」は";
+			if (A.nType == SACT_PUSH_DIR) {
+				it = T.mapParam.find (A.strParam + "Dir");
+				if (it == T.mapParam.end ()) {
+					strErr += "、params に " + A.strParam + "Dir（押す向き）がありません";
+					return FALSE;
+				}
+				if (it->second == 3) {
+					strErr += "、自陣側（Dir 3）へは押せません（0=上 1=下 2=ゴール方向 4=壁側 5=中央側）";
+					return FALSE;
+				}
+			} else if (!SoccerTacticCellDefined (T, A.strParam.c_str (), false) &&
+				((A.nType == SACT_WAIT_AT) || (T.mapParam.find (A.strParam + "Face") == T.mapParam.end ()))) {
+				strErr += "、params に持ち場（" + A.strParam + "GX・GY か " + A.strParam + "X・Y）" + ((A.nType == SACT_STAND) ? "か " + A.strParam + "Face" : std::string ()) + "がありません";
+				return FALSE;
+			}
+			strErr.clear ();
+		}
 	}
 	return TRUE;
 }
@@ -614,6 +682,9 @@ JVal TacticToJVal(const SOCCERTACTIC &T)
 			Add (C, "type", MakeStr (SoccerCondName (R.aCond[j].nType)));
 			if (!R.aCond[j].strRole.empty ()) {
 				Add (C, "role", MakeStr (R.aCond[j].strRole));
+			}
+			if (!R.aCond[j].strParam.empty ()) {
+				Add (C, "param", MakeStr (R.aCond[j].strParam));
 			}
 			if (R.aCond[j].nValue != 0) {
 				Add (C, "value", MakeNum (R.aCond[j].nValue));
