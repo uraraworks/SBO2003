@@ -66,7 +66,7 @@
 #define PB_SCORE_TARGET		(300)		/* 既定：ターゲットの得点 */
 #define PB_SCORE_BONUS		(1000)		/* 既定：ターゲットを全部倒した時のボーナス */
 #define PB_BALLS_MAX		(9)			/* 球数の上限（帯に並べて描ける数） */
-#define PB_PHYSICS_VER		(3)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
+#define PB_PHYSICS_VER		(4)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
 #define PB_CFG_MS_MAX		(60000)		/* ボールセーブ・コンボの時間の上限(ミリ秒) */
 #define PB_CFG_SCORE_MAX	(60000)		/* 得点の設定の上限 */
 #define PB_STALL_MS			(5000)		/* 球がほとんど動かないままこの時間たつと、軽く弾いて救う */
@@ -273,9 +273,9 @@ struct PinballShape {
 		}
 		/* 狙い的 0=左・1=右（中段。「狙い的の置き場所」は docs/pinball.md） */
 		for (i = 0; i < PB_SHAPE_AIMS; i ++) {
-			aAimX1[i] = (i == 0) ? 8 : 115;
-			aAimX2[i] = (i == 0) ? 32 : 139;
-			aAimY[i] = 332;
+			aAimX1[i] = (i == 0) ? 8 : 91;
+			aAimX2[i] = (i == 0) ? 56 : 139;
+			aAimY[i] = 336;
 		}
 	}
 	/* 範囲に丸める（外から来た値・保存データを、そのまま使っても壊れないように）。x・y の範囲は PB_SH_BX_MIN〜PB_SH_Y_MAX */
