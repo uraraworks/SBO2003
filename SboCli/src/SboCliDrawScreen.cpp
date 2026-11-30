@@ -586,6 +586,20 @@ static void PuzText(HDC hDC, int x, int y, LPSTR pszText, COLORREF cl, int nHeig
 	TextOut2 (hDC, x, y, pszText, cl);
 }
 
+/* リプレイ再生中の表示（枠なし。画面の右下の隅に右寄せで、「REPLAY n位 名前」と日時の 2 行。文字は黒縁取りで読める） */
+static void PuzReplayLabel(HDC hDC, int nRank, LPSTR pszName, LPSTR pszDate)
+{
+	char szTmp[96];
+	SIZE size;
+	int nBottom = s_nPzB - 4;
+
+	GetTextExtentPoint32 (hDC, pszDate, strlen (pszDate), &size);
+	PuzText (hDC, s_nPzR - size.cx - 4, nBottom - 16, pszDate, RGB (210, 210, 210), 14, FALSE);
+	wsprintf (szTmp, "REPLAY %d位 %s", nRank, pszName);
+	GetTextExtentPoint32 (hDC, szTmp, strlen (szTmp), &size);
+	PuzText (hDC, s_nPzR - size.cx - 4, nBottom - 32, szTmp, RGB (255, 170, 130), 14, FALSE);
+}
+
 /* 文字を 1 文字ずつ、切り取り範囲に全部入る文字だけ描く（半角英数字だけの短い文字列用）。
    帯が画面の左右に見切れる時、枠が見えているのに字が全部消えることがないよう、見えている分の字は出す */
 static void PuzTextClip(HDC hDC, int x, int y, LPSTR pszText, COLORREF cl, int nHeight)
@@ -739,15 +753,8 @@ static void DrawPuzzleOne(HDC hDC, const CMDPARA_PUZZLESTATE &St, const BYTE *pB
 	   盤面の中央に「INSERT COIN」「道具→コイン」（コマンドの道具からコインを使う）を約 1 秒周期で点滅させる
 	   （必要な枚数が 0 の台は「PUSH START」「（Sキー）」）。GAME OVER の字が出ている間は出さない */
 	if (Rep.bReplay) {
-		/* リプレイ再生中の表示（盤面の右下。順位・名前・日時。帯の側と同じ側の盤面の横に出す）。遊んでいる台と同じ盤面の上に、半透明の枠で重ねる（ピンボールと同じ見た目） */
-		const int nRepW = 122, nRepH = 54;
-		int rx = (St.bySide == PUZZLESIDE_LEFT) ? (sx - 6 - nRepW) : (sx + nW + 6), ry = sy + nH - nRepH;
-
-		PuzFrame (hDC, rx, ry, nRepW, nRepH, RGB (200, 120, 120), 150);
-		wsprintf (szTmp, "REPLAY %d位", Rep.nRank);
-		PuzText (hDC, rx + 6, ry + 3, szTmp, RGB (255, 150, 120), 14, FALSE);
-		PuzText (hDC, rx + 6, ry + 19, (LPSTR)Rep.szName, RGB (255, 255, 255), 14, FALSE);
-		PuzText (hDC, rx + 6, ry + 35, (LPSTR)Rep.szDate, RGB (200, 200, 200), 14, FALSE);
+		/* リプレイ再生中の表示（画面の右下の隅に枠なし。盤面の横に出すと通路や壁に重なるため） */
+		PuzReplayLabel (hDC, Rep.nRank, (LPSTR)Rep.szName, (LPSTR)Rep.szDate);
 		g_bDraw = TRUE;
 	}
 	if (((St.byIdle | Rep.bySeatHint) & PUZZLEIDLE_SEAT) && !bOver) {
@@ -1255,15 +1262,8 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 	}
 	/* 座る場所に立っている時の案内（待機中の台の、本人にだけ） */
 	if (D.bReplay) {
-		/* リプレイ再生中の表示（盤の右下。順位・名前・日時。帯の側と同じ側の盤の横に出す）。遊んでいる台と同じ盤の絵の上に、半透明の枠で重ねる */
-		const int nPanelW = 122, nPanelH = 54;
-		int px = (St.bySide == PUZZLESIDE_LEFT) ? (sx - 6 - nPanelW) : (sx + nW + 6), py = sy + nH - nPanelH;
-
-		PuzFrame (hDC, px, py, nPanelW, nPanelH, RGB (200, 120, 120), 150);
-		wsprintf (szTmp, "REPLAY %d位", D.nReplayRank);
-		PuzText (hDC, px + 6, py + 3, szTmp, RGB (255, 150, 120), 14, FALSE);
-		PuzText (hDC, px + 6, py + 19, (LPSTR)D.szReplayName, RGB (255, 255, 255), 14, FALSE);
-		PuzText (hDC, px + 6, py + 35, (LPSTR)D.szReplayDate, RGB (200, 200, 200), 14, FALSE);
+		/* リプレイ再生中の表示（画面の右下の隅に枠なし。盤の横に出すと通路や壁に重なるため） */
+		PuzReplayLabel (hDC, D.nReplayRank, (LPSTR)D.szReplayName, (LPSTR)D.szReplayDate);
 		g_bDraw = TRUE;
 	}
 	if (((St.byIdle | D.bySeatHint) & PINBALLIDLE_SEAT) && !D.bOver) {
