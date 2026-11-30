@@ -2588,7 +2588,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 			}
 			/* サッカー（9）は入れ子の設定なので項目表ではなく説明で返す（詳しくは docs/soccer.md・docs/ai-data.md） */
 			out += ",\"9\":[{\"name\":\"court\",\"type\":\"object\",\"label\":\"コート\",\"note\":\"mapId・x1,y1,x2,y2（床の範囲）・goalY1,goalY2・ballX,ballY・gateX,gateY（入口）・spawnY,spawnX0,spawnX1（登場場所）・scoreY（得点板NPCの行）。変えたい項目だけでよい\"}"
-					",{\"name\":\"rules\",\"type\":\"object\",\"label\":\"ルール\",\"note\":\"byWinScore（先取点 1〜99）・timeSec（試合時間 30〜3600）・noticeFive・noticeOne（残り5分・1分の案内 0/1）\"}"
+					",{\"name\":\"rules\",\"type\":\"object\",\"label\":\"ルール\",\"note\":\"byWinScore（先取点 1〜99）・timeSec（試合時間 30〜3600）・noticeFive・noticeOne（残り5分・1分の案内 0/1）。調整値（省くと既定）judgeMs・enterSec・lineupSec・leaveSec・stallSec・stalemateSec・stalemateRange・stalemateRestartSec・yieldBeats・restartMax・matchExtraSec・resetAfterSec（範囲は docs/soccer.md）\"}"
 					",{\"name\":\"teams\",\"type\":\"object[]\",\"label\":\"チーム（2〜4）\",\"note\":\"name・wGrpID・tacticId。配列で丸ごと置き換え。[] で既定の 2 チーム（あか・あお）\"}"
 					",{\"name\":\"tactics\",\"type\":\"object[]\",\"label\":\"作戦の表（最大8）\",\"note\":\"id・name・desc・roles・params・rules（ルールは最大32個。条件・行動の名前は docs/soccer.md の一覧のものだけ）。配列で丸ごと置き換え。[] で既定の 2 種\"}]";
 			out += "}";

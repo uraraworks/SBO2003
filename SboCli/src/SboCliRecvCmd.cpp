@@ -8967,6 +8967,9 @@ typedef struct _PUZZLEVIEW {
 	CMDPARA_PUZZLESTATE		St;										/* 最後に届いた状態 */
 	BYTE					abyBoard[PUZZLE_MAX_COLS * PUZZLE_MAX_ROWS];	/* 最後に届いた盤面 */
 	BOOL					bBoard;									/* 盤面を持っているか */
+	BOOL					bReplay;								/* リプレイ再生中の台（byIdle に PUZZLEIDLE_REPLAY が付く FULL の末尾に再生の情報が付いていた。St.byIdle は 0 にして、遊んでいる台を見ているのと同じに描く） */
+	BYTE					byRepSeat;								/* リプレイ再生中の台で、自分が座る場所に立っている時の案内（PUZZLEIDLE_SEAT・PUZZLEIDLE_FREE の bit） */
+	CMDPARA_PUZZLEREPLAY	Rep;									/* リプレイの順位・名前・日時 */
 	DWORD					dwOverTime;								/* ゲームオーバーを受けた時刻（0=まだ） */
 	int						nSvRot, nSvX, nSvY;						/* サーバーが最後に知らせた操作中の落ち物の向き・位置（St の位置は先読みで先に進んでいることがある） */
 	int						nPred;									/* 先読み中のキーの数 */
@@ -9099,6 +9102,7 @@ void RecvDataProcPUZZLESTATE(PBYTE pData, DWORD dwDataSize)
 	PCMDPARA_PUZZLESTATE pPara = (PCMDPARA_PUZZLESTATE)pData;
 	PUZZLEVIEW *pView;
 	int nCells;
+	BOOL bRepTail;
 
 	if (dwDataSize < sizeof (CMDPARA_PUZZLESTATE)) {
 		return;
@@ -9113,14 +9117,29 @@ void RecvDataProcPUZZLESTATE(PBYTE pData, DWORD dwDataSize)
 	case PUZZLESTATE_FULL:
 	case PUZZLESTATE_OVER:
 		nCells = (int)pPara->byCols * (int)pPara->byRows;
+		/* リプレイ再生中の台の FULL は、盤面の後ろに再生の情報（CMDPARA_PUZZLEREPLAY）が付く */
+		bRepTail = (pPara->byKind == PUZZLESTATE_FULL) && (pPara->byIdle & PUZZLEIDLE_REPLAY) &&
+			(dwDataSize == sizeof (CMDPARA_PUZZLESTATE) + nCells + sizeof (CMDPARA_PUZZLEREPLAY));
 		if ((pPara->byCols < 4) || (pPara->byCols > PUZZLE_MAX_COLS) || (pPara->byRows < 4) || (pPara->byRows > PUZZLE_MAX_ROWS) ||
-			(dwDataSize != sizeof (CMDPARA_PUZZLESTATE) + nCells)) {
+			((dwDataSize != sizeof (CMDPARA_PUZZLESTATE) + nCells) && !bRepTail)) {
 			return;
 		}
 		pView = PuzzleViewFind (pPara->dwNpc, TRUE);
 		memcpy (&pView->St, pData, sizeof (CMDPARA_PUZZLESTATE));
 		memcpy (pView->abyBoard, pData + sizeof (CMDPARA_PUZZLESTATE), nCells);
 		pView->bBoard = TRUE;
+		pView->bReplay = FALSE;
+		pView->byRepSeat = 0;
+		if (bRepTail) {
+			memcpy (&pView->Rep, pData + sizeof (CMDPARA_PUZZLESTATE) + nCells, sizeof (CMDPARA_PUZZLEREPLAY));
+			pView->Rep.szName[PUZZLEREPLAY_NAME - 1] = 0;
+			pView->Rep.szDate[PUZZLEREPLAY_DATE - 1] = 0;
+			if (pView->Rep.byVersion == PUZZLEREPLAY_VERSION) {
+				pView->bReplay = TRUE;
+				pView->byRepSeat = (BYTE)(pPara->byIdle & (PUZZLEIDLE_SEAT | PUZZLEIDLE_FREE));
+				pView->St.byIdle = 0;		/* 遊んでいる台を見ているのと同じに描く（座る場所の案内だけ別に持つ） */
+			}
+		}
 		if (pPara->byKind == PUZZLESTATE_OVER) {
 			pView->dwOverTime = timeGetTime ();
 			if (pView->dwOverTime == 0) {
@@ -9148,7 +9167,11 @@ void RecvDataProcPUZZLESTATE(PBYTE pData, DWORD dwDataSize)
 		pView->St.byVs = pPara->byVs;
 		pView->St.byGarbage = pPara->byGarbage;
 		pView->St.byCount = pPara->byCount;
-		pView->St.byIdle = pPara->byIdle;
+		if (!(pPara->byIdle & PUZZLEIDLE_REPLAY)) {
+			pView->bReplay = FALSE;
+			pView->byRepSeat = 0;
+		}
+		pView->St.byIdle = pView->bReplay ? 0 : pPara->byIdle;		/* リプレイ再生中の台は、遊んでいる台と同じ扱い（0） */
 		pView->St.byOver = pPara->byOver;
 		pView->St.byStreak = pPara->byStreak;
 		PuzzleViewReconcile (pView, pPara->dwAck);
@@ -9375,6 +9398,30 @@ BOOL GetPuzzleState(int nIdx, PCMDPARA_PUZZLESTATE pOut, const BYTE **ppBoard, B
 	*ppBoard = pView->abyBoard;
 	*pbOver = (pView->dwOverTime != 0) || (pView->St.byOver != 0);
 	return TRUE;
+}
+
+/* GetPuzzleState で取れた台 nIdx の、リプレイ再生の情報（リプレイ再生中でなければ bReplay=FALSE）。
+   座る場所に立っている人には GAME OVER の代わりに INSERT COIN の案内を出すので、その時は pbOver を FALSE にする */
+void GetPuzzleReplay(int nIdx, PPUZZLEREPLAYDRAW pOut, BOOL *pbOver)
+{
+	PUZZLEVIEW *pView;
+
+	ZeroMemory (pOut, sizeof (PUZZLEREPLAYDRAW));
+	if ((nIdx < 0) || (nIdx >= PUZZLE_VIEW_MAX)) {
+		return;
+	}
+	pView = &s_aPuzView[nIdx];
+	if (!pView->bUse || !pView->bBoard || !pView->bReplay) {
+		return;
+	}
+	pOut->bReplay = TRUE;
+	pOut->bySeatHint = pView->byRepSeat;
+	pOut->nRank = pView->Rep.byRank;
+	memcpy (pOut->szName, pView->Rep.szName, sizeof (pOut->szName));
+	memcpy (pOut->szDate, pView->Rep.szDate, sizeof (pOut->szDate));
+	if (pView->byRepSeat) {
+		*pbOver = FALSE;
+	}
 }
 
 /* ========================================================================= */

@@ -42,6 +42,7 @@ enum {
 	SCOND_REMAIN_GE,											/* 残り時間が nValue 秒以上 */
 	SCOND_DIFF_GE,												/* 点差（自チーム−相手）が nValue 以上 */
 	SCOND_DIFF_LE,												/* 点差（自チーム−相手）が nValue 以下 */
+	SCOND_STALEMATE,											/* ボールが狭い範囲から出ない膠着中（nValue 0=どちらも 1=自チームが押し手を引く側 2=自チームが横へ逃がす側） */
 	SCOND_MAX
 };
 
@@ -55,6 +56,7 @@ enum {
 	SACT_WAIT_RETURN,											/* 戻り球を待つ（strParam のマスで待ち、ボールが戻ってきたら押す） */
 	SACT_HOLD,													/* 持ち場に残る（strParam の位置へ戻る） */
 	SACT_CUT_BACK,												/* 折り返しを切る（ボールの行と反対側の列に入る） */
+	SACT_SIDE_PUSH,												/* 横へ逃がす（ボールの縦隣から、中央の行の方へボールを 1 つ押して、押し合いの行から外す） */
 	SACT_MAX
 };
 
@@ -125,6 +127,7 @@ typedef struct _SOCCERCTX {
 	int		nPusher;											/* ボールを押している（直近）のは 0=味方 1=敵 -1=誰も */
 	int		nRemainSec;											/* 残り時間（秒） */
 	int		nDiff;												/* 点差（自チーム−相手） */
+	int		nStalemate;											/* 膠着：0=していない 1=自チームが押し手を引く側 2=自チームが横へ逃がす側 */
 	int		nCount;												/* 選手の数（SOCCER_TEAM_MAX まで） */
 	int		anX[SOCCER_TEAM_MAX];								/* 選手の位置・向き */
 	int		anY[SOCCER_TEAM_MAX];

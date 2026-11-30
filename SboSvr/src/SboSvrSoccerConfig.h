@@ -27,6 +27,26 @@
 #define SOCCERCFG_TIME_MIN			(30)							/* 試合時間（秒）の範囲 */
 #define SOCCERCFG_TIME_MAX			(3600)
 
+/* 調整値（rules の項目。省けば既定。範囲つきで検証し、変えると次の判断・次の試合から効く）。SoccerConfigTune で今の値を引く */
+enum {
+	SOCCERTUNE_JUDGE_MS = 0,									/* judgeMs：指揮役の判断の間隔（ミリ秒） */
+	SOCCERTUNE_ENTER_SEC,										/* enterSec：登場の待ち時間（秒。超えたら整列の位置へ置く） */
+	SOCCERTUNE_LINEUP_SEC,										/* lineupSec：再開前の整列の待ち時間（秒） */
+	SOCCERTUNE_LEAVE_SEC,										/* leaveSec：退場の待ち時間（秒） */
+	SOCCERTUNE_STALL_SEC,										/* stallSec：ボールがまったく動かないまま仕切り直すまでの秒数 */
+	SOCCERTUNE_STALEMATE_SEC,									/* stalemateSec：ボールが狭い範囲から出ないまま、膠着とみなす秒数 */
+	SOCCERTUNE_STALEMATE_RANGE,									/* stalemateRange：狭い範囲（膠着の起点からの縦横の距離の和） */
+	SOCCERTUNE_STALEMATE_RESTART_SEC,							/* stalemateRestartSec：膠着が続いて仕切り直すまでの秒数（膠着とみなしてから） */
+	SOCCERTUNE_YIELD_BEATS,										/* yieldBeats：膠着中に押し手を引く拍数（判断の回数。過ぎると引く側と逃がす側が入れ替わる） */
+	SOCCERTUNE_RESTART_MAX,										/* restartMax：ゴール無しで仕切り直しが連続したら強制終了する回数 */
+	SOCCERTUNE_MATCH_EXTRA_SEC,									/* matchExtraSec：試合全体の上限＝試合時間＋この秒数（超えたら強制終了） */
+	SOCCERTUNE_RESET_AFTER_SEC,									/* resetAfterSec：コートに人がいない時、受付に話してリセットできる試合の経過秒数 */
+	SOCCERTUNE_MAX
+};
+extern DWORD SoccerConfigTune(int nIndex);																			/* 調整値の今の値（範囲外の番号は 0） */
+extern const char *SoccerConfigTuneName(int nIndex);																/* 調整値の項目名（範囲外は NULL） */
+extern void SoccerConfigTuneRange(int nIndex, int *pnDef, int *pnMin, int *pnMax);								/* 調整値の既定・最小・最大 */
+
 extern void SoccerConfigSetDefault(PSUBGAME_SOCCERINFO pInfo);														/* 組み込みの既定（コート・ルール。チーム・作戦は空 = 既定） */
 extern BOOL SoccerConfigApply(PSUBGAME_SOCCERINFO pInfo, const DungeonGen::JVal &Detail, std::string &strErr);		/* detail を当てる（失敗なら FALSE で pInfo は変えない） */
 extern std::string SoccerConfigToJson(const SUBGAME_SOCCERINFO *pInfo);											/* detail の JSON（{...}） */

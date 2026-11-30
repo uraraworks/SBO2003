@@ -1914,6 +1914,7 @@ typedef SUBGAME_JANJANINFO SUBGAME_JANJANINFOSAVE, *PSUBGAME_JANJANINFOSAVE;
  *   読み書きと既定値は SboSvr/src/SboSvrSoccerConfig.cpp。座標は SboSvrSoccer.h / CharProcSOCCER.h の SOCCERCOURT・SOCCERENTRY と同じ意味。 */
 #define SOCCERCFG_TEAMS_JSON		(1024)							/* チームの JSON（終端含む） */
 #define SOCCERCFG_TACTICS_JSON		(65536)							/* 作戦の表の JSON（終端含む） */
+#define SOCCERCFG_TUNE_MAX			(16)								/* 調整値（rules の judgeMs・stalemateSec など。SboSvrSoccerConfig.h の SOCCERTUNE_*）の枠の数 */
 typedef struct _SUBGAME_SOCCERINFO {
 	DWORD		dwMapID;										/* コートのマップ（map の dwID） */
 	WORD		wX1, wY1, wX2, wY2;								/* 床の範囲（両端を含む） */
@@ -1927,6 +1928,7 @@ typedef struct _SUBGAME_SOCCERINFO {
 	BYTE		byWinScore;										/* 先取で終わる点 */
 	BYTE		byNoticeFive;									/* 残り 5 分の案内（1=出す） */
 	BYTE		byNoticeOne;									/* 残り 1 分の案内（1=出す） */
+	WORD		wTune[SOCCERCFG_TUNE_MAX];					/* 調整値（SOCCERTUNE_* の並び。単位・範囲・既定は SboSvrSoccerConfig.cpp の表） */
 	char		szTeams[SOCCERCFG_TEAMS_JSON];					/* チームの配列（JSON。空 = 既定） */
 	char		szTactics[SOCCERCFG_TACTICS_JSON];				/* 作戦の配列（JSON。空 = 既定） */
 } SUBGAME_SOCCERINFO, *PSUBGAME_SOCCERINFO;
@@ -4668,6 +4670,7 @@ enum {
 #define PUZZLEIDLE_ON		(0x01)									/* 待機中（席が空） */
 #define PUZZLEIDLE_SEAT		(0x02)									/* 受け取った本人が座る場所のマスに立っている（盤面の中央に「INSERT COIN」「道具→コイン」を点滅。本人にだけ付く） */
 #define PUZZLEIDLE_FREE		(0x04)									/* この台は必要な枚数が 0（SEAT と一緒に付く。「PUSH START（Sキー）」を出す） */
+#define PUZZLEIDLE_REPLAY	(0x08)									/* リプレイ再生中の台（ON と一緒に付く。盤面全体 FULL の末尾に CMDPARA_PUZZLEREPLAY が付く。盤は遊んでいる台と同じに描く） */
 /* 台の帯（次の落ち物・得点）をフィールドのどちら側に出すか（台詞 @p の 7 番目の値） */
 #define PUZZLESIDE_RIGHT	(0)										/* 帯はフィールドの右 */
 #define PUZZLESIDE_LEFT		(1)										/* 帯はフィールドの左 */
@@ -4699,6 +4702,19 @@ typedef struct _CMDPARA_PUZZLESTATE {
 	BYTE		byOver;												/* 1=ゲームオーバーの「GAME OVER」を盤面の上に出す間（待機中の最後の盤面に付く。本人以外にも見える。消える時にサーバーが 0 の FULL を送る） */
 	DWORD		dwAck;												/* この台の席の人のキーを、ここまで処理した（CMDPARA_PUZZLEKEY の dwSerial）。座っている本人が先読みの差し引きに使う */
 } CMDPARA_PUZZLESTATE, *PCMDPARA_PUZZLESTATE;
+/* リプレイ再生中の台（byIdle に PUZZLEIDLE_REPLAY が付いている時だけ）の、盤面全体（FULL）のパケットの一番末尾に付ける再生の情報。
+   CMDPARA_PUZZLESTATE ＋ 盤面（byCols*byRows バイト）＋ これ。位置だけの MOVE には付かない。
+   新しいクライアントは、REPLAY の印がある FULL だけ、大きさが「状態＋盤面＋これ」の時に末尾から読む。
+   古いクライアントは、FULL の大きさが「状態＋盤面」でないと受け取らず捨てる（その台の盤面が出ない。落ちはしない）ので、更新を促すこと */
+#define PUZZLEREPLAY_VERSION	(1)
+#define PUZZLEREPLAY_NAME		(40)								/* 名前の欄（終端込み。長ければ切る） */
+#define PUZZLEREPLAY_DATE		(20)								/* 日時の欄（"2026/11/29 12:34"） */
+typedef struct _CMDPARA_PUZZLEREPLAY {
+	BYTE		byVersion;											/* PUZZLEREPLAY_VERSION */
+	BYTE		byRank;												/* リプレイ内の順位（1〜） */
+	char		szName[PUZZLEREPLAY_NAME];							/* 記録したプレイヤー名（UTF-8） */
+	char		szDate[PUZZLEREPLAY_DATE];							/* 記録した日時 */
+} CMDPARA_PUZZLEREPLAY, *PCMDPARA_PUZZLEREPLAY;
 #pragma pack(pop)
 
 /* CMD_PUZZLEKEY の中身（CMDPARA_DATA1 と同じ並び（pack しない）の後ろに連番を足したもの。連番なしの古い送り方も受ける） */
@@ -4804,6 +4820,7 @@ enum {
 #define PINBALLIDLE_ON		(0x01)									/* 待機中（席が空） */
 #define PINBALLIDLE_SEAT	(0x02)									/* 受け取った本人が座る場所のマスに立っている */
 #define PINBALLIDLE_FREE	(0x04)									/* この台は必要な枚数が 0（SEAT と一緒に付く） */
+#define PINBALLIDLE_REPLAY	(0x08)									/* リプレイ再生中の台（ON と一緒に付く。パケットの末尾に CMDPARA_PINBALLREPLAY が付く。盤は遊んでいる台と同じに描く） */
 #pragma pack(push, 1)
 typedef struct _CMDPARA_PINBALLSTATE {
 	BYTE		byCmd;												/* コマンドID */
@@ -4876,6 +4893,20 @@ typedef struct _CMDPARA_PINBALLSHAPE {
 	WORD		awTargetX2[6];
 	WORD		awTargetY[6];
 } CMDPARA_PINBALLSHAPE, *PCMDPARA_PINBALLSHAPE;
+
+/* リプレイ再生中の台（byIdle に PINBALLIDLE_REPLAY が付いている時だけ）の、パケットの一番末尾に付ける再生の情報。
+   CMDPARA_PINBALLSTATE ［＋ CMDPARA_PINBALLSHAPE（既定と違う盤の時だけ）］ ＋ これ。
+   古いクライアントは、これを付けただけのパケット（CMDPARA_PINBALLSHAPE より小さい）は先頭だけ読み、盤の形が付く時は形の位置が変わらないので今までどおり読む（待機中の台として描く）。
+   新しいクライアントは、REPLAY の印がある時だけ、末尾からこれを読み、残りの大きさで盤の形の有無を決める */
+#define PINBALLREPLAY_VERSION	(1)
+#define PINBALLREPLAY_NAME		(40)								/* 名前の欄（終端込み。長ければ切る） */
+#define PINBALLREPLAY_DATE		(20)								/* 日時の欄（"2026/11/29 12:34"） */
+typedef struct _CMDPARA_PINBALLREPLAY {
+	BYTE		byVersion;											/* PINBALLREPLAY_VERSION */
+	BYTE		byRank;												/* ランキングの順位（1〜） */
+	char		szName[PINBALLREPLAY_NAME];							/* 記録したプレイヤー名（UTF-8） */
+	char		szDate[PINBALLREPLAY_DATE];							/* 記録した日時 */
+} CMDPARA_PINBALLREPLAY, *PCMDPARA_PINBALLREPLAY;
 #pragma pack(pop)
 
 /* CMD_PINBALLKEY の中身（CMDPARA_PUZZLEKEY と同じ並び） */

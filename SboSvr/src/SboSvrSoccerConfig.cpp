@@ -32,11 +32,45 @@ int							s_nWinScore = SOCCER_WIN_SCORE;
 DWORD						s_dwTimeLimitMs = SOCCER_TIME_LIMIT_MS;
 BOOL						s_bNoticeFive = TRUE;
 BOOL						s_bNoticeOne = TRUE;
+/* 調整値の表（rules の項目名・既定・最小・最大。SOCCERTUNE_* の並び） */
+struct TuneDef {
+	const char	*pszKey;
+	int			nDef, nMin, nMax;
+};
+const TuneDef s_aTuneDef[SOCCERTUNE_MAX] = {
+	{"judgeMs",				500,	300,	5000},
+	{"enterSec",			30,		5,		600},
+	{"lineupSec",			10,		2,		600},
+	{"leaveSec",			30,		5,		600},
+	{"stallSec",			20,		5,		600},
+	{"stalemateSec",		6,		2,		300},
+	{"stalemateRange",		2,		1,		10},
+	{"stalemateRestartSec",	20,		5,		600},
+	{"yieldBeats",			8,		1,		200},
+	{"restartMax",			5,		1,		99},
+	{"matchExtraSec",		240,	30,		3600},
+	{"resetAfterSec",		180,	30,		3600}
+};
+DWORD						s_adwTune[SOCCERTUNE_MAX];						/* 今の調整値（Refresh で入れる。始めは既定） */
+bool						s_bTuneInit = false;
+
 std::vector<SoccerTeam>		s_aTeam;										/* 設定のチーム（空 = 既定の 2 チーム） */
 bool						s_bActive = false;								/* サブゲーム情報の設定を使っている */
 
+/* 保存値を範囲に収める（範囲外・0 は既定） */
+int TuneValue(int nValue, int k)
+{
+	return ((nValue >= s_aTuneDef[k].nMin) && (nValue <= s_aTuneDef[k].nMax)) ? nValue : s_aTuneDef[k].nDef;
+}
+
 void Init(void)
 {
+	if (!s_bTuneInit) {
+		for (int k = 0; k < SOCCERTUNE_MAX; k ++) {
+			s_adwTune[k] = (DWORD)s_aTuneDef[k].nDef;
+		}
+		s_bTuneInit = true;
+	}
 	if (!s_bInit) {
 		s_Court = s_CourtPending = SoccerGetCourtDefault ();
 		s_Entry = s_EntryPending = SoccerGetEntryDefault ();
@@ -693,6 +727,9 @@ void SoccerConfigSetDefault(PSUBGAME_SOCCERINFO pInfo)
 	pInfo->byWinScore = SOCCER_WIN_SCORE;
 	pInfo->byNoticeFive = 1;
 	pInfo->byNoticeOne = 1;
+	for (int k = 0; k < SOCCERTUNE_MAX; k ++) {
+		pInfo->wTune[k] = (WORD)s_aTuneDef[k].nDef;
+	}
 }
 
 namespace {
@@ -787,7 +824,10 @@ BOOL ApplyCourt(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 
 BOOL ApplyRules(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 {
-	static const char *const apszKey[] = { "byWinScore", "timeSec", "noticeFive", "noticeOne", NULL };
+	static const char *const apszKey[] = { "byWinScore", "timeSec", "noticeFive", "noticeOne",
+		"judgeMs", "enterSec", "lineupSec", "leaveSec", "stallSec", "stalemateSec", "stalemateRange", "stalemateRestartSec",
+		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", NULL };
+	int k;
 	const JVal *p;
 	int n;
 
@@ -821,6 +861,14 @@ BOOL ApplyRules(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 			return FALSE;
 		}
 		W.byNoticeOne = (BYTE)n;
+	}
+	for (k = 0; k < SOCCERTUNE_MAX; k ++) {
+		if ((p = v.Get (s_aTuneDef[k].pszKey)) != NULL) {
+			if (!GetInt (*p, s_aTuneDef[k].nMin, s_aTuneDef[k].nMax, n, std::string ("rules.") + s_aTuneDef[k].pszKey, strErr)) {
+				return FALSE;
+			}
+			W.wTune[k] = (WORD)n;
+		}
 	}
 	return TRUE;
 }
@@ -944,7 +992,11 @@ std::string SoccerConfigToJson(const SUBGAME_SOCCERINFO *p)
 		",\"spawnY\":" + Num (p->wSpawnY) + ",\"spawnX0\":" + Num (p->wSpawnX0) + ",\"spawnX1\":" + Num (p->wSpawnX1) +
 		",\"scoreY\":" + Num (p->wScoreY) + "}" +
 		",\"rules\":{\"byWinScore\":" + Num (p->byWinScore) + ",\"timeSec\":" + Num (p->wTimeSec) +
-		",\"noticeFive\":" + Num (p->byNoticeFive ? 1 : 0) + ",\"noticeOne\":" + Num (p->byNoticeOne ? 1 : 0) + "}";
+		",\"noticeFive\":" + Num (p->byNoticeFive ? 1 : 0) + ",\"noticeOne\":" + Num (p->byNoticeOne ? 1 : 0);
+	for (int k = 0; k < SOCCERTUNE_MAX; k ++) {
+		str += std::string (",\"") + s_aTuneDef[k].pszKey + "\":" + Num (TuneValue (p->wTune[k], k));
+	}
+	str += "}";
 	str += ",\"teams\":";
 	str += ParseBlob (p->szTeams, sizeof (p->szTeams), Arr) ? std::string (p->szTeams) : std::string ("[]");
 	str += ",\"tactics\":";
@@ -991,6 +1043,9 @@ void SoccerConfigRefresh(void)
 		s_dwTimeLimitMs = SOCCER_TIME_LIMIT_MS;
 		s_bNoticeFive = s_bNoticeOne = TRUE;
 		s_bActive = false;
+		for (i = 0; i < SOCCERTUNE_MAX; i ++) {
+			s_adwTune[i] = (DWORD)s_aTuneDef[i].nDef;
+		}
 		SoccerTacticDefaults (aTactic);
 	} else {
 		JVal Arr;
@@ -1003,6 +1058,9 @@ void SoccerConfigRefresh(void)
 		s_bNoticeFive = pInfo->byNoticeFive ? TRUE : FALSE;
 		s_bNoticeOne = pInfo->byNoticeOne ? TRUE : FALSE;
 		s_bActive = true;
+		for (i = 0; i < SOCCERTUNE_MAX; i ++) {
+			s_adwTune[i] = (DWORD)TuneValue (pInfo->wTune[i], i);
+		}
 		if (ParseBlob (pInfo->szTeams, sizeof (pInfo->szTeams), Arr) && ReadTeams (Arr, aTeam, "teams", strErr)) {
 			s_aTeam = aTeam;
 		}
@@ -1039,4 +1097,26 @@ void SoccerConfigGetRules(int *pnWinScore, DWORD *pdwTimeLimitMs, BOOL *pbNotice
 BOOL SoccerConfigIsActive(void)
 {
 	return s_bActive ? TRUE : FALSE;
+}
+
+DWORD SoccerConfigTune(int nIndex)
+{
+	Init ();
+	return ((nIndex >= 0) && (nIndex < SOCCERTUNE_MAX)) ? s_adwTune[nIndex] : 0;
+}
+
+const char *SoccerConfigTuneName(int nIndex)
+{
+	return ((nIndex >= 0) && (nIndex < SOCCERTUNE_MAX)) ? s_aTuneDef[nIndex].pszKey : NULL;
+}
+
+void SoccerConfigTuneRange(int nIndex, int *pnDef, int *pnMin, int *pnMax)
+{
+	if ((nIndex < 0) || (nIndex >= SOCCERTUNE_MAX)) {
+		*pnDef = *pnMin = *pnMax = 0;
+		return;
+	}
+	*pnDef = s_aTuneDef[nIndex].nDef;
+	*pnMin = s_aTuneDef[nIndex].nMin;
+	*pnMax = s_aTuneDef[nIndex].nMax;
 }
