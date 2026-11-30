@@ -97,11 +97,11 @@ def tile(size, back):
     r = size-1
     h = size + thick - 1
     cut(d,(0,size-3,r,h),SIDE,c=2 if size==32 else 1,top=False)
-    # Left/right inner edges and the bottom share one dark shade so the
-    # outline is continuous and both lower corners round the same way.
-    line(d,1,size,1,h-1,SIDE_DK)
-    line(d,r-1,size,r-1,h-1,SIDE_DK)
-    line(d,1,h-1,r-1,h-1,SIDE_DK)
+    # Both lower corners use the same shape: the band is as wide as the face,
+    # with the same dark inner edge on each side and along the bottom.
+    line(d,1,size,1,h-2,SIDE_DK)
+    line(d,r-1,size,r-1,h-2,SIDE_DK)
+    line(d,2,h-1,r-2,h-1,SIDE_DK)
     cut(d,(0,0,r,r),WINE if back else CREAM,c=2 if size==32 else 1,bottom=False)
     if not back:
         # Keep the entire 28x28 / 14x14 overlay area a single pale color.
