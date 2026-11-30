@@ -67,10 +67,11 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 
 	aTactic.clear ();
 
-	/* id1 押し継ぎ型：追い手が押し、受け手が先回りして押し継ぎ、守りの 1 人はボールの後ろに付いて自陣を守る（3 人とも動く） */
+	/* id1 押し継ぎ型：追い手が押し、受け手が先回りして押し継ぎ、守りの 1 人は自陣でボールの後ろに付いていく（3 人が別々の場所で、ボールの動きに応じて動く） */
 	T = SOCCERTACTIC ();
 	T.nID = 1;
 	T.strName = "押し継ぎ型";
+	T.strDesc = "追い手が押し、受け手がボールの先へ先回りして押し継ぎ、守りの1人は自陣でボールの3マス後ろに付いていく";
 	T.aRole.push_back ("chaser");		/* 追い手：ボールを追って押す */
 	T.aRole.push_back ("relay");		/* 受け手：ボールの先へ先回りして押し継ぎの相手になる */
 	T.aRole.push_back ("keeper");		/* 守り：ボールの 3 マス後ろに付いていく（整列はゴール前） */
@@ -79,6 +80,7 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	T.mapParam["backX"]		= 3;	T.mapParam["backY"]		= 66;
 	T.mapParam["keeperX"]	= 1;	T.mapParam["keeperY"]	= 65;
 	T.mapParam["keeperAhead"]	= -3;	T.mapParam["keeperOff"]	= 0;	/* 付いていく位置：ボールの 3 マス後ろ・同じ行 */
+	T.mapParam["keeperMax"]	= 5;	T.mapParam["keeperSlack"]	= 1;	/* 自陣（ゴールの列から 5 列まで）に残る。目的のマスから 1 マス以内なら動かない（ボールが 1 マス行き来しても往復しない） */
 	/* 膠着（ボールが狭い範囲から出ない）：片方の追い手は押す手を引いて待ち（拍数は設定の yieldBeats。過ぎると入れ替わる）、もう片方の追い手がボールを横へ逃がす（横が詰まっていれば前へ押し出す） */
 	aC[0] = MakeCond (SCOND_STALEMATE, 1);
 	T.aRule.push_back (MakeRule ("膠着で押し手を引く", aC, 1, MakeAct (SACT_WAIT), MakeAct (SACT_HOLD), MakeAct (SACT_HOLD)));
@@ -105,6 +107,7 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	T = SOCCERTACTIC ();
 	T.nID = 2;
 	T.strName = "守り重視型";
+	T.strDesc = "追い手が押し、守りは自陣でボールの4マス後ろ・1行上に付き、中央の人はボールの2マス後ろ・1行下に付く";
 	T.aRole.push_back ("chaser");		/* 追い手 */
 	T.aRole.push_back ("keeper");		/* 守り：ボールの 4 マス後ろ・1 行上に付いていく（整列はゴール前） */
 	T.aRole.push_back ("mid");			/* 中央：ボールの 2 マス後ろ・1 行下に付いていく */
@@ -114,6 +117,8 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	T.mapParam["waitX"]		= 5;	T.mapParam["waitY"]		= 65;
 	T.mapParam["keeperAhead"]	= -4;	T.mapParam["keeperOff"]	= -1;
 	T.mapParam["midAhead"]	= -2;	T.mapParam["midOff"]	= 1;
+	T.mapParam["keeperMax"]	= 4;	T.mapParam["keeperSlack"]	= 1;	/* 守りは自陣（ゴールの列から 4 列まで）に残り、1 マス以内のずれなら動かない */
+	T.mapParam["midSlack"]	= 1;
 	/* 膠着（ボールが狭い範囲から出ない）：片方の追い手は押す手を引いて待ち（拍数は設定の yieldBeats。過ぎると入れ替わる）、もう片方の追い手がボールを横へ逃がす（横が詰まっていれば前へ押し出す） */
 	aC[0] = MakeCond (SCOND_STALEMATE, 1);
 	T.aRule.push_back (MakeRule ("膠着で押し手を引く", aC, 1, MakeAct (SACT_WAIT), MakeAct (SACT_HOLD), MakeAct (SACT_HOLD)));
@@ -647,20 +652,30 @@ struct Mover {
 	}
 
 	/* ボールに付いていく：ボールの <名前>Ahead 列先（攻める向きが正。既定 -2＝2 マス後ろ）・<名前>Off 行ずれ（既定 0）のマスへ歩く。
-	   ボールは押さない（押すのは追い手）。床の列の内側（ゴールの列は除く）・コートの中に収め、ボールのマスなら 1 つ後ろへずらす。着いたら攻める向きを向いて待つ */
+	   ボールは押さない（押すのは追い手）。床の列の内側（ゴールの列は除く）・コートの中に収め、ボールのマスなら 1 つ後ろへずらす。着いたら攻める向きを向いて待つ。
+	   <名前>Max があれば、自陣のゴールの列からその数の列より先へは出ない（守りが自陣に残る）。
+	   <名前>Slack があれば、目的のマスからその数のマス（縦横の大きい方）以内にいる間は動かない（ボールが 1 マス行き来しても、付いていく選手が同じ場所を往復しない。既定 0＝ぴったり合わせる）。
+	 */
 	SOCCERMOVE Follow(const SOCCERACTION &Act) const {
 		const SOCCERCOURT &Court = SoccerGetCourt ();
 		int nTX = C.nBallX + C.nAttackDir * Param (Act, "Ahead", -2), nTY = C.nBallY + Param (Act, "Off", 0);
+		int nMax = Param (Act, "Max", -1), nSlack = Param (Act, "Slack", 0), nDist;
 
 		nTX = (nTX < Court.nX1 + 1) ? Court.nX1 + 1 : ((nTX > Court.nX2 - 1) ? Court.nX2 - 1 : nTX);
 		nTY = (nTY < Court.nY1) ? Court.nY1 : ((nTY > Court.nY2) ? Court.nY2 : nTY);
+		if (nMax >= 0) {
+			nDist = (C.nAttackDir > 0) ? nTX - Court.nX1 : Court.nX2 - nTX;
+			if (nDist > nMax) {
+				nTX = (C.nAttackDir > 0) ? Court.nX1 + nMax : Court.nX2 - nMax;
+			}
+		}
 		if ((nTX == C.nBallX) && (nTY == C.nBallY)) {
 			nTX -= C.nAttackDir;
 		}
 		if (!C.pField->IsFloor (nTX, nTY)) {
 			return Wait ();
 		}
-		if ((nPX == nTX) && (nPY == nTY)) {
+		if (((nPX == nTX) && (nPY == nTY)) || ((nSlack > 0) && (abs (nPX - nTX) <= nSlack) && (abs (nPY - nTY) <= nSlack) && ((nPX != C.nBallX) || (nPY != C.nBallY)))) {
 			return Face (DirOf (2, nPY));
 		}
 		return Approach (nTX, nTY);
