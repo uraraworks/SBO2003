@@ -572,6 +572,69 @@ int main()
 		}
 	}
 
+	/* CPU の席（人間 1 人＋CPU 1 人）：SetCpu・購入の判断・人間がいなくなったら Abort で終わる */
+	{
+		LandGame G;
+		int nTown = TownCell (3), nCell;
+
+		G.Board.SetDefault ();
+		G.Start (2, 0);
+		CHECK (!G.IsCpu (0) && !G.IsCpu (1));
+		G.SetCpu (1);
+		G.SetCpu (-1);
+		G.SetCpu (LAND_MAX_PLAYERS);			/* 範囲外は無視 */
+		CHECK (!G.IsCpu (0) && G.IsCpu (1) && !G.IsCpu (2) && !G.IsCpu (-1));
+		CHECK (G.HumanAliveCount () == 1);
+		/* 購入の判断：買っても LAND_CPU_RESERVE 以上残るなら買う（ちょうどなら買う・1G 足りなければ買わない） */
+		nCell = nTown;
+		Put (G, 0, nCell - 2);
+		Move (G, 0, 2, 1);						/* 人間が空き地に止まる：購入待ち */
+		CHECK (G.nPhase == LANDPHASE_BUY && G.nAskCell == nCell);
+		CHECK (!G.CpuWantsBuy (1));				/* 手番でない席には答えない */
+		CHECK (G.Buy (0, false, 2));
+		CHECK (G.nTurn == 1);
+		Put (G, 1, nCell - 2);
+		G.aPlayer[1].nGold = G.Board.aCell[nCell].nPrice + LAND_CPU_RESERVE;
+		Move (G, 1, 2, 3);
+		CHECK (G.nPhase == LANDPHASE_BUY && G.CpuWantsBuy (1));
+		CHECK (!G.CpuWantsBuy (0));
+		CHECK (G.Buy (1, G.CpuWantsBuy (1), 4));
+		CHECK (G.anOwner[nCell] == 1 && G.aPlayer[1].nGold == LAND_CPU_RESERVE);
+		/* 1G 足りない時は買わない */
+		G.aPlayer[0].nGold = LAND_START_GOLD;
+		Put (G, 0, TownCell (4) - 2);
+		Move (G, 0, 2, 5);
+		CHECK (G.Buy (0, false, 6));
+		nCell = TownCell (5);
+		Put (G, 1, nCell - 2);
+		G.aPlayer[1].nGold = G.Board.aCell[nCell].nPrice + LAND_CPU_RESERVE - 1;
+		Move (G, 1, 2, 7);
+		CHECK (G.nPhase == LANDPHASE_BUY && !G.CpuWantsBuy (1));
+		CHECK (G.Buy (1, false, 8));
+		CHECK (G.anOwner[nCell] == -1);
+		/* 人間が脱落（CPU は 1 人残る）：1 人残りで終わる。CPU が 2 人以上残る時は Abort で終える */
+		G.Eliminate (0, LANDOUT_LEFT, 9);
+		CHECK (G.IsOver () && G.nOverReason == LANDOVER_LAST && G.nWinMask == 2);
+	}
+	{
+		LandGame G;
+
+		G.Board.SetDefault ();
+		G.Start (3, 0);
+		G.SetCpu (1);
+		G.SetCpu (2);
+		CHECK (G.HumanAliveCount () == 1);
+		G.Eliminate (0, LANDOUT_BANKRUPT, 1);
+		CHECK (!G.IsOver () && G.HumanAliveCount () == 0);
+		G.Abort (LANDOVER_EMPTY);
+		CHECK (G.IsOver () && G.nOverReason == LANDOVER_EMPTY && G.nWinMask == 0);
+		G.Abort (LANDOVER_EMPTY);				/* 2 回目は何もしない */
+		CHECK (CountEv (G, LANDEV_OVER) == 1);
+		/* Start し直すと CPU の印は消える */
+		G.Start (2, 0);
+		CHECK (!G.IsCpu (0) && !G.IsCpu (1));
+	}
+
 	printf (g_nNg ? "NG %d 件\n" : "一致\n", g_nNg);
 	return g_nNg ? 1 : 0;
 }

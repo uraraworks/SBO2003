@@ -35,6 +35,9 @@
 #define LAND_NAME_BUF		(40)		/* 土地名の欄のバイト数（UTF-8・終端含む） */
 #define LAND_SHORT_BUF		(8)			/* 短い土地名の欄のバイト数（盤の上に重ねて描く。全角 2 文字・終端含む） */
 #define LAND_REGIONS		(8)			/* 地方の数（土地 24 マス＝8 地方×3 町） */
+#define LAND_CPU_RESERVE	(300)		/* CPU が土地を買う条件：買っても所持金がこの額(G)以上残る */
+#define LAND_CPU_WAIT_MIN_MS	(1000)	/* CPU が手番で動くまでの間(ms)。この値＋0〜LAND_CPU_WAIT_RAND_MS-1 */
+#define LAND_CPU_WAIT_RAND_MS	(1000)	/* CPU の間のばらつき(ms) */
 
 /* コマの種類 */
 enum {
@@ -379,6 +382,7 @@ public:
 	int						nWinMask;				/* 勝者（ビット = 参加者番号）。同点は複数 */
 	int						nMaxLaps;				/* 終了する周回数 */
 	int						nRound;					/* 何周目の手番か（nTurn が先頭に戻るたびに +1） */
+	bool					abCpu[LAND_MAX_PLAYERS];	/* その席が CPU か（Start の後に SetCpu で決める。人間と同じ席で、操作だけ機械が行う） */
 	std::vector<LandEvent>	aEvent;
 
 	LandGame() { Start (0, 0); }
@@ -405,6 +409,7 @@ public:
 		nWinMask = 0;
 		nMaxLaps = LAND_LAPS;
 		nRound = 0;
+		memset (abCpu, 0, sizeof (abCpu));
 		aEvent.clear ();
 		if (nPlayers == 0) {
 			nPhase = LANDPHASE_OVER;
@@ -420,6 +425,37 @@ public:
 
 	void ClearEvents() { aEvent.clear (); }
 	bool IsOver() const { return nPhase == LANDPHASE_OVER; }
+
+	/* CPU の席にする（Start の直後。範囲外は無視） */
+	void SetCpu(int p) { if ((p >= 0) && (p < nPlayers)) abCpu[p] = true; }
+	bool IsCpu(int p) const { return (p >= 0) && (p < nPlayers) && abCpu[p]; }
+
+	/* 生きている人間（CPU でない席）の数。0 になったらサーバーは Abort で終わらせる */
+	int HumanAliveCount() const
+	{
+		int i, n = 0;
+		for (i = 0; i < nPlayers; i ++) {
+			if (aPlayer[i].bAlive && !abCpu[i]) n ++;
+		}
+		return n;
+	}
+
+	/* CPU の購入の判断：買っても所持金が LAND_CPU_RESERVE 以上残るなら買う（購入待ちの時だけ意味がある） */
+	bool CpuWantsBuy(int p) const
+	{
+		if ((nPhase != LANDPHASE_BUY) || (p != nTurn) || (p < 0) || (p >= nPlayers) || (nAskCell < 0) || (nAskCell >= LAND_CELLS)) {
+			return false;
+		}
+		return (aPlayer[p].nGold - Board.aCell[nAskCell].nPrice) >= LAND_CPU_RESERVE;
+	}
+
+	/* 外から終わらせる（人間が全員いなくなった時など）。終わっていなければ nReason で終了し、勝者は決めない（LANDOVER_EMPTY） */
+	void Abort(int nReason)
+	{
+		if (nPhase != LANDPHASE_OVER) {
+			Finish (nReason);
+		}
+	}
 
 	int AliveCount() const
 	{

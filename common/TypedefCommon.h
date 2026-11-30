@@ -4767,6 +4767,7 @@ typedef struct _CMDPARA_LANDSTATE_PLAYER {
 	BYTE		bySkip;												/* 残りの休み回数 */
 	BYTE		byLands;											/* 持っている土地の数 */
 	BYTE		byPos;												/* いるコマ番号（帯の一覧に駒の位置を出す） */
+	BYTE		byCpu;												/* 1=CPU の席（実キャラがいないので、盤の上に簡易の駒を描く） */
 } CMDPARA_LANDSTATE_PLAYER;
 typedef struct _CMDPARA_LANDSTATE_CELL {
 	BYTE		byKind;												/* LANDCELL_* */

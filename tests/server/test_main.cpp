@@ -4575,6 +4575,7 @@ static void TestMaze(const std::vector<int> &aLogin);
 static void TestJan(const std::vector<int> &aLogin);
 static void TestLandSugoroku(const std::vector<int> &aLogin);
 static void TestLandEventsApi(void);
+static void TestLandCpu(const std::vector<int> &aLogin);
 static void TestBotDeclare(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
@@ -5296,6 +5297,8 @@ static void TestWorld(void)
 	g_aItemInfo[1]->byEraseProbability = byCoinEraseBack;
 	/* SM. 召喚特技のヒット数の実測（SUMMON_HITS=1 の時だけ。最後に流す） */
 	TestSummonHits(aLogin);
+	/* AY3. 土地取りすごろくの CPU（CPU つきの一人遊び・手番の自動進行・購入の判断・人数の上限・人間が全員抜けたら終了。乱数を使うので最後） */
+	TestLandCpu(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -26539,6 +26542,28 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 		LandAdvance(nID, 600, 2);
 		bC = LandLastState(nConnC, &StC);
 		printf("land return kind=%d +%d\n", (int)StC.byKind, MockCmdCount(nConnC, CMD_LANDSTATE) - nC2);
+		/* 受付（盤の外枠から約 10 マス）では出さない。参加→抜けて受付へ戻っても盤の窓が残らない（出すのは外枠から 6 マス以内・消すのは 9 マス超） */
+		int nW0 = MockCmdCount(nConnC, CMD_LANDSTATE);
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 40;
+		LandAdvance(nID, 600, 2);
+		int nWNone = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0;			/* 遠くへ離れて NONE（1 通） */
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 10;
+		LandAdvance(nID, 600, 2);
+		int nWRecept = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0 - nWNone;	/* 受付の距離（10 マス）では何も来ない */
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 7;
+		LandAdvance(nID, 600, 2);
+		int nW7 = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0 - nWNone - nWRecept;	/* 7 マスもまだ来ない（出すのは 6 以内） */
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 6;
+		LandAdvance(nID, 600, 2);
+		int nW6 = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0 - nWNone - nWRecept - nW7;	/* 6 マスで待機中の盤が 1 通 */
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 9;
+		LandAdvance(nID, 600, 2);
+		int nW9 = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0 - nWNone - nWRecept - nW7 - nW6;	/* 9 マスはまだ消さない */
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 10;
+		LandAdvance(nID, 600, 2);
+		int nW10 = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0 - nWNone - nWRecept - nW7 - nW6 - nW9;	/* 10 マスで NONE が 1 通 */
+		bC = LandLastState(nConnC, &StC);
+		printf("land reception hidden none+%d recept+%d at7+%d at6+%d at9+%d at10+%d lastKind=%d\n", nWNone, nWRecept, nW7, nW6, nW9, nW10, (int)StC.byKind);
 	}
 	MockTrace(0);
 
@@ -26560,6 +26585,192 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	g_dwTime = dwTimeBack;
 	s_dwFakeNow = max(dwFakeBack, s_dwFakeNow);
 	(void)nConnB;
+}
+
+/* ------------------------------------------------------------------------- */
+/* AY3. 土地取りすごろくの CPU（プレイヤー一人でも、CPU を入れて遊べる）			 */
+/*   参加モード 2〜4（CPU 1〜3 人と参加）→土地取り以外では断る→募集の人数に CPU も数える→	 */
+/*   開始で CPU の席が足される（名前 CPU1…・byCpu・実キャラなし）→人間が何も送らなくても	 */
+/*   CPU の手番は 1〜2 秒の間のあとに自動で進む（時間切れの自動ではない）→購入は「買っても	 */
+/*   300G 以上残るなら買う」→終了→受付へ戻って進行が片付く。人間と CPU の合計は 4 人まで	 */
+/*   （人間が優先）。人間が全員抜けたら CPU だけでは続けず終わる。乱数を使うので最後に流す	 */
+/* ------------------------------------------------------------------------- */
+static void TestLandCpu(const std::vector<int> &aLogin)
+{
+	printf("== AY3. Land sugoroku CPU ==\n");
+	if (aLogin.size() < 2) return;
+	s_pSpLogin = &aLogin;
+	PCHARINFO pA = g_aCharInfo[aLogin[0]], pB = g_aCharInfo[aLogin[1]];
+	int nConnA = DgTestConn(pA);
+	DWORD dwXA = pA->dwX, dwYA = pA->dwY, dwXB = pB->dwX, dwYB = pB->dwY;
+	DWORD dwMapA = pA->dwMapID, dwMapB = pB->dwMapID;
+	DWORD dwTimeBack = g_dwTime, dwFakeBack = s_dwFakeNow;
+	BYTE byStateA = pA->byCharState, byStateB = pB->byCharState;
+	BYTE abyBackA[sizeof(pA->abySubStatus)], abyBackB[sizeof(pB->abySubStatus)];
+	memcpy(abyBackA, pA->abySubStatus, sizeof(abyBackA));
+	memcpy(abyBackB, pB->abySubStatus, sizeof(abyBackB));
+	pA->byCharState = pB->byCharState = CHARSTATE_MOVE;
+	DeleteTblNoPC((int)pB->dwTblID);
+	pB->dwMapID = pA->dwMapID;
+	AddTblNoPC((int)pB->dwTblID);
+	MockTrace(1);
+
+	PSUBGAME_SUGOROKUINFO pSg = new SUBGAME_SUGOROKUINFO;
+	ZeroMemory(pSg, sizeof(SUBGAME_SUGOROKUINFO));
+	pSg->dwMapID = pA->dwMapID;
+	pSg->byX = (BYTE)pA->dwX;
+	pSg->byY = (BYTE)pA->dwY;
+	pSg->byRule = 0;											/* 最初は土地取りでないすごろく（CPU 付きの参加は断られる） */
+	pSg->byMaxCount = 4;
+	SUGOROKUEVENTINFO Ev;
+	ZeroMemory(&Ev, sizeof(Ev));
+	Ev.byX = (BYTE)(pA->dwX + 1);
+	Ev.byY = (BYTE)(pA->dwY + 1);
+	Ev.byEventType = SUBGAME_SUGOROKU_EVENT_START;
+	pSg->aEventInfo.Add(Ev);
+	PSUBGAMEINFO pInfo = new SUBGAMEINFO;
+	pInfo->byType = SUBGAMEID_SUGOROKU;
+	pInfo->pInfo = pSg;
+	DWORD nID = g_aSubaGameInfo.Add(pInfo);
+	sgenrand(4357);
+
+	auto Join = [&](PCHARINFO p, BYTE byMode) {
+		PSUBSTATUS_SUGOROKU pSub = (PSUBSTATUS_SUGOROKU)p->abySubStatus;
+		ZeroMemory(pSub, sizeof(SUBSTATUS_SUGOROKU));
+		pSub->byType = SUBGAMEID_SUGOROKU;
+		pSub->byID = (BYTE)nID;
+		pSub->byState = SUBGAME_SUGOROKU_STATE_JOINMODE;
+		LandSend(p, CMDSUBSUGOROKU_JOINMODE, byMode);
+	};
+
+	/* 土地取り以外のすごろくでは、CPU 付きの参加は断られる（席に着かない・CPU の数も覚えない）。知らないモードも同じ */
+	Join(pA, 2);
+	printf("cpu non-land refused players=%d wanted=%d msg=%d\n", pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg),
+		MockHasText(nConnA, CMD_MAPMSG, "土地取りすごろくだけ"));
+	pSg->byRule = SUBGAME_SUGOROKU_RULE_LAND;
+	Join(pA, 9);
+	printf("cpu bad mode refused players=%d wanted=%d\n", pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg));
+
+	/* 一人で CPU 2 人と参加（モード 3）：席は 1 つ・CPU の希望数 2。募集の間も 2 人未満で終わらない */
+	Join(pA, 3);
+	printf("cpu join players=%d wanted=%d state=%d\n", pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg), pSg->byState);
+	LandAdvance(nID, 15000, 3);
+	printf("cpu recruiting state=%d land=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0);
+	LandAdvance(nID, 20000, 2);
+	LandGame *pG = SubLand_GetGame(pSg);
+	printf("cpu start land=%d players=%d cpu=%d,%d,%d human=%d wanted=%d state=%d\n", pG ? 1 : 0, pG ? pG->nPlayers : -1,
+		pG ? pG->IsCpu(0) : -1, pG ? pG->IsCpu(1) : -1, pG ? pG->IsCpu(2) : -1, pG ? pG->HumanAliveCount() : -1, SubLand_CpuWanted(pSg), pSg->byState);
+	if (pG == NULL) {
+		MockTrace(0);
+		return;
+	}
+	pG->nMaxLaps = 3;											/* 早く終わらせる */
+	{
+		CMDPARA_LANDSTATE St;
+		BOOL bGot = LandLastState(nConnA, &St);
+		printf("cpu state got=%d players=%d me=%d byCpu=%d%d%d name1=%s name2=%s\n", (int)bGot, (int)St.byPlayers, (int)St.byMe,
+			(int)St.aPlayer[0].byCpu, (int)St.aPlayer[1].byCpu, (int)St.aPlayer[2].byCpu, St.aPlayer[1].szName, St.aPlayer[2].szName);
+	}
+
+	/* A は何も送らずに、CPU の手番だけを進める。A の手番が来たら「サイコロ」「買う」を送る（A の手番以外は無入力）。
+	   CPU の手番の間（サイコロ待ち）は 1〜2 秒、購入の判断は「買っても 300G 以上残るなら買う」 */
+	int nRollsA = 0, nWaitBad = 0, nWaits = 0, nBuyOk = 0, nBuyBad = 0, nCpuBought = 0, nCpuTurn = 0;
+	DWORD dwWaitStart = 0;
+	int nWaitTurn = -1, nBuyTurn = -1, nBuyCell = -1, nBuyGold = 0, nIter = 0, nOverIter = -1;
+	for (nIter = 0; nIter < 20000 && !pG->IsOver(); nIter ++) {
+		/* 手番の前の状態を見る */
+		if (pG->nPhase == LANDPHASE_ROLL && pG->IsCpu(pG->nTurn) && nWaitTurn != pG->nTurn + 100 * pG->nRound) {
+			nWaitTurn = pG->nTurn + 100 * pG->nRound;
+			dwWaitStart = s_dwFakeNow;
+			nCpuTurn ++;
+		}
+		if (pG->nPhase == LANDPHASE_BUY && pG->IsCpu(pG->nTurn) && nBuyTurn != pG->nTurn + 100 * pG->nRound) {
+			nBuyTurn = pG->nTurn + 100 * pG->nRound;
+			nBuyCell = pG->nAskCell;
+			nBuyGold = pG->aPlayer[pG->nTurn].nGold;
+		}
+		int nPhase0 = pG->nPhase, nTurn0 = pG->nTurn;
+		if (pG->nPhase == LANDPHASE_ROLL && pG->nTurn == 0) {
+			LandSend(pA, CMDSUBSUGOROKU_DICE, 0);
+			nRollsA ++;
+		} else if (pG->nPhase == LANDPHASE_BUY && pG->nTurn == 0) {
+			LandSend(pA, CMDSUBSUGOROKU_LANDBUY, 1);
+		}
+		LandAdvance(nID, 100, 1);
+		/* CPU のサイコロ待ちが終わった：待った長さ */
+		if (nPhase0 == LANDPHASE_ROLL && pG->IsCpu(nTurn0) && pG->nPhase == LANDPHASE_MOVE && nTurn0 == pG->nTurn) {
+			DWORD dwWait = s_dwFakeNow - dwWaitStart;
+			nWaits ++;
+			if (dwWait < 1000 || dwWait > 2300) nWaitBad ++;
+		}
+		/* CPU の購入の返事：買う条件のとおりか */
+		if (nPhase0 == LANDPHASE_BUY && pG->IsCpu(nTurn0) && pG->nPhase != LANDPHASE_BUY && nBuyCell >= 0) {
+			bool bWant = (nBuyGold - pG->Board.aCell[nBuyCell].nPrice) >= LAND_CPU_RESERVE;
+			bool bBought = (pG->anOwner[nBuyCell] == nTurn0);
+			if (bBought) nCpuBought ++;
+			if (bWant == bBought) nBuyOk ++; else nBuyBad ++;
+			nBuyCell = -1;
+		}
+	}
+	nOverIter = nIter;
+	printf("cpu played over=%d reason>0=%d cpuTurns>0=%d waits>0=%d waitBad=%d timeoutMsg=%d\n", pG->IsOver(), pG->nOverReason > 0, nCpuTurn > 0, nWaits > 0, nWaitBad,
+		MockHasText(nConnA, CMD_SYSMSG, "時間切れ"));
+	printf("cpu msgs roll=%d turn=%d buy-or-decline=%d\n", MockHasText(nConnA, CMD_SYSMSG, "CPU1のサイコロ！") || MockHasText(nConnA, CMD_SYSMSG, "CPU2のサイコロ！"),
+		MockHasText(nConnA, CMD_SYSMSG, "CPU1の番です。") && MockHasText(nConnA, CMD_SYSMSG, "CPU2の番です。"),
+		MockHasText(nConnA, CMD_SYSMSG, "CPU1は") );
+	printf("cpu buy rule ok>0=%d bad=%d\n", nBuyOk > 0, nBuyBad);
+	printf("cpu A rolled>0=%d fast=%d\n", nRollsA > 0, nOverIter < 20000);
+
+	/* 結果を見せたあと受付へ戻り、進行が片付く（CPU の希望数も残らない） */
+	LandAdvance(nID, 9000, 1);
+	printf("cpu closed state=%d land=%d players=%d wanted=%d A=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0, pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg),
+		pA->dwX == pSg->byX && pA->dwY == pSg->byY);
+
+	/* 合計 4 人まで（人間が優先）：A が CPU 3 人で参加＋B が参加 → 席は 人間 2＋CPU 2 */
+	Join(pA, 4);
+	Join(pB, 0);
+	printf("cpu cap join players=%d wanted=%d\n", pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg));
+	LandAdvance(nID, 15000, 3);
+	LandAdvance(nID, 20000, 2);
+	pG = SubLand_GetGame(pSg);
+	printf("cpu cap start players=%d cpu=%d%d%d%d human=%d\n", pG ? pG->nPlayers : -1, pG ? pG->IsCpu(0) : -1, pG ? pG->IsCpu(1) : -1, pG ? pG->IsCpu(2) : -1,
+		pG ? pG->IsCpu(3) : -1, pG ? pG->HumanAliveCount() : -1);
+	if (pG == NULL) {
+		MockTrace(0);
+		return;
+	}
+	/* A が抜けても B（人間）がいれば続く。B も抜けて人間が 0 人になったら、CPU だけでは続けず終わる */
+	SubSugoroku_RemoveAndMove(pSg, pA->dwTblID);
+	printf("cpu A left over=%d human=%d players=%d\n", pG->IsOver(), pG->HumanAliveCount(), pG->AliveCount());
+	LandAdvance(nID, 3000, 1);
+	printf("cpu still playing over=%d phase=%d\n", pG->IsOver(), pG->nPhase);
+	SubSugoroku_RemoveAndMove(pSg, pB->dwTblID);
+	printf("cpu all humans left over=%d reason=%d win=%d state=%d\n", pG->IsOver(), pG->nOverReason, pG->nWinMask, pSg->byState);
+	LandAdvance(nID, 3000, 1);
+	printf("cpu result state=%d land=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0);
+	LandAdvance(nID, 9000, 1);
+	printf("cpu closed2 state=%d land=%d players=%d wanted=%d\n", pSg->byState, SubLand_GetGame(pSg) ? 1 : 0, pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg));
+
+	/* 募集中に人間が抜けて席が足りなくなったら、募集は取り消され CPU の希望数は次へ持ち越さない */
+	Join(pA, 2);
+	printf("cpu recruit join wanted=%d players=%d\n", SubLand_CpuWanted(pSg), pSg->adwPlayerTblID.GetSize());
+	SubSugoroku_RemoveAndMove(pSg, pA->dwTblID);
+	printf("cpu recruit left wanted=%d state=%d players=%d\n", SubLand_CpuWanted(pSg), pSg->byState, pSg->adwPlayerTblID.GetSize());
+	MockTrace(0);
+
+	/* 片付け */
+	g_aSubaGameInfo.RemoveAt(nID);
+	delete pInfo;
+	delete pSg;
+	pA->dwX = dwXA; pA->dwY = dwYA; pA->dwMapID = dwMapA;
+	DeleteTblNoPC((int)pB->dwTblID);
+	pB->dwX = dwXB; pB->dwY = dwYB; pB->dwMapID = dwMapB;
+	AddTblNoPC((int)pB->dwTblID);
+	pA->byCharState = byStateA; pB->byCharState = byStateB;
+	memcpy(pA->abySubStatus, abyBackA, sizeof(abyBackA));
+	memcpy(pB->abySubStatus, abyBackB, sizeof(abyBackB));
+	g_dwTime = dwTimeBack;
+	s_dwFakeNow = max(dwFakeBack, s_dwFakeNow);
 }
 
 /* ------------------------------------------------------------------------- */

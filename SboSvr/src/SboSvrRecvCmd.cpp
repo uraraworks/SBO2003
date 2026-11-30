@@ -13536,9 +13536,11 @@ void RecvDataProcSubGameSUGOROKU_JOINMODE(PBYTE pData, DWORD dwDataSize)
 	PSUBGAMEINFO pInfo;
 	PSUBGAME_SUGOROKUINFO pSugoroku;
 	char szMsg[256], szTmp[256];
-	int nTmp, nNo;
+	int nTmp, nNo, nCpu;
+	BYTE byMode;
 
 	pChar = NULL;
+	nCpu = 0;
 	ZeroMemory (szMsg, sizeof (szMsg));
 	if (!IsRecvChar (pRecv->dwTblID)) {
 		goto Exit;
@@ -13556,6 +13558,20 @@ void RecvDataProcSubGameSUGOROKU_JOINMODE(PBYTE pData, DWORD dwDataSize)
 	pInfo = g_aSubaGameInfo[pSubStatus->byID];
 	pSugoroku = (PSUBGAME_SUGOROKUINFO)pInfo->pInfo;
 
+	/* 選んだモード（0=参加 1=観戦 2〜=土地取りの「CPU（byData-1）人と参加」。以降は byMode 0 の参加として扱う） */
+	byMode = pRecv->byData;
+	if (byMode >= 2) {
+		if ((pSugoroku->byRule != SUBGAME_SUGOROKU_RULE_LAND) || (byMode > LAND_MAX_PLAYERS)) {
+			/* 土地取り以外・知らない値：参加せず元に戻す */
+			wsprintf (szMsg, "CPUと遊べるのは土地取りすごろくだけです。@2");
+			pSubStatus->byState = SUBGAME_SUGOROKU_STATE_INIT;
+			SendCmdSubSugorokuCHGSTATE (pChar->pID, pSubStatus->byState);
+			goto Exit;
+		}
+		nCpu = (int)byMode - 1;
+		byMode = 0;
+	}
+
 	/* 参加済み？ */
 	nTmp = SubSugoroku_CheckJoin (pSugoroku, pRecv->dwTblID);
 	if (nTmp >= 0) {
@@ -13563,7 +13579,7 @@ void RecvDataProcSubGameSUGOROKU_JOINMODE(PBYTE pData, DWORD dwDataSize)
 		goto Exit;
 	}
 
-	if (pRecv->byData == 0) {
+	if (byMode == 0) {
 		/* 定員オーバー？（土地取りは盤で遊べる人数 LAND_MAX_PLAYERS まで） */
 		if ((pSugoroku->adwPlayerTblID.GetSize () >= pSugoroku->byMaxCount) ||
 			((pSugoroku->byRule == SUBGAME_SUGOROKU_RULE_LAND) && (pSugoroku->adwPlayerTblID.GetSize () >= LAND_MAX_PLAYERS))) {
@@ -13575,7 +13591,7 @@ void RecvDataProcSubGameSUGOROKU_JOINMODE(PBYTE pData, DWORD dwDataSize)
 		}
 	}
 
-	if (pRecv->byData == 0) {
+	if (byMode == 0) {
 		if (pSugoroku->byState > SUBGAME_SUGOROKU_STATE_JOIN) {
 			wsprintf (szMsg, "ゲーム中は参加できません。@2");
 			/* 状態遷移 */
@@ -13584,22 +13600,27 @@ void RecvDataProcSubGameSUGOROKU_JOINMODE(PBYTE pData, DWORD dwDataSize)
 			goto Exit;
 		}
 		wsprintf (szMsg, "参加を受け付けました。");
-		wsprintf (szTmp, "%sが参加しました。", pChar->szName);
+		if (nCpu > 0) {
+			wsprintf (szTmp, "%sが参加しました。（CPU%d人と遊びます）", pChar->szName, nCpu);
+		} else {
+			wsprintf (szTmp, "%sが参加しました。", pChar->szName);
+		}
 		SubSugoroku_Msg (pSugoroku, szTmp);
 	} else {
 		wsprintf (szMsg, "観戦者として参加を受け付けました。");
 	}
 	strcat (szMsg, "@1他プレイヤーの参加をお待ちください。@2");
 
-	nNo = SubSugoroku_AddMember (pSugoroku, pRecv->byData, pRecv->dwTblID);
+	nNo = SubSugoroku_AddMember (pSugoroku, byMode, pRecv->dwTblID);
+	SubLand_AddCpu (pSugoroku, nCpu);
 
 	/* 状態遷移 */
 	pSubStatus->byState = SUBGAME_SUGOROKU_STATE_IDLE;
 	SendCmdSubSugorokuCHGSTATE (pChar->pID, pSubStatus->byState);
 
-	pSubStatus->byFlgViewer = (pRecv->byData == 0) ? 0 : 1;
+	pSubStatus->byFlgViewer = (byMode == 0) ? 0 : 1;
 
-	if (pRecv->byData == 0) {
+	if (byMode == 0) {
 		CharTargetCancelPC (pChar);
 		/* 開始地点へ飛ばす */
 		SendCmdFADEINOUT (pChar->pID, 0);
@@ -13619,7 +13640,7 @@ void RecvDataProcSubGameSUGOROKU_JOINMODE(PBYTE pData, DWORD dwDataSize)
 	SendCmdSUBSTATUS (pChar->dwTblID);
 
 	/* 土地取りの途中から観戦に来た人へ、盤の状態を送る（遊んでいる間は参加者が増えない） */
-	if ((pRecv->byData != 0) && SubLand_Active (pSugoroku)) {
+	if ((byMode != 0) && SubLand_Active (pSugoroku)) {
 		SubLand_SendTo (pSugoroku, pRecv->dwTblID);
 	}
 

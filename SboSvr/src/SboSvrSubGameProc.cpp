@@ -1034,8 +1034,8 @@ static void SubGameProc_SUGOROKU(PSUBGAMEINFO pInfo)
 #else
 		/* 規定時間経過した？ */
 		if (nTmp >= SUBSUGOROKU_WAITTIME_JOIN) {
-			/* 参加者が二人未満？ */
-			if (pSugoroku->adwPlayerTblID.GetSize () < 2) {
+			/* 参加者が二人未満？（土地取りは、選ばれた CPU の数も席に数える） */
+			if (pSugoroku->adwPlayerTblID.GetSize () + SubLand_CpuWanted (pSugoroku) < 2) {
 				SubSugoroku_Msg (pSugoroku, "参加者が足りない為ゲーム開始できません。");
 				SubSugoroku_Quit (pSugoroku);
 				break;
