@@ -840,6 +840,7 @@ static void TestSoccerEnvBegin(TestSoccerEnv &E)
 	E.apBoard[0] = TestSoccerNewChar(NPCTYPE_SCORE, GAMESTATE_NPC, 35, Court.nY1 - 1);
 	E.apBoard[1] = TestSoccerNewChar(NPCTYPE_SCORE, GAMESTATE_NPC, 39, Court.nY1 - 1);
 	E.pHuman = NULL;
+	SoccerMatchSetCoinFix(0);												/* 既存の確認は「チーム 0 が先攻」を前提にしているので、コイントスは表に決め打つ */
 }
 
 static void TestSoccerAddHuman(TestSoccerEnv &E, int x, int y)
@@ -1395,6 +1396,290 @@ static void TestSoccerConfig(TestSoccerEnv &E)
 	SoccerTacticLoad(aDefBack);
 }
 
+/* ========================================================================= */
+/* 関数名：	TestSoccerReception												 */
+/* 内容：	受付の聞き取り（段階3-a）：コマンドの解析・設定（texts）の検証・既定文・コイントスとあいさつ */
+/* ========================================================================= */
+static const char *TestSoccerParseKind(const char *pszSpeech, const std::vector<std::string> &aTeam, std::string &strOut)
+{
+	SoccerCommand Cmd;
+	int nKind = SoccerReceptionParseCommand(pszSpeech, aTeam, Cmd);
+	static const char *const apszKind[] = { "none", "tactic", "start", "end" };
+	char sz[128];
+	snprintf(sz, sizeof(sz), "%s team=%s tactic=%s id=%d", apszKind[nKind], Cmd.strTeam.c_str(), Cmd.strTactic.c_str(), Cmd.nTacticID);
+	strOut = sz;
+	return apszKind[nKind];
+}
+
+static std::string TestSoccerSpeech(PCHARINFO p)
+{
+	return (p && p->pszSpeech) ? p->pszSpeech : "";
+}
+
+static void TestSoccerReception(TestSoccerEnv &E)
+{
+	int nSub = g_aSubaGameInfo.GetSize();
+	std::vector<std::string> aTeam;
+	aTeam.push_back("あか");
+	aTeam.push_back("あお");
+	aTeam.push_back("あかね");
+	std::string strOut;
+	SoccerConfigRefresh();
+
+	/* 既定文：項目の数・コマンド語・コイントス文・あいさつ（設定が無い時） */
+	{
+		int nCount = SoccerConfigTextCount(), nSame = 1, nEmpty = 0;
+		for (int i = 0; i < nCount; i ++) {
+			const char *pszKey = SoccerConfigTextKey(i);
+			if (SoccerConfigText(pszKey) != SoccerConfigTextDefault(pszKey)) nSame = 0;
+			if (SoccerConfigTextDefault(pszKey).empty()) nEmpty ++;
+		}
+		std::map<std::string, std::string> mapVar;
+		mapVar["coin"] = SoccerConfigText("coinTails");
+		mapVar["first"] = "あお";
+		std::string strToss = SoccerConfigTextF("coinToss", mapVar);
+		std::map<std::string, std::string> mapRep;
+		mapRep["team"] = "あか";
+		mapRep["tactic"] = "守り重視型";
+		printf("soccerhear default count=%d same=%d empty=%d cmd=%s/%s/%s/%s toss=%s greet=%s/%s reply=%s unknown-key=[%s]\n", nCount, nSame, nEmpty,
+			SoccerConfigText("cmdTactic").c_str(), SoccerConfigText("cmdStart").c_str(), SoccerConfigText("cmdEnd").c_str(), SoccerConfigText("cmdReset").c_str(), strToss.c_str(),
+			SoccerConfigText("greetPlayer").c_str(), SoccerConfigText("greetEnd").c_str(), SoccerConfigTextF("replyTactic", mapRep).c_str(), SoccerConfigText("nothing").c_str());
+		if (nCount != 18 || !nSame || nEmpty || strToss != "コイントス 裏 あおが先攻です") abort();
+		/* 説明文の既定は、コマンドの出し方（コマンド語・距離・チームと作戦の一覧）を含む */
+		std::string strEx = SoccerConfigTextF("talkExplain", std::map<std::string, std::string>());
+		printf("soccerhear explain-raw-vars-removed=%d\n", strEx.find('{') == std::string::npos);
+		if (strEx.find('{') != std::string::npos) abort();
+	}
+
+	/* コマンドの解析（既定のコマンド語）：長いチーム名の優先・前後の空白と句点・作戦名の食い違い */
+	{
+		const char *apszSay[] = {
+			"あか作戦守り重視型", "あお作戦押し継ぎ型。", "  あか作戦 守り重視型 ", "あか作戦ほげ", "あか作戦", "あかね作戦押し継ぎ型", "きいろ作戦守り重視型",
+			"試合", "あお試合", "あかね試合！", "終了", "リセット", "リセットして", "こんにちは", "作戦守り重視型", "", "あか試合を始めて"
+		};
+		std::string strAll;
+		for (size_t i = 0; i < sizeof(apszSay) / sizeof(apszSay[0]); i ++) {
+			const char *pszKind = TestSoccerParseKind(apszSay[i], aTeam, strOut);
+			printf("soccerhear parse [%s] -> %s\n", apszSay[i], strOut.c_str());
+			strAll += pszKind;
+			strAll += ",";
+		}
+		if (strAll != "tactic,tactic,tactic,tactic,none,tactic,none,start,start,start,end,end,none,none,none,none,none,") abort();
+		SoccerCommand C0;
+		SoccerReceptionParseCommand("あかね作戦押し継ぎ型", aTeam, C0);
+		if (C0.strTeam != "あかね" || C0.nTacticID != 1) abort();
+	}
+
+	/* 設定（texts）：不正は断る・通ると即時に変わる・空文字でその項目が既定に戻る・[] で全部戻る */
+	std::string strLong(40, 'x');
+	struct { const char *pszLabel; std::string strJson; const char *pszWant; } aBad[] = {
+		{ "unknown-key", "{\"byType\":9,\"detail\":{\"texts\":{\"cmdFoo\":\"a\"}}}", "cmdFoo" },
+		{ "unknown-var", "{\"byType\":9,\"detail\":{\"texts\":{\"replyEnd\":\"{foo}です\"}}}", "知らない差し込み" },
+		{ "unclosed-var", "{\"byType\":9,\"detail\":{\"texts\":{\"replyEnd\":\"{team\"}}}", "閉じていません" },
+		{ "word-brace", "{\"byType\":9,\"detail\":{\"texts\":{\"cmdTactic\":\"{team}\"}}}", "{ } は使えません" },
+		{ "word-long", "{\"byType\":9,\"detail\":{\"texts\":{\"cmdTactic\":\"" + strLong + "\"}}}", "31 バイト" },
+		{ "not-string", "{\"byType\":9,\"detail\":{\"texts\":{\"cmdTactic\":5}}}", "文字列" },
+		{ "same-word", "{\"byType\":9,\"detail\":{\"texts\":{\"cmdStart\":\"終了\"}}}", "別の語" },
+		{ "not-object", "{\"byType\":9,\"detail\":{\"texts\":\"a\"}}", "オブジェクト" },
+		{ "array-nonempty", "{\"byType\":9,\"detail\":{\"texts\":[\"a\"]}}", "オブジェクト" },
+		{ "hear-range", "{\"byType\":9,\"detail\":{\"rules\":{\"hearRange\":0}}}", "hearRange" },
+	};
+	int nNg = 0, nNgText = 0;
+	for (size_t i = 0; i < sizeof(aBad) / sizeof(aBad[0]); i ++) {
+		std::string strRes = FlagGroupApi("subGame", nSub, aBad[i].strJson.c_str());
+		bool bNg = strRes.find("\"ok\":false") != std::string::npos;
+		bool bText = strRes.find(aBad[i].pszWant) != std::string::npos;
+		nNg += bNg; nNgText += bText;
+		printf("soccerhear bad %s ng=%d reason=%d\n", aBad[i].pszLabel, bNg, bText);
+	}
+	printf("soccerhear bad total ng=%d reason=%d count-same=%d\n", nNg, nNgText, g_aSubaGameInfo.GetSize() == nSub);
+	if (nNg != (int)(sizeof(aBad) / sizeof(aBad[0])) || nNgText != nNg || g_aSubaGameInfo.GetSize() != nSub) abort();
+
+	/* 足す：コマンド語・文を変える。勝ち点 1・聞き取りの距離 8・リセットできる経過 30 秒（すぐ確かめられるように） */
+	std::string strAdd = FlagGroupApi("subGame", nSub,
+		"{\"byType\":9,\"detail\":{\"rules\":{\"byWinScore\":99,\"timeSec\":60,\"hearRange\":8,\"resetAfterSec\":30},"
+		"\"texts\":{\"cmdStart\":\"キックオフ\",\"cmdEnd\":\"おしまい\",\"cmdTactic\":\"の戦法\",\"replyStart\":\"{cmdStart}しますよ！\","
+		"\"coinToss\":\"{coin}が出ました。{first}から\",\"greetPlayer\":\"{team}、いきます！\",\"greetEnd\":\"またね\",\"coinHeads\":\"おもて\",\"coinTails\":\"うら\"}}}");
+	PSUBGAMEINFO pSub = (g_aSubaGameInfo.GetSize() == nSub + 1) ? g_aSubaGameInfo[nSub] : NULL;
+	PSUBGAME_SOCCERINFO pSoc = (pSub && pSub->byType == SUBGAMEID_SOCCER) ? (PSUBGAME_SOCCERINFO)pSub->pInfo : NULL;
+	std::string strJson = pSoc ? SoccerConfigToJson(pSoc) : "";
+	printf("soccerhear add ok=%d info=%d range=%u start=%s tactic=%s reply-default-kept=%d json-texts=%d\n", strAdd.find("\"ok\":true") != std::string::npos, pSoc != NULL,
+		(unsigned)SoccerConfigTune(SOCCERTUNE_HEAR_RANGE), SoccerConfigText("cmdStart").c_str(), SoccerConfigText("cmdTactic").c_str(),
+		SoccerConfigText("replyEnd") == SoccerConfigTextDefault("replyEnd"), strJson.find("\"texts\":{\"cmdTactic\":\"の戦法\"") != std::string::npos);
+	if (!pSoc || SoccerConfigText("cmdStart") != "キックオフ" || SoccerConfigTune(SOCCERTUNE_HEAR_RANGE) != 8 || strJson.find("\"hearRange\":8") == std::string::npos) abort();
+	{
+		const char *apszSay[] = { "あか の戦法 守り重視型", "あか作戦守り重視型", "キックオフ", "あおキックオフ", "試合", "おしまい", "終了", "リセット" };
+		std::string strAll;
+		for (size_t i = 0; i < sizeof(apszSay) / sizeof(apszSay[0]); i ++) {
+			strAll += TestSoccerParseKind(apszSay[i], aTeam, strOut);
+			strAll += ",";
+		}
+		/* 変えたコマンド語だけが効く（「あか の戦法 …」はチーム名と語の間に空白があるので読めない。「作戦」「試合」「終了」はもう効かない。「リセット」は変えていないので今も効く） */
+		printf("soccerhear parse-custom %s\n", strAll.c_str());
+		if (strAll != "none,none,start,start,none,end,none,end,") abort();
+		SoccerCommand C1;
+		SoccerReceptionParseCommand("あかの戦法守り重視型", aTeam, C1);
+		if (C1.strTeam != "あか" || C1.nTacticID != 2) abort();
+	}
+	/* 空文字でその項目が既定に戻り、ほかは残る。[] で全部戻る */
+	{
+		std::string strR1 = FlagGroupApi("subGame", nSub, "{\"detail\":{\"texts\":{\"cmdStart\":\"\"}}}");
+		int nStartDef = SoccerConfigText("cmdStart") == "試合", nEndKept = SoccerConfigText("cmdEnd") == "おしまい";
+		std::string strR2 = FlagGroupApi("subGame", nSub, "{\"detail\":{\"texts\":[]}}");
+		int nAllDef = SoccerConfigText("cmdEnd") == "終了" && SoccerConfigText("greetEnd") == "ありがとうございました";
+		printf("soccerhear reset one-ok=%d start-default=%d end-kept=%d all-ok=%d all-default=%d range-kept=%u\n", strR1.find("\"ok\":true") != std::string::npos, nStartDef, nEndKept,
+			strR2.find("\"ok\":true") != std::string::npos, nAllDef, (unsigned)SoccerConfigTune(SOCCERTUNE_HEAR_RANGE));
+		if (!nStartDef || !nEndKept || !nAllDef || SoccerConfigTune(SOCCERTUNE_HEAR_RANGE) != 8) abort();
+		/* 戻して、また変えた文にする（以降の聞き取りの確認で使う） */
+		FlagGroupApi("subGame", nSub, "{\"detail\":{\"texts\":{\"cmdStart\":\"キックオフ\",\"cmdEnd\":\"おしまい\",\"cmdTactic\":\"の戦法\",\"replyStart\":\"{cmdStart}しますよ！\","
+			"\"coinToss\":\"{coin}が出ました。{first}から\",\"greetPlayer\":\"{team}、いきます！\",\"greetEnd\":\"またね\",\"coinHeads\":\"おもて\",\"coinTails\":\"うら\"}}}");
+	}
+
+	/* 保存して読み直しても同じ（texts は JSON で持つ） */
+	{
+		std::string strBefore = SoccerConfigToJson((PSUBGAME_SOCCERINFO)g_aSubaGameInfo[nSub]->pInfo);
+		SUBGAME_SOCCERINFO *pCopy = new SUBGAME_SOCCERINFO;
+		SoccerConfigSetDefault(pCopy);
+		DungeonGen::JVal Detail;
+		DungeonGen::ParseJson(strBefore.c_str(), Detail);
+		std::string strErr;
+		BOOL bApply = SoccerConfigApply(pCopy, Detail, strErr);
+		std::string strAfter = SoccerConfigToJson(pCopy);
+		printf("soccerhear json-roundtrip apply=%d same=%d\n", bApply, strBefore == strAfter);
+		delete pCopy;
+		if (!bApply || strBefore != strAfter) abort();
+	}
+
+	/* 受付の近くでの発言を受付が聞き取る */
+	PCHARINFO pNpc = TestSoccerNewChar(NPCTYPE_SCORE, GAMESTATE_NPC, 50, 71);
+	pNpc->pszNpcSpeech = new char[8];
+	strcpy(pNpc->pszNpcSpeech, "@s");
+	SoccerMatchSetCoinFix(1);
+	DWORD dwHumanX = E.pHuman->dwX, dwHumanY = E.pHuman->dwY;
+	E.pHuman->dwX = 50; E.pHuman->dwY = 66;												/* 受付から 5 マス */
+	{
+		/* 試合が無い時：作戦は変えられない（返事は設定の既定文） */
+		BOOL bHeard = SoccerReceptionHear(E.pHuman, "あかの戦法守り重視型");
+		printf("soccerhear idle heard=%d reply=%s\n", bHeard, TestSoccerSpeech(pNpc).c_str());
+		if (!bHeard || TestSoccerSpeech(pNpc) != "いまは試合中ではありません。") abort();
+		/* ふつうの会話・コマンドでない発言・@ で始まる発言は聞き取らない（返事しない） */
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		BOOL b1 = SoccerReceptionHear(E.pHuman, "こんにちは");
+		BOOL b2 = SoccerReceptionHear(E.pHuman, "@sおしまい");
+		BOOL b3 = SoccerReceptionHear(E.pHuman, "");
+		BOOL b4 = SoccerReceptionHear(NULL, "おしまい");
+		BOOL b5 = SoccerReceptionHear(pNpc, "おしまい");									/* 人間でない者の発言は聞かない */
+		printf("soccerhear ignore %d%d%d%d%d silent=%d\n", b1, b2, b3, b4, b5, TestSoccerSpeech(pNpc).empty());
+		if (b1 || b2 || b3 || b4 || b5 || !TestSoccerSpeech(pNpc).empty()) abort();
+		/* 遠い（設定の距離 8 の外＝9 マス）と聞こえない。8 マスなら聞こえる */
+		E.pHuman->dwX = 50; E.pHuman->dwY = 63;
+		BOOL bNear = SoccerReceptionHear(E.pHuman, "おしまい");
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		E.pHuman->dwY = 62;
+		BOOL bFar = SoccerReceptionHear(E.pHuman, "おしまい");
+		E.pHuman->dwY = 66;
+		printf("soccerhear range near(8)=%d far(9)=%d far-silent=%d\n", bNear, bFar, TestSoccerSpeech(pNpc).empty());
+		if (!bNear || bFar || !TestSoccerSpeech(pNpc).empty()) abort();
+	}
+	{
+		/* 開始：「キックオフ」で始まり、受付が返事する。コイントスは裏（先攻はチーム 1）で、あいさつ（GREET に入る時）に受付と選手が発言する */
+		BOOL bHeard = SoccerReceptionHear(E.pHuman, "キックオフ");
+		printf("soccerhear start heard=%d state=%d reply=%s coin=%d kickoff=%d teams=%s/%s\n", bHeard, SoccerMatchGetState(), TestSoccerSpeech(pNpc).c_str(), SoccerMatchGetCoin(), SoccerMatchGetKickoff(),
+			SoccerMatchGetTeamName(0).c_str(), SoccerMatchGetTeamName(1).c_str());
+		if (!bHeard || SoccerMatchGetState() != SOCCERSTATE_ENTER || TestSoccerSpeech(pNpc) != "キックオフしますよ！" || SoccerMatchGetCoin() != 1 || SoccerMatchGetKickoff() != 1) abort();
+		/* 試合中：開始は受け付けない。作戦は切り替わる。違うチーム名・知らない作戦名 */
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		BOOL bBusy = SoccerReceptionHear(E.pHuman, "あおキックオフ");
+		std::string strBusy = TestSoccerSpeech(pNpc);
+		BOOL bTacticB = SoccerReceptionHear(E.pHuman, "あおの戦法押し継ぎ型");
+		std::string strTacticB = TestSoccerSpeech(pNpc);
+		BOOL bTacticA = SoccerReceptionHear(E.pHuman, "あかの戦法守り重視型");
+		int nTacticB = SoccerMatchGetTacticID(1), nTacticA = SoccerMatchGetTacticID(0);
+		BOOL bNone = SoccerReceptionHear(E.pHuman, "あかの戦法ほげ");
+		std::string strNone = TestSoccerSpeech(pNpc);
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		BOOL bOther = SoccerReceptionHear(E.pHuman, "きいろの戦法守り重視型");
+		printf("soccerhear in-match busy=%d[%s] tactic-b=%d[%s] tactic-a=%d tactics=%d/%d none=%d[%s] other-team=%d silent=%d\n", bBusy, strBusy.c_str(), bTacticB, strTacticB.c_str(), bTacticA, nTacticA, nTacticB, bNone, strNone.c_str(),
+			bOther, TestSoccerSpeech(pNpc).empty());
+		if (!bBusy || strBusy != "いまは試合中です。" || !bTacticB || strTacticB != "あおの作戦を押し継ぎ型に変えました。" || !bTacticA || nTacticB != 1 || nTacticA != 2 ||
+			!bNone || strNone.find("ほげという作戦はありません") == std::string::npos || bOther || !TestSoccerSpeech(pNpc).empty()) abort();
+		/* 中断：始まって間もない間は受け付けない（受付に話しかけてのリセットと同じ条件） */
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		BOOL bEarly = SoccerReceptionHear(E.pHuman, "おしまい");
+		std::string strEarly = TestSoccerSpeech(pNpc);
+		int nStateEarly = SoccerMatchGetState();
+		/* あいさつ：GREET に入ると、受付がコイントスの結果を言い、選手が全員あいさつする */
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		int nTick = 0;
+		for (; nTick < 400 && SoccerMatchGetState() != SOCCERSTATE_GREET; nTick ++) TestSoccerTick(500);
+		PCHARINFO p00 = SoccerMatchGetPlayer(0, 0), p12 = SoccerMatchGetPlayer(1, 2);
+		printf("soccerhear greet ticks=%d state=%d toss=[%s] p00=[%s] p12=[%s]\n", nTick, SoccerMatchGetState(), TestSoccerSpeech(pNpc).c_str(), TestSoccerSpeech(p00).c_str(), TestSoccerSpeech(p12).c_str());
+		if (SoccerMatchGetState() != SOCCERSTATE_GREET || TestSoccerSpeech(pNpc) != "うらが出ました。あおから" || TestSoccerSpeech(p00) != "あか、いきます！" || TestSoccerSpeech(p12) != "あお、いきます！") abort();
+		/* 経過 30 秒を超えると、コートに人がいなければ中断できる */
+		for (nTick = 0; nTick < 70; nTick ++) TestSoccerTick(500);
+		int nStateLate = SoccerMatchGetState();
+		BOOL bLate = SoccerReceptionHear(E.pHuman, "リセット");		/* cmdReset は変えていないので、既定の語のまま使える */
+		printf("soccerhear end early=%d[%s] state=%d late=%d state-before=%d reply=[%s] state-after=%d forced=%d\n", bEarly, strEarly.c_str(), nStateEarly, bLate, nStateLate, TestSoccerSpeech(pNpc).c_str(),
+			SoccerMatchGetState(), SoccerMatchGetLastForcedEnd());
+		if (!bEarly || strEarly.find("いまは中断できません") == std::string::npos || nStateEarly == SOCCERSTATE_IDLE || !bLate || nStateLate == SOCCERSTATE_IDLE ||
+			TestSoccerSpeech(pNpc) != "試合を中断しました。" || SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerMatchGetLastForcedEnd() != SOCCER_FORCED_RESET) abort();
+		/* 試合が無い時の「おしまい」 */
+		SoccerReceptionHear(E.pHuman, "おしまい");
+		printf("soccerhear end-idle reply=%s\n", TestSoccerSpeech(pNpc).c_str());
+		if (TestSoccerSpeech(pNpc) != "いまは試合中ではありません。") abort();
+	}
+	{
+		/* チーム名つきの開始：「あおキックオフ」で あお が左（チーム 0）。コイントスは表（先攻はチーム 0＝あお）。終わりのあいさつ */
+		SoccerMatchSetCoinFix(0);
+		BOOL bHeard = SoccerReceptionHear(E.pHuman, "あおキックオフ");
+		printf("soccerhear start-team heard=%d teams=%s/%s coin=%d kickoff=%d\n", bHeard, SoccerMatchGetTeamName(0).c_str(), SoccerMatchGetTeamName(1).c_str(), SoccerMatchGetCoin(), SoccerMatchGetKickoff());
+		if (!bHeard || SoccerMatchGetTeamName(0) != "あお" || SoccerMatchGetTeamName(1) != "あか" || SoccerMatchGetCoin() != 0 || SoccerMatchGetKickoff() != 0) abort();
+		int nTick = 0;
+		for (; nTick < 400 && SoccerMatchGetState() != SOCCERSTATE_GREET; nTick ++) TestSoccerTick(500);
+		printf("soccerhear toss-heads toss=[%s]\n", TestSoccerSpeech(pNpc).c_str());
+		if (TestSoccerSpeech(pNpc) != "おもてが出ました。あおから") abort();
+		for (; nTick < 6000 && SoccerMatchGetState() != SOCCERSTATE_FINISH; nTick ++) TestSoccerTick(500);
+		PCHARINFO p00 = SoccerMatchGetPlayer(0, 0);
+		printf("soccerhear finish ticks=%d state=%d p00=[%s]\n", nTick, SoccerMatchGetState(), TestSoccerSpeech(p00).c_str());
+		if (SoccerMatchGetState() != SOCCERSTATE_FINISH || TestSoccerSpeech(p00) != "またね") abort();
+		SoccerMatchAbort();
+	}
+	{
+		/* 受付に直接話しかける（@s）：先にコマンドの出し方の説明、そのあと従来の結果（始める） */
+		FlagGroupApi("subGame", nSub, "{\"detail\":{\"rules\":{\"resetAfterSec\":180},\"texts\":[]}}");
+		SoccerReceptionTalk(E.pHuman, pNpc);
+		BOOL bCap = TRUE;
+		std::string strCap = SoccerReceptionGetLastTalk();
+		size_t nExplain = strCap.find("（チーム名）作戦（作戦名）");
+		size_t nPage = strCap.find("@n");
+		size_t nResult = strCap.find("サッカーの試合を始めます");
+		printf("soccerhear talk cap=%d explain=%d page=%d result=%d order=%d state=%d range=%d teams=%d tactics=%d end2=%d\n", bCap, nExplain != std::string::npos, nPage != std::string::npos, nResult != std::string::npos,
+			nExplain < nPage && nPage < nResult, SoccerMatchGetState(), strCap.find("8マス以内") != std::string::npos, strCap.find("あか・あお") != std::string::npos,
+			strCap.find("押し継ぎ型・守り重視型") != std::string::npos, strCap.size() >= 2 && strCap.compare(strCap.size() - 2, 2, "@2") == 0);
+		if (!bCap || nExplain == std::string::npos || nPage == std::string::npos || nResult == std::string::npos || !(nExplain < nPage && nPage < nResult) || SoccerMatchGetState() != SOCCERSTATE_ENTER) abort();
+		SoccerMatchAbort();
+	}
+	SoccerMatchSetCoinFix(0);
+	E.pHuman->dwX = dwHumanX; E.pHuman->dwY = dwHumanY;
+	/* 後始末：設定の枠を外す */
+	{
+		FlagGroupApi("subGame", nSub, "{\"byType\":0}");
+		PSUBGAMEINFO pDel = g_aSubaGameInfo[nSub];
+		g_aSubaGameInfo.RemoveAt(nSub);
+		SAFE_DELETE_ARRAY(pDel->pInfo);
+		delete pDel;
+		SaveSubGameInfo();
+		SoccerConfigRefresh();
+		printf("soccerhear cleanup count-same=%d range=%u\n", g_aSubaGameInfo.GetSize() == nSub, (unsigned)SoccerConfigTune(SOCCERTUNE_HEAR_RANGE));
+	}
+	SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+	delete [] pNpc->pszNpcSpeech;
+	pNpc->pszNpcSpeech = NULL;
+	std::vector<SOCCERTACTIC> aDefBack;
+	SoccerTacticDefaults(aDefBack);
+	SoccerTacticLoad(aDefBack);
+}
+
 static void TestSoccerMatch(void)
 {
 	printf("== SOCCER MATCH ==\n");
@@ -1682,6 +1967,11 @@ static void TestSoccerMatch(void)
 	/* サブゲーム情報のサッカー設定（byType 9）：データ API で足す→次の試合から新しい設定（勝ち点・チーム名・作戦）・不正は断る・止めると既定に戻る */
 	{
 		TestSoccerConfig(E);
+	}
+
+	/* 受付の聞き取り（段階3-a）：コマンドの解析・texts の検証・コイントス・あいさつ */
+	{
+		TestSoccerReception(E);
 	}
 
 	TestSoccerEnvEnd(E);

@@ -17,6 +17,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <vector>
+#include <map>
 #include <algorithm>
 
 /* 試合の間（ミリ秒） */
@@ -277,6 +278,8 @@ struct Match {
 	int			nStalemateCount;								/* 膠着とみなした回数（試合の間の合計） */
 	int			nStalemateBase;									/* 膠着で最初に押し手を引くチーム */
 	int			nRestartRun;									/* ゴール無しで仕切り直した連続回数 */
+	DWORD		dwReception;									/* 試合を始めた受付 NPC のキャラ番号（-1=受付からではない）。コイントスの発言などをここから出す */
+	int			nCoin;											/* コイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
 	Match() { Clear (); }
 	void Clear(void) {
 		int i, j;
@@ -294,6 +297,8 @@ struct Match {
 		nAnchorX = nAnchorY = 0;
 		bStalemate = false;
 		nStalemateCount = nStalemateBase = nRestartRun = 0;
+		dwReception = (DWORD)-1;
+		nCoin = 0;
 		nWinner = -1;
 		nWinScore = SOCCER_WIN_SCORE;
 		dwTimeLimitMs = SOCCER_TIME_LIMIT_MS;
@@ -311,6 +316,9 @@ struct Match {
 
 Match g_Match;
 int g_nLastForcedEnd = 0;										/* 最後に強制終了した理由（SOCCER_FORCED_*。テスト用） */
+DWORD g_dwStartReception = (DWORD)-1;							/* SoccerMatchStart を呼ぶ受付 NPC のキャラ番号（呼ぶ側が決めて、始まったら Match に写す） */
+std::string g_strLastTalk;										/* 受付が最後に話しかけられた人へ送った台詞（テスト用） */
+int g_nCoinFix = -1;											/* コイントスの結果を決め打つ（-1=ほんとうに投げる・0=表・1=裏。テスト用） */
 
 } /* namespace */
 
@@ -471,6 +479,44 @@ static void Say(const char *pszText)
 
 	snprintf (szTmp, sizeof (szTmp), "SYSTEM:%s", pszText);
 	SendCmdSYSMSG (URARASOCK_SENDALL, szTmp);
+}
+
+/* キャラの発言（吹き出し）。画面内の人に届く。受付の返事・選手のあいさつ・コイントスに使う */
+static void Speak(PCHARINFO pChar, const std::string &strText)
+{
+	if ((pChar == NULL) || strText.empty ()) {
+		return;
+	}
+	SAFE_DELETE_ARRAY (pChar->pszSpeech);
+	pChar->pszSpeech = new char[strText.size () + 1];
+	strcpy (pChar->pszSpeech, strText.c_str ());
+	pChar->bySpeechFlg = SPEECHCMD_AROUND;
+	SendCmdSPEECH (pChar->pID, (int)pChar->dwTblID, SPEECHCMD_AROUND);
+}
+
+/* 受付 NPC（試合を始めた受付。無ければ NULL） */
+static PCHARINFO GetReception(void)
+{
+	if ((g_Match.dwReception == (DWORD)-1) || (g_Match.dwReception >= (DWORD)g_aCharInfo.GetSize ())) {
+		return NULL;
+	}
+	return g_aCharInfo[g_Match.dwReception];
+}
+
+/* 選手のあいさつ（全員が同じ文。{team} は選手のチーム名） */
+static void PlayersGreet(const char *pszKey)
+{
+	std::string strTmpl = SoccerConfigText (pszKey);
+	int t, i;
+
+	for (t = 0; t < 2; t ++) {
+		std::map<std::string, std::string> mapVar;
+
+		mapVar["team"] = g_Match.aTeam[t].strName;
+		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+			Speak (GetPlayer (t, i), SoccerTextFormat (strTmpl, mapVar));
+		}
+	}
 }
 
 /* 「あか 1 - 0 あお」 */
@@ -1072,7 +1118,10 @@ int SoccerMatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1)
 		}
 	}
 	g_Match.dwMatchStart = dwNow;
-	g_Match.nKickoff = 0;
+	g_Match.dwReception = g_dwStartReception;
+	/* コイントス：表ならチーム 0・裏ならチーム 1 が先攻（最初のキックオフ）。投げる目は開始時刻から決める */
+	g_Match.nCoin = (g_nCoinFix >= 0) ? (g_nCoinFix ? 1 : 0) : (int)(((dwNow * 2654435761u) >> 20) & 1);
+	g_Match.nKickoff = g_Match.nCoin;
 	MakeLineup ();
 	g_Match.anScore[0] = g_Match.anScore[1] = 0;
 	ShowScore ();
@@ -1223,6 +1272,7 @@ static void BeginFinish(DWORD dwNow)
 		snprintf (szTmp, sizeof (szTmp), "試合終了！ %s（%s）　引き分け！", ScoreText ().c_str (), ElapsedText (dwNow).c_str ());
 	}
 	Say (szTmp);
+	PlayersGreet ("greetEnd");
 	SetState (SOCCERSTATE_FINISH, dwNow);
 }
 
@@ -1388,6 +1438,15 @@ void SoccerMatchProc(void)
 				snprintf (szTmp, sizeof (szTmp), "サッカーの試合を始めます！ %s 対 %s（%d点先取・%s）", g_Match.aTeam[0].strName.c_str (), g_Match.aTeam[1].strName.c_str (), g_Match.nWinScore, szTime);
 				Say (szTmp);
 			}
+			/* 受付がコイントスの結果を言い、選手があいさつする（文は設定の texts。受付からでなければ受付の発言は出ない） */
+			{
+				std::map<std::string, std::string> mapVar;
+
+				mapVar["coin"] = SoccerConfigText (g_Match.nCoin ? "coinTails" : "coinHeads");
+				mapVar["first"] = g_Match.aTeam[g_Match.nKickoff].strName;
+				Speak (GetReception (), SoccerConfigTextF ("coinToss", mapVar));
+				PlayersGreet ("greetPlayer");
+			}
 			SetState (SOCCERSTATE_GREET, dwNow);
 		}
 		break;
@@ -1527,27 +1586,98 @@ BOOL SoccerMatchCanReset(void)
 	return (nInCourt == 0) && ((DWORD)(dwNow - g_Match.dwMatchStart) >= SoccerConfigTune (SOCCERTUNE_RESET_AFTER_SEC) * 1000);
 }
 
-void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
+/* 設定のチーム（2 件以上あればそれ。無ければ既定の 2 チーム） */
+static std::vector<SoccerTeam> ConfiguredTeams(void)
 {
-	const char *pszText;
-	char szTmp[256];
-	int nInCourt = 0;
+	std::vector<SoccerTeam> aTeam;
+	int i, nCount = SoccerConfigGetTeamCount ();
 
-	if ((pChar == NULL) || (pNpc == NULL) || (pChar->byNpcType != NPCTYPE_INIT)) {
-		return;
+	if (nCount >= 2) {
+		for (i = 0; i < nCount; i ++) {
+			aTeam.push_back (SoccerConfigGetTeam (i));
+		}
+	} else {
+		aTeam.push_back (SoccerTeamDefault (0));
+		aTeam.push_back (SoccerTeamDefault (1));
 	}
-	int nTeam0 = -1, nTeam1 = -1, nCount = SoccerConfigGetTeamCount ();
+	return aTeam;
+}
 
-	/* 設定のチームから 2 つ選ぶ：台詞 "@s<左>,<右>" で指定（範囲外・同じ番号なら最初の 2 件）。設定が無ければ既定の 2 チーム */
+/* 受付の台詞 "@s<左>,<右>"（無い・範囲外・同じ番号なら最初の 2 件）から、試合のチームを選ぶ。
+   strLead（チーム名）があれば、そのチームを左（チーム 0）にする（設定に無い名前なら無視）。左にしたチームが組み合わせに無ければ、元の左が右へ回る */
+static void ChooseTeams(PCHARINFO pNpc, const std::string &strLead, SoccerTeam &Team0, SoccerTeam &Team1)
+{
+	std::vector<SoccerTeam> aTeam = ConfiguredTeams ();
+	int nCount = (int)aTeam.size ();
+	int nTeam0 = -1, nTeam1 = -1, i;
+
 	SoccerReceptionParse (pNpc->pszNpcSpeech, &nTeam0, &nTeam1);
 	if ((nTeam0 < 0) || (nTeam1 < 0) || (nTeam0 >= nCount) || (nTeam1 >= nCount) || (nTeam0 == nTeam1)) {
 		nTeam0 = 0;
 		nTeam1 = 1;
 	}
-	SoccerTeam Team0 = (nCount >= 2) ? SoccerConfigGetTeam (nTeam0) : SoccerTeamDefault (0);
-	SoccerTeam Team1 = (nCount >= 2) ? SoccerConfigGetTeam (nTeam1) : SoccerTeamDefault (1);
+	if (!strLead.empty ()) {
+		for (i = 0; i < nCount; i ++) {
+			if ((aTeam[i].strName == strLead) && (i != nTeam0)) {
+				nTeam1 = nTeam0;
+				nTeam0 = i;
+				break;
+			}
+		}
+	}
+	Team0 = aTeam[nTeam0];
+	Team1 = aTeam[nTeam1];
+}
 
-	switch (SoccerMatchStart (Team0, Team1)) {
+/* 受付 NPC から試合を始める（SOCCER_START_*）。コイントスなどの発言をこの受付から出す */
+static int StartByReception(PCHARINFO pNpc, const std::string &strLead)
+{
+	SoccerTeam Team0, Team1;
+	int nRet;
+
+	ChooseTeams (pNpc, strLead, Team0, Team1);
+	g_dwStartReception = pNpc->dwTblID;
+	nRet = SoccerMatchStart (Team0, Team1);
+	g_dwStartReception = (DWORD)-1;
+	return nRet;
+}
+
+/* 文の {名前} の材料（受付の説明・返事で使う） */
+static std::map<std::string, std::string> TextVars(void)
+{
+	std::map<std::string, std::string> mapVar;
+	std::vector<SoccerTeam> aTeam = ConfiguredTeams ();
+	std::string strTeams, strTactics;
+	size_t i;
+	char szNum[16];
+
+	for (i = 0; i < aTeam.size (); i ++) {
+		strTeams += std::string (i ? "・" : "") + aTeam[i].strName;
+	}
+	for (i = 0; i < (size_t)SoccerTacticCount (); i ++) {
+		strTactics += std::string (i ? "・" : "") + SoccerTacticAt ((int)i)->strName;
+	}
+	snprintf (szNum, sizeof (szNum), "%u", (unsigned)SoccerConfigTune (SOCCERTUNE_HEAR_RANGE));
+	mapVar["teams"] = strTeams;
+	mapVar["tactics"] = strTactics;
+	mapVar["range"] = szNum;
+	mapVar["cmdTactic"] = SoccerConfigText ("cmdTactic");
+	mapVar["cmdStart"] = SoccerConfigText ("cmdStart");
+	mapVar["cmdEnd"] = SoccerConfigText ("cmdEnd");
+	mapVar["cmdReset"] = SoccerConfigText ("cmdReset");
+	return mapVar;
+}
+
+void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
+{
+	const char *pszText;
+	std::string strMsg, strExplain;
+	int nInCourt = 0;
+
+	if ((pChar == NULL) || (pNpc == NULL) || (pChar->byNpcType != NPCTYPE_INIT)) {
+		return;
+	}
+	switch (StartByReception (pNpc, std::string ())) {
 	case SOCCER_START_OK:
 		pszText = "サッカーの試合を始めます。コートから離れて見ていてください。";
 		break;
@@ -1572,8 +1702,208 @@ void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
 		pszText = "いまは試合を始められません。";
 		break;
 	}
-	snprintf (szTmp, sizeof (szTmp), "%s@2", pszText);
-	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szTmp);
+	/* 先にコマンドの出し方の説明（設定の texts.talkExplain）、そのあと従来の結果の台詞 */
+	strExplain = SoccerConfigTextF ("talkExplain", TextVars ());
+	while ((strExplain.size () >= 2) && (strExplain[strExplain.size () - 2] == '@') &&
+		   ((strExplain[strExplain.size () - 1] == '0') || (strExplain[strExplain.size () - 1] == '2'))) {
+		strExplain.resize (strExplain.size () - 2);							/* 末尾の入力待ちの印は、続きがあるので外す */
+	}
+	strMsg = strExplain.empty () ? std::string () : strExplain + "@n";
+	strMsg += std::string (pszText) + "@2";
+	g_strLastTalk = strMsg;
+	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, strMsg.c_str ());
+}
+
+/* ========================================================================= */
+/* 受付の聞き取り（近くでの発言からコマンドを読んで実行し、受付が返事を発言する）*/
+/* ========================================================================= */
+
+/* 前後の空白・末尾の句読点（。！!.）を落とす */
+static std::string TrimSpeech(const char *pszSpeech)
+{
+	std::string str = pszSpeech ? pszSpeech : "";
+	static const char *const apszEdge[] = { " ", "\t", "\xE3\x80\x80", "\xE3\x80\x82", "\xEF\xBC\x81", "!", ".", NULL };
+	bool bCut = true;
+	int k;
+
+	while (bCut) {
+		bCut = false;
+		for (k = 0; apszEdge[k]; k ++) {
+			size_t n = strlen (apszEdge[k]);
+
+			while ((str.size () >= n) && (str.compare (str.size () - n, n, apszEdge[k]) == 0)) {
+				str.resize (str.size () - n);
+				bCut = true;
+			}
+			while ((str.size () >= n) && (str.compare (0, n, apszEdge[k]) == 0) && (k < 3)) {
+				str.erase (0, n);									/* 先頭は空白だけ落とす（句読点は落とさない） */
+				bCut = true;
+			}
+		}
+	}
+	return str;
+}
+
+int SoccerReceptionParseCommand(const char *pszSpeech, const std::vector<std::string> &aTeam, SoccerCommand &Cmd)
+{
+	std::string str = TrimSpeech (pszSpeech);
+	std::string strTactic = SoccerConfigText ("cmdTactic"), strStart = SoccerConfigText ("cmdStart");
+	std::string strEnd = SoccerConfigText ("cmdEnd"), strReset = SoccerConfigText ("cmdReset");
+	std::vector<size_t> aOrder;
+	size_t i, j;
+
+	Cmd = SoccerCommand ();
+	if (str.empty ()) {
+		return SOCCERCMD_NONE;
+	}
+	if ((str == strEnd) || (str == strReset)) {
+		Cmd.nKind = SOCCERCMD_END;
+		return Cmd.nKind;
+	}
+	if (str == strStart) {
+		Cmd.nKind = SOCCERCMD_START;
+		return Cmd.nKind;
+	}
+	/* チーム名の長いものから順に（短い名前が長い名前の前半でも取り違えない） */
+	for (i = 0; i < aTeam.size (); i ++) {
+		aOrder.push_back (i);
+	}
+	for (i = 0; i < aOrder.size (); i ++) {
+		for (j = i + 1; j < aOrder.size (); j ++) {
+			if (aTeam[aOrder[j]].size () > aTeam[aOrder[i]].size ()) {
+				std::swap (aOrder[i], aOrder[j]);
+			}
+		}
+	}
+	for (i = 0; i < aOrder.size (); i ++) {
+		const std::string &strName = aTeam[aOrder[i]];
+		std::string strRest;
+
+		if (strName.empty () || (str.compare (0, strName.size (), strName) != 0)) {
+			continue;
+		}
+		strRest = str.substr (strName.size ());
+		if (strRest == strStart) {
+			Cmd.nKind = SOCCERCMD_START;
+			Cmd.strTeam = strName;
+			return Cmd.nKind;
+		}
+		if ((strRest.size () > strTactic.size ()) && (strRest.compare (0, strTactic.size (), strTactic) == 0)) {
+			const SOCCERTACTIC *pT;
+
+			Cmd.nKind = SOCCERCMD_TACTIC;
+			Cmd.strTeam = strName;
+			Cmd.strTactic = strRest.substr (strTactic.size ());
+			while (!Cmd.strTactic.empty () && (Cmd.strTactic[0] == ' ')) {
+				Cmd.strTactic.erase (0, 1);
+			}
+			pT = SoccerTacticFindByName (Cmd.strTactic.c_str ());
+			Cmd.nTacticID = pT ? pT->nID : -1;
+			return Cmd.nKind;
+		}
+	}
+	return SOCCERCMD_NONE;
+}
+
+/* 話した人の近く（hearRange マス以内）の受付 NPC のうち、一番近いもの */
+static PCHARINFO FindHearingReception(PCHARINFO pChar)
+{
+	PCHARINFO pBest = NULL;
+	int i, nRange = (int)SoccerConfigTune (SOCCERTUNE_HEAR_RANGE), nBest = 0x7FFFFFFF;
+
+	for (i = 0; i < g_aCharInfo.GetSize (); i ++) {
+		PCHARINFO pNpc = g_aCharInfo[i];
+		int nDist;
+
+		if (!SoccerIsReceptionNpc (pNpc) || (pNpc->dwMapID != pChar->dwMapID) || !IsSameSpace (pChar, pNpc)) {
+			continue;
+		}
+		int nDX = abs ((int)pNpc->dwX - (int)pChar->dwX), nDY = abs ((int)pNpc->dwY - (int)pChar->dwY);
+
+		nDist = (nDX > nDY) ? nDX : nDY;
+		if ((nDist <= nRange) && (nDist < nBest)) {
+			nBest = nDist;
+			pBest = pNpc;
+		}
+	}
+	return pBest;
+}
+
+BOOL SoccerReceptionHear(PCHARINFO pChar, const char *pszSpeech)
+{
+	PCHARINFO pNpc;
+	std::vector<std::string> aName;
+	std::vector<SoccerTeam> aTeam;
+	SoccerCommand Cmd;
+	std::map<std::string, std::string> mapVar;
+	std::string strReply;
+	size_t i;
+	int t;
+
+	if ((pChar == NULL) || (pChar->byNpcType != NPCTYPE_INIT) || (pszSpeech == NULL) || (pszSpeech[0] == '\0') || (pszSpeech[0] == '@')) {
+		return FALSE;
+	}
+	if ((pNpc = FindHearingReception (pChar)) == NULL) {
+		return FALSE;
+	}
+	/* 指示の対象にできるチーム名：設定のチームと、今の試合のチーム */
+	aTeam = ConfiguredTeams ();
+	for (i = 0; i < aTeam.size (); i ++) {
+		aName.push_back (aTeam[i].strName);
+	}
+	if (g_Match.nState != SOCCERSTATE_IDLE) {
+		aName.push_back (g_Match.aTeam[0].strName);
+		aName.push_back (g_Match.aTeam[1].strName);
+	}
+	if (SoccerReceptionParseCommand (pszSpeech, aName, Cmd) == SOCCERCMD_NONE) {
+		return FALSE;
+	}
+	mapVar = TextVars ();
+	mapVar["team"] = Cmd.strTeam;
+	mapVar["tactic"] = Cmd.strTactic;
+	switch (Cmd.nKind) {
+	case SOCCERCMD_TACTIC:
+		if (g_Match.nState == SOCCERSTATE_IDLE) {
+			strReply = SoccerConfigTextF ("replyIdle", mapVar);
+			break;
+		}
+		/* 試合のチームのうち、名前が合う方（同じ名前なら先のチーム）。試合のチームでなければ、聞こえなかったことにする */
+		for (t = 0; t < 2; t ++) {
+			if (g_Match.aTeam[t].strName == Cmd.strTeam) {
+				break;
+			}
+		}
+		if (t >= 2) {
+			return FALSE;
+		}
+		if (Cmd.nTacticID < 0) {
+			strReply = SoccerConfigTextF ("replyTacticNone", mapVar);
+			break;
+		}
+		g_Match.aTeam[t].nTacticID = Cmd.nTacticID;					/* 選手は判断のたびに引くので、次の判断から変わる */
+		strReply = SoccerConfigTextF ("replyTactic", mapVar);
+		break;
+	case SOCCERCMD_START:
+		/* 試合中は作戦の切り替えだけ（開始は受け付けない） */
+		if (g_Match.nState != SOCCERSTATE_IDLE) {
+			strReply = SoccerConfigTextF ("replyBusy", mapVar);
+			break;
+		}
+		strReply = SoccerConfigTextF ((StartByReception (pNpc, Cmd.strTeam) == SOCCER_START_OK) ? "replyStart" : "replyStartFail", mapVar);
+		break;
+	case SOCCERCMD_END:
+		if (g_Match.nState == SOCCERSTATE_IDLE) {
+			strReply = SoccerConfigTextF ("replyIdle", mapVar);
+		} else if (SoccerMatchCanReset ()) {
+			ForceEnd (SOCCER_FORCED_RESET, NULL);					/* 受付に話しかけてのリセットと同じ条件（コートに人がいない・一定時間続いている） */
+			strReply = SoccerConfigTextF ("replyEnd", mapVar);
+		} else {
+			strReply = SoccerConfigTextF ("replyEndNg", mapVar);
+		}
+		break;
+	}
+	Speak (pNpc, strReply);
+	return TRUE;
 }
 
 /* ========================================================================= */
@@ -1683,6 +2013,21 @@ int SoccerMatchGetRestartRun(void)
 int SoccerMatchGetLastForcedEnd(void)
 {
 	return g_nLastForcedEnd;
+}
+
+void SoccerMatchSetCoinFix(int nCoin)
+{
+	g_nCoinFix = nCoin;
+}
+
+std::string SoccerReceptionGetLastTalk(void)
+{
+	return g_strLastTalk;
+}
+
+int SoccerMatchGetCoin(void)
+{
+	return g_Match.nCoin;
 }
 
 int SoccerMatchGetNoticeFlags(void)

@@ -370,6 +370,53 @@ soccercfg reuse ok=1 info=1 win=5 teams=0 tactic1=1
 soccercfg doc-default-tactics same=1
 soccercfg reuse stop type=0 active=0
 soccercfg cleanup count-same=1
+soccerhear default count=18 same=1 empty=0 cmd=作戦/試合/終了/リセット toss=コイントス 裏 あおが先攻です greet=よろしくお願いします/ありがとうございました reply=あかの作戦を守り重視型に変えました。 unknown-key=[]
+soccerhear explain-raw-vars-removed=1
+soccerhear parse [あか作戦守り重視型] -> tactic team=あか tactic=守り重視型 id=2
+soccerhear parse [あお作戦押し継ぎ型。] -> tactic team=あお tactic=押し継ぎ型 id=1
+soccerhear parse [  あか作戦 守り重視型 ] -> tactic team=あか tactic=守り重視型 id=2
+soccerhear parse [あか作戦ほげ] -> tactic team=あか tactic=ほげ id=-1
+soccerhear parse [あか作戦] -> none team= tactic= id=-1
+soccerhear parse [あかね作戦押し継ぎ型] -> tactic team=あかね tactic=押し継ぎ型 id=1
+soccerhear parse [きいろ作戦守り重視型] -> none team= tactic= id=-1
+soccerhear parse [試合] -> start team= tactic= id=-1
+soccerhear parse [あお試合] -> start team=あお tactic= id=-1
+soccerhear parse [あかね試合！] -> start team=あかね tactic= id=-1
+soccerhear parse [終了] -> end team= tactic= id=-1
+soccerhear parse [リセット] -> end team= tactic= id=-1
+soccerhear parse [リセットして] -> none team= tactic= id=-1
+soccerhear parse [こんにちは] -> none team= tactic= id=-1
+soccerhear parse [作戦守り重視型] -> none team= tactic= id=-1
+soccerhear parse [] -> none team= tactic= id=-1
+soccerhear parse [あか試合を始めて] -> none team= tactic= id=-1
+soccerhear bad unknown-key ng=1 reason=1
+soccerhear bad unknown-var ng=1 reason=1
+soccerhear bad unclosed-var ng=1 reason=1
+soccerhear bad word-brace ng=1 reason=1
+soccerhear bad word-long ng=1 reason=1
+soccerhear bad not-string ng=1 reason=1
+soccerhear bad same-word ng=1 reason=1
+soccerhear bad not-object ng=1 reason=1
+soccerhear bad array-nonempty ng=1 reason=1
+soccerhear bad hear-range ng=1 reason=1
+soccerhear bad total ng=10 reason=10 count-same=1
+soccerhear add ok=1 info=1 range=8 start=キックオフ tactic=の戦法 reply-default-kept=1 json-texts=1
+soccerhear parse-custom none,none,start,start,none,end,none,end,
+soccerhear reset one-ok=1 start-default=1 end-kept=1 all-ok=1 all-default=1 range-kept=8
+soccerhear json-roundtrip apply=1 same=1
+soccerhear idle heard=1 reply=いまは試合中ではありません。
+soccerhear ignore 00000 silent=1
+soccerhear range near(8)=1 far(9)=0 far-silent=1
+soccerhear start heard=1 state=1 reply=キックオフしますよ！ coin=1 kickoff=1 teams=あか/あお
+soccerhear in-match busy=1[いまは試合中です。] tactic-b=1[あおの作戦を押し継ぎ型に変えました。] tactic-a=1 tactics=2/1 none=1[あかにはほげという作戦はありません。（押し継ぎ型・守り重視型）] other-team=0 silent=1
+soccerhear greet ticks=27 state=2 toss=[うらが出ました。あおから] p00=[あか、いきます！] p12=[あお、いきます！]
+soccerhear end early=1[いまは中断できません。コートに人がいなくなって、しばらくすると中断できます。] state=1 late=1 state-before=5 reply=[試合を中断しました。] state-after=0 forced=3
+soccerhear end-idle reply=いまは試合中ではありません。
+soccerhear start-team heard=1 teams=あお/あか coin=0 kickoff=0
+soccerhear toss-heads toss=[おもてが出ました。あおから]
+soccerhear finish ticks=157 state=7 p00=[またね]
+soccerhear talk cap=1 explain=1 page=1 result=1 order=1 state=1 range=1 teams=1 tactics=1 end2=1
+soccerhear cleanup count-same=1 range=5
 env restored chars=1 save=1
 == SOCCER REAL MAP ==
 real enter reception-on-path start=0 ticks=33 state=2 via-gate=1 on-reception=0 natural=1

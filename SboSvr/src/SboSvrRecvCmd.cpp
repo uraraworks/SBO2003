@@ -5132,6 +5132,11 @@ void RecvDataProcSPEECH(PBYTE pData, DWORD dwDataSize)
 	pChar->byFlg |= CHARINFOFLG_SPEECH;
 	pChar->bySpeechFlg = pPara->byType;
 
+	/* サッカー受付（台詞が「@s」）の近くでの通常の発言は、受付が聞き取る（コマンドなら実行して、受付が返事を発言する） */
+	if (pPara->byType == SPEECHCMD_AROUND) {
+		SoccerReceptionHear (pChar, pszTmp);
+	}
+
 	/* 発言内容の設定？ */
 	if (pPara->byType == SPEECHCMD_SPEECHEDIT) {
 		SAFE_DELETE_ARRAY (pChar->pszNpcSpeech);

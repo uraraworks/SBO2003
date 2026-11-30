@@ -104,6 +104,9 @@ extern void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic);			/* 組�
 extern int  SoccerTacticLoad(const std::vector<SOCCERTACTIC> &aTactic);			/* 表を丸ごと入れ替える（役割の無い作戦・番号が負の作戦は捨てる。戻り値＝読めた数）。読み込み前は既定が入っている */
 extern const SOCCERTACTIC *SoccerTacticGet(int nID);							/* 最新の表から引く（無ければ NULL。次に Load するまで有効） */
 extern const SOCCERTACTIC *SoccerTacticFirst(void);								/* 表の先頭（空なら NULL。引く番号が表に無い時の代わり） */
+extern const SOCCERTACTIC *SoccerTacticFindByName(const char *pszName);			/* 名前（strName）が同じ作戦を引く（表の並びで最初の 1 つ。無ければ NULL。受付の「作戦<名前>」の聞き取り用） */
+extern int  SoccerTacticCount(void);											/* 表の作戦の数 */
+extern const SOCCERTACTIC *SoccerTacticAt(int nIndex);							/* 表の nIndex 番目（範囲外は NULL） */
 
 /* 部品の名前（データ API・設定の JSON で使う名前。未知の名前は -1 / NULL） */
 extern const char *SoccerCondName(int nType);									/* SCOND_* → 名前（範囲外は NULL） */
