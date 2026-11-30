@@ -43,6 +43,7 @@ typedef struct _PBSAMPLE {
 	DWORD		dwTime;						/* 届いた時刻 */
 	int			nX, nY;
 	BYTE		byPhase, byAngL, byAngR;
+	BYTE		byRamp;						/* ランプの中（球は描かない・補間しない） */
 } PBSAMPLE;
 
 typedef struct _PBVIEW {
@@ -55,7 +56,7 @@ typedef struct _PBVIEW {
 	PinballTable			Tbl;			/* Shape から作った盤（描画が使う。先読みの Sim は自分の分を持つ） */
 	int						nArt;			/* 絵のセット番号（0〜PBI_ART_MAX） */
 	DWORD					dwOverTime;		/* 本人のゲームオーバーを受けた時刻（0=なし） */
-	DWORD					dwFlashTime[PB_FLASH_BITS];	/* 当たった印を受けた時刻（バンパー・ターゲット・狙い的の順） */
+	DWORD					dwFlashTime[PB_FLASH_BITS];	/* 当たった印を受けた時刻（バンパー・ターゲット・狙い的・ランプの入口の順） */
 	/* 本人の先読み */
 	PinballGame				Sim;			/* 先読みの状態 */
 	BOOL					bSim;			/* Sim が使える */
@@ -131,6 +132,12 @@ static void SimFromState(PinballGame *pG, const CMDPARA_PINBALLSTATE &St, const 
 	pG->nY = St.nBallY;
 	pG->nVx = St.sVx;
 	pG->nVy = St.sVy;
+	if (St.byHeld & PB_HELD_RAMP) {
+		/* ランプの中：球は止まっていて、残りステップ数が sVx に入っている（common/TypedefCommon.h） */
+		pG->nRamp = (St.sVx > 0) ? ((St.sVx > PB_RAMP_STEPS) ? PB_RAMP_STEPS : St.sVx) : 1;
+		pG->nRampNo = (St.byHeld & PB_HELD_RAMP_R) ? 1 : 0;
+		pG->nVx = pG->nVy = 0;
+	}
 	pG->nAngL = St.byAngL;
 	pG->nAngR = St.byAngR;
 	pG->bHoldL = (St.byHeld & 1) ? 1 : 0;
@@ -269,11 +276,23 @@ static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
 				S.aTargetY[i] = Sh.awTargetY[i];
 			}
 			/* 狙い的（古いサーバーの形には付いていない。その時は既定の位置のまま） */
-			if (dwShapeSize >= sizeof (CMDPARA_PINBALLSHAPE)) {
+			if (dwShapeSize >= PINBALLSHAPE_AIM_SIZE) {
 				for (i = 0; i < PB_SHAPE_AIMS; i ++) {
 					S.aAimX1[i] = Sh.awAimX1[i];
 					S.aAimX2[i] = Sh.awAimX2[i];
 					S.aAimY[i] = Sh.awAimY[i];
+				}
+			}
+			/* ランプ（狙い的までのサーバーの形には付いていない。その時は既定の値のまま） */
+			if (dwShapeSize >= sizeof (CMDPARA_PINBALLSHAPE)) {
+				for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
+					S.aRampX1[i] = Sh.awRampX1[i];
+					S.aRampX2[i] = Sh.awRampX2[i];
+					S.aRampY[i] = Sh.awRampY[i];
+					S.aRampOx[i] = Sh.awRampOx[i];
+					S.aRampOy[i] = Sh.awRampOy[i];
+					S.aRampVx[i] = Sh.asRampVx[i];
+					S.aRampVy[i] = Sh.asRampVy[i];
 				}
 			}
 			nArt = PbiClampInt (Sh.byArt, 0, PBI_ART_MAX);
@@ -357,6 +376,7 @@ void RecvDataProcPINBALLSTATE(PBYTE pData, DWORD dwDataSize)
 			pView->aHist[pView->nHist].byPhase = pPara->byPhase;
 			pView->aHist[pView->nHist].byAngL = pPara->byAngL;
 			pView->aHist[pView->nHist].byAngR = pPara->byAngR;
+			pView->aHist[pView->nHist].byRamp = (BYTE)((pPara->byHeld & PB_HELD_RAMP) ? 1 : 0);
 			pView->nHist ++;
 		}
 		break;
@@ -528,8 +548,9 @@ static void Interpolate(PBVIEW *pView, DWORD dwNow, PPINBALLDRAW pOut)
 	pOut->nAngR = pView->aHist[nOld].byAngR;
 	pOut->nBallX = pView->aHist[nOld].nX;
 	pOut->nBallY = pView->aHist[nOld].nY;
-	pOut->bBallShow = (pView->aHist[nOld].byPhase == PB_PHASE_PLAY) || (pView->aHist[nOld].byPhase == PB_PHASE_READY);
-	if ((nOld + 1 < pView->nHist) && (pView->aHist[nOld].byPhase == PB_PHASE_PLAY) && (pView->aHist[nOld + 1].byPhase == PB_PHASE_PLAY)) {
+	pOut->bBallShow = ((pView->aHist[nOld].byPhase == PB_PHASE_PLAY) || (pView->aHist[nOld].byPhase == PB_PHASE_READY)) && !pView->aHist[nOld].byRamp;		/* ランプの中の球は描かない */
+	if ((nOld + 1 < pView->nHist) && (pView->aHist[nOld].byPhase == PB_PHASE_PLAY) && (pView->aHist[nOld + 1].byPhase == PB_PHASE_PLAY) &&
+		!pView->aHist[nOld].byRamp && !pView->aHist[nOld + 1].byRamp) {
 		const PBSAMPLE &A = pView->aHist[nOld], &B = pView->aHist[nOld + 1];
 		int nSpan = (int)(B.dwTime - A.dwTime), nT = (int)(dwRt - A.dwTime);
 		int dx = B.nX - A.nX, dy = B.nY - A.nY;
@@ -695,7 +716,7 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 	PBVIEW *pView;
 	DWORD dwNow = timeGetTime ();
 	int i;
-	BOOL bPlay = FALSE, bReady = FALSE;
+	BOOL bPlay = FALSE, bReady = FALSE, bRamp = FALSE;
 
 	if ((nIdx < 0) || (nIdx >= PINBALL_VIEW_MAX) || (g_byGameState != GAMESTATE_MOVE)) {
 		return FALSE;
@@ -758,9 +779,11 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 		SimAdvance (pView, dwNow);
 		pOut->nBallX = pView->Sim.nX + pView->nOffX;
 		pOut->nBallY = pView->Sim.nY + pView->nOffY;
-		pOut->bBallShow = (pView->Sim.nPhase == PB_PHASE_PLAY) || (pView->Sim.nPhase == PB_PHASE_READY);
+		pOut->bBallShow = ((pView->Sim.nPhase == PB_PHASE_PLAY) || (pView->Sim.nPhase == PB_PHASE_READY)) && (pView->Sim.nRamp == 0);		/* ランプの中の球は描かない */
 		bPlay = (pView->Sim.nPhase == PB_PHASE_PLAY);
 		bReady = (pView->Sim.nPhase == PB_PHASE_READY);
+		bRamp = (pView->Sim.nRamp > 0);
+		if (bRamp) pOut->nInRamp = pView->Sim.nRampNo + 1;
 		pOut->nAngL = pView->Sim.nAngL;
 		pOut->nAngR = pView->Sim.nAngR;
 		pOut->nTargetMask = pView->Sim.nTargetMask;
@@ -771,8 +794,10 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 		pOut->nCharge = (pView->St.byHeld & 4) ? pView->St.byCharge : 0;
 		bPlay = (pView->St.byPhase == PB_PHASE_PLAY);
 		bReady = (pView->St.byPhase == PB_PHASE_READY);
+		bRamp = (pView->St.byHeld & PB_HELD_RAMP) ? TRUE : FALSE;
+		if (bRamp) pOut->nInRamp = (pView->St.byHeld & PB_HELD_RAMP_R) ? 2 : 1;
 	}
 	SpringUpdate (pView, pOut, dwNow, bReady);
-	CamUpdate (pView, pOut, dwNow, pOut->bBallShow && bPlay);
+	CamUpdate (pView, pOut, dwNow, (pOut->bBallShow || bRamp) && bPlay);		/* ランプの中（球を描かない間）も窓は球の位置のまま */
 	return TRUE;
 }

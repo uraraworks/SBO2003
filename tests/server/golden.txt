@@ -3039,7 +3039,7 @@ pinboard legacy B ask talk=1 seated=0
 pinboard legacy B yes-once seated=1
 pinboard legacy versus gravityA=4 gravityB=6 vsA=1 vsB=1
 pinboard first-board seated=1 gravity=7
-pinboard load ok=1 count=3 info=0,9999,1 name=もり,ゆうれい,うみ ver=5
+pinboard load ok=1 count=3 info=0,9999,1 name=もり,ゆうれい,うみ ver=6
 pinboard api add ok=1 get=1,1,1 size=1
 pinboard api bad9=1 ref=1 name=1 self=1
 pinboard api after count=1 info0=0 name=もり

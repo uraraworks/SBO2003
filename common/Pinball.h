@@ -66,7 +66,7 @@
 #define PB_SCORE_TARGET		(300)		/* 既定：ターゲットの得点 */
 #define PB_SCORE_BONUS		(1000)		/* 既定：ターゲットを全部倒した時のボーナス */
 #define PB_BALLS_MAX		(9)			/* 球数の上限（帯に並べて描ける数） */
-#define PB_PHYSICS_VER		(4)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
+#define PB_PHYSICS_VER		(5)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
 #define PB_CFG_MS_MAX		(60000)		/* ボールセーブ・コンボの時間の上限(ミリ秒) */
 #define PB_CFG_SCORE_MAX	(60000)		/* 得点の設定の上限 */
 #define PB_STALL_MS			(5000)		/* 球がほとんど動かないままこの時間たつと、軽く弾いて救う */
@@ -78,6 +78,11 @@
 #define PB_AIMS				(PB_UPPER ? 2 : 0)	/* 狙い的（フリッパーから狙って、バンパーを通らずに当てる中段の的）。0 が左・1 が右。当てると倒れて通り抜けられ、フリッパーで打ち返すたびに起き上がる（ボーナスには数えない）。盤が低い時は無し */
 #define PB_TARGET_ALL		((1u << PB_TARGETS) - 1)	/* nTargetMask のうち、ボーナスに数えるターゲットのビット（狙い的はこの上のビット） */
 #define PB_AIM_SCORE_MUL	(2)			/* 狙い的の得点＝ターゲットの得点の何倍（狙って当てたぶん高め。既定 300×2＝600） */
+#define PB_RAMPS			(PB_UPPER ? 2 : 0)	/* ランプ（壁ぎわの入口に入った球を、決まった時間のあと盤の中ほどの出口から決まった速さで出す仕掛け）。0 が左・1 が右。盤が低い時は無し */
+#define PB_RAMP_STEPS		(40)		/* ランプの中にいるステップ数（40 ステップ＝約 0.33 秒。127 以下。通信は 7 ビットで送る） */
+#define PB_RAMP_IN_R		(PB_BALL_R)	/* 入口に入る範囲：球の中心が入口の横線から縦にこの距離（球の半径）以内で、横は線の両端の間 */
+#define PB_RAMP_SCORE_NUM	(5)			/* ランプの得点＝ターゲットの得点の 5/3 倍（既定 300×5/3＝500） */
+#define PB_RAMP_SCORE_DEN	(3)
 #define PB_BUMPERS			(PB_UPPER ? 9 : 4)	/* 0〜2 が下側、3〜5 が上側（アーチの下）、6・7 が中ほど。最後の 1 つ（8。盤が低い時は 3）はフリッパーの上の真ん中（真ん中へ真っすぐ落ちるのを横へ散らす） */
 #define PB_TRIG				(1024)		/* sin/cos の表の 1.0 */
 #define PB_NORM				(1024)		/* 法線ベクトルの 1.0 */
@@ -101,10 +106,16 @@ enum {
 #define PB_EV_FLIPHIT		(0x100)		/* フリッパーで打ち返した */
 #define PB_EV_WALL			(0x200)		/* 壁・アーチに当たった */
 #define PB_EV_STALL			(0x400)		/* 動かない球を救った */
-/* 当たった印（nFlash）のビット。0〜PB_BUMPERS-1 がバンパー、PB_BUMPERS〜 がターゲット（PB_TARGETS 個）、その次が狙い的（PB_AIMS 個）。
-   通信では下位 16 ビットが wFlash、それより上のビットは byHeld の bit3〜（PB_FLASH_HELD_SHIFT）で送る */
-#define PB_FLASH_BITS		(PB_BUMPERS + PB_TARGETS + PB_AIMS)	/* 当たった印のビット数 */
+#define PB_EV_RAMP			(0x800)		/* ランプの入口に入った（出口から出る時は返さない） */
+/* 当たった印（nFlash）のビット。0〜PB_BUMPERS-1 がバンパー、PB_BUMPERS〜 がターゲット（PB_TARGETS 個）、その次が狙い的（PB_AIMS 個）、その次がランプの入口（PB_RAMPS 個）。
+   通信では下位 16 ビットが wFlash、それより上のビットは byHeld の bit3〜（PB_FLASH_HELD_SHIFT）で送る（17 ビット目〜19 ビット目の 3 ビットまで。bit6・7 は下のランプの印） */
+#define PB_FLASH_BITS		(PB_BUMPERS + PB_TARGETS + PB_AIMS + PB_RAMPS)	/* 当たった印のビット数 */
+#define PB_FLASH_RAMP0		(PB_BUMPERS + PB_TARGETS + PB_AIMS)	/* ランプ 0（左）の入口の印のビット。ランプ k は PB_FLASH_RAMP0 + k */
 #define PB_FLASH_HELD_SHIFT	(3)			/* 当たった印の 16 ビット目以降は、byHeld のこのビットから順に入れる（byHeld の bit0〜2 は既存の用途。古いクライアントは bit3 以上を読まない） */
+/* ランプの中にいる間の通信（CMDPARA_PINBALLSTATE）：byHeld の bit6 が「ランプの中」・bit7 が右のランプ、残りステップ数を sVx に入れて送る（球は止まっているので速度は 0 扱い）。
+   状態の構造体は大きさを変えられない（直後の盤の形の位置が変わって古いクライアントが読み違える）ので、使っていないビットと速度の欄を使う。古いクライアントは bit6・7 を読まない */
+#define PB_HELD_RAMP		(0x40)		/* byHeld：ランプの中（sVx が残りステップ数） */
+#define PB_HELD_RAMP_R		(0x80)		/* byHeld：ランプの中で、右のランプ（ランプ 1） */
 
 /* ========================================================================= */
 /* 整数の計算																 */
@@ -202,6 +213,7 @@ typedef struct _PBCIRCLE {
 #define PB_SHAPE_BUMPERS	(9)			/* 配置を持つバンパーの数（盤が低い時は、0〜2 と最後の 8 だけを使う） */
 #define PB_SHAPE_TARGETS	(6)			/* 配置を持つターゲットの数（盤が低い時は 0〜2 だけ） */
 #define PB_SHAPE_AIMS		(2)			/* 配置を持つ狙い的の数（0=左・1=右。盤が低い時は無し） */
+#define PB_SHAPE_RAMPS		(2)			/* 配置を持つランプの数（0=左・1=右。盤が低い時は無し） */
 /* 物理の範囲（最小, 最大）。既定は右の括弧 */
 #define PB_SH_GRAVITY_MIN	(1)			/* 重力（1 ステップあたり、下向き）。既定 PB_GRAVITY */
 #define PB_SH_GRAVITY_MAX	(20)
@@ -213,6 +225,7 @@ typedef struct _PBCIRCLE {
 #define PB_SH_LAUNCH_MAX	(150)
 #define PB_SH_VMAX_MIN		(300)		/* 球の速さの上限（打ち出しレーンの中以外）。既定 PB_VMAX */
 #define PB_SH_VMAX_MAX		(1500)
+#define PB_SH_RAMPV_MAX		(900)		/* ランプの出口の速さ（横・縦それぞれ -900〜+900。1 ステップあたり。縦の負が上向き） */
 /* 配置の範囲（設計座標）。バンパーは円が左の壁・レーンの仕切りをはみ出さない x、ターゲットは線の太さが仕切りをはみ出さない x。
    y は、アーチの上の方〜フリッパーの手前（既定の一番下のバンパー・ターゲットまで）。打ち出しレーンやフリッパーの上に重ならない */
 #define PB_SH_BX_MIN		(PB_WALL_L + 9)
@@ -241,6 +254,9 @@ struct PinballShape {
 	int		aBumperX[PB_SHAPE_BUMPERS], aBumperY[PB_SHAPE_BUMPERS];		/* バンパーの中心（設計座標。y は盤の上端からのドット） */
 	int		aTargetX1[PB_SHAPE_TARGETS], aTargetX2[PB_SHAPE_TARGETS], aTargetY[PB_SHAPE_TARGETS];	/* ターゲット（横線）の両端の x と y */
 	int		aAimX1[PB_SHAPE_AIMS], aAimX2[PB_SHAPE_AIMS], aAimY[PB_SHAPE_AIMS];	/* 狙い的（横線）の両端の x と y（版 5） */
+	int		aRampX1[PB_SHAPE_RAMPS], aRampX2[PB_SHAPE_RAMPS], aRampY[PB_SHAPE_RAMPS];	/* ランプの入口（横線）の両端の x と y（版 6） */
+	int		aRampOx[PB_SHAPE_RAMPS], aRampOy[PB_SHAPE_RAMPS];			/* ランプの出口（球が出る点。設計座標）（版 6） */
+	int		aRampVx[PB_SHAPE_RAMPS], aRampVy[PB_SHAPE_RAMPS];			/* 出口から出る球の速度（1 ステップあたりの 1/256 ドット。縦の負が上向き）（版 6） */
 
 	void SetDefault(void)
 	{
@@ -271,11 +287,21 @@ struct PinballShape {
 			aTargetX2[i] = 44 + 38 * (i % 3);
 			aTargetY[i] = (i < 3) ? (130 + PB_YOFS) : 150;
 		}
-		/* 狙い的 0=左・1=右（中段。「狙い的の置き場所」は docs/pinball.md） */
+		/* 狙い的 0=左・1=右（ランプの出口の真上。「狙い的の置き場所」は docs/pinball.md） */
 		for (i = 0; i < PB_SHAPE_AIMS; i ++) {
-			aAimX1[i] = (i == 0) ? 8 : 91;
-			aAimX2[i] = (i == 0) ? 56 : 139;
-			aAimY[i] = 336;
+			aAimX1[i] = (i == 0) ? 30 : 90;
+			aAimX2[i] = (i == 0) ? 70 : 127;		/* 右はレーンの仕切り（x=141）との間をボールの直径より広く空ける（挟まらない）ため、鏡の 130 より 3 狭い */
+			aAimY[i] = 224;
+		}
+		/* ランプ 0=左・1=右（入口は壁ぎわ、出口は盤の中ほど。左右は鏡。「ランプ」は docs/pinball.md） */
+		for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
+			aRampX1[i] = (i == 0) ? 8 : 94;
+			aRampX2[i] = (i == 0) ? 53 : 139;		/* 右は 147-左（盤の遊ぶ場所の真ん中 73.5 での鏡）。右端はレーンの仕切りの手前（PB_SH_TX_MAX）まで */
+			aRampY[i] = 330;
+			aRampOx[i] = (i == 0) ? 50 : 110;
+			aRampOy[i] = 250;
+			aRampVx[i] = (i == 0) ? 60 : -60;
+			aRampVy[i] = -420;
 		}
 	}
 	/* 範囲に丸める（外から来た値・保存データを、そのまま使っても壊れないように）。x・y の範囲は PB_SH_BX_MIN〜PB_SH_Y_MAX */
@@ -312,6 +338,18 @@ struct PinballShape {
 				int nTmp = aAimX1[i]; aAimX1[i] = aAimX2[i]; aAimX2[i] = nTmp;
 			}
 			aAimY[i] = PbClampI (aAimY[i], PB_SH_Y_MIN, PB_SH_Y_MAX);
+		}
+		for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
+			aRampX1[i] = PbClampI (aRampX1[i], PB_SH_TX_MIN, PB_SH_TX_MAX);
+			aRampX2[i] = PbClampI (aRampX2[i], PB_SH_TX_MIN, PB_SH_TX_MAX);
+			if (aRampX1[i] > aRampX2[i]) {
+				int nTmp = aRampX1[i]; aRampX1[i] = aRampX2[i]; aRampX2[i] = nTmp;
+			}
+			aRampY[i] = PbClampI (aRampY[i], PB_SH_Y_MIN, PB_SH_Y_MAX);
+			aRampOx[i] = PbClampI (aRampOx[i], PB_SH_BX_MIN, PB_SH_BX_MAX);
+			aRampOy[i] = PbClampI (aRampOy[i], PB_SH_Y_MIN, PB_SH_Y_MAX);
+			aRampVx[i] = PbClampI (aRampVx[i], -PB_SH_RAMPV_MAX, PB_SH_RAMPV_MAX);
+			aRampVy[i] = PbClampI (aRampVy[i], -PB_SH_RAMPV_MAX, PB_SH_RAMPV_MAX);
 		}
 	}
 };
@@ -528,6 +566,8 @@ struct PinballGame {
 	int				nComboSteps;		/* コンボが切れるまでの残りステップ */
 	int				nSaveSteps;			/* ボールセーブの残りステップ（0=なし） */
 	int				bSaved;				/* この球はボールセーブを使った */
+	int				nRamp;				/* ランプの中に残りのステップ数（0=ランプの中ではない。0 でない間は球の位置・速度が凍結し、重力・衝突・フリッパー・はまりの検出が止まる） */
+	int				nRampNo;			/* ランプの中の時、どのランプか（0=左・1=右。出口を決める） */
 	int				nStall;				/* 球がほとんど動かない状態が続いたステップ数 */
 	int				nTrapSteps;			/* 球が小さな範囲から出ず、打ち返されもしない状態が続いたステップ数（0=数えていない） */
 	int				nTrapMinX, nTrapMaxX, nTrapMinY, nTrapMaxY;	/* その間に球が通った範囲 */
@@ -578,6 +618,7 @@ struct PinballGame {
 		nSaveSteps = 0;
 		nStall = 0;
 		nTrapSteps = 0;
+		nRamp = 0;
 	}
 	void SetFlipper(int bRight, int bHold)
 	{
@@ -602,6 +643,7 @@ struct PinballGame {
 		nSaveSteps = (bSaved || (bVs && (nBallNo > 0))) ? 0 : (Cfg.nSaveMs * PB_STEP_HZ / 1000);
 		nStall = 0;
 		nTrapSteps = 0;
+		nRamp = 0;
 		return 1;
 	}
 	/* 打ち出しの強さ（0〜100 ％。見た目の目盛り用） */
@@ -792,6 +834,20 @@ inline int PinballGame::Step(void)
 	if (nSaveSteps > 0) {
 		nSaveSteps --;
 	}
+	/* ランプの中：球は入口の位置で止まっている（重力・衝突・バンパー・フリッパー・はまり・穴に落ちる判定を全部止める）。
+	   残りが 0 になったら、出口へ置いて出口の速度を与える（出口の速度のまま次のステップから普通に動く） */
+	if (nRamp > 0) {
+		nRamp --;
+		nStall = 0;
+		nTrapSteps = 0;
+		if (nRamp == 0) {
+			nX = PbX (T.Shape.aRampOx[nRampNo]);
+			nY = PbY (T.Shape.aRampOy[nRampNo]);
+			nVx = T.Shape.aRampVx[nRampNo];
+			nVy = T.Shape.aRampVy[nRampNo];
+		}
+		return 0;
+	}
 	nVy += T.Shape.nGravity;
 	LimitSpeed ();
 	/* サブステップ：1 回の移動が球の半径の半分以下になるように分ける（すり抜け防止） */
@@ -874,6 +930,19 @@ inline int PinballGame::Step(void)
 		if (CollideFlipper (T, 0, nPrevL)) nHitL = 1;
 		if (CollideFlipper (T, 1, nPrevR)) nHitR = 1;
 		LimitSpeed ();
+	}
+	/* ランプの入口：球の中心が入口の横線の PB_RAMP_IN_R 以内（横は線の両端の間）に、上向きに（nVy < 0）入ったら、ランプの中へ（得点・コンボ・印）。位置はそのまま、速度は 0 に止める。
+	   下向きに通る球は入らない（壁ぎわの通路を落ちてきた球がまた入口に入って、出口から出ては落ちてくる、を何度も繰り返す無限ループになるため） */
+	for (i = 0; (i < PB_RAMPS) && (nVy < 0); i ++) {
+		if ((nX >= PbX (T.Shape.aRampX1[i])) && (nX <= PbX (T.Shape.aRampX2[i])) && (abs (nY - PbY (T.Shape.aRampY[i])) <= PB_RAMP_IN_R)) {
+			nRamp = PB_RAMP_STEPS;
+			nRampNo = i;
+			nVx = nVy = 0;
+			nStall = 0;
+			nTrapSteps = 0;
+			nEv |= AddHit (Cfg.nScoreTarget * PB_RAMP_SCORE_NUM / PB_RAMP_SCORE_DEN, PB_EV_RAMP, PB_FLASH_RAMP0 + i);
+			break;
+		}
 	}
 	if (nHitL || nHitR) {
 		nEv |= PB_EV_FLIPHIT;

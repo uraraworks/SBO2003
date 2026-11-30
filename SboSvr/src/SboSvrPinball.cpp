@@ -460,7 +460,7 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 	Head.byAngR		= (BYTE)g.nAngR;
 	Head.byHeld		= (BYTE)((g.bHoldL ? 1 : 0) | (g.bHoldR ? 2 : 0) | ((bRep ? Table.Rep.bCharging : Table.bCharging) ? 4 : 0));
 	if (bFlash) {
-		Head.byHeld |= (BYTE)(((g.nFlash >> 16) & 0x1F) << PB_FLASH_HELD_SHIFT);		/* 当たった印の 17 ビット目以降（wFlash に入りきらない分。狙い的 1 つ目から） */
+		Head.byHeld |= (BYTE)(((g.nFlash >> 16) & ((1u << (PB_FLASH_BITS - 16)) - 1)) << PB_FLASH_HELD_SHIFT);		/* 当たった印の 17 ビット目以降（wFlash に入りきらない分。狙い的 1 つ目から。ランプの印まで） */
 	}
 	Head.byCharge	= (BYTE)(bRep ? Table.Rep.ChargePercent () : Table.bCharging ? PinballGame::ChargePercent ((int)(g_dwTime - Table.dwChargeStart)) : 0);
 	Head.bySave		= (BYTE)((g.nSaveSteps + PB_STEP_HZ - 1) / PB_STEP_HZ);
@@ -468,6 +468,12 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 	Head.nBallY		= g.nY;
 	Head.sVx		= (short)g.nVx;
 	Head.sVy		= (short)g.nVy;
+	if (g.nRamp > 0) {
+		/* ランプの中：球は止まっているので、残りステップ数を sVx に入れ、byHeld に印を付ける（古いクライアントは読まない） */
+		Head.byHeld |= (BYTE)(PB_HELD_RAMP | (g.nRampNo ? PB_HELD_RAMP_R : 0));
+		Head.sVx = (short)g.nRamp;
+		Head.sVy = 0;
+	}
 	Head.dwScore	= g.dwScore;
 	Head.dwNpc		= Table.dwNpc;
 	Head.dwStep		= g.dwStep;
@@ -543,6 +549,15 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 			Sh.awAimX1[i] = (WORD)S.aAimX1[i];
 			Sh.awAimX2[i] = (WORD)S.aAimX2[i];
 			Sh.awAimY[i] = (WORD)S.aAimY[i];
+		}
+		for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
+			Sh.awRampX1[i] = (WORD)S.aRampX1[i];
+			Sh.awRampX2[i] = (WORD)S.aRampX2[i];
+			Sh.awRampY[i] = (WORD)S.aRampY[i];
+			Sh.awRampOx[i] = (WORD)S.aRampOx[i];
+			Sh.awRampOy[i] = (WORD)S.aRampOy[i];
+			Sh.asRampVx[i] = (short)S.aRampVx[i];
+			Sh.asRampVy[i] = (short)S.aRampVy[i];
 		}
 		aBuf.resize (sizeof (Head) + sizeof (Sh));
 		memcpy (&aBuf[sizeof (Head)], &Sh, sizeof (Sh));
@@ -913,7 +928,7 @@ static BOOL HandleEvents(int nTable, int nEv)
 		return FALSE;
 	}
 	/* 得点・球・状態が変わった時はすぐ送る */
-	if (nEv & (PB_EV_BUMPER | PB_EV_TARGET | PB_EV_BONUS | PB_EV_DRAIN | PB_EV_LAUNCH | PB_EV_NEXT | PB_EV_SAVE | PB_EV_STALL)) {
+	if (nEv & (PB_EV_BUMPER | PB_EV_TARGET | PB_EV_RAMP | PB_EV_BONUS | PB_EV_DRAIN | PB_EV_LAUNCH | PB_EV_NEXT | PB_EV_SAVE | PB_EV_STALL)) {
 		SendTable (nTable, PINBALLSTATE_FULL);
 	}
 	return TRUE;
@@ -1682,7 +1697,7 @@ static void ReplayProc(int nTable)
 
 		Table.dwLastTick = g_dwTime;
 		nEv = Table.Rep.Update (dwDt);
-		if ((nEv & (PB_EV_BUMPER | PB_EV_TARGET | PB_EV_BONUS | PB_EV_DRAIN | PB_EV_LAUNCH | PB_EV_NEXT | PB_EV_SAVE | PB_EV_STALL | PB_EV_OVER)) ||
+		if ((nEv & (PB_EV_BUMPER | PB_EV_TARGET | PB_EV_RAMP | PB_EV_BONUS | PB_EV_DRAIN | PB_EV_LAUNCH | PB_EV_NEXT | PB_EV_SAVE | PB_EV_STALL | PB_EV_OVER)) ||
 			((DWORD)(g_dwTime - Table.dwLastSend) >= PINBALL_SEND_MS)) {
 			SendTable (nTable, PINBALLSTATE_FULL);
 		}

@@ -1025,6 +1025,29 @@ static void PbDrawAims(HDC hDC, const PINBALLDRAW &D, const PinballTable &T, int
 	}
 }
 
+/* ランプ（壁ぎわの入口から球が盤の中ほどの出口へ運ばれる仕掛け。盤の絵には描かれていないので、差し替え絵があっても図形で重ねて描く。docs/pinball-art.md）。
+   入口は橙色の横線（両端に丸）。球が入った直後と、球がランプの中にいる間は白く光る。ランプの中の球は描かない（入口の光だけが残る）。
+   出口は小さな上向きの矢印（球が中にいる間は明るい） */
+static void PbDrawRamps(HDC hDC, const PINBALLDRAW &D, const PinballTable &T, int sx, int ty0)
+{
+	int i;
+
+	for (i = 0; i < PB_RAMPS; i ++) {
+		BOOL bFlash = (D.dwFlashAge[PB_FLASH_RAMP0 + i] < PINBALL_FLASH_MS) || (D.nInRamp == i + 1);
+		int x1 = sx + PbPx (PbX (T.Shape.aRampX1[i])), x2 = sx + PbPx (PbX (T.Shape.aRampX2[i])), y = ty0 + PbPx (PbY (T.Shape.aRampY[i]));
+		int ox = sx + PbPx (PbX (T.Shape.aRampOx[i])), oy = ty0 + PbPx (PbY (T.Shape.aRampOy[i]));
+		COLORREF clIn = bFlash ? RGB (255, 255, 255) : RGB (255, 170, 60);
+		COLORREF clOut = (D.nInRamp == i + 1) ? RGB (255, 235, 160) : RGB (140, 100, 50);
+
+		PbLine (hDC, x1, y, x2, y, 3, clIn);
+		PbFillCircle (hDC, x1, y, 3, clIn);
+		PbFillCircle (hDC, x2, y, 3, clIn);
+		PbLine (hDC, ox, oy + 3, ox, oy - 4, 2, clOut);					/* 出口：上向きの矢印 */
+		PbLine (hDC, ox - 3, oy - 1, ox, oy - 5, 2, clOut);
+		PbLine (hDC, ox + 3, oy - 1, ox, oy - 5, 2, clOut);
+	}
+}
+
 static void PbDrawSpring(HDC hDC, const PINBALLDRAW &D, int sx, int sy, int ty0, CImg32 *pParts, const int nScrL, const int nScrT, const int nScrR, const int nScrB)
 {
 	const PinballTable &T = D.pTbl ? *D.pTbl : PinballGetTable ();		/* 台ごとの盤（盤の形が台ごとに違っても、サーバーと同じ形で描く） */
@@ -1139,6 +1162,7 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 				PbArtBlt (pArtParts, nCellX, PBART_TARGET_Y, PBART_TARGET_W, PBART_TARGET_H, cx - PBART_TARGET_W / 2, cy - PBART_TARGET_H / 2);
 			}
 			PbDrawAims (hDC, D, T, sx, ty0);
+			PbDrawRamps (hDC, D, T, sx, ty0);
 			/* バンパー */
 			for (i = 0; i < PB_BUMPERS; i ++) {
 				int cx = sx + PbPx (T.aBumper[i].x), cy = ty0 + PbPx (T.aBumper[i].y);
@@ -1199,6 +1223,7 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 				bFlash ? RGB (255, 255, 255) : (bDown ? RGB (90, 80, 40) : RGB (255, 215, 60)));
 		}
 		PbDrawAims (hDC, D, T, sx, ty0);
+		PbDrawRamps (hDC, D, T, sx, ty0);
 		/* バンパー（丸い反発。当たると光る） */
 		for (i = 0; i < PB_BUMPERS; i ++) {
 			int bx = sx + PbPx (T.aBumper[i].x), by = ty0 + PbPx (T.aBumper[i].y), r = PbPx (PB_BUMPER_R);
