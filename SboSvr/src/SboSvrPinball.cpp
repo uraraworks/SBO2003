@@ -1179,12 +1179,14 @@ static void ReplayAnswer(PCHARINFO pChar, PCHARINFO pNpc, int nStep, BOOL bYes)
 BOOL PinballReplayTalk(PCHARINFO pChar, PCHARINFO pNpc)
 {
 	int anIdx[PBR_KEEP_MAX];
+	PINBALLPARAM Param;
 
 	if (!PinballIsTableNpc (pNpc) || (pChar->byNpcType != NPCTYPE_INIT)) {
 		return FALSE;
 	}
-	if (OnSeatCell (pChar, pNpc)) {
-		return FALSE;		/* 座る場所のマス：今まで通り座る（PinballSit） */
+	/* 座る場所のマス：無料の台は今まで通り座る（PinballSit）。有料の台は S キーでは始まらず「コインを使って」と案内するだけなので、そこでもリプレイのメニューを出す（遊び終わった席のマスで話しかけてもリプレイを見られる） */
+	if (OnSeatCell (pChar, pNpc) && (!LoadParam (pNpc, &Param) || !((Param.wCoinItem != 0) && (Param.nCoinCount > 0)))) {
+		return FALSE;
 	}
 	/* 台の近く（2 マス以内・同じ空間）の、どこにも座っていない人だけ。それ以外は何も起きない（今まで通り） */
 	if (PinballIsSeated (pChar) || PuzzleIsSeated (pChar) || MazeIsSeated (pChar) || JanIsSeated (pChar) ||

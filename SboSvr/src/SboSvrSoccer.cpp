@@ -32,6 +32,8 @@
 #define SOCCER_FINISH_MS			(3000)						/* 終了の表示 */
 #define SOCCER_STALL_MS				(SoccerConfigTune (SOCCERTUNE_STALL_SEC) * 1000)		/* ボールが動かないまま、これだけ経ったら仕切り直す */
 #define SOCCER_PUSHER_HOLD_MS		(2000)						/* 「ボールを押している」を覚えておく時間 */
+#define SOCCER_POLL_MS				(10)						/* 試合の処理を見る間隔。選手は自分の 1 歩の時刻（stepMs）が来たら動くので、判断の間隔で歩く速さが決まることはない */
+#define SOCCER_RETURN_STUCK_MS		(4000)						/* ゴールのあとの押し戻しで、ボールがこれだけ動かなければ、押せない形とみて退避（1 マス転がす）。押して動かせている間は使わない */
 #define SOCCER_NOTICE1_SEC			(300)						/* 残り 5 分の案内 */
 #define SOCCER_NOTICE2_SEC			(60)						/* 残り 1 分の案内 */
 
@@ -76,11 +78,20 @@ static BYTE SoccerHitType(DWORD dwMapID, int x, int y, BOOL &bOK)
 	return (&g_aMapPartsInfo[pMap->pwMap[x + y * pMap->nCX]])->byHitType;
 }
 
+static BOOL SoccerBallTerrain(DWORD dwMapID, int x, int y);
+
+/* ゴールの口（ボールが入る「隠れる」マス）に選手が立てるか。ふだんは立てない（選手は床だけ歩く）が、
+   ゴールのあとの押し戻しだけ、ボールを口から押し出すために口へ入れる（人間は「隠れる」マスを歩ける） */
+static BOOL s_bMouthWalk = FALSE;
+
 BOOL SoccerCellTerrain(DWORD dwMapID, int x, int y)
 {
 	BOOL bOK;
 	BYTE byHitType = SoccerHitType (dwMapID, x, y, bOK);
 
+	if (bOK && s_bMouthWalk && SoccerIsGoalCell (x, y) && (byHitType != PARTSHIT_NONE) && SoccerBallTerrain (dwMapID, x, y)) {
+		return TRUE;
+	}
 	return bOK && ((byHitType == PARTSHIT_NONE) ||
 				   (byHitType == PARTSHIT_FOOTMARK_SNOW) ||
 				   (byHitType == PARTSHIT_FOOTMARK_SAND) ||
@@ -242,8 +253,9 @@ struct WalkPlan {
 	bool				bPlanned;									/* 道を作った（作れなかった時も true） */
 	bool				bGiveUp;									/* 道が無い・歩ききれない（歩くのをやめて、時間切れの配置に任せる） */
 	int					nGX, nGY;									/* 道の目的地（変わったら道は作り直す） */
+	DWORD				dwWait;										/* ふさがれた時に探し直すのを待つ時刻（これまでは歩かない。1 歩の間隔ぶん待ってから探し直し、探し直しの数え方を 1 歩の間隔に合わせる） */
 	WalkPlan() { Reset (); }
-	void Reset(void) { vDir.clear (); nPos = 0; nReplan = 0; bPlanned = bGiveUp = false; nGX = nGY = -1; }
+	void Reset(void) { vDir.clear (); nPos = 0; nReplan = 0; bPlanned = bGiveUp = false; nGX = nGY = -1; dwWait = 0; }
 };
 
 /* 得点板を歩いて書き換える仕事（ゴールのあと、得点した側のチームの選手が板の前へ歩き、目標の数になるまで押す。押す操作は人間の操作 RecvDataProcADDSCORE と同じ：押すたび 1 つ増え、6 になると 0 に戻る） */
@@ -315,6 +327,8 @@ struct Match {
 	bool		bNoHuman;										/* 練習試合で、コートの床に人間がいない状態が続いている */
 	DWORD		dwNoHumanTime;									/* その状態になった時刻 */
 	int			nRetTeam, nRetIdx;								/* ボールの押し戻しをしている選手（-1=まだ決めていない） */
+	int			nRetBX, nRetBY;									/* 押し戻しの間に最後に見たボールの位置 */
+	DWORD		dwRetMoveTime;									/* 押し戻しの間にボールが最後に動いた時刻（選手が押して動かせているかを見る） */
 	bool		abGreetPending[2][SOCCER_TEAM_MAX];				/* あいさつを待っている選手（選手ごとにずらして言う） */
 	DWORD		adwGreetAt[2][SOCCER_TEAM_MAX];					/* そのあいさつを言う時刻 */
 	std::string	strGreetText;									/* 言うあいさつの文（チーム名を差し込む前。{team}） */
@@ -349,6 +363,8 @@ struct Match {
 		bNoHuman = false;
 		dwNoHumanTime = 0;
 		nRetTeam = nRetIdx = -1;
+		nRetBX = nRetBY = 0;
+		dwRetMoveTime = 0;
 		strGreetText.clear ();
 		nDotsCount = nWhistleCount = 0;
 		Board.Reset ();
@@ -382,7 +398,7 @@ Match g_Match;
 int g_nLastForcedEnd = 0;										/* 最後に強制終了した理由（SOCCER_FORCED_*。テスト用） */
 DWORD g_dwStartReception = (DWORD)-1;							/* SoccerMatchStart を呼ぶ受付 NPC のキャラ番号（呼ぶ側が決めて、始まったら Match に写す） */
 std::string g_strLastTalk;										/* 受付が最後に話しかけられた人へ送った台詞（テスト用） */
-int g_anReturnCount[2] = {0, 0};								/* ゴールのあとのボールの戻し方の回数（0=選手が押して戻した・1=時間切れでワープ。試合を始めると 0。テスト用） */
+int g_anReturnCount[3] = {0, 0, 0};								/* ゴールのあとのボールの戻し方の回数（0=選手が押して戻した・1=時間切れでワープ・2=押せない形でサーバーが 1 マス転がして出した回数。試合を始めると 0。テスト用） */
 int g_anBoardCount[3] = {0, 0, 0};								/* 得点板の書き換えの回数（0=歩いて書き換え終えた板・1=押した回数・2=歩けず自動書き換えに退避した回数。試合を始めると 0。テスト用） */
 int g_nCoinFix = -1;											/* コイントスの結果を決め打つ（-1=ほんとうに投げる・0=表・1=裏。テスト用） */
 
@@ -883,12 +899,24 @@ static BOOL FindPath(PCHARINFO pChar, int gx, int gy, std::vector<char> &vDir)
 	return FALSE;
 }
 
-/* 指定の向きへ 1 歩。1=進んだ・2=閉まった扉を開けた（次の歩みで通る）・0=進めない（受付などの NPC・ボールがいる・壁など。選手・人間とは重なれる） */
+/* 次の 1 歩を出す時刻か（前の 1 歩から stepMs 経った。選手ごと。前の 1 歩は dwLastDotMove に入っている）。
+   クライアントは 1 歩を約 253ms で歩き終えるので、280ms 間隔なら止まらず、短すぎると途中で次の位置が届いて飛ぶ */
+static BOOL StepDue(PCHARINFO pChar)
+{
+	return (DWORD)(g_dwTime - pChar->dwLastDotMove) >= SoccerConfigTune (SOCCERTUNE_STEP_MS);
+}
+
+/* 指定の向きへ 1 歩。1=進んだ・2=閉まった扉を開けた（次の歩みで通る）・0=進めない（受付などの NPC・ボールがいる・壁など。選手・人間とは重なれる）・-1=まだ次の 1 歩の時刻ではない */
 static int StepDir(PCHARINFO pChar, int nDir)
 {
 	int x = (int)pChar->dwX + anPosAddTblX[nDir], y = (int)pChar->dwY + anPosAddTblY[nDir];
 	PEVENTINFO pEvent = NULL;
-	PEVENTINFO_DOOR pDoor = FindDoor (pChar->dwMapID, x, y, &pEvent);
+	PEVENTINFO_DOOR pDoor;
+
+	if (!StepDue (pChar)) {
+		return -1;
+	}
+	pDoor = FindDoor (pChar->dwMapID, x, y, &pEvent);
 
 	if (pDoor) {
 		if (!SpaceDoorIsOpen (pChar->dwMapID, pEvent, pDoor, pChar->dwSpaceID)) {
@@ -930,6 +958,9 @@ static void PathWalk(PCHARINFO pChar, WalkPlan &Plan, int gx, int gy)
 	if (Plan.bGiveUp || (((int)pChar->dwX == gx) && ((int)pChar->dwY == gy))) {
 		return;
 	}
+	if ((int)(g_dwTime - Plan.dwWait) < 0) {
+		return;														/* ふさがれたあと、次の 1 歩の時刻まで待つ */
+	}
 	if (!Plan.bPlanned || (Plan.nPos >= Plan.vDir.size ())) {
 		if (Plan.bPlanned && (++ Plan.nReplan > SOCCER_PATH_REPLAN_MAX)) {
 			Plan.bGiveUp = true;
@@ -949,8 +980,9 @@ static void PathWalk(PCHARINFO pChar, WalkPlan &Plan, int gx, int gy)
 		Plan.nPos ++;
 		Plan.nReplan = 0;
 	} else if (nRet == 0) {
-		/* 受付などの NPC にふさがれた：その時点から探し直す（次の判断で歩く。その NPC を避けた別の道を探す） */
+		/* 受付などの NPC にふさがれた：その時点から探し直す（次の 1 歩の時刻に。その NPC を避けた別の道を探す） */
 		Plan.nPos = Plan.vDir.size ();
+		Plan.dwWait = g_dwTime + SoccerConfigTune (SOCCERTUNE_STEP_MS);
 	}
 }
 
@@ -1550,7 +1582,7 @@ static int MatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1, BOOL bPr
 	}
 	g_Match.Clear ();
 	g_nLastForcedEnd = 0;
-	g_anReturnCount[0] = g_anReturnCount[1] = 0;
+	g_anReturnCount[0] = g_anReturnCount[1] = g_anReturnCount[2] = 0;
 	g_anBoardCount[0] = g_anBoardCount[1] = g_anBoardCount[2] = 0;
 	SoccerConfigGetRules (&nWin, &g_Match.dwTimeLimitMs, &bFive, &bOne);
 	g_Match.nWinScore = nWin;
@@ -1687,22 +1719,25 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 	for (i = 0; i < nCount; i ++) {
 		PCHARINFO pChar = apPlayer[i];
 		int nIndex = anIndex[i];
+		BOOL bDue = StepDue (pChar);								/* 次の 1 歩の時刻か（前の 1 歩から stepMs） */
 
-		if ((aMove[i].nAct >= 0) && (aMove[i].nAct < SACT_MAX)) {
-			g_Match.anActCount[nTeam][aMove[i].nAct] ++;
+		if (bDue && (aMove[i].nAct >= 0) && (aMove[i].nAct < SACT_MAX)) {
+			g_Match.anActCount[nTeam][aMove[i].nAct] ++;			/* 行動の回数は、1 歩の時刻ごとに 1 回（判断は細かく見るので、毎回は数えない） */
 		}
 		if (aMove[i].nAct != SACT_TAP) {
 			g_Match.abTapDone[nTeam][nIndex] = false;
 		}
 		switch (aMove[i].nKind) {
 		case SMOVE_TURN:
-			TurnChar (pChar, aMove[i].nDir);
+			TurnChar (pChar, aMove[i].nDir);						/* 向きを変えるだけなら時間はかからない（次の見回りですぐ歩く） */
 			break;
 		case SMOVE_STEP:
-			SoccerTryStep (pChar, aMove[i].nDir, TRUE);
+			if (bDue) {
+				SoccerTryStep (pChar, aMove[i].nDir, TRUE);
+			}
 			break;
 		case SMOVE_PUSH:
-			if (CharPushByChar (pChar, pBall)) {
+			if (bDue && CharPushByChar (pChar, pBall)) {
 				g_Match.nPusher = nTeam;
 				g_Match.dwPusherTime = dwNow;
 				if (aMove[i].nAct == SACT_TAP) {
@@ -1751,10 +1786,16 @@ static void BeginLineup(PCHARINFO pBall, DWORD dwNow)
 
 /* ------------------------------------------------------------------------- */
 /* ゴールのあとのボールの押し戻し											 */
-/*   ゴールの口（ゴールの列のマス）に入ったボールは、そこから横へは押せない（立つマスが壁）。			 */
-/*   そこで、立てないマスの間は、ボールを 1 判断ごとに 1 マスずつ中央の方へ転がし（サーバーが動かす）、	 */
-/*   押せるところまで出たら、失点した側の選手がボールの後ろへ回って、押して・1 歩進んで・押して中央の定位置まで運ぶ。*/
-/*   ほかの選手は同時に整列の位置へ歩く（ボールは迂回）。ballReturnSec を超えたら BeginLineup（ワープ）へ退避する。*/
+/*   ゴールの瞬間から、失点した側の選手が歩いていって、ボールを押して中央の定位置まで運ぶ（サーバーはボールを動かさない）。*/
+/*   ゴールの口（ゴールの列の「隠れる」マス）に入ったボールは、奥が壁なので、口の外側から押す立ち位置が無い。	 */
+/*   そこで人間と同じ「跳ね返り」を使う：口のすぐ内側（床）に立って口のボールを押すと、壁に当たったボールは	 */
+/*   押した人のマスまで跳ね返って床へ出る（押す処理 CharPushByChar の跳ね返り）。出たボールは選手と同じマスに	 */
+/*   いるので、選手は口へ 1 歩入って（人間は「隠れる」マスを歩ける。押し戻しの間だけ選手も口へ入れる）、	 */
+/*   ボールの後ろから押す。あとは、ボールの後ろへ回って・押して・1 歩進んで・押して、中央の定位置まで運ぶ。	 */
+/*   ほかの選手は同時に整列の位置へ歩く（ボールは迂回）。													 */
+/*   退避：ボールが押せない形（跳ね返りで出られない・立つマスへ行けない）のままか、押しても動かないまま		 */
+/*   SOCCER_RETURN_STUCK_MS 経ったら、1 マスだけサーバーが転がす（回数 SoccerMatchGetReturnCount(2)）。		 */
+/*   ballReturnSec を超えたら BeginLineup（ワープ）へ退避する。												 */
 /* ------------------------------------------------------------------------- */
 
 /* ボールを押す向き（定位置の方。横を先に、そろったら縦。定位置にあれば -1） */
@@ -1769,6 +1810,17 @@ static int ReturnDir(PCHARINFO pBall)
 		return (nDY < 0) ? 0 : 1;
 	}
 	return -1;
+}
+
+/* 押し戻しの選手が立てるマスか（コートの中で歩けて、イベントが無い。ゴールの口も含む） */
+static BOOL ReturnCellOK(int x, int y)
+{
+	BOOL bRet;
+
+	s_bMouthWalk = TRUE;
+	bRet = SoccerInCourt (x, y) && SoccerCellTerrain (Court ().dwMapID, x, y) && !CheckEventBlock (Court ().dwMapID, (DWORD)x, (DWORD)y);
+	s_bMouthWalk = FALSE;
+	return bRet;
 }
 
 /* 押し戻す選手を決める（失点した側＝キックオフの側の選手でボールに一番近い人。その側に選手がいなければ相手側から） */
@@ -1800,8 +1852,8 @@ static BOOL ChooseReturnPusher(PCHARINFO pBall)
 	return FALSE;
 }
 
-/* ゴールのあと、ボールの押し戻しを始める（ボールはゴールの口に入ったまま） */
-static void BeginReturn(DWORD dwNow)
+/* ゴールのあと、ボールの押し戻しを始める（ボールはゴールの口に入ったまま。ゴールの瞬間に呼ぶ） */
+static void BeginReturn(PCHARINFO pBall, DWORD dwNow)
 {
 	int t, i;
 
@@ -1812,13 +1864,35 @@ static void BeginReturn(DWORD dwNow)
 		}
 	}
 	g_Match.nRetTeam = g_Match.nRetIdx = -1;
+	g_Match.nRetBX = (int)pBall->dwX;
+	g_Match.nRetBY = (int)pBall->dwY;
+	g_Match.dwRetMoveTime = dwNow;
 	SetState (SOCCERSTATE_RETURN, dwNow);
+}
+
+/* 押せない形の時の退避：ボールを 1 マスだけ（nDir の向きへ）サーバーが転がす */
+static void ReturnRoll(PCHARINFO pBall, int nDir, DWORD dwNow)
+{
+	int nVX = anPosAddTblX[nDir], nVY = anPosAddTblY[nDir];
+
+	if (((DWORD)(g_dwTime - pBall->dwLastDotMove) < 300) || !SoccerBallCellFree (pBall, (int)pBall->dwX + nVX, (int)pBall->dwY + nVY)) {
+		return;
+	}
+	pBall->dwXBack = pBall->dwX;
+	pBall->dwYBack = pBall->dwY;
+	pBall->dwX += nVX;
+	pBall->dwY += nVY;
+	pBall->byDirection = (BYTE)nDir;
+	pBall->byFlg |= CHARINFOFLG_MOVE;								/* 押された時と同じ（歩きの動きで届く） */
+	pBall->dwLastDotMove = g_dwTime;
+	g_Match.dwRetMoveTime = dwNow;
+	g_anReturnCount[2] ++;
 }
 
 /* 押し戻しの 1 回の判断 */
 static void ProcReturn(PCHARINFO pBall, DWORD dwNow)
 {
-	int nDir = ReturnDir (pBall), nVX, nVY, nSX, nSY;
+	int nDir = ReturnDir (pBall), nVX, nVY, nSX, nSY, nIX, nIY, nTX, nTY;
 	PCHARINFO pPusher;
 
 	if (nDir < 0) {
@@ -1839,6 +1913,11 @@ static void ProcReturn(PCHARINFO pBall, DWORD dwNow)
 		BeginLineup (pBall, dwNow);
 		return;
 	}
+	if (((int)pBall->dwX != g_Match.nRetBX) || ((int)pBall->dwY != g_Match.nRetBY)) {
+		g_Match.nRetBX = (int)pBall->dwX;
+		g_Match.nRetBY = (int)pBall->dwY;
+		g_Match.dwRetMoveTime = dwNow;
+	}
 	if ((g_Match.nRetTeam < 0) || (GetPlayer (g_Match.nRetTeam, g_Match.nRetIdx) == NULL)) {
 		if (!ChooseReturnPusher (pBall)) {
 			g_anReturnCount[1] ++;
@@ -1847,25 +1926,38 @@ static void ProcReturn(PCHARINFO pBall, DWORD dwNow)
 		}
 	}
 	pPusher = GetPlayer (g_Match.nRetTeam, g_Match.nRetIdx);
-	/* 押す人が立つマス（ボールの手前）。立てないマス（ゴールの口の奥の壁など）なら、ボールをサーバーが 1 マス転がして出す */
+	/* 押す人が立つマス S（ボールの手前）。立てるなら、そこから押す。立てない（ゴールの口の奥の壁など）なら、
+	   ボールの向こう側（定位置の側）のマス I に立って、ボールを壁へ押す（跳ね返って I へ出る） */
 	nVX = anPosAddTblX[nDir];
 	nVY = anPosAddTblY[nDir];
 	nSX = (int)pBall->dwX - nVX;
 	nSY = (int)pBall->dwY - nVY;
-	if (!SoccerInCourt (nSX, nSY) || !SoccerCellTerrain (Court ().dwMapID, nSX, nSY) || CheckEventBlock (Court ().dwMapID, (DWORD)nSX, (DWORD)nSY)) {
-		if (SoccerBallCellFree (pBall, (int)pBall->dwX + nVX, (int)pBall->dwY + nVY)) {
-			pBall->dwXBack = pBall->dwX;
-			pBall->dwYBack = pBall->dwY;
-			pBall->dwX += nVX;
-			pBall->dwY += nVY;
-			pBall->byDirection = (BYTE)nDir;
-			pBall->byFlg |= CHARINFOFLG_MOVE;						/* 押された時と同じ（歩きの動きで届く） */
-			pBall->dwLastDotMove = dwNow;
-		}
-	} else if (((int)pPusher->dwX == nSX) && ((int)pPusher->dwY == nSY)) {
-		CharPushByChar (pPusher, pBall);							/* 押す（押せなければ次の判断でもう一度） */
+	nIX = (int)pBall->dwX + nVX;
+	nIY = (int)pBall->dwY + nVY;
+	if (ReturnCellOK (nSX, nSY)) {
+		nTX = nSX;
+		nTY = nSY;
+	} else if (!SoccerBallCellFree (pBall, nSX, nSY) && ReturnCellOK (nIX, nIY)) {
+		nTX = nIX;
+		nTY = nIY;
+		/* S はボールの入れない壁：I から S の方へ押すと、跳ね返って I へ出る */
 	} else {
-		PathWalk (pPusher, g_Match.aPlan[g_Match.nRetTeam][g_Match.nRetIdx], nSX, nSY);
+		ReturnRoll (pBall, nDir, dwNow);						/* 押せる立ち位置が無い：退避 */
+		WalkToLineup (FALSE, g_Match.nRetTeam, g_Match.nRetIdx);
+		return;
+	}
+	s_bMouthWalk = TRUE;
+	if (((int)pPusher->dwX == nTX) && ((int)pPusher->dwY == nTY)) {
+		if (StepDue (pPusher)) {
+			CharPushByChar (pPusher, pBall);					/* 押す（押せなければ次の見回りでもう一度。ボールは 300ms あけないと押せない） */
+		}
+	} else {
+		PathWalk (pPusher, g_Match.aPlan[g_Match.nRetTeam][g_Match.nRetIdx], nTX, nTY);
+	}
+	s_bMouthWalk = FALSE;
+	/* 立つ場所へ行けない・押しても動かないまま続いたら退避 */
+	if (((DWORD)(dwNow - g_Match.dwRetMoveTime) >= SOCCER_RETURN_STUCK_MS) || g_Match.aPlan[g_Match.nRetTeam][g_Match.nRetIdx].bGiveUp) {
+		ReturnRoll (pBall, nDir, dwNow);
 	}
 	WalkToLineup (FALSE, g_Match.nRetTeam, g_Match.nRetIdx);			/* ほかの選手は整列へ */
 }
@@ -2131,8 +2223,8 @@ void SoccerMatchProc(void)
 	}
 	ProcGreet (dwNow);												/* ずらしたあいさつ（判断の間隔を待たず、時刻が来たら） */
 	BoardPush (dwNow);												/* 得点板を押す（scoreboardPushMs ごと。判断の間隔を待たない） */
-	if ((DWORD)(dwNow - g_Match.dwLastJudge) < SoccerConfigTune (SOCCERTUNE_JUDGE_MS)) {
-		return;
+	if ((DWORD)(dwNow - g_Match.dwLastJudge) < SOCCER_POLL_MS) {
+		return;													/* 細かく見る（歩く速さは選手ごとの stepMs で決まる。判断の間隔を待たせない） */
 	}
 	g_Match.dwLastJudge = dwNow;
 	g_Match.dwJudgeCount ++;
@@ -2180,14 +2272,15 @@ void SoccerMatchProc(void)
 		break;
 
 	case SOCCERSTATE_GOAL:
-		if ((dwNow - g_Match.dwStateTime) >= (DWORD)SOCCER_GOAL_MS) {
-			if ((g_Match.anScore[0] >= g_Match.nWinScore) || (g_Match.anScore[1] >= g_Match.nWinScore) || TimeIsUp (dwNow)) {
+		if ((g_Match.anScore[0] >= g_Match.nWinScore) || (g_Match.anScore[1] >= g_Match.nWinScore) || TimeIsUp (dwNow)) {
+			/* 試合が終わるゴール：ボールは動かさず、喜び・悲しみの間を置いて終了の表示へ */
+			if ((dwNow - g_Match.dwStateTime) >= (DWORD)SOCCER_GOAL_MS) {
 				BeginFinish (dwNow);
-			} else if (SoccerConfigTune (SOCCERTUNE_BALL_RETURN_SEC) > 0) {
-				BeginReturn (dwNow);							/* 選手がボールを押して中央へ戻す */
-			} else {
-				BeginLineup (pBall, dwNow);						/* ballReturnSec=0：押し戻さず、ボールを中央へ置く */
 			}
+		} else if (SoccerConfigTune (SOCCERTUNE_BALL_RETURN_SEC) > 0) {
+			BeginReturn (pBall, dwNow);							/* ゴールの瞬間から、失点した側の選手がボールを押して中央へ戻す（喜び・悲しみの吹き出しはそのまま出ている） */
+		} else if ((dwNow - g_Match.dwStateTime) >= (DWORD)SOCCER_GOAL_MS) {
+			BeginLineup (pBall, dwNow);							/* ballReturnSec=0：押し戻さず、少し置いてからボールを中央へ置く */
 		}
 		break;
 
@@ -2901,7 +2994,7 @@ BOOL SoccerMatchIsHelper(int nTeam, int nIndex)
 
 int SoccerMatchGetReturnCount(int nKind)
 {
-	return ((nKind >= 0) && (nKind < 2)) ? g_anReturnCount[nKind] : 0;
+	return ((nKind >= 0) && (nKind < 3)) ? g_anReturnCount[nKind] : 0;
 }
 
 int SoccerMatchGetBoardCount(int nKind)

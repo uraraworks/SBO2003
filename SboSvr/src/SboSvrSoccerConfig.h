@@ -54,6 +54,7 @@ enum {
 	SOCCERTUNE_SCOREBOARD_MODE,									/* scoreboardMode：得点板の書き換え方（0=従来どおり自動で書き換え・1=チームの選手が板まで歩いていって操作する。既定 1） */
 	SOCCERTUNE_SCOREBOARD_PUSH_MS,								/* scoreboardPushMs：歩いて書き換える時の「押す」の間隔（ミリ秒。既定 400） */
 	SOCCERTUNE_SCOREBOARD_MAX_SEC,								/* scoreboardMaxSec：歩いて書き換える動きの上限の秒数（超えたら従来の自動書き換えに退避。0=最初から自動。既定 30） */
+	SOCCERTUNE_STEP_MS,											/* stepMs：選手の 1 歩の間隔（ミリ秒。選手ごとに前の 1 歩から数える。クライアントが 1 マスを歩ききる約 280ms に合わせる。既定 280） */
 	SOCCERTUNE_MAX
 };
 extern DWORD SoccerConfigTune(int nIndex);																			/* 調整値の今の値（範囲外の番号は 0） */

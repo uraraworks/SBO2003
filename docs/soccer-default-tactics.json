@@ -8,7 +8,7 @@
      {
       "id": 1,
       "name": "押し継ぎ型",
-      "desc": "追い手が押し、受け手が先回りして押し継ぎ、守りの1人はボールの後ろに付いて自陣を守る",
+      "desc": "追い手が押し、受け手がボールの先へ先回りして押し継ぎ、守りの1人は自陣でボールの3マス後ろに付いていく",
       "roles": [
        "chaser",
        "relay",
@@ -24,7 +24,9 @@
        "keeperX": 1,
        "keeperY": 65,
        "keeperAhead": -3,
-       "keeperOff": 0
+       "keeperOff": 0,
+       "keeperMax": 5,
+       "keeperSlack": 1
       },
       "rules": [
        {
@@ -163,7 +165,7 @@
      {
       "id": 2,
       "name": "守り重視型",
-      "desc": "追い手が押し、残る2人はボールの後ろに付いて守る",
+      "desc": "追い手が押し、守りは自陣でボールの4マス後ろ・1行上に付き、中央の人はボールの2マス後ろ・1行下に付く",
       "roles": [
        "chaser",
        "keeper",
@@ -180,8 +182,11 @@
        "waitY": 65,
        "keeperAhead": -4,
        "keeperOff": -1,
+       "keeperMax": 4,
+       "keeperSlack": 1,
        "midAhead": -2,
-       "midOff": 1
+       "midOff": 1,
+       "midSlack": 1
       },
       "rules": [
        {

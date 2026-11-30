@@ -13652,6 +13652,28 @@ void RecvDataProcSubGameSUGOROKU_JOINMODE(PBYTE pData, DWORD dwDataSize)
 		pSugoroku->dwNextTimeProc = pSugoroku->dwFirstTimeProc + 10 * 1000;
 	}
 
+	/* 土地取り：CPU を選んだ・満員なら、募集の時間切れを待たずに今すぐ始める（SBO じゃんの「決定で開始・満員で即開始」と同じ）。
+	   そうでなければ、待っている人へ「何を待っているか（人数・残り秒）」を送る */
+	if (SubLand_CanStartNow (pSugoroku)) {
+		int nHumanNow = pSugoroku->adwPlayerTblID.GetSize ();
+		int nCpuNow = min (SubLand_CpuWanted (pSugoroku), LAND_MAX_PLAYERS - nHumanNow);
+
+		if (nCpuNow < 0) {
+			nCpuNow = 0;
+		}
+		if (nCpuNow > 0) {
+			wsprintf (szTmp, "CPU%d人が加わるので、募集を待たずにすぐ開始します。", nCpuNow);
+		} else {
+			wsprintf (szTmp, "%d人そろったので、募集を打ち切ってすぐ開始します。", nHumanNow);
+		}
+		SubSugoroku_Msg (pSugoroku, szTmp);
+		SubSugoroku_Msg (pSugoroku, "ゲーム開始します。");
+		SubSugoroku_BeginGame (pSugoroku);
+		wsprintf (szMsg, "参加を受け付けました。ゲームを開始します。");
+	} else if (pSugoroku->byRule == SUBGAME_SUGOROKU_RULE_LAND) {
+		SubLand_SendRecruit (pSugoroku);
+	}
+
 Exit:
 	if (pChar && (strlen (szMsg) > 0)) {
 		SendCmdMAPMSG (pChar->pID, szMsg);
