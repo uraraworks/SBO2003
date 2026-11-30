@@ -1769,6 +1769,7 @@ typedef struct _SUBGAME_SUGOROKUINFO {
 	BYTE		byY;												/* 参加受付Y座標 */
 	BYTE		byRule;												/* ルール */
 	BYTE		byMaxCount;											/* 最大参加人数 */
+	BYTE		byLandLaps;										/* 土地取りの終了する周回数（0=既定 LAND_LAPS。範囲 LAND_LAPS_MIN〜LAND_LAPS_MAX） */
 	BYTE		byState;											/* 状態 */
 	BYTE		byProcNo;											/* 処理中のキャラ番号 */
 	BYTE		byLastMove;											/* 残り歩数 */
@@ -1795,6 +1796,7 @@ typedef struct _SUBGAME_SUGOROKUINFOSAVE {
 	BYTE		byY;												/* 参加受付Y座標 */
 	BYTE		byRule;												/* ルール */
 	BYTE		byMaxCount;											/* 最大参加人数 */
+	BYTE		byLandLaps;										/* 土地取りの終了する周回数（0=既定 LAND_LAPS。範囲 LAND_LAPS_MIN〜LAND_LAPS_MAX） */
 	CmyArray<SUGOROKUEVENTINFO, SUGOROKUEVENTINFO>	aEventInfo;		/* イベント情報 */
 	CmyArray<SUGOROKUPARTSINFO, SUGOROKUPARTSINFO>	aPartsInfo;		/* パーツ情報 */
 } SUBGAME_SUGOROKUINFOSAVE, *PSUBGAME_SUGOROKUINFOSAVE;
@@ -4791,7 +4793,8 @@ typedef struct _CMDPARA_LANDSTATE_PLAYER {
 	BYTE		bySkip;												/* 残りの休み回数 */
 	BYTE		byLands;											/* 持っている土地の数 */
 	BYTE		byPos;												/* いるコマ番号（帯の一覧に駒の位置を出す） */
-	BYTE		byCpu;												/* 1=CPU の席（実キャラがいないので、盤の上に簡易の駒を描く） */
+	BYTE		byCpu;												/* 1=CPU の席（実キャラがいないので、盤の上に駒を描く） */
+	WORD		wCpuGrpID;											/* CPU の駒に使うキャラ画像（NPC の wGrpID と同じ意味の通常グラフィック。LAND_CPU_GRP。CPU でない席は 0） */
 } CMDPARA_LANDSTATE_PLAYER;
 typedef struct _CMDPARA_LANDSTATE_CELL {
 	BYTE		byKind;												/* LANDCELL_* */

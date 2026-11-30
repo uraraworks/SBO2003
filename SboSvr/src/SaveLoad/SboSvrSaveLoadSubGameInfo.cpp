@@ -174,6 +174,7 @@ static const char *s_aszNameSUGOROKU[] = {
 	"Parts_Count",			/* パーツ数 */
 	"Parts_byType",			/* 種別 */
 	"Parts_wPartsID",		/* パーツID */
+	"byLandLaps",			/* 土地取りの周回数（0=既定。あとから足した項目なので末尾） */
 	"z"
 };
 
@@ -1686,6 +1687,7 @@ static PBYTE GetInfoSugoroku(PSUBGAME_SUGOROKUINFO pInfo, PDWORD pdwSize)
 		case 10:	dwDataSizeTmp = sizeof (DWORD);						break;	/* パーツ数 */
 		case 11:	dwDataSizeTmp = (sizeof (BYTE) * dwPartsCount);		break;	/* 種別 */
 		case 12:	dwDataSizeTmp = (sizeof (WORD) * dwPartsCount);		break;	/* パーツID */
+		case 13:	dwDataSizeTmp = sizeof (BYTE);						break;	/* 土地取りの周回数 */
 		}
 		aHeaderInfo[i].dwDataSize = dwDataSizeTmp;
 		dwDataSize += dwDataSizeTmp;
@@ -1786,6 +1788,10 @@ static PBYTE GetInfoSugoroku(PSUBGAME_SUGOROKUINFO pInfo, PDWORD pdwSize)
 				CopyMemory (&pData[dwOffset], &pInfo->aPartsInfo[j].wPartsID, sizeof (WORD));
 				dwOffset += sizeof (WORD);
 			}
+			break;
+		case 13:	/* 土地取りの周回数 */
+			CopyMemory (&pData[dwOffset], &pInfo->byLandLaps, sizeof (BYTE));
+			dwOffset += sizeof (BYTE);
 			break;
 		}
 	}
@@ -2497,6 +2503,9 @@ static PBYTE PetInfoSugoroku(PBYTE pData, PDWORD pdwSize)
 			dwOffsetTmp += sizeof (BYTE);
 		} else if (strcmp (aHeaderInfo[i].szName, "byMaxCount") == 0) {				/* 最大参加人数 */
 			CopyMemory (&pInfo->byMaxCount, &pData[dwOffsetTmp], sizeof (BYTE));
+			dwOffsetTmp += sizeof (BYTE);
+		} else if (strcmp (aHeaderInfo[i].szName, "byLandLaps") == 0) {				/* 土地取りの周回数（古いデータには無い。0=既定） */
+			CopyMemory (&pInfo->byLandLaps, &pData[dwOffsetTmp], sizeof (BYTE));
 			dwOffsetTmp += sizeof (BYTE);
 		} else if (strcmp (aHeaderInfo[i].szName, "Event_Count") == 0) {			/* イベント数 */
 			DWORD dwTmp;

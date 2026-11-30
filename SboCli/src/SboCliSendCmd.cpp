@@ -2367,6 +2367,7 @@ void SendCmdSUBGAMEINFO(int nNo)
 			pInfoSend->byY = pInfoTmp->byY;
 			pInfoSend->byRule = pInfoTmp->byRule;
 			pInfoSend->byMaxCount = pInfoTmp->byMaxCount;
+			pInfoSend->byLandLaps = pInfoTmp->byLandLaps;
 
 			pTmp = (PBYTE)(pInfoSend + 1);
 			CopyMemory (pTmp, &dwEventCount, sizeof (dwEventCount));
