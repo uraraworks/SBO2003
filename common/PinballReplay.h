@@ -27,6 +27,7 @@
 #define PBR_STEP_MAX		(PB_STEP_HZ * 3600)		/* 再生・検証で回すステップの上限（1 時間。これを超えたら壊れた記録とみなす） */
 #define PBR_SHAPE_INTS		(10 + PB_SHAPE_BUMPERS * 2 + PB_SHAPE_TARGETS * 3)	/* Shape を並べた整数の数（狙い的を除く。ファイルの列の大きさを変えないため、狙い的は別の列 PBR_AIM_INTS） */
 #define PBR_AIM_INTS		(PB_SHAPE_AIMS * 3)	/* 狙い的の配置を並べた整数の数（物理の版 3 から。それ以前の記録には無い） */
+#define PBR_RAMP_INTS		(PB_SHAPE_RAMPS * 7)	/* ランプの配置（入口 x1・x2・y、出口 x・y、出口の速さ x・y）を並べた整数の数（物理の版 5 から。それ以前の記録には無い） */
 #define PBR_KEEP_MAX		(10)		/* 保存するリプレイの数（得点の高い順に 10 件。台全体で 1 つの枠） */
 #define PBR_CFG_INTS		(6)			/* Cfg を並べた整数の数 */
 
@@ -140,6 +141,30 @@ struct PinballReplayData {
 			return;
 		}
 		for (i = 0; i < PB_SHAPE_AIMS; i ++) { Shape.aAimX1[i] = pn[n ++]; Shape.aAimX2[i] = pn[n ++]; Shape.aAimY[i] = pn[n ++]; }
+		Shape.Clamp ();
+	}
+	/* ランプの配置（PBR_RAMP_INTS 個）。記録に無い古いデータは全部 0 なので、読まずに既定の値のままにする（古い版は再生できない） */
+	void RampToInts(int *pn) const
+	{
+		int i, n = 0;
+
+		for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
+			pn[n ++] = Shape.aRampX1[i]; pn[n ++] = Shape.aRampX2[i]; pn[n ++] = Shape.aRampY[i];
+			pn[n ++] = Shape.aRampOx[i]; pn[n ++] = Shape.aRampOy[i]; pn[n ++] = Shape.aRampVx[i]; pn[n ++] = Shape.aRampVy[i];
+		}
+	}
+	void RampFromInts(const int *pn)
+	{
+		int i, n = 0, bAny = 0;
+
+		for (i = 0; i < PBR_RAMP_INTS; i ++) { if (pn[i] != 0) bAny = 1; }
+		if (!bAny) {
+			return;
+		}
+		for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
+			Shape.aRampX1[i] = pn[n ++]; Shape.aRampX2[i] = pn[n ++]; Shape.aRampY[i] = pn[n ++];
+			Shape.aRampOx[i] = pn[n ++]; Shape.aRampOy[i] = pn[n ++]; Shape.aRampVx[i] = pn[n ++]; Shape.aRampVy[i] = pn[n ++];
+		}
 		Shape.Clamp ();
 	}
 	/* 今の物理の版で再生できるか */
