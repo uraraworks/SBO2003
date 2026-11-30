@@ -1909,6 +1909,128 @@ static void JanTileBig(HDC hDC, int x, int y, int nTile)
 	}
 }
 
+/* 自分の手牌の牌の裏面（幅 32・高さ 40） */
+static void JanTileBigBack(HDC hDC, int x, int y)
+{
+	if (s_aJanImg[JIMG_BACK].pRgba != NULL) {
+		JanArt (JIMG_BACK, x, y, JAN_NOTINT, 0, 255);
+		return;
+	}
+	JanRect (hDC, x, y, JAN_BIG, JAN_BIG_H, RGB (55, 70, 160), 255);
+	JanEdge (hDC, x + 5, y + 5, JAN_BIG - 10, JAN_BIG - 10, RGB (120, 135, 215));
+	JanEdge (hDC, x, y, JAN_BIG, JAN_BIG_H, RGB (200, 205, 235));
+}
+
+/* ---- 演出：配牌の裏→表・上がりの宣言→手牌と組の公開（経過は D.nStageMs。サーバーの dwLimitMs から逆算） ---- */
+#define JAN_FLIP_STEP_MS	(JANJAN_DEAL_FLIP_MS / JANJAN_HAND)		/* 配牌をめくる間隔（左の牌から 1 枚ずつ） */
+#define JAN_REVEAL_STEP_MS	(60)									/* 上がりのあと手牌を公開する間隔（左の牌から 1 枚ずつ） */
+
+/* 上がりの宣言を出している間か（上がりの局の頭から JANJAN_DECL_MS） */
+static BOOL JanInDecl(const JANDRAW &D)
+{
+	return ((D.St.byPhase == JANPHASE_OVER) && (D.St.byResult == JANJAN_RESULT_WIN) && (D.nStageMs < JANJAN_DECL_MS)) ? TRUE : FALSE;
+}
+
+/* 席 nSeat の手牌の nIdx 番目（牌 nTile。0xFF は裏）を、今は表で見せるか。
+   配牌の間は裏→表（左から順に）。上がった局は、座っている人には自分以外の手牌を宣言のあとで表にする（上がり牌 bWinTile は宣言から見せる） */
+static BOOL JanTileUp(const JANDRAW &D, int nSeat, int nIdx, int nTile, BOOL bWinTile)
+{
+	const CMDPARA_JANSTATE &St = D.St;
+	int nStart;
+
+	if ((nTile < 0) || (nTile >= JANJAN_KINDS)) {
+		return FALSE;
+	}
+	if (St.byPhase == JANPHASE_DEAL) {
+		return (D.nStageMs >= JANJAN_DEAL_BACK_MS + nIdx * JAN_FLIP_STEP_MS) ? TRUE : FALSE;
+	}
+	if ((St.byPhase == JANPHASE_OVER) && (St.byMySeat < JANJAN_SEATS) && (nSeat != St.byMySeat) && !bWinTile) {
+		nStart = (St.byResult == JANJAN_RESULT_WIN) ? JANJAN_DECL_MS : 0;
+		return (D.nStageMs >= nStart + nIdx * JAN_REVEAL_STEP_MS) ? TRUE : FALSE;
+	}
+	return TRUE;
+}
+
+/* 上がった席の手牌（ロンは上がり牌を足して）を 3 枚組ごとに並べ直したもの */
+typedef struct _JANWINARR {
+	int		nTile;							/* 隠した牌の数（3 の倍数） */
+	int		aTile[JAN_HAND_WIRE + 1];		/* 組ごとに 3 枚ずつ並べた牌 */
+	int		nSet;							/* 隠した牌の組の数 */
+	int		aKind[JAN_HAND_WIRE];			/* 組ごとの JANJAN_MELD_*（そろい／組そろい） */
+	int		nWinPos;						/* 上がり牌の位置（aTile の添字。なければ -1） */
+} JANWINARR;
+
+/* 上がった席 nSeat（手牌が表で届いている時だけ）の並び。並べられなければ FALSE */
+static BOOL JanWinArrange(const CMDPARA_JANSTATE &St, int nSeat, JANWINARR *pOut)
+{
+	const JANSEATWIRE &Seat = St.aSeat[nSeat];
+	int aIn[JAN_HAND_WIRE + 1], aSet[JAN_HAND_WIRE][4], n = min ((int)Seat.byHandNum, JAN_HAND_WIRE), i, k, nWin = -1;
+
+	if ((St.byResult != JANJAN_RESULT_WIN) || (nSeat != (int)St.byWinner) || (n <= 0)) {
+		return FALSE;
+	}
+	for (i = 0; i < n; i ++) {
+		if (Seat.abyHand[i] >= JANJAN_KINDS) {
+			return FALSE;
+		}
+		aIn[i] = Seat.abyHand[i];
+	}
+	if (St.byWinHow == JANJAN_HOW_TSUMO) {
+		nWin = aIn[n - 1];						/* ツモ：引いた牌は最後 */
+	} else if (((n % JANJAN_SET_SIZE) == 2) && (St.byLastTile < JANJAN_KINDS)) {
+		nWin = aIn[n ++] = St.byLastTile;		/* ロン：手牌には入っていないので上がり牌を足す */
+	}
+	k = JanjanArrangeWin (aIn, n, aSet);
+	if (k < 0) {
+		return FALSE;
+	}
+	pOut->nTile = n;
+	pOut->nSet = k;
+	pOut->nWinPos = -1;
+	for (i = 0; i < k; i ++) {
+		pOut->aKind[i] = aSet[i][3];
+		for (n = 0; n < JANJAN_SET_SIZE; n ++) {
+			pOut->aTile[i * JANJAN_SET_SIZE + n] = aSet[i][n];
+			if ((pOut->nWinPos < 0) && (aSet[i][n] == nWin)) {
+				pOut->nWinPos = i * JANJAN_SET_SIZE + n;
+			}
+		}
+	}
+	return TRUE;
+}
+
+/* 並べ直した手牌の行の並び（3 枚組ごとに nSetGap あける。鳴いた組もその後ろに同じ間隔で）。戻り値は全体の長さ */
+static int JanSetLayout(int nSet, int nMeld, int nStep, int nSetGap, int *aHandOff, int *aMeldOff)
+{
+	int i, m, k, nAlong = 0;
+
+	for (i = 0; i < nSet; i ++) {
+		if (i > 0) {
+			nAlong += nSetGap;
+		}
+		for (k = 0; k < JANJAN_SET_SIZE; k ++) {
+			aHandOff[i * JANJAN_SET_SIZE + k] = nAlong;
+			nAlong += nStep;
+		}
+	}
+	for (m = 0; m < nMeld; m ++) {
+		if ((nSet > 0) || (m > 0)) {
+			nAlong += nSetGap;
+		}
+		for (k = 0; k < JANJAN_SET_SIZE; k ++) {
+			aMeldOff[m * JANJAN_SET_SIZE + k] = nAlong;
+			nAlong += nStep;
+		}
+	}
+	return nAlong;
+}
+
+/* 組の色（そろい＝緑・組そろい＝青。鳴いた組と同じ） */
+static COLORREF JanKindColor(int nKind)
+{
+	return (nKind == JANJAN_MELD_SOROI) ? RGB (60, 160, 70) : RGB (70, 110, 220);
+}
+
 /* 席の手牌の行（列）の並び：手牌（引いた牌は少し離す）→ 鳴いた組（公開）。
    aHandOff / aMeldOff は帯の先頭からの距離（ドット）。戻り値は全体の長さ */
 static int JanStripLayout(const JANSEATWIRE &Seat, BOOL bGap, int nStep, int nGap, int nMeldGap, int *aHandOff, int *aMeldOff)
@@ -1998,6 +2120,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 	BOOL bIdle = (St.byPhase == JANPHASE_IDLE) ? TRUE : FALSE;
 	BOOL bOver = (St.byPhase == JANPHASE_OVER) ? TRUE : FALSE;
 	BOOL bRecruit = (St.byPhase == JANPHASE_RECRUIT) ? TRUE : FALSE;		/* 参加募集中（残りはサーバーの dwLimitMs をクライアントが減らす） */
+	BOOL bDeal = (St.byPhase == JANPHASE_DEAL) ? TRUE : FALSE;				/* 配牌の演出中（手牌が裏→表。手番はまだ動かない） */
 	DWORD dwNow = timeGetTime ();
 	BOOL bBlink = (((dwNow / 400) & 1) == 0) ? TRUE : FALSE;
 	int s, i, nX, nY, nLen, nDx, nDy, aHandOff[JAN_HAND_WIRE + 1], aMeldOff[JAN_MELD_WIRE * JANJAN_SET_SIZE + 1];
@@ -2038,7 +2161,10 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 			int nHand = min ((int)Seat.byHandNum, JAN_HAND_WIRE), nMeld = min ((int)Seat.byMeldNum, JAN_MELD_WIRE);
 			int nRiver = min ((int)Seat.byRiverNum, JAN_RIVER_WIRE), nFrom, bx, by;
 			BOOL bGap = (!bIdle && !bRecruit && (St.byLogicPhase == JANJAN_PHASE_DISCARD) && (St.byTurn == s) && (nHand % 3 == 0)) ? TRUE : FALSE;
-			BOOL bTurn = (!bIdle && !bRecruit && !bOver && (St.byTurn == s) && (St.byLogicPhase != JANJAN_PHASE_END)) ? TRUE : FALSE;
+			BOOL bTurn = (!bIdle && !bRecruit && !bOver && !bDeal && (St.byTurn == s) && (St.byLogicPhase != JANJAN_PHASE_END)) ? TRUE : FALSE;
+			JANWINARR Arr;
+			BOOL bArr = (bOver && (St.byResult == JANJAN_RESULT_WIN) && (D.nStageMs >= JANJAN_DECL_MS) && (St.byWinner == s)) ? JanWinArrange (St, s, &Arr) : FALSE;	/* 上がった席は公開のあと 3 組に並べ直す */
+			BOOL bWinSeat = (bOver && (St.byResult == JANJAN_RESULT_WIN) && (St.byWinner == s)) ? TRUE : FALSE;
 
 			/* 川の箱の縁（手番の席は黄色で強調） */
 			JanBoxOrigin (s, &bx, &by);
@@ -2062,15 +2188,29 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 				continue;
 			}
 
-			/* 手牌の帯の置き場所（卓の縁にそろえる） */
-			nLen = JanStripLayout (Seat, bGap, JAN_T, 4, 6, aHandOff, aMeldOff);
+			/* 手牌の帯の置き場所（卓の縁にそろえる）。上がった席は公開のあと、3 枚組ごとに間をあけて組の色の縁を付ける */
+			if (bArr) {
+				nLen = JanSetLayout (Arr.nSet, nMeld, JAN_T, 6, aHandOff, aMeldOff);
+			} else {
+				nLen = JanStripLayout (Seat, bGap, JAN_T, 4, 6, aHandOff, aMeldOff);
+			}
 			JanStripOrigin (s, nLen, &nX, &nY, &bHoriz);
-			for (i = 0; i < nHand; i ++) {
+			for (i = 0; i < (bArr ? Arr.nTile : nHand); i ++) {
 				int tx = sx + nX + (bHoriz ? aHandOff[i] : 0), ty = sy + nY + (bHoriz ? 0 : aHandOff[i]);
-				if (Seat.abyHand[i] < JANJAN_KINDS) {
-					JanTileSmall (hDC, tx, ty, Seat.abyHand[i], RGB (90, 70, 40), FALSE, s_anJanSeatRot[s & 3]);
+				int nTile = bArr ? Arr.aTile[i] : (int)Seat.abyHand[i];
+				/* 上がり牌：ツモは引いた牌（最後）・ロンは並べ直した中の上がり牌 */
+				BOOL bWinTile = (bWinSeat && (bArr ? (i == Arr.nWinPos) : ((St.byWinHow == JANJAN_HOW_TSUMO) && (i == nHand - 1)))) ? TRUE : FALSE;
+				if (JanTileUp (D, s, i, nTile, bWinTile)) {
+					JanTileSmall (hDC, tx, ty, nTile, bArr ? JanKindColor (Arr.aKind[i / JANJAN_SET_SIZE]) : RGB (90, 70, 40), bArr, s_anJanSeatRot[s & 3]);
 				} else {
 					JanTileBackSmall (hDC, tx, ty, s_anJanSeatRot[s & 3]);
+				}
+				if (bWinTile) {
+					int nTw, nTh;
+					JanSmallSize (s_anJanSeatRot[s & 3], &nTw, &nTh);
+					JanEdge (hDC, tx - 1, ty - 1, nTw + 2, nTh + 2, bBlink ? RGB (255, 245, 90) : RGB (255, 255, 255));
+					JanEdge (hDC, tx - 2, ty - 2, nTw + 4, nTh + 4, bBlink ? RGB (255, 150, 40) : RGB (255, 245, 90));
+					g_bDraw = TRUE;
 				}
 			}
 			for (i = 0; i < nMeld * JANJAN_SET_SIZE; i ++) {
@@ -2100,10 +2240,14 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 				JanTileSmall (hDC, tx, ty, Seat.abyRiver[i], clSeat, FALSE, JAN_ROT_0, TRUE);		/* 素材の台の時、席の色は箱の色で見せる */
 				/* 最後の捨て牌（ロン・鳴きの対象。ロンで終わった時は上がり牌）を目立たせる */
 				if ((i == nRiver - 1) && (St.byLastTile < JANJAN_KINDS) && (St.byLastSeat == s) && (Seat.abyRiver[i] == St.byLastTile)) {
-					/* 申し出の対象の間だけ点滅（点いている時は黄色の太枠・消えている時は細い白枠） */
+					/* 申し出の対象の間だけ点滅（点いている時は黄色の太枠・消えている時は細い白枠）。ロンの上がり牌は外にもう 1 重の枠を足して強調 */
 					JanEdge (hDC, tx, ty, JAN_T, JAN_T, bBlink ? RGB (255, 245, 90) : RGB (255, 255, 255));
 					if (bBlink) {
 						JanEdge (hDC, tx + 1, ty + 1, JAN_T - 2, JAN_T - 2, RGB (255, 245, 90));
+					}
+					if (bOver) {
+						JanEdge (hDC, tx - 1, ty - 1, JAN_T + 2, JAN_T + 2, bBlink ? RGB (255, 150, 40) : RGB (255, 245, 90));
+						JanEdge (hDC, tx - 2, ty - 2, JAN_T + 4, JAN_T + 4, bBlink ? RGB (255, 245, 90) : RGB (255, 150, 40));
 					}
 					g_bDraw = TRUE;
 				}
@@ -2122,7 +2266,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 		/* 名前札と得点 */
 		for (s = 0; s < JANJAN_SEATS; s++) {
 			const JANSEATWIRE &Seat = St.aSeat[s];
-			BOOL bTurn = (!bIdle && !bRecruit && !bOver && (St.byTurn == s) && (St.byLogicPhase != JANJAN_PHASE_END)) ? TRUE : FALSE;
+			BOOL bTurn = (!bIdle && !bRecruit && !bOver && !bDeal && (St.byTurn == s) && (St.byLogicPhase != JANJAN_PHASE_END)) ? TRUE : FALSE;
 			BOOL bWin = (bOver && (St.byResult == JANJAN_RESULT_WIN) && (St.byWinner == s)) ? TRUE : FALSE;
 			int bx, by, nNameW, nScoreW = 0;
 			SIZE size;
@@ -2195,6 +2339,10 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 				}
 				PuzText (hDC, nBandCX, nBandY + 14, szTmp, RGB (255, 255, 255), 14, TRUE);
 			}
+		} else if (bDeal) {
+			/* 配牌の演出：裏向きで並べている間→めくる間 */
+			PuzText (hDC, nBandCX, nBandY, (LPSTR)"配牌", RGB (255, 240, 150), 14, TRUE);
+			PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)((D.nStageMs < JANJAN_DEAL_BACK_MS) ? "牌を配っています" : "手牌をめくります"), RGB (255, 255, 255), 14, TRUE);
 		} else if (!bOver) {
 			wsprintf (szTmp, "山 %d", (int)St.byPileLeft);
 			PuzText (hDC, nBandCX, nBandY, szTmp, RGB (255, 255, 255), 14, TRUE);
@@ -2225,6 +2373,43 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 			}
 		}
 
+		/* 鳴いた時：「○○さん そろい！／組そろい！」を真ん中に少しの間出す（誰が何で鳴いたか分かるように） */
+		if (!bOver && !bDeal && (D.nCallSeat >= 0) && (D.nCallSeat < JANJAN_SEATS)) {
+			int bw = 190, bh = 22, bxx = nBandCX - bw / 2, byy = nBandY + nBandH / 2 - bh / 2;
+
+			JanFitText (hDC, D.aszName[D.nCallSeat], bw - 14 - 90, szFit, sizeof (szFit));
+			wsprintf (szTmp, "%sさん %s！", szFit, (D.nCallKind == JANJAN_MELD_SOROI) ? "そろい" : "組そろい");
+			JanRect (hDC, bxx, byy, bw, bh, RGB (20, 16, 12), 225);
+			JanEdge (hDC, bxx, byy, bw, bh, JanKindColor (D.nCallKind));
+			JanEdge (hDC, bxx + 1, byy + 1, bw - 2, bh - 2, s_aclJanSeat[D.nCallSeat]);
+			PuzText (hDC, nBandCX, byy + 4, szTmp, RGB (255, 255, 255), 14, TRUE);
+		}
+
+		/* 上がりの宣言（局が終わってから JANJAN_DECL_MS）：「○○さん ツモ！／ロン！」を盤の真ん中に大きく。上がり牌は卓の上で点滅（手牌・川）。そのあとで手牌と組を公開 */
+		if (JanInDecl (D) && (St.byWinner < JANJAN_SEATS)) {
+			int bw = 206, bh = 56, bxx = nBandCX - bw / 2, byy = nBandY + nBandH / 2 - bh / 2;
+			int nWinTile = (St.byWinHow == JANJAN_HOW_RON) ? (int)St.byLastTile : -1, nTextCX = bxx + 56 + (bw - 56) / 2;
+			COLORREF clBlink = bBlink ? RGB (255, 225, 60) : RGB (255, 255, 255);
+
+			if (nWinTile < 0) {
+				const JANSEATWIRE &WS = St.aSeat[St.byWinner];
+				nWinTile = (WS.byHandNum > 0) ? (int)WS.abyHand[min ((int)WS.byHandNum, JAN_HAND_WIRE) - 1] : -1;		/* ツモ：引いた牌は最後 */
+			}
+			JanRect (hDC, bxx, byy, bw, bh, RGB (24, 16, 12), 232);
+			JanEdge (hDC, bxx, byy, bw, bh, clBlink);
+			JanEdge (hDC, bxx + 1, byy + 1, bw - 2, bh - 2, s_aclJanSeat[St.byWinner]);
+			/* 上がり牌を大きく（枠を点滅）。川や手牌の上がり牌は箱に隠れても、ここで何で上がったか分かる */
+			JanTileBig (hDC, bxx + 12, byy + (bh - JAN_BIG_H) / 2, nWinTile);
+			JanEdge (hDC, bxx + 11, byy + (bh - JAN_BIG_H) / 2 - 1, JAN_BIG + 2, JAN_BIG_H + 2, clBlink);
+			JanEdge (hDC, bxx + 10, byy + (bh - JAN_BIG_H) / 2 - 2, JAN_BIG + 4, JAN_BIG_H + 4, bBlink ? RGB (255, 150, 40) : RGB (255, 225, 60));
+			JanFitText (hDC, D.aszName[St.byWinner], bw - 56 - 14 - 28, szFit, sizeof (szFit));
+			wsprintf (szTmp, "%sさん", szFit);
+			PuzText (hDC, nTextCX, byy + 4, szTmp, RGB (255, 255, 255), 14, TRUE);
+			SelectObject (hDC, g_hFont32);
+			PuzText (hDC, nTextCX, byy + 19, (LPSTR)((St.byWinHow == JANJAN_HOW_RON) ? "ロン！" : "ツモ！"), RGB (255, 225, 60), 32, TRUE);
+			SelectObject (hDC, g_hFont14);
+			g_bDraw = TRUE;
+		} else
 		/* 終局：「上がり！」「流局」を卓の上（真ん中）に出す */
 		if (bOver && ((St.byResult == JANJAN_RESULT_WIN) || (St.byResult == JANJAN_RESULT_DRAW))) {
 			BOOL bWin = (St.byResult == JANJAN_RESULT_WIN) ? TRUE : FALSE;
@@ -2234,7 +2419,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 			if (bBan) {
 				/* 帯の素材（200×48。中の明るい面は 28 の高さ）の上に大きな字。名前の行は帯の下に暗く敷いて出す */
 				bw = 200;
-				bh = bWin ? 48 + 16 : 48;
+				bh = bWin ? 48 + 16 + 17 : 48;
 				byy = nBandY + nBandH / 2 - bh / 2;
 				bxx = nBandCX - bw / 2;
 				JanArt (JIMG_BANNER, bxx, byy, JAN_NOTINT, 0, 255);
@@ -2247,6 +2432,24 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 					JanFitText (hDC, D.aszName[St.byWinner], 160 - 50, szFit, sizeof (szFit));
 					wsprintf (szTmp, "%s（%s）", szFit, (St.byWinHow == JANJAN_HOW_RON) ? "ロン" : "ツモ");
 					PuzText (hDC, nBandCX, byy + 47, szTmp, RGB (255, 255, 255), 14, TRUE);
+					/* 3 組の組み合わせ（隠した牌の組→鳴いた組の順。並びは上がった席の手牌の行と同じ） */
+					{
+						JANWINARR Arr;
+						if (JanWinArrange (St, St.byWinner, &Arr)) {
+							const JANSEATWIRE &WS = St.aSeat[St.byWinner];
+							int nMeld = min ((int)WS.byMeldNum, JAN_MELD_WIRE);
+
+							szTmp[0] = '\0';
+							for (i = 0; i < Arr.nSet + nMeld; i ++) {
+								int nKind = (i < Arr.nSet) ? Arr.aKind[i] : WS.aMeld[i - Arr.nSet].byKind;
+								strcat (szTmp, (i > 0) ? "＋" : "");
+								strcat (szTmp, (nKind == JANJAN_MELD_SOROI) ? "そろい" : "組そろい");
+							}
+							JanRect (hDC, nBandCX - 100, byy + 63, 200, 17, RGB (30, 22, 20), 215);
+							JanEdge (hDC, nBandCX - 100, byy + 63, 200, 17, RGB (255, 225, 60));
+							PuzText (hDC, nBandCX, byy + 64, szTmp, RGB (255, 245, 150), 14, TRUE);
+						}
+					}
 				}
 			} else {
 				PuzFrame (hDC, bxx, byy, bw, bh, bWin ? RGB (255, 225, 60) : RGB (170, 190, 230), 215);
@@ -2375,11 +2578,17 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 	if (St.byPhase == JANPHASE_OVER) {
 		if (St.byResult == JANJAN_RESULT_WIN) {
 			JanFitText (hDC, D.aszName[St.byWinner < JANJAN_SEATS ? St.byWinner : 0], 150, szFit, sizeof (szFit));
-			wsprintf (szTmp, "%sの上がり！", szFit);
+			if (JanInDecl (D)) {
+				wsprintf (szTmp, "%sさん %s！", szFit, (St.byWinHow == JANJAN_HOW_RON) ? "ロン" : "ツモ");
+			} else {
+				wsprintf (szTmp, "%sの上がり！", szFit);
+			}
 			pszMsg = szTmp;
 		} else {
 			pszMsg = "流局";
 		}
+	} else if (St.byPhase == JANPHASE_DEAL) {
+		pszMsg = (D.nStageMs < JANJAN_DEAL_BACK_MS) ? "牌を配っています…" : "手牌をめくります…";
 	} else if (D.bCanDiscard) {
 		pszMsg = (St.byCanAct & JAN_CAN_TSUMO) ? "ツモ上がりできます" : "捨てる牌を選んで 決定";
 	} else if (D.nOpNum > 0) {
@@ -2397,7 +2606,7 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 		pszMsg = "ほかの人の番です";
 	}
 	PuzText (hDC, px + 10 + nPadX, py + nYMsg, (LPSTR)pszMsg, RGB (255, 235, 120), 14, FALSE);
-	if (D.nLeftMs > 0) {
+	if ((D.nLeftMs > 0) && (St.byPhase != JANPHASE_DEAL) && (St.byPhase != JANPHASE_OVER)) {		/* 演出の残りはゲージに出さない（手番のゲージは演出のあとから） */
 		int nSec = (D.nLeftMs + 999) / 1000;
 		int nBarW = JAN_PANEL_W - 20 - nPadX * 2, nFill = (D.nLimitMax > 0) ? (nBarW * min (D.nLeftMs, D.nLimitMax) / D.nLimitMax) : nBarW;
 		COLORREF clBar = (D.nLimitMax > 0 && D.nLeftMs * 4 < D.nLimitMax) ? RGB (235, 80, 70) : RGB (240, 215, 60);
@@ -2471,20 +2680,42 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 		}
 	}
 
-	/* 手牌の行（牌 32 ドット。引いた牌は少し離す。鳴いた組は右に公開） */
-	nLen = JanStripLayout (Seat, bGap, JAN_BIG_STEP, 8, 14, aHandOff, aMeldOff);
+	/* 手牌の行（牌 32 ドット。引いた牌は少し離す。鳴いた組は右に公開）。配牌の間は裏→表。上がった時は公開のあと 3 組に並べ直して組の色の縁を付ける */
+	JANWINARR Arr;
+	BOOL bArr = ((St.byPhase == JANPHASE_OVER) && (St.byResult == JANJAN_RESULT_WIN) && (D.nStageMs >= JANJAN_DECL_MS) && (St.byWinner == St.byMySeat)) ? JanWinArrange (St, St.byMySeat, &Arr) : FALSE;
+	BOOL bWinSeat = ((St.byPhase == JANPHASE_OVER) && (St.byResult == JANJAN_RESULT_WIN) && (St.byWinner == St.byMySeat)) ? TRUE : FALSE;
+	if (bArr) {
+		nLen = JanSetLayout (Arr.nSet, nMeld, JAN_BIG_STEP, 10, aHandOff, aMeldOff);
+	} else {
+		nLen = JanStripLayout (Seat, bGap, JAN_BIG_STEP, 8, 14, aHandOff, aMeldOff);
+	}
 	nStartX = px + (JAN_PANEL_W - nLen) / 2;
 	nTileY = py + nYTile;
-	for (i = 0; i < nHand; i ++) {
-		JanTileBig (hDC, nStartX + aHandOff[i], nTileY, Seat.abyHand[i]);
+	for (i = 0; i < (bArr ? Arr.nTile : nHand); i ++) {
+		int nTile = bArr ? Arr.aTile[i] : (int)Seat.abyHand[i];
+		BOOL bWinTile = (bWinSeat && (bArr ? (i == Arr.nWinPos) : ((St.byWinHow == JANJAN_HOW_TSUMO) && (i == nHand - 1)))) ? TRUE : FALSE;
+
+		if (JanTileUp (D, St.byMySeat, i, nTile, bWinTile)) {
+			JanTileBig (hDC, nStartX + aHandOff[i], nTileY, nTile);
+		} else {
+			JanTileBigBack (hDC, nStartX + aHandOff[i], nTileY);
+		}
+		if (bArr) {
+			JanEdge (hDC, nStartX + aHandOff[i] - 1, nTileY - 1, JAN_BIG + 2, JAN_BIG_H + 2, JanKindColor (Arr.aKind[i / JANJAN_SET_SIZE]));
+		}
+		if (bWinTile) {
+			JanEdge (hDC, nStartX + aHandOff[i] - 2, nTileY - 2, JAN_BIG + 4, JAN_BIG_H + 4, bBlink ? RGB (255, 245, 90) : RGB (255, 255, 255));
+			JanEdge (hDC, nStartX + aHandOff[i] - 3, nTileY - 3, JAN_BIG + 6, JAN_BIG_H + 6, bBlink ? RGB (255, 150, 40) : RGB (255, 245, 90));
+			g_bDraw = TRUE;
+		}
 	}
 	for (i = 0; i < nMeld * JANJAN_SET_SIZE; i ++) {
 		JanTileBig (hDC, nStartX + aMeldOff[i], nTileY, Seat.aMeld[i / JANJAN_SET_SIZE].abyTile[i % JANJAN_SET_SIZE]);
 		JanEdge (hDC, nStartX + aMeldOff[i] - 1, nTileY - 1, JAN_BIG + 2, JAN_BIG_H + 2,
 			(Seat.aMeld[i / JANJAN_SET_SIZE].byKind == JANJAN_MELD_SOROI) ? RGB (60, 160, 70) : RGB (70, 110, 220));
 	}
-	/* 手牌のカーソル（手牌の行にいる時は黄色の太枠と▼。操作の行にいる時は細い灰色の枠） */
-	if ((D.nCursor >= 0) && (D.nCursor < nHand)) {
+	/* 手牌のカーソル（手牌の行にいる時は黄色の太枠と▼。操作の行にいる時は細い灰色の枠）。演出（配牌・終局）の間は出さない */
+	if ((D.nCursor >= 0) && (D.nCursor < nHand) && (St.byPhase != JANPHASE_DEAL) && (St.byPhase != JANPHASE_OVER)) {
 		int cx = nStartX + aHandOff[D.nCursor];
 		BOOL bSelArt = (s_aJanImg[JIMG_SEL].pRgba != NULL) ? TRUE : FALSE;
 		if (D.nFocus == 0) {

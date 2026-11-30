@@ -18,7 +18,10 @@
  * 進行（JanProc。g_dwTime の経過時間で進める。1 回の呼び出しで進めるのは 1 動作だけ）:
  *   募集（待ち時間・全席が埋まる）→ 配牌（親は席 0）→ 引く→捨てる→（他席のロン・鳴きの申し出）→次の席 … 局が終わったら結果を
  *   システムメッセージで出し、JAN_OVER_MS 見せてから全員の席を立たせる。
- *   CPU は JAN_CPU_MS ごとに 1 動作。人間の手番は JAN_TURN_MS（時間切れは引いた牌を捨てる。3 回続けたら CPU に戻す）。
+ *   開始したら配牌の演出（JANSTEP_DEAL。JAN_DEAL_MS＝裏 1.2 秒→表 0.8 秒。状態は JANPHASE_DEAL。この間は手番を進めない）→ 最初の席が引く（人間の手番ゲージはここから）。
+ *   CPU は人が追える間を置いて 1 動作ずつ：引くまで JAN_CPU_DRAW_MS・引いてから捨てるまで JAN_CPU_DISCARD_MS・捨てたあと鳴き／ロンを決めるまで JAN_CPU_CLAIM_MS。
+ *   CPU が上がる時は、上がると決めてから JAN_WIN_PRE_MS 置いて宣言（JANSTEP_WINPRE）。局が終わったら JAN_OVER_MS（9 秒）見せる（宣言→手牌と組の公開はクライアントが dwLimitMs から決める）。
+ *   人間の手番は JAN_TURN_MS（時間切れは引いた牌を捨てる。3 回続けたら CPU に戻す）。
  *   人間がロン・そろい・組そろいできる時だけ JAN_CLAIM_MS 待つ（できる人間が複数いれば同時に待つ。全員が返事するか時間切れで、返事なしは見送り）。
  *   CPU の申し出と優先順位は Janjan.h（JanjanCpuClaim・JanjanResolveClaim）。
  * 状態（CMD_JANSTATE）は受取人ごとに作る：座っている人には自分の手牌だけ表（他席は、ほかの人間の席も 0xFF=裏）。座っていない観戦者には全員の手牌を表。
@@ -57,6 +60,8 @@
 #define JANSTEP_DRAW		(0)			/* 手番の席が引く（dwNext） */
 #define JANSTEP_DISCARD		(1)			/* 手番の席が捨てる（CPU は dwNext・人間は dwLimit まで） */
 #define JANSTEP_CLAIM		(2)			/* 直前の捨て牌への申し出を決める（人間が申し出できる時は abClaimAsk の全員が返事するか dwLimit まで待つ。そうでなければ dwNext） */
+#define JANSTEP_DEAL		(3)			/* 配牌の演出中（裏→表。dwNext まで手番を進めない。状態は JANPHASE_DEAL） */
+#define JANSTEP_WINPRE		(4)			/* CPU が上がると決めてから宣言するまでの間（dwNext で nPendSeat が nPendHow で上がる） */
 
 /* 台の設定（台NPCの台詞から読む） */
 typedef struct _JANPARAM {
@@ -88,6 +93,8 @@ typedef struct _JANTABLE {
 	int			nStep;						/* JANSTEP_*（JANMODE_PLAY の時） */
 	DWORD		dwNext;						/* 次の動作の時刻（PLAY=CPU の動作・OVER=席を立たせる） */
 	DWORD		dwLimit;					/* 待ちの期限（RECRUIT=開始・人間の手番・申し出の待ち） */
+	int			nPendSeat;					/* JANSTEP_WINPRE：上がる席 */
+	int			nPendHow;					/* JANSTEP_WINPRE：JANJAN_HOW_* */
 	BOOL		abClaimAsk[JANJAN_SEATS];	/* この席の人間に申し出を聞いているか（JANSTEP_CLAIM の時。ロン・そろい・組そろいができる人間だけ） */
 	BOOL		abClaimDone[JANJAN_SEATS];	/* その返事（申し出か見送り）が来たか */
 	int			anClaim[JANJAN_SEATS];		/* 人間の申し出（JANJAN_CLAIM_*） */
@@ -486,6 +493,7 @@ static void BuildState(const JANTABLE &Table, PCHARINFO pRecv, BOOL bNone, CMDPA
 	BYTE aGumi[JAN_GUMI_WIRE][2];
 
 	ZeroMemory (pOut, sizeof (*pOut));
+	ZeroMemory (aGumi, sizeof (aGumi));			/* 組そろいの選び方が無い時も欄に残り物を載せない（同じ内容の送り直しの判定が狂う） */
 	pOut->byCmd = CMD_JANSTATE;
 	pOut->dwNpc = Table.dwNpc;
 	pOut->byKind = (BYTE)(bNone ? JANSTATE_NONE : JANSTATE_STATE);
@@ -516,7 +524,12 @@ static void BuildState(const JANTABLE &Table, PCHARINFO pRecv, BOOL bNone, CMDPA
 		}
 		return;
 	}
-	pOut->byPhase = (BYTE)((Table.nMode == JANMODE_OVER) ? JANPHASE_OVER : JANPHASE_PLAY);
+	pOut->byPhase = (BYTE)((Table.nMode == JANMODE_OVER) ? JANPHASE_OVER : ((Table.nStep == JANSTEP_DEAL) ? JANPHASE_DEAL : JANPHASE_PLAY));
+	if ((Table.nMode == JANMODE_OVER) || (Table.nStep == JANSTEP_DEAL)) {
+		/* 演出の残り（受取人全員に。クライアントが減らし、演出の長さからの経過で見せ方を決める） */
+		int nMs = (int)(Table.dwNext - g_dwTime);
+		pOut->dwLimitMs = (DWORD)((nMs < 0) ? 0 : nMs);
+	}
 	pOut->byTurn = (BYTE)g.nTurn;
 	pOut->byLogicPhase = (BYTE)g.nPhase;
 	pOut->byPileLeft = (BYTE)JanjanPileLeft (g);
@@ -752,7 +765,16 @@ static void SetHumanTurn(JANTABLE &Table)
 	if (IsHumanSeat (Table, Table.Game.nTurn)) {
 		Table.dwLimit = g_dwTime + JAN_TURN_MS;
 	}
-	Table.dwNext = g_dwTime + JAN_CPU_MS;
+	Table.dwNext = g_dwTime + JAN_CPU_DISCARD_MS;
+}
+
+/* CPU が上がると決めた：すぐには宣言せず JAN_WIN_PRE_MS 置く（何で上がったか見て追えるように） */
+static void BeginWinPre(JANTABLE &Table, int nSeat, int nHow)
+{
+	Table.nStep = JANSTEP_WINPRE;
+	Table.nPendSeat = nSeat;
+	Table.nPendHow = nHow;
+	Table.dwNext = g_dwTime + JAN_WIN_PRE_MS;
 }
 
 /* 捨てた直後：人間がロン・鳴きできるならその返事を（できる人間みんなで同時に）待ち、できなければ CPU の申し出を決める段へ */
@@ -772,7 +794,7 @@ static void GoClaim(JANTABLE &Table)
 	if (bAsk) {
 		Table.dwLimit = g_dwTime + JAN_CLAIM_MS;		/* 申し出られる人間が複数いても、同時に待つ */
 	}
-	Table.dwNext = g_dwTime + JAN_CPU_MS;
+	Table.dwNext = g_dwTime + JAN_CPU_CLAIM_MS;
 }
 
 /* 直前の捨て牌への申し出を決める（CPU は JanjanCpuClaim・人間は anClaim。優先は JanjanResolveClaim）。
@@ -804,6 +826,11 @@ static void ResolveClaim(int nTable)
 	nType = JanjanResolveClaim (g, aClaim, &nSeat);
 	if (nType == JANJAN_CLAIM_RON) {
 		/* 頭ハネは「申し出た席の中」で決める（人間が見送ったロンは、後ろの席のロンを止めない） */
+		if (!IsHumanSeat (Table, nSeat)) {
+			BeginWinPre (Table, nSeat, JANJAN_HOW_RON);		/* CPU のロンは間を置いてから宣言 */
+			SendTable (nTable);
+			return;
+		}
 		JanjanFinishWin (g, nSeat, JANJAN_HOW_RON);
 		EndRound (nTable);
 		return;
@@ -818,7 +845,7 @@ static void ResolveClaim(int nTable)
 		SetHumanTurn (Table);
 	} else {
 		Table.nStep = JANSTEP_DRAW;
-		Table.dwNext = g_dwTime + JAN_CPU_MS;
+		Table.dwNext = g_dwTime + JAN_CPU_DRAW_MS;
 	}
 	SendTable (nTable);
 }
@@ -857,8 +884,7 @@ static void DoCpuDiscard(int nTable)
 	int s = g.nTurn, nTile;
 
 	if (JanjanCanTsumo (g, s)) {
-		JanjanTsumo (g, s);
-		EndRound (nTable);
+		BeginWinPre (Table, s, JANJAN_HOW_TSUMO);		/* 間を置いてから宣言（JanProc の JANSTEP_WINPRE） */
 		return;
 	}
 	nTile = JanjanCpuDiscard (g, s, Table.Param.nStrength);
@@ -1008,8 +1034,8 @@ static void StartGame(int nTable)
 	ZeroMemory (&Table.Game, sizeof (Table.Game));
 	JanjanStart (Table.Game, dwSeed);
 	Table.nMode = JANMODE_PLAY;
-	Table.nStep = JANSTEP_DRAW;
-	Table.dwNext = g_dwTime + JAN_CPU_MS;
+	Table.nStep = JANSTEP_DEAL;						/* 配牌の演出（裏→表）。終わるまで手番を進めない */
+	Table.dwNext = g_dwTime + JAN_DEAL_MS;
 	SendTable (nTable);
 }
 
@@ -1406,7 +1432,22 @@ void JanProc(void)
 			continue;
 		}
 		/* 進行中：1 回に 1 動作だけ進める */
-		if (Table.nStep == JANSTEP_DISCARD) {
+		if (Table.nStep == JANSTEP_DEAL) {
+			if ((int)(g_dwTime - Table.dwNext) >= 0) {
+				Table.nStep = JANSTEP_DRAW;			/* 演出が終わった：状態を PLAY にして、少し置いて最初の席が引く（人間の手番ゲージはその後から） */
+				Table.dwNext = g_dwTime + JAN_CPU_DRAW_MS;
+				SendTable (i);
+			}
+		} else if (Table.nStep == JANSTEP_WINPRE) {
+			if ((int)(g_dwTime - Table.dwNext) >= 0) {
+				if (Table.nPendHow == JANJAN_HOW_TSUMO) {
+					JanjanTsumo (Table.Game, Table.nPendSeat);
+				} else {
+					JanjanFinishWin (Table.Game, Table.nPendSeat, JANJAN_HOW_RON);
+				}
+				EndRound (i);
+			}
+		} else if (Table.nStep == JANSTEP_DISCARD) {
 			if (IsHumanSeat (Table, Table.Game.nTurn)) {
 				if ((int)(g_dwTime - Table.dwLimit) >= 0) {
 					DoHumanTimeoutDiscard (i);

@@ -24162,6 +24162,7 @@ static JanjanGame *JanDeal(PCHARINFO p, PCHARINFO pNpc, int nSeat)
 {
 	JanSitFree(p, pNpc, nSeat);
 	JanTick(JAN_TEST_WAIT_MS);
+	JanTick(JAN_DEAL_MS);									/* 配牌の演出（裏→表）が終わって PLAY になる */
 	return JanGetGame(p);
 }
 
@@ -24308,6 +24309,10 @@ static void TestJan(const std::vector<int> &aLogin)
 		printf("jan deal A packets+%d phase=%d turn=%d pile=%d open=%d,%d,%d,%d hidden=%d,%d,%d,%d\n", JanCount(anConn[0]) - nA1, st.byPhase, st.byTurn, st.byPileLeft,
 			o[0], o[1], o[2], o[3], h[0], h[1], h[2], h[3]);
 		printf("jan deal C packets+%d myseat=%d open=%d,%d,%d,%d hidden=%d,%d,%d,%d\n", JanCount(anConn[2]) - nC1, stC.byMySeat, oc[0], oc[1], oc[2], oc[3], hc[0], hc[1], hc[2], hc[3]);
+		/* 配牌の演出中（JANPHASE_DEAL）：残りは受取人全員に・手牌の出し分けは今まで通り */
+		printf("jan deal phase A=%d C=%d limit A=%d C=%d turn=%d logic=%d\n", st.byPhase == JANPHASE_DEAL, stC.byPhase == JANPHASE_DEAL,
+			(st.dwLimitMs > JAN_DEAL_MS - 100) && (st.dwLimitMs <= JAN_DEAL_MS), (stC.dwLimitMs > JAN_DEAL_MS - 100) && (stC.dwLimitMs <= JAN_DEAL_MS),
+			st.byTurn, st.byLogicPhase);
 		/* 変わっていなければ何度回しても送らない（見直しの間隔をまたいでも） */
 		nA1 = JanCount(anConn[0]); nC1 = JanCount(anConn[2]);
 		JanProc();
@@ -24315,15 +24320,30 @@ static void TestJan(const std::vector<int> &aLogin)
 		JanTick(280);
 		printf("jan nochange packets A+%d C+%d\n", JanCount(anConn[0]) - nA1, JanCount(anConn[2]) - nC1);
 	}
-	/* CPU が自動で進む：700ms ごとに 1 動作（席 0 が引く→捨てる） */
+	/* 配牌の演出の間は手番を進めない（裏 1.2 秒→表 0.8 秒のあと、PLAY に変わる）。人間の手番ゲージもまだ動かない */
 	{
 		int nA1 = JanCount(anConn[0]);
-		JanTick(300);
+		JanTick(JAN_DEAL_MS - 290 - 100);						/* 演出の残り 100ms（ここまでに 290ms 進んでいる） */
+		JanLast(anConn[0], pT->dwTblID, &st);
+		printf("jan deal hold phase=%d turn=%d logic=%d hand0=%d pile=%d river0=%d\n", st.byPhase, st.byTurn, st.byLogicPhase, st.aSeat[0].byHandNum, st.byPileLeft,
+			st.aSeat[0].byRiverNum);
+		JanTick(200);
+		JanLast(anConn[0], pT->dwTblID, &st);
+		printf("jan deal end phase=%d turn=%d logic=%d hand0=%d pile=%d limit=%d packets+%d\n", st.byPhase, st.byTurn, st.byLogicPhase, st.aSeat[0].byHandNum, st.byPileLeft,
+			(int)st.dwLimitMs, JanCount(anConn[0]) - nA1);
+	}
+	/* CPU が自動で進む：人が追える間を置いて 1 動作ずつ（席 0 が引く→捨てる） */
+	{
+		int nA1 = JanCount(anConn[0]);
+		JanTick(JAN_CPU_DRAW_MS - 100);
 		int nEarly = JanCount(anConn[0]) - nA1;
 		JanTick(200);
 		JanLast(anConn[0], pT->dwTblID, &st);
 		printf("jan cpu draw early+%d turn=%d logic=%d hand0=%d pile=%d\n", nEarly, st.byTurn, st.byLogicPhase, st.aSeat[0].byHandNum, st.byPileLeft);
-		JanTick(JAN_CPU_MS);
+		JanTick(JAN_CPU_DISCARD_MS - 300);
+		JanLast(anConn[0], pT->dwTblID, &st);
+		printf("jan cpu discard early river0=%d hand0=%d\n", st.aSeat[0].byRiverNum, st.aSeat[0].byHandNum);
+		JanTick(400);
 		JanLast(anConn[0], pT->dwTblID, &st);
 		printf("jan cpu discard river0=%d hand0=%d lastseat=%d\n", st.aSeat[0].byRiverNum, st.aSeat[0].byHandNum, st.byLastSeat);
 	}
@@ -24652,7 +24672,13 @@ static void TestJan(const std::vector<int> &aLogin)
 		JanRig(g, aSet12, aFar, aNeutA, aRonH, 15);
 		JanTick(JAN_CPU_MS);
 		JanTick(JAN_CPU_MS);
-		JanTick(JAN_CPU_MS);
+		JanTick(JAN_CPU_CLAIM_MS);								/* 席 0 の捨て牌が見えている間を置いて、CPU の申し出を決める → 上がりは宣言の前にもう一拍 */
+		JanLast(anConn[0], pF->dwTblID, &st);
+		printf("jan cpu ron pre result=%d phase=%d lasttile=%d\n", st.byResult, st.byPhase, st.byLastTile);
+		JanTick(JAN_WIN_PRE_MS - 100);
+		JanLast(anConn[0], pF->dwTblID, &st);
+		printf("jan cpu ron pre2 result=%d phase=%d\n", st.byResult, st.byPhase);
+		JanTick(200);
 		JanLast(anConn[0], pF->dwTblID, &st);
 		char szMsg[96];
 		sprintf(szMsg, "%sの上がり！", st.aSeat[3].szName);
@@ -24660,6 +24686,30 @@ static void TestJan(const std::vector<int> &aLogin)
 			MockHasText(anConn[0], CMD_SYSMSG, szMsg));
 		JanTick(JAN_OVER_MS + 100);
 		printf("jan cpu ron after seated=%d\n", JanIsSeated(pA));
+	}
+	/* 4b. CPU のツモ：引いたあと捨てる間の次に、宣言の前の間（JAN_WIN_PRE_MS）を置く。人間にはその間も何もできない */
+	{
+		JanjanGame *g = JanDeal(pA, pF, 1);
+		JanRig(g, aRonH, aFar, aNeutA, aNeutB, 15);
+		JanTick(JAN_CPU_MS);									/* 席 0（CPU）が引く（15 で上がり形） */
+		JanTick(JAN_CPU_DISCARD_MS - 100);
+		JanLast(anConn[0], pF->dwTblID, &st);
+		printf("jan cpu tsumo wait result=%d logic=%d hand0=%d\n", st.byResult, st.byLogicPhase, st.aSeat[0].byHandNum);
+		JanTick(200);											/* 捨てる番が来たが、上がるので間を置く */
+		JanLast(anConn[0], pF->dwTblID, &st);
+		printf("jan cpu tsumo pre result=%d phase=%d river0=%d\n", st.byResult, st.byPhase, st.aSeat[0].byRiverNum);
+		JanKeySend(pA, JAN_ACT_PASS);
+		JanTick(JAN_WIN_PRE_MS - 300);
+		JanLast(anConn[0], pF->dwTblID, &st);
+		printf("jan cpu tsumo pre2 result=%d phase=%d\n", st.byResult, st.byPhase);
+		JanTick(400);
+		JanLast(anConn[0], pF->dwTblID, &st);
+		printf("jan cpu tsumo result=%d winner=%d how=%d phase=%d limit<=over=%d last=%d\n", st.byResult, st.byWinner, st.byWinHow, st.byPhase,
+			(st.dwLimitMs > JAN_OVER_MS - 100) && (st.dwLimitMs <= JAN_OVER_MS), st.aSeat[0].abyHand[st.aSeat[0].byHandNum - 1]);
+		JanTick(JAN_OVER_MS - 500);
+		printf("jan cpu tsumo over before seated=%d\n", JanIsSeated(pA));
+		JanTick(600);
+		printf("jan cpu tsumo over after seated=%d\n", JanIsSeated(pA));
 	}
 	/* 5. ツモ（人間が最初に引く席 0）：引いた牌が最後・TSUMO できる・上がる */
 	{
@@ -24757,20 +24807,20 @@ static void TestJan(const std::vector<int> &aLogin)
 	{
 		JanjanGame *g = JanDeal(pA, pF, 1);
 		JanRig(g, aSet12, aNeutA, aNeutB, aFar, 15);
-		JanTick(JAN_CPU_MS);
+		JanTick(JAN_CPU_DRAW_MS);									/* 席 0 が引く（捨てるまでの間の中で見直しを回す） */
 		JanTick(10);
 		PuzzlePlace(pC, pF, dwCx + 40, dwCy);
 		int nC1 = JanCount(anConn[2]);
-		JanTick(300);
+		JanTick(250);
 		JanLast(anConn[2], pF->dwTblID, &stC);
 		printf("jan view far packets+%d kind=%d\n", JanCount(anConn[2]) - nC1, stC.byKind);
-		JanTick(300);
+		JanTick(250);
 		nC1 = JanCount(anConn[2]);
-		JanTick(300);
+		JanTick(250);
 		printf("jan view far again packets+%d\n", JanCount(anConn[2]) - nC1);
 		PuzzlePlace(pC, pF, dwCx + 2, dwCy);
 		nC1 = JanCount(anConn[2]);
-		JanTick(300);
+		JanTick(250);
 		JanLast(anConn[2], pF->dwTblID, &stC);
 		int oc, hc;
 		JanHandCount(stC.aSeat[3], &oc, &hc);
@@ -24900,6 +24950,7 @@ static void TestJan(const std::vector<int> &aLogin)
 		JanSitFree(pA, pF, 1);
 		JanSitFree(pB, pF, 2);
 		JanTick(JAN_TEST_WAIT_MS);
+		JanTick(JAN_DEAL_MS);
 		JanjanGame *g = JanGetGame(pA);
 		JanRig(g, aSet12, aRonH, aRonH2, aNeutB, 15);
 		JanTick(JAN_CPU_MS);
@@ -24930,6 +24981,7 @@ static void TestJan(const std::vector<int> &aLogin)
 		JanSitFree(pA, pF, 1);
 		JanSitFree(pB, pF, 2);
 		JanTick(JAN_TEST_WAIT_MS);
+		JanTick(JAN_DEAL_MS);
 		g = JanGetGame(pA);
 		JanRig(g, aSet12, aRonH, aRonH2, aNeutB, 15);
 		JanTick(JAN_CPU_MS);
@@ -24946,6 +24998,7 @@ static void TestJan(const std::vector<int> &aLogin)
 		JanSitFree(pA, pF, 1);
 		JanSitFree(pB, pF, 2);
 		JanTick(JAN_TEST_WAIT_MS);
+		JanTick(JAN_DEAL_MS);
 		g = JanGetGame(pA);
 		JanRig(g, aSet12, aRonH, aRonH2, aNeutB, 15);
 		JanTick(JAN_CPU_MS);
@@ -24962,6 +25015,7 @@ static void TestJan(const std::vector<int> &aLogin)
 		JanSitFree(pA, pF, 1);
 		JanSitFree(pB, pF, 3);
 		JanTick(JAN_TEST_WAIT_MS);
+		JanTick(JAN_DEAL_MS);
 		g = JanGetGame(pA);
 		JanRig(g, aSet12, aNeutA, aNeutB, aFar, 15);
 		JanTick(JAN_CPU_MS);
@@ -24991,6 +25045,7 @@ static void TestJan(const std::vector<int> &aLogin)
 		JanSitFree(pA, pF, 1);
 		JanSitFree(pB, pF, 3);
 		JanTick(JAN_TEST_WAIT_MS);
+		JanTick(JAN_DEAL_MS);
 		{
 			DWORD dwMapA = pA->dwMapID;
 			DeleteTblNoPC((int)pA->dwTblID);
@@ -25011,6 +25066,7 @@ static void TestJan(const std::vector<int> &aLogin)
 		JanSitFree(pA, pF, 0);
 		JanSitFree(pB, pF, 2);
 		JanTick(JAN_TEST_WAIT_MS);
+		JanTick(JAN_DEAL_MS);
 		{
 			int nTurns = 0, nLastTurn = -1, nEnded = 0;
 			for (int k = 0; k < 600 && JanIsSeated(pA); k ++) {
