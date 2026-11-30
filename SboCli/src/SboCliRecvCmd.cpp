@@ -8909,6 +8909,8 @@ BOOL MazeCanPlaceWall(const CMDPARA_MAZESTATE *pSt, int nX, int nY, int nOrient)
 /* 画面の基準点（カメラ）。通常は自分のキャラのマス＋歩きずれ。迷路対戦の席に座っている間は
    盤の中央（盤ドット(160,160)）で固定。画面の中央はタイルの中心なので、タイル(5,5)の左上＝盤の中央に合わせるため歩きずれ +16 で画面の中身を右下へ 16 ドット寄せる。地図・キャラ・NPC・盤・天気などの描画は全部これを基準にする。
    pnX, pnY=基準のマス座標 / pnOfsX, pnOfsY=歩きずれ(ドット。座っている間は盤の中央に合わせる固定値) */
+static BOOL JanSeatCameraBase(int *pnX, int *pnY);
+
 void GetCameraBase(int *pnX, int *pnY, int *pnOfsX, int *pnOfsY)
 {
 	PCHARINFO pMy = NULL;
@@ -8926,6 +8928,12 @@ void GetCameraBase(int *pnX, int *pnY, int *pnOfsX, int *pnOfsY)
 		*pnX = ((int)St.sBoardX >> 5) + MAZE_TABLE_TILES / 2;
 		*pnY = ((int)St.sBoardY >> 5) + MAZE_TABLE_TILES / 2;
 		*pnOfsX = *pnOfsY = MAZE_TABLE_TILE_DOT / 2;
+		return;
+	}
+	if (JanSeatCameraBase (pnX, pnY)) {
+		/* SBOじゃんの席に座っている間は、卓の中心を画面の横の中心・縦は 32 ドット上（描画用の画面は上下 32 ドットの余白しか無いので、これが限度。手牌の別枠の上に卓全体が収まる）に固定する */
+		*pnOfsX = 0;
+		*pnOfsY = -32;
 		return;
 	}
 	*pnX = (int)pMy->dwX;
@@ -9483,6 +9491,23 @@ static JANVIEW *JanViewMine(void)
 	return NULL;
 }
 
+/* SBOじゃんの席に座っている時の画面の基準のマス（卓の中心＝台のマス）。座っていなければ FALSE */
+static BOOL JanSeatCameraBase(int *pnX, int *pnY)
+{
+	JANVIEW *pView;
+
+	if (g_byGameState != GAMESTATE_MOVE) {
+		return FALSE;
+	}
+	pView = JanViewMine ();
+	if (pView == NULL) {
+		return FALSE;
+	}
+	*pnX = (pView->Draw.St.nFieldX >> 5) + JANJAN_TABLE_HALF;
+	*pnY = (pView->Draw.St.nFieldY >> 5) + JANJAN_TABLE_HALF;
+	return TRUE;
+}
+
 /* 今できる操作を、操作の行のボタンの並び（ツモ・ロン・そろい・組そろい（選び方ごと）・見送り）にする */
 static int JanBuildOps(const CMDPARA_JANSTATE &St, JANOP *pOp)
 {
@@ -9563,8 +9588,8 @@ void RecvDataProcJANSTATE(PBYTE pData, DWORD dwDataSize)
 	pView->dwRecv = timeGetTime ();
 	for (i = 0; i < JANJAN_SEATS; i ++) {
 		pView->Draw.St.aSeat[i].szName[JAN_NAME_LEN - 1] = '\0';
-		/* 席名はサーバーが UTF-8 で送ってくる。ゲーム内の文字コードにしておく */
-		W32Utf8ToSjis (pView->Draw.St.aSeat[i].szName, pView->Draw.aszName[i], sizeof (pView->Draw.aszName[i]));
+		/* 席名はサーバーが UTF-8 で送ってくる。ゲーム内の文字列も UTF-8 なのでそのまま使う（変換すると全角が文字化けする） */
+		memcpy (pView->Draw.aszName[i], pView->Draw.St.aSeat[i].szName, JAN_NAME_LEN);
 		pView->Draw.aszName[i][JAN_NAME_LEN] = '\0';
 	}
 	/* 手牌・組・捨て牌の枚数は、欄の大きさを超えないようにしておく（描く側が欄を越えて読まない） */
@@ -9670,7 +9695,9 @@ void JanKeyInput(int nKey)
 		pD->nFocus = 0;
 		break;
 	case JANKEY_DECIDE:
-		if ((pD->nFocus == 1) && (pD->nOpNum > 0)) {
+		if ((pD->St.byPhase == JANPHASE_RECRUIT) && (pD->St.byCanAct & JAN_CAN_START)) {
+			SendCmdJANKEY (JAN_ACT_START, 0);		/* 募集中の開始役：待たずに開始 */
+		} else if ((pD->nFocus == 1) && (pD->nOpNum > 0)) {
 			SendCmdJANKEY (pD->aOp[pD->nOpSel].byAct, pD->aOp[pD->nOpSel].byParam);
 		} else if (JanCanDiscard (pD->St) && (pD->nCursor >= 0) && (pD->nCursor < nHand)) {
 			BYTE byTile = pD->St.aSeat[pD->St.byMySeat].abyHand[pD->nCursor];

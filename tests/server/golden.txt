@@ -3074,6 +3074,14 @@ jan multi join watcher msgC=1
 jan multi recruit A phase=3 my=1 states=0101 names=1,1 limit=60000 | B phase=3 my=3
 jan multi recruit leave A=0 B=1 states=0001 phase=3
 jan multi recruit empty tables=0 phaseB=0 phaseC=0
+jan multi start can A=0 B=32
+jan multi start nonhost phase=3
+jan multi start handover phase=3 can=32
+jan multi start resit can A=32 B=0
+jan multi start now phase=1,1 states=2121 hand=8 seated=11
+jan multi start ignored after phase=1 same=1
+jan multi start solo can=32
+jan multi start solo phase=1 states=2122 can=0
 jan multi wait phase=3 hand=0 seated=11
 jan multi start phase=1,1,1 my=1,3,255 states=2121 names=CPU1,CPU2,1,1
 jan multi hands A open=0,8,0,0 hidden=8,0,8,8

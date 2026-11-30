@@ -1,9 +1,15 @@
-"""Draw the Janjan game assets at native resolution using Pillow."""
+"""Draw the Janjan game assets at native resolution using Pillow.
+
+The five tile images (front/back at 32x40 and 16x20, selection cursor) are
+hand-made art and are NOT generated here: jan_tiles.png (one palette PNG, 212x56,
+layout in tools/art/jan_tile_sheet.py) is the source of truth. It is only
+composited into the contact sheet jan_sheet.png below.
+"""
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-OUT = Path(__file__).resolve().parent
+OUT = Path(__file__).resolve().parents[2] / "SboGrpData" / "grp" / "janjan"
 INK = "#30292b"
 WOOD = "#87543e"
 GRAIN = "#a46a4a"
@@ -17,6 +23,10 @@ MOSS = "#607250"
 LEAF = "#9ca668"
 GOLD = "#f4c363"
 LIGHT = "#fff0ab"
+# Tile rectangles inside jan_tiles.png (name, x, y, w, h); same as jan_tile_sheet.py
+TILE_RECTS = [("tile_front", 8, 8, 32, 40), ("tile_back", 56, 8, 32, 40),
+              ("tile_sel32", 104, 4, 36, 44), ("tile_front16", 156, 8, 16, 20),
+              ("tile_back16", 188, 8, 16, 20)]
 
 
 def canvas(w, h):
@@ -24,11 +34,15 @@ def canvas(w, h):
     return img, ImageDraw.Draw(img)
 
 
-def cut(d, box, fill, outline=INK, c=2):
-    """A clipped rectangle with a single-pixel outline."""
+def cut(d, box, fill, outline=INK, c=2, top=True, bottom=True):
+    """A clipped rectangle with a single-pixel outline.
+
+    top/bottom False leaves those corners square (no notch)."""
     x, y, r, b = box
-    d.polygon([(x+c,y),(r-c,y),(r,y+c),(r,b-c),
-               (r-c,b),(x+c,b),(x,b-c),(x,y+c)], fill, outline)
+    t = c if top else 0
+    u = c if bottom else 0
+    d.polygon([(x+t,y),(r-t,y),(r,y+t),(r,b-u),
+               (r-u,b),(x+u,b),(x,b-u),(x,y+t)], fill, outline)
 
 
 def line(d, x, y, r, b, color):
@@ -84,49 +98,6 @@ def table():
     return img
 
 
-def tile(size, back):
-    img, d = canvas(size, size)
-    r = size-1
-    cut(d,(0,0,r,r),WOOD if back else TAN)
-    cut(d,(0,0,r,r-2),WINE if back else PAPER)
-    if not back:
-        d.rectangle((2,2,r-2,r-4),CREAM)
-        line(d,2,2,r-2,2,"#fff6dc")
-        line(d,2,r-3,r-2,r-3,TAN)
-        return img
-    line(d,2,3,2,r-5,ROSE)
-    for y in range(4,r-4,4 if size==32 else 3):
-        line(d,1,y,3,y,PAPER)
-    if size==32:
-        cut(d,(6,5,27,25),PAPER,WOOD,c=3)
-        d.polygon([(20,4),(27,4),(27,9),(21,9)], "#e6ae78")
-        sprig(d,10,23)
-        d.point((23,18),WINE)
-        d.point((22,21),TAN)
-        d.point((9,10),TAN)
-    else:
-        cut(d,(4,2,13,12),PAPER,WOOD,c=1)
-        d.line([(6,10),(8,8),(9,5)], MOSS)
-        d.line([(6,7),(8,9)], LEAF)
-        d.line([(8,8),(11,7)], MOSS)
-        d.line([(7,5),(11,5)], ROSE)
-        d.line([(9,3),(9,7)], ROSE)
-        d.point((9,5),GOLD)
-    return img
-
-
-def selection():
-    img, d = canvas(36,36)
-    for x, sx in ((0,1),(35,-1)):
-        for y, sy in ((0,1),(35,-1)):
-            def p(dx,dy):
-                return (x+sx*dx,y+sy*dy)
-            d.polygon([p(0,2),p(2,0),p(10,0),p(10,3),p(4,3),
-                       p(3,4),p(3,10),p(0,10)], GOLD, INK)
-            d.line([p(1,8),p(1,3),p(3,1),p(8,1)], LIGHT)
-    return img
-
-
 def panel():
     img, d = canvas(448,96)
     cut(d,(0,0,447,95),WINE,c=5)
@@ -149,9 +120,6 @@ def buttons():
         cut(d,(1,1,62,20),face,base,c=3)
         line(d,5,2,58,2,high)
         line(d,6,19,57,19,thread)
-        for x in (5,58):
-            d.line([(x,8),(x,13)],base)
-            d.point((x,7),high)
         strip.alpha_composite(img,(64*i,0))
     return strip
 
@@ -216,9 +184,7 @@ def turn():
 
 def main():
     assets = {
-        "table": table(), "tile_front": tile(32,False),
-        "tile_front16": tile(16,False), "tile_back": tile(32,True),
-        "tile_back16": tile(16,True), "tile_sel32": selection(),
+        "table": table(),
         "panel": panel(), "btn": buttons(), "nameplate": nameplate(),
         "riverbox": riverbox(), "seatmark": seatmark(), "banner": banner(),
         "turn": turn(),
@@ -232,11 +198,15 @@ def main():
         "tile_sel32": (272,176), "tile_front16": (370,186),
         "tile_back16": (397,186), "btn": (276,224), "panel": (24,264),
     }
+    tiles = Image.open(OUT / "jan_tiles.png").convert("RGBA")
+    for name, x, y, w, h in TILE_RECTS:
+        assets[name] = tiles.crop((x, y, x + w, y + h))
     for name, position in positions.items():
         sheet.alpha_composite(assets[name], position)
     assets["sheet"] = sheet
     for name, img in assets.items():
-        img.save(OUT / f"jan_{name}.png")
+        if not name.startswith("tile_"):
+            img.save(OUT / f"jan_{name}.png")
 
 
 if __name__ == "__main__":
