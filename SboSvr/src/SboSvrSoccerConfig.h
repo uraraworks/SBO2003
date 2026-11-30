@@ -47,6 +47,13 @@ enum {
 	SOCCERTUNE_HEAR_RANGE,										/* hearRange：受付が発言を聞き取る距離（マス。縦横の大きい方） */
 	SOCCERTUNE_HELPER_MODE,										/* helperMode：練習試合で人間が足りない側を味方 NPC で埋めるか（0=埋めない・1=埋める。既定 1） */
 	SOCCERTUNE_HELPER_LEAVE_SEC,								/* helperLeaveSec：練習試合で、コートから人間が全員いなくなってから試合を終えるまでの秒数 */
+	SOCCERTUNE_BALL_RETURN_SEC,									/* ballReturnSec：ゴールのあと、選手がボールを押して中央へ戻す動きの上限の秒数（超えたら今までのワープで戻す。0=押し戻さずワープ。既定 12） */
+	SOCCERTUNE_GREET_JITTER_MS,									/* greetJitterMs：あいさつを選手ごとにずらす最大のミリ秒（0=全員一斉。既定 1500） */
+	SOCCERTUNE_KICKOFF_WAIT_MS,									/* kickoffWaitMs：キックオフの「...」の吹き出しを出してから笛を吹くまでの待ち（ミリ秒。0=続けて笛。既定 3000） */
+	SOCCERTUNE_WHISTLE_WAIT_MS,									/* whistleWaitMs：キックオフの笛の吹き出しを出してから動き出すまでの待ち（ミリ秒。0=待たない。既定 700） */
+	SOCCERTUNE_SCOREBOARD_MODE,									/* scoreboardMode：得点板の書き換え方（0=従来どおり自動で書き換え・1=チームの選手が板まで歩いていって操作する。既定 1） */
+	SOCCERTUNE_SCOREBOARD_PUSH_MS,								/* scoreboardPushMs：歩いて書き換える時の「押す」の間隔（ミリ秒。既定 400） */
+	SOCCERTUNE_SCOREBOARD_MAX_SEC,								/* scoreboardMaxSec：歩いて書き換える動きの上限の秒数（超えたら従来の自動書き換えに退避。0=最初から自動。既定 30） */
 	SOCCERTUNE_MAX
 };
 extern DWORD SoccerConfigTune(int nIndex);																			/* 調整値の今の値（範囲外の番号は 0） */
@@ -74,6 +81,7 @@ extern int  SoccerConfigTextCount(void);																			/* 台詞の項目の
 extern const char *SoccerConfigTextKey(int nIndex);																/* 項目名（範囲外は NULL） */
 extern std::string SoccerConfigTextDefault(const char *pszKey);														/* 既定文（知らない項目名は空） */
 extern std::string SoccerConfigText(const char *pszKey);															/* 今の文（設定で変えていればそれ、無ければ既定。知らない項目名は空） */
+extern int  SoccerConfigTextNum(const char *pszKey);																/* 数の項目（cheerBalloon・sadBalloon・kickoffBalloon・whistleBalloon。吹き出し番号 0〜99）の今の値（0=出さない。数の項目でなければ 0） */
 extern std::string SoccerTextFormat(const std::string &strTmpl, const std::map<std::string, std::string> &mapVar);	/* {名前} を mapVar で置き換える（無い名前は空） */
 extern std::string SoccerConfigTextF(const char *pszKey, const std::map<std::string, std::string> &mapVar);			/* 今の文を置き換えて返す */
 

@@ -324,16 +324,16 @@ tactic3b names cond=ballAt,enemyAt,mateAt,pushFailed act=stand,pushDir,waitAt ho
 start nohuman=3 human-in-court=4 state=0 players=0 chars=0
 match start=0 state=1 players=6 spawn-row=6 names=6 parent=6 nosave=1 save-same=1
 match enter ticks=29 state=2 in-court=6 via-gate=1 kick-chaser=36,65 other-chaser=39,63
-match greet ticks=6 state=3 elapsed=0
-match goal1 ticks=10 state=4 score=1-0 board=1,0 kickoff=1 out=0 ballout=0
-match restart ticks=29 ball-at-spot=1 play=1 kickoff=1 team0-chaser=35,65 team1-chaser=39,63
-match finish ticks=137 state=7 score=5-0 boards=5,0
+match greet ticks=14 state=3 elapsed=0
+match goal1 ticks=10 state=4 score=1-0 board=0,0 kickoff=1 out=0 ballout=0
+match restart ticks=31 ball-at-spot=1 play=1 kickoff=1 team0-chaser=35,65 team1-chaser=39,63 board-before-kickoff=1 board=1,0
+match finish ticks=143 state=7 score=5-0 boards=5,0
 match leave ticks=36 state=0 players=0 walked-out=1 ball=37,65 boards=0,0 save-same=1
 timeup notice5=300 notice1=540 finish=610 state=7 score=0-0 stall>0=1
 timeup leave ticks=33 state=0 players=0 ball=37,65
-default tactics end-state=0 play>0=1 out=0 goals=9 ticks=487
+default tactics end-state=0 play>0=1 out=0 goals=9 ticks=503
 alone case=0 before-state=1 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
-alone case=1 before-state=3 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
+alone case=1 before-state=10 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
 top-gate enter ticks=29 state=2 min-y=61 first-via-gate=6
 top-gate leave ticks=36 state=0 players=0 via-gate=1
 closed-gate ticks=60 state=2 in-court=6
@@ -378,7 +378,7 @@ soccercfg parse a=1(1,0) none=0(-1) bad=0 is-reception=1
 soccercfg match state=1 teams=つき/ほし tactics=7/8 win=2 time=120000 court-scoreY=62
 soccercfg players つきA grp=6 / ほしC grp=5
 soccercfg change-in-match ok=1 win=2 court-scoreY=62 tactic7-name=追う型2 config-win=3
-soccercfg finish ticks=91 state=7 score=2-0
+soccercfg finish ticks=101 state=7 score=2-0
 soccercfg after-match state=0 win=3 court-scoreY=61
 soccercfg match2 state=1 teams=ほし/つき win=3
 soccercfg match3 state=1 teams=ほし/つき
@@ -389,7 +389,7 @@ soccercfg reuse ok=1 info=1 win=5 teams=0 tactic1=1
 soccercfg doc-default-tactics same=1
 soccercfg reuse stop type=0 active=0
 soccercfg cleanup count-same=1
-soccerhear default count=28 same=1 empty=0 cmd=作戦/試合/終了/リセット toss=コイントス 裏 あおが先攻です greet=よろしくお願いします/ありがとうございました reply=あかの作戦を守り重視型に変えました。 unknown-key=[]
+soccerhear default count=32 same=1 empty=0 cmd=作戦/試合/終了/リセット toss=コイントス 裏 あおが先攻です greet=よろしくお願いします/ありがとうございました reply=あかの作戦を守り重視型に変えました。 unknown-key=[]
 soccerhear explain-raw-vars-removed=1
 soccerhear parse [あか作戦守り重視型] -> tactic team=あか tactic=守り重視型 id=2
 soccerhear parse [あお作戦押し継ぎ型。] -> tactic team=あお tactic=押し継ぎ型 id=1
@@ -429,11 +429,11 @@ soccerhear range near(8)=1 far(9)=0 far-silent=1
 soccerhear start heard=1 state=1 reply=キックオフしますよ！ coin=1 kickoff=1 teams=あか/あお
 soccerhear in-match busy=1[いまは試合中です。] tactic-b=1[あおの作戦を押し継ぎ型に変えました。] tactic-a=1 tactics=2/1 none=1[あかにはほげという作戦はありません。（押し継ぎ型・守り重視型）] other-team=0 silent=1
 soccerhear greet ticks=27 state=2 toss=[うらが出ました。あおから] p00=[あか、いきます！] p12=[あお、いきます！]
-soccerhear end early=1[いまは中断できません。コートに人がいなくなって、しばらくすると中断できます。] state=1 late=1 state-before=5 reply=[試合を中断しました。] state-after=0 forced=3
+soccerhear end early=1[いまは中断できません。コートに人がいなくなって、しばらくすると中断できます。] state=1 late=1 state-before=4 reply=[試合を中断しました。] state-after=0 forced=3
 soccerhear end-idle reply=いまは試合中ではありません。
 soccerhear start-team heard=1 teams=あお/あか coin=0 kickoff=0
 soccerhear toss-heads toss=[おもてが出ました。あおから]
-soccerhear finish ticks=157 state=7 p00=[またね]
+soccerhear finish ticks=167 state=7 p00=[またね]
 soccerhear talk cap=1 explain=1 page=1 result=1 order=1 state=1 range=1 teams=1 tactics=1 end2=1
 soccerhear cleanup count-same=1 range=5
 practice cfg default mode=1 leave=10 mark=（助） bad-ng=7 count-same=1
@@ -512,27 +512,72 @@ real enter reception-on-path start=0 ticks=33 state=2 via-gate=1 on-reception=0 
 real enter reception-on-path abort state=0 players=0 ball=37,65 save-same=1
 real enter no-reception start=0 ticks=28 state=2 via-gate=1 on-reception=0 natural=1
 real enter no-reception abort state=0 players=0 ball=37,65 save-same=1
-real play kickoff state=4 score=1-0 stall=0 ball-moves=15 ball-cells=6 player-moves=14 bad=0
-real play ball-in-corner state=4 score=0-1 stall=0 ball-moves=2 ball-cells=3 player-moves=22 bad=0
-real overlap pushed=1 ball=38,65 overlap-with-first=1
+real play kickoff state=4 score=1-0 stall=0 ball-moves=15 ball-cells=6 player-moves=21 bad=0
+real play ball-in-corner state=4 score=0-1 stall=0 ball-moves=2 ball-cells=3 player-moves=45 bad=0
+real overlap pushed=1 ball=38,65 overlap-with-first=3
 real overlap step player=1 reception=0 ball=0
-real stalemate stale-seen=0 out-tick=4 state=4 score=1-0 stall=0 forced=0
+real stalemate stale-seen=0 out-tick=9 state=4 score=0-1 stall=0 forced=0
 real stalemate corner stale-seen=1 left-corner-tick=17 stall=0 count=1
 real sample load ok=1 tactics=2 t3=押し継ぎ型・先読み rules=7 t4=ニダディフェンス rules=9
-real sample 3-vs-1 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=248 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=65) t1(stand=0 pushDir=0 waitAt=0)
-real sample 1-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=246 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=0 pushDir=0 waitAt=52)
-real sample 4-vs-2 state=7 score=5-4 stall=0 forced=0 ball-moves=101 player-moves=400 bad=0 new-acts t0(stand=77 pushDir=0 waitAt=28) t1(stand=0 pushDir=0 waitAt=0)
-real sample 2-vs-4 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=184 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=60 pushDir=0 waitAt=75)
-real sample 3-vs-4 state=7 score=5-4 stall=0 forced=0 ball-moves=143 player-moves=258 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=65) t1(stand=60 pushDir=0 waitAt=75)
-real sample 4-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=77 player-moves=387 bad=0 new-acts t0(stand=77 pushDir=8 waitAt=28) t1(stand=4 pushDir=4 waitAt=53)
+real sample 3-vs-1 state=7 score=5-4 stall=0 forced=0 ball-moves=175 player-moves=437 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=65) t1(stand=0 pushDir=0 waitAt=0)
+real sample 1-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=175 player-moves=437 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=0 pushDir=0 waitAt=52)
+real sample 4-vs-2 state=7 score=5-4 stall=0 forced=0 ball-moves=145 player-moves=418 bad=0 new-acts t0(stand=73 pushDir=4 waitAt=44) t1(stand=0 pushDir=0 waitAt=0)
+real sample 2-vs-4 state=7 score=4-5 stall=0 forced=0 ball-moves=149 player-moves=426 bad=0 new-acts t0(stand=0 pushDir=0 waitAt=0) t1(stand=62 pushDir=4 waitAt=55)
+real sample 3-vs-4 state=7 score=4-5 stall=0 forced=0 ball-moves=149 player-moves=496 bad=0 new-acts t0(stand=2 pushDir=2 waitAt=64) t1(stand=62 pushDir=4 waitAt=55)
+real sample 4-vs-3 state=7 score=5-4 stall=0 forced=0 ball-moves=145 player-moves=494 bad=0 new-acts t0(stand=73 pushDir=4 waitAt=44) t1(stand=2 pushDir=2 waitAt=53)
 real sample used stand=1 pushDir=1 waitAt=1
 real sample push-failed early-stand=0 late-stand=1 at-cell=1 ball=37,65
 real sample cleanup tactics=2 t3=0
 real tune default=1 set=1 refused=1 json=1 back=1
 real safety total-time ticks=120 forced=1 clean=1
-real safety restarts ticks=77 forced=2 run-max=2 clean=1
+real safety restarts ticks=101 forced=2 run-max=2 clean=1
 real safety reset early-refused=1 in-court-refused=1 can=1 forced=3 clean=1
 real safety reset restart=0
+== SOCCER NEW (push-back / greet jitter / balloon / follow) ==
+new validate ng=28 of 28 ballReturnSec-kept=20
+new rules min-ok=1 default-ok=1
+new kickoff config default=1 max=1 zero=1 text=1 text-reset=1 rules-reset=1
+new whistle config default=1 max=1 zero=1 text=1 text0=1 text-reset=1 rules-reset=1
+new balloon text default=1 set=1 reset=1
+new return default pushed=1 warp=0 ball-warp=0 player-warp=0 back-to-play=1 ticks-ok=1 cheer=25 sad=26
+new balloon loaded=1 cheer=25 sad=26
+new balloon zero=0/0 other=34/26
+new return off pushed=0 warp=0 ball-warp=1 back-to-play=1
+new return timeout pushed=0 warp=1 ball-warp=1 back-to-play=1
+new greet jitter=default all-spoke=1 distinct=5 span-ms=1300 max<=1
+new greet jitter=0 all-spoke=1 distinct=1 span-ms=0 max<=1
+new all-move tactics=1/2 min-moves>=5=1 (37 38 24 / 38 20 23) state=4
+new all-move tactics=2/1 min-moves>=5=1 (53 25 28 / 46 61 25) state=4
+new follow ball=37,65 team0=35,66 team1=39,66
+new kickoff case=0 round=0 dots=1 whistle=1 dots-balloon=75 whistle-balloon=19 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=0
+new kickoff case=0 round=1 dots=1 whistle=1 dots-balloon=75 whistle-balloon=19 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=1
+new kickoff case=1 round=0 dots=1 whistle=1 dots-balloon=75 whistle-balloon=0 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=0
+new kickoff case=1 round=1 dots=1 whistle=1 dots-balloon=75 whistle-balloon=0 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=1
+new kickoff case=2 round=0 dots=1 whistle=1 dots-balloon=0 whistle-balloon=19 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=0
+new kickoff case=2 round=1 dots=1 whistle=1 dots-balloon=0 whistle-balloon=19 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=1
+new kickoff case=3 round=0 dots=1 whistle=0 dots-balloon=75 whistle-balloon=75 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=0
+new kickoff case=3 round=1 dots=1 whistle=0 dots-balloon=75 whistle-balloon=75 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=1
+new kickoff case=4 round=0 dots=0 whistle=1 dots-balloon=0 whistle-balloon=19 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=0
+new kickoff case=4 round=1 dots=0 whistle=1 dots-balloon=0 whistle-balloon=19 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=1
+new kickoff case=5 round=0 dots=1 whistle=1 dots-balloon=34 whistle-balloon=35 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=0
+new kickoff case=5 round=1 dots=1 whistle=1 dots-balloon=34 whistle-balloon=35 dots-wait-ok=1 whistle-wait-ok=1 order-ok=1 moved-in-wait=0 ball-moved-in-wait=0 back-to-play=1 kickoff=1
+new step interval enough-steps=1 most-320ms=1 none-under-300=1
+== SOCCER BOARD (walk to the scoreboard and press) ==
+board config default=1 bad-ng=9 of 9 min-ok=1 max-ok=1 reset=1
+board walk default at-goal=0 final=1,0 seq=[1] pushes=1 walked=1 fallback=0 walker-at-cell=1 play=1 before-board=0 busy=0
+board wrap 2->1 seq=[3,4,5,0,1] pushes=5 walked=1 gap=400..400 final=1 play=1 before-board=0
+board wrap 4->1 pushMs=1000 seq=[5,0,1] pushes=3 gap=1000..1000 final=1 play=1 before-board=0
+board same pushes=0 walked=0 fallback=0 final=1
+board mode0 at-goal=1 final=1 seq=[1] pushes=0 walked=0 fallback=0 walker-at-cell=0 play=1
+board fallback maxsec0 at-goal=1 final=1 pushes=0 walked=0 fallback=1 play=1
+board fallback maxsec1 final=1 pushes=0 walked=0 fallback=1 play=1 before-board=0
+board fallback no-cell at-goal=1 final=1 pushes=0 walked=0 fallback=1 play=1
+board fallback unreachable at-goal=2 final=1 pushes=0 walked=0 fallback=1 play=1 before-board=0
+board fallback no-player-no-reception team0-npc=0 at-goal=1 final=1 pushes=0 walked=0 fallback=1 play=1
+board reception team0-npc=0 at-goal=2 final=1 seq=[3,4,5,0,1] pushes=5 walked=1 fallback=0 moved=1 at-cell=1 home=1 play=1 busy=0
+board finish at-goal=0 state=7 board=1,0 busy=0 walked=0
+board finish leave state=0 board=0,0
+board abort mid-walk away=1 state=0 board=0,0 (before-abort=0) reception=34,61 busy=0
 == world chars=884 pc=0 npc=884 maps=116 ==
 npctype 1 count 501
 npctype 2 count 35
@@ -3007,10 +3052,14 @@ jan recruit A phase=3 idle=0 limit=60000 seats=0010 hand=0 mine=2
 jan nowalk moved=0
 jan otherkey seatedA=1 packets A+0 B+0
 jan recruit still phase=3
-jan deal A packets+1 phase=1 turn=0 pile=32 open=0,0,8,0 hidden=8,8,0,8
+jan deal A packets+1 phase=4 turn=0 pile=32 open=0,0,8,0 hidden=8,8,0,8
 jan deal C packets+1 myseat=255 open=8,8,8,8 hidden=0,0,0,0
+jan deal phase A=1 C=1 limit A=1 C=1 turn=0 logic=0
 jan nochange packets A+0 C+0
+jan deal hold phase=4 turn=0 logic=0 hand0=8 pile=32 river0=0
+jan deal end phase=1 turn=0 logic=0 hand0=8 pile=32 limit=0 packets+1
 jan cpu draw early+0 turn=0 logic=1 hand0=9 pile=31
+jan cpu discard early river0=0 hand0=9
 jan cpu discard river0=1 hand0=8 lastseat=0
 jan to human turn=2 logic=1 phase=1 hand=9 limit>0=1 limit<=20000=1
 jan illegal ignored packets+0
@@ -3031,7 +3080,7 @@ jan subgame edit ng=111 ok=1 num=3 cpu=3
 jan subgame edit short seated=0 coin=2 msg=1
 jan subgame load ok=1 ticket=1 x3 cpu=3 wait=20
 jan subgame edit back seated=1 coin=0
-jan subgame wait limit=20000 phase19s=3 phase20s=1
+jan subgame wait limit=20000 phase19s=3 phase20s=4
 jan subgame stop ok=1 type=0 ticket ask=+0 seated=0 coin=2
 jan subgame stop free skey seated=1 coin=2
 jan old speech ask=+1 seated=1 coin=0
@@ -3052,8 +3101,16 @@ jan pass can=0 turn=1 logic=0
 jan pass draw turn=1 logic=1 hand=9
 jan cpu claim wait can=0 lastseat=0
 jan cpu soroi melds2=1 turn=2 logic=1 river0=0 hand2=6
+jan cpu ron pre result=0 phase=1 lasttile=15
+jan cpu ron pre2 result=0 phase=1
 jan cpu ron result=1 winner=3 how=1 phase=2 name=CPU3 msg=1
 jan cpu ron after seated=0
+jan cpu tsumo wait result=0 logic=1 hand0=9
+jan cpu tsumo pre result=0 phase=1 river0=0
+jan cpu tsumo pre2 result=0 phase=1
+jan cpu tsumo result=1 winner=0 how=0 phase=2 limit<=over=1 last=15
+jan cpu tsumo over before seated=1
+jan cpu tsumo over after seated=0
 jan tsumo can=1 last=15 hand=9 limit>0=1
 jan tsumo result=1 winner=0 how=0 phase=2
 jan tsumo leave seated=0 idle=7
@@ -3068,7 +3125,7 @@ jan idle resend A+0
 jan idle left cell A idle=1
 jan view far packets+1 kind=0
 jan view far again packets+0
-jan view near packets+1 kind=1 myseat=255 phase=1 open3=8 hidden3=0 hand0=8
+jan view near packets+1 kind=1 myseat=255 phase=1 open3=8 hidden3=0 hand0=9
 jan multi join seated=110 seat=1,3 tables=1 msgA=1 msgB=0 denied=1
 jan multi join watcher msgC=1
 jan multi recruit A phase=3 my=1 states=0101 names=1,1 limit=60000 | B phase=3 my=3
@@ -3078,12 +3135,12 @@ jan multi start can A=0 B=32
 jan multi start nonhost phase=3
 jan multi start handover phase=3 can=32
 jan multi start resit can A=32 B=0
-jan multi start now phase=1,1 states=2121 hand=8 seated=11
-jan multi start ignored after phase=1 same=1
+jan multi start now phase=4,4 states=2121 hand=8 seated=11
+jan multi start ignored after phase=4 same=1
 jan multi start solo can=32
-jan multi start solo phase=1 states=2122 can=0
+jan multi start solo phase=4 states=2122 can=0
 jan multi wait phase=3 hand=0 seated=11
-jan multi start phase=1,1,1 my=1,3,255 states=2121 names=CPU1,CPU2,1,1
+jan multi start phase=4,4,4 my=1,3,255 states=2121 names=CPU1,CPU2,1,1
 jan multi hands A open=0,8,0,0 hidden=8,0,8,8
 jan multi hands B open=0,0,0,8 hidden=8,8,8,0
 jan multi hands C open=8,8,8,8 hidden=0,0,0,0
@@ -3106,9 +3163,9 @@ jan multi mapmove all gone seats=0
 jan multi kick A=0 B=1 msg=1 seats=1 over=0 seat0=2 name=CPU3 phaseA=1 my=255
 jan multi kick goes on pile 23->21
 jan multi all gone seats=0 phaseC=0
-jan multi full before=3 now=1 seated=1111 states=1111 tables=1
+jan multi full before=3 now=4 seated=1111 states=1111 tables=1
 jan multi full hands A open=8,0,0,0 B open=0,8,0,0 C open=0,0,8,0 hidden A=0,8,8,8
-jan multi full D my=3 phase=1
+jan multi full D my=3 phase=4
 jan done seats=0 idle=0
 == AW. Maze attack table ==
 maze speech no 0 12 -1 -1 -1 -1 -1 -1

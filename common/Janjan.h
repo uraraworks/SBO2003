@@ -49,6 +49,13 @@
 
 #define JANJAN_WIN_POINT		(1)		/* 段階 1 の得点（上がった人に 1 点） */
 
+/* 演出の時間(ms)。クライアントが dwLimitMs（サーバーが送る残り）から経過を逆算するので、サーバーと同じ値を使う（ここ 1 か所） */
+#define JANJAN_DEAL_BACK_MS		(1200)	/* 配牌：手牌が裏向きで並んでいる時間 */
+#define JANJAN_DEAL_FLIP_MS		(800)	/* 配牌：手牌が表にめくられる時間（このあとで手番が動き出す） */
+#define JANJAN_DEAL_MS			(JANJAN_DEAL_BACK_MS + JANJAN_DEAL_FLIP_MS)	/* 配牌の演出の全体（この間、サーバーは手番を進めない） */
+#define JANJAN_DECL_MS			(2200)	/* 上がりの宣言（「○○さん ツモ／ロン」と上がり牌の強調）を出している時間。そのあと全員の手牌を公開 */
+#define JANJAN_OVER_MS			(9000)	/* 局が終わってから席を立たせるまで（宣言＋公開した手牌と組を見せる時間） */
+
 /* 鳴いた組（公開された完成済みの 3 枚組） */
 struct JanjanMeld {
 	int nKind;						/* JANJAN_MELD_* */
@@ -219,6 +226,53 @@ static inline bool JanjanIsWin (const JanjanGame &g, int nSeat, int nExtra)
 	memcpy (a, g.aHand[nSeat], sizeof (int) * n);
 	if (nExtra >= 0) a[n ++] = nExtra;
 	return JanjanIsWinHand (a, n);
+}
+
+/* 隠した牌 n 枚（3 の倍数）を 3 枚組に分けた並び（上がりの表示用）。aSet[k][0..2]=牌id、aSet[k][3]=JANJAN_MELD_*。分けられなければ -1、できれば組の数。
+   同じ絵 3 枚＝そろい・同じ組の違う絵 3 枚＝組そろい。JanjanSplit と同じ順で試すので、上がり判定が true なら必ず分けられる */
+static inline bool JanjanSplitOut (int *cnt, int aSet[][4], int *pnSet)
+{
+	int i, j, k;
+	for (i = 0; i < JANJAN_KINDS && cnt[i] == 0; i ++) {}
+	if (i >= JANJAN_KINDS) return true;
+	if (cnt[i] >= 3) {
+		cnt[i] -= 3;
+		aSet[*pnSet][0] = aSet[*pnSet][1] = aSet[*pnSet][2] = i;
+		aSet[*pnSet][3] = JANJAN_MELD_SOROI;
+		(*pnSet) ++;
+		if (JanjanSplitOut (cnt, aSet, pnSet)) { cnt[i] += 3; return true; }
+		(*pnSet) --;
+		cnt[i] += 3;
+	}
+	int nEnd = (JanjanGroupOf (i) + 1) * JANJAN_GROUP_SIZE;
+	if (nEnd > JANJAN_KINDS) nEnd = JANJAN_KINDS;
+	for (j = i + 1; j < nEnd; j ++) {
+		if (cnt[j] == 0) continue;
+		for (k = j + 1; k < nEnd; k ++) {
+			if (cnt[k] == 0) continue;
+			cnt[i] --; cnt[j] --; cnt[k] --;
+			aSet[*pnSet][0] = i; aSet[*pnSet][1] = j; aSet[*pnSet][2] = k;
+			aSet[*pnSet][3] = JANJAN_MELD_GUMI;
+			(*pnSet) ++;
+			bool b = JanjanSplitOut (cnt, aSet, pnSet);
+			if (!b) (*pnSet) --;
+			cnt[i] ++; cnt[j] ++; cnt[k] ++;
+			if (b) return true;
+		}
+	}
+	return false;
+}
+
+static inline int JanjanArrangeWin (const int *pTile, int n, int aSet[][4])
+{
+	int cnt[JANJAN_KINDS], i, nSet = 0;
+	if (n < 0 || n % JANJAN_SET_SIZE != 0) return -1;
+	memset (cnt, 0, sizeof (cnt));
+	for (i = 0; i < n; i ++) {
+		if (pTile[i] < 0 || pTile[i] >= JANJAN_KINDS) return -1;
+		cnt[pTile[i]] ++;
+	}
+	return JanjanSplitOut (cnt, aSet, &nSet) ? nSet : -1;
 }
 
 /* ========================================================================= */
