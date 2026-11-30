@@ -739,9 +739,9 @@ static void DrawPuzzleOne(HDC hDC, const CMDPARA_PUZZLESTATE &St, const BYTE *pB
 	   盤面の中央に「INSERT COIN」「道具→コイン」（コマンドの道具からコインを使う）を約 1 秒周期で点滅させる
 	   （必要な枚数が 0 の台は「PUSH START」「（Sキー）」）。GAME OVER の字が出ている間は出さない */
 	if (Rep.bReplay) {
-		/* リプレイ再生中の表示（盤面の右下。順位・名前・日時。帯の側と同じ側の盤面の横に出す）。遊んでいる台と同じ盤面の上に、半透明の枠で重ねる（ピンボールと同じ見た目） */
+		/* リプレイ再生中の表示（画面の右下の隅。順位・名前・日時）。盤面の横に出すと通路や壁に重なるので、画面の隅に半透明の枠で出す（ピンボールと同じ見た目） */
 		const int nRepW = 122, nRepH = 54;
-		int rx = (St.bySide == PUZZLESIDE_LEFT) ? (sx - 6 - nRepW) : (sx + nW + 6), ry = sy + nH - nRepH;
+		int rx = s_nPzR - nRepW - 4, ry = s_nPzB - nRepH - 4;
 
 		PuzFrame (hDC, rx, ry, nRepW, nRepH, RGB (200, 120, 120), 150);
 		wsprintf (szTmp, "REPLAY %d位", Rep.nRank);
@@ -1255,9 +1255,9 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 	}
 	/* 座る場所に立っている時の案内（待機中の台の、本人にだけ） */
 	if (D.bReplay) {
-		/* リプレイ再生中の表示（盤の右下。順位・名前・日時。帯の側と同じ側の盤の横に出す）。遊んでいる台と同じ盤の絵の上に、半透明の枠で重ねる */
+		/* リプレイ再生中の表示（画面の右下の隅。順位・名前・日時）。盤の横に出すと通路や壁に重なるので、画面の隅に半透明の枠で出す */
 		const int nPanelW = 122, nPanelH = 54;
-		int px = (St.bySide == PUZZLESIDE_LEFT) ? (sx - 6 - nPanelW) : (sx + nW + 6), py = sy + nH - nPanelH;
+		int px = s_nPzR - nPanelW - 4, py = s_nPzB - nPanelH - 4;
 
 		PuzFrame (hDC, px, py, nPanelW, nPanelH, RGB (200, 120, 120), 150);
 		wsprintf (szTmp, "REPLAY %d位", D.nReplayRank);
