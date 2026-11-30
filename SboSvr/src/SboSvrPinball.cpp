@@ -459,6 +459,9 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 	Head.byAngL		= (BYTE)g.nAngL;
 	Head.byAngR		= (BYTE)g.nAngR;
 	Head.byHeld		= (BYTE)((g.bHoldL ? 1 : 0) | (g.bHoldR ? 2 : 0) | ((bRep ? Table.Rep.bCharging : Table.bCharging) ? 4 : 0));
+	if (bFlash) {
+		Head.byHeld |= (BYTE)(((g.nFlash >> 16) & 0x1F) << PB_FLASH_HELD_SHIFT);		/* 当たった印の 17 ビット目以降（wFlash に入りきらない分。狙い的 1 つ目から） */
+	}
 	Head.byCharge	= (BYTE)(bRep ? Table.Rep.ChargePercent () : Table.bCharging ? PinballGame::ChargePercent ((int)(g_dwTime - Table.dwChargeStart)) : 0);
 	Head.bySave		= (BYTE)((g.nSaveSteps + PB_STEP_HZ - 1) / PB_STEP_HZ);
 	Head.nBallX		= g.nX;
@@ -535,6 +538,11 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 			Sh.awTargetX1[i] = (WORD)S.aTargetX1[i];
 			Sh.awTargetX2[i] = (WORD)S.aTargetX2[i];
 			Sh.awTargetY[i] = (WORD)S.aTargetY[i];
+		}
+		for (i = 0; i < PB_SHAPE_AIMS; i ++) {
+			Sh.awAimX1[i] = (WORD)S.aAimX1[i];
+			Sh.awAimX2[i] = (WORD)S.aAimX2[i];
+			Sh.awAimY[i] = (WORD)S.aAimY[i];
 		}
 		aBuf.resize (sizeof (Head) + sizeof (Sh));
 		memcpy (&aBuf[sizeof (Head)], &Sh, sizeof (Sh));

@@ -2323,6 +2323,9 @@ static const DATAFIELD s_aFieldSgPinball[] = {
 	FLDA(SUBGAME_PINBALLINFO, awTargetX1,	"ターゲットの左端x",	FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。横線の左端の x。8〜139。0〜2=下側・3〜5=上側。既定 [28,66,104,28,66,104]"),
 	FLDA(SUBGAME_PINBALLINFO, awTargetX2,	"ターゲットの右端x",	FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。横線の右端の x。8〜139。左端より小さければ入れ替わる。既定 [44,82,120,44,82,120]"),
 	FLDA(SUBGAME_PINBALLINFO, awTargetY,	"ターゲットのy",		FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。盤の上端からのドット。20〜388。既定 [354,354,354,150,150,150]"),
+	FLDA(SUBGAME_PINBALLINFO, awAimX1,		"狙い的の左端x",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。狙い的（フリッパーから狙って、バンパーを通らずに当てられる中段の的。当てると倒れ、フリッパーで打ち返すたびに起き上がる）の横線の左端の x。8〜139。0=左・1=右。既定 [8,91]。盤が低い設定（PB_H）の時は使わない"),
+	FLDA(SUBGAME_PINBALLINFO, awAimX2,		"狙い的の右端x",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。横線の右端の x。8〜139。左端より小さければ入れ替わる。既定 [56,139]"),
+	FLDA(SUBGAME_PINBALLINFO, awAimY,		"狙い的のy",			FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。盤の上端からのドット。20〜388。既定 [336,336]。得点はターゲットの得点（wScoreTarget）の 2 倍（既定 600）。ターゲット全部のボーナスには数えない"),
 	FLD (SUBGAME_PINBALLINFO, byBoardCount,	"選べる盤の件数",		FT_U8, 0, "0〜8。0=今まで通り（メニューなし・この台自身の形・絵で始まる）。1=その盤の形・絵で始まる（メニューなし）。2 以上=座る時（コインを使う時・無料なら S キー）に盤のメニューが出て、選んだ盤の形・物理・絵でその 1 ゲームを始める（球数・得点・コイン・盤の位置などはこの台のまま）。メニューは「はい・いいえ」を順に聞く形（いいえで次の盤。最後でいいえなら座らない）。件数ぶんの awBoardInfo と szBoardName1〜8 を指定する"),
 	FLDA(SUBGAME_PINBALLINFO, awBoardInfo,	"盤の設定のサブゲーム情報の番号",	FT_U16ARR, WORD, 0, "8 個（必ず全部指定。使わない欄は 0）。盤の形・物理・絵が入っている subGame の番号（byType 6 のもの。この台自身の番号も可）。byBoardCount 件ぶんは、ピンボールの subGame の番号であること。同じ盤を選んだ 2 人（ペアの台）だけが乱入・対戦できる"),
 	{ "szBoardName1", "盤1の名前", FT_STR, offsetof(SUBGAME_PINBALLINFO, aszBoardName) + 0 * PINBALLINFO_BOARDNAME, PINBALLINFO_BOARDNAME, 0, "メニューに出す名前。全角 8 文字ほど（UTF-8 で最大 31 バイト）。空なら「盤1」" },
@@ -4984,6 +4987,13 @@ static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, int nSelf, std::str
 			if ((int)p->awTargetX1[i] < PB_SH_TX_MIN || (int)p->awTargetX1[i] > PB_SH_TX_MAX || (int)p->awTargetX2[i] < PB_SH_TX_MIN || (int)p->awTargetX2[i] > PB_SH_TX_MAX ||
 				(int)p->awTargetY[i] < PB_SH_Y_MIN || (int)p->awTargetY[i] > PB_SH_Y_MAX) {
 				strErr = "ターゲット " + JsonNum(i) + " の位置（awTargetX1・awTargetX2・awTargetY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_TX_MIN) + "〜" + JsonNum(PB_SH_TX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください（6 個とも指定）";
+				return false;
+			}
+		}
+		for (int i = 0; i < PB_SHAPE_AIMS; i ++) {
+			if ((int)p->awAimX1[i] < PB_SH_TX_MIN || (int)p->awAimX1[i] > PB_SH_TX_MAX || (int)p->awAimX2[i] < PB_SH_TX_MIN || (int)p->awAimX2[i] > PB_SH_TX_MAX ||
+				(int)p->awAimY[i] < PB_SH_Y_MIN || (int)p->awAimY[i] > PB_SH_Y_MAX) {
+				strErr = "狙い的 " + JsonNum(i) + " の位置（awAimX1・awAimX2・awAimY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_TX_MIN) + "〜" + JsonNum(PB_SH_TX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください（2 個とも指定）";
 				return false;
 			}
 		}

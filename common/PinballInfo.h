@@ -6,7 +6,7 @@
 /* ========================================================================= */
 /*
  * INFO と INFOSAVE は同じ並びの別の構造体なので、どちらにも使えるようテンプレートにしてある。
- * 盤の形（バンパー・ターゲットの配置と物理）と絵のセット番号は版 3 で足した。既定値・範囲は common/Pinball.h の PinballShape（既定は今までの定数・配置）。
+ * 盤の形（バンパー・ターゲットの配置と物理）と絵のセット番号は版 3 で足した。狙い的（中段の的 2 つ）の配置は版 5 で足した（保存データに無い古いデータは既定の位置）。既定値・範囲は common/Pinball.h の PinballShape（既定は今までの定数・配置）。
  * 既定値は、サブゲーム情報にする前のピンボールの定数と同じ（球 3・ボールセーブ 8 秒・100/300/1000 点・コンボ 2 秒・盤 -2,-6・席 0,+1・帯は右・無料）。
  */
 
@@ -42,6 +42,11 @@ template<class T> static inline void PinballInfoToShape(const T *p, PinballShape
 		pS->aTargetX2[i] = p->awTargetX2[i];
 		pS->aTargetY[i] = p->awTargetY[i];
 	}
+	for (i = 0; i < PB_SHAPE_AIMS; i ++) {
+		pS->aAimX1[i] = p->awAimX1[i];
+		pS->aAimX2[i] = p->awAimX2[i];
+		pS->aAimY[i] = p->awAimY[i];
+	}
 	pS->Clamp ();
 }
 /* 盤の形を INFO・INFOSAVE に書く */
@@ -61,6 +66,11 @@ template<class T> static inline void PinballInfoFromShape(T *p, const PinballSha
 		p->awTargetX1[i] = (unsigned short)S.aTargetX1[i];
 		p->awTargetX2[i] = (unsigned short)S.aTargetX2[i];
 		p->awTargetY[i] = (unsigned short)S.aTargetY[i];
+	}
+	for (i = 0; i < PB_SHAPE_AIMS; i ++) {
+		p->awAimX1[i] = (unsigned short)S.aAimX1[i];
+		p->awAimX2[i] = (unsigned short)S.aAimX2[i];
+		p->awAimY[i] = (unsigned short)S.aAimY[i];
 	}
 }
 
