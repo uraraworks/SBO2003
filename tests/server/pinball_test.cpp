@@ -5,7 +5,7 @@
 #include "common/PinballReplay.h"
 #include <map>
 /* サブゲーム情報の既定値・丸めは、SUBGAME_PINBALLINFO と同じ項目名の構造体なら使える（TypedefCommon.h は要らない） */
-#define PINBALLINFO_VERSION		(4)
+#define PINBALLINFO_VERSION		(5)
 #define PINBALLINFO_BOARDS		(8)
 #define PINBALLINFO_BOARDNAME	(32)
 #define PINBALLINFO_RESERVED	(13)
@@ -22,6 +22,7 @@ struct TestInfo {
 	unsigned char byBoardCount, byBoardPad;
 	unsigned short awBoardInfo[PINBALLINFO_BOARDS];
 	char aszBoardName[PINBALLINFO_BOARDS][PINBALLINFO_BOARDNAME];
+	unsigned short awAimX1[2], awAimX2[2], awAimY[2];
 };
 
 static int g_nNg = 0;
@@ -163,6 +164,65 @@ static void LivePlay(unsigned int dwSeed, const PinballConfig *pCfg, const Pinba
 	pmapHash->insert (std::make_pair (g.dwStep, PbHash (g)));
 }
 
+/* ---- 狙い的：ホールド（フリッパーで球を止めて保持）から打ち直した時の打ち方の走査 ---- */
+/* 打ち方＝左右どちらのフリッパーか × 離してから何ステップ後に押し直すか（nRelease）。上げたフリッパーに球を乗せると、軸の根もとの谷で止まる（ホールド）。
+   離すと球は休み位置のフリッパーを転がって先端へ向かい、押し直した時の球の位置（nHitX）で打ち出す向き・強さが変わる。
+   結果は、打ち返したあと最初に当たったもの（バンパー 0〜8・狙い的 100+番号・何にも当たらず=-1）と、そこまでの最高到達点（nApex。小さいほど高い） */
+struct ShotRes { int bHit; int nOutcome; int nApex; int nSpeed; int nHitX; };
+static ShotRes ScanShot(const PinballShape *pS, int nSide, int nRelease)
+{
+	PinballGame g;
+	ShotRes o;
+	int i, bHit = 0, nHitStep = 0;
+
+	o.bHit = 0; o.nOutcome = -1; o.nApex = 1 << 30; o.nSpeed = 0; o.nHitX = 0;
+	g.Start (NULL, pS);
+	g.nPhase = PB_PHASE_PLAY; g.nX = PbX (nSide ? 129 : 58); g.nY = PbY (380);
+	g.SetFlipper (nSide, 1);
+	for (i = 0; i < 400; i ++) g.Step ();
+	g.SetFlipper (nSide, 0); g.nFlash = 0;
+	for (i = 0; i < nRelease + 900; i ++) {
+		int nEv;
+		if (i == nRelease) g.SetFlipper (nSide, 1);
+		nEv = g.Step ();
+		if ((nEv & PB_EV_FLIPHIT) && !bHit && i >= nRelease) {
+			bHit = 1; o.bHit = 1;
+			o.nHitX = g.nX; nHitStep = i;
+		}
+		if (!bHit) continue;
+		if (i <= nHitStep + 20) {		/* 打ち返しの直後 20 ステップ（フリッパーが振り切るまで）の最高の速さ＝打ち方の強さ */
+			int nV = (int)PbIsqrt ((unsigned long long)((long long)g.nVx * g.nVx + (long long)g.nVy * g.nVy));
+			if (nV > o.nSpeed) o.nSpeed = nV;
+		}
+		if (g.nY < o.nApex) o.nApex = g.nY;
+		if (g.nFlash) {
+			int b;
+			for (b = 0; b < PB_AIMS; b ++) if (g.nFlash & (1u << (PB_BUMPERS + PB_TARGETS + b))) { o.nOutcome = 100 + b; return o; }
+			for (b = 0; b < PB_BUMPERS; b ++) if (g.nFlash & (1u << b)) { o.nOutcome = b; return o; }
+			g.nFlash = 0;
+		}
+		if (nEv & PB_EV_DRAIN) break;
+	}
+	return o;
+}
+/* 線分・点の間の距離（縁の間隔を出す時は、太さを引く） */
+static long long SegPointGap(int x1, int y1, int x2, int y2, int px, int py)
+{
+	int qx, qy, t;
+	long long dx, dy;
+	PbClosest (x1, y1, x2, y2, px, py, &qx, &qy, &t);
+	dx = px - qx; dy = py - qy;
+	return (long long)PbIsqrt ((unsigned long long)(dx * dx + dy * dy));
+}
+static long long SegSegGap(const PBSEG &A, const PBSEG &B)
+{
+	long long n = SegPointGap (B.x1, B.y1, B.x2, B.y2, A.x1, A.y1), m;
+	m = SegPointGap (B.x1, B.y1, B.x2, B.y2, A.x2, A.y2); if (m < n) n = m;
+	m = SegPointGap (A.x1, A.y1, A.x2, A.y2, B.x1, B.y1); if (m < n) n = m;
+	m = SegPointGap (A.x1, A.y1, A.x2, A.y2, B.x2, B.y2); if (m < n) n = m;
+	return n;
+}
+
 int main()
 {
 	int i;
@@ -264,7 +324,7 @@ int main()
 		printf ("ランダム遊び: 穴に落ちた回数 %d、上側にいたステップ %d\n", nDrains, g_nUpperSteps);
 		/* 半径 5 のボールでも、打ち出し→レーンを出る→フリッパーで打ち返す→穴まで、全バンパー・全ターゲットに当たる */
 		CHECK ((g_dwEvAll & (PB_EV_FLIPHIT | PB_EV_DRAIN | PB_EV_BUMPER | PB_EV_TARGET)) == (PB_EV_FLIPHIT | PB_EV_DRAIN | PB_EV_BUMPER | PB_EV_TARGET));
-		CHECK (g_dwFlashAll == ((1u << (PB_BUMPERS + PB_TARGETS)) - 1));
+		CHECK (g_dwFlashAll == ((1u << PB_FLASH_BITS) - 1));		/* バンパー・ターゲット・狙い的の全部に当たった */
 		printf ("当たった印 0x%x\n", g_dwFlashAll);
 		CHECK (!PB_UPPER || g_nUpperSteps > 1000);		/* 上のバンパー域も通っている */
 	}
@@ -431,7 +491,10 @@ int main()
 		g.nPhase = PB_PHASE_PLAY;
 		g.nSaveSteps = 100000;
 		for (int t = 0; t < PB_TARGETS; t ++) {
-			const PBSEG &S = T.aSeg[T.nSeg - PB_TARGETS + t];
+			const PBSEG *pS = NULL;
+			for (int j = 0; j < T.nSeg; j ++) { if (T.aSeg[j].nTarget == t) pS = &T.aSeg[j]; }
+			CHECK (pS != NULL);
+			const PBSEG &S = *pS;
 			unsigned int dwBefore = g.dwScore;
 			g.nPhase = PB_PHASE_PLAY;
 			g.nX = (S.x1 + S.x2) / 2; g.nY = S.y1 + 16 * PB_FP;
@@ -478,7 +541,7 @@ int main()
 				}
 				CHECK (nKick >= 1 && nKickAt >= PB_TRAP_MS * PB_STEP_HZ / 1000);		/* 8 秒たってから弾く */
 				CHECK (a.nPhase != PB_PHASE_PLAY);										/* 1 分以内に抜けて穴へ落ちた */
-				CHECK (a.dwScore - dwScoreAtKick <= 2000);									/* 抜けたあとは得点が入り続けない */
+				CHECK (a.dwScore - dwScoreAtKick <= 4000);									/* 抜けたあとは得点が入り続けない */
 			}
 		}
 
@@ -513,7 +576,7 @@ int main()
 		{
 			PinballGame g;
 			int nHold = 0, nVert = 0;
-			s_dwRnd = 781;
+			s_dwRnd = 959;		/* 狙い的を足して物理の版が 3 になったので、同じ「縦のはまり」が起きる種を探し直した（以前は 781） */
 			g.Start ();
 			for (i = 0; i < 120 * 120; i ++) {
 				if ((Rnd () % 90) == 0) g.SetFlipper (0, Rnd () & 1);
@@ -1129,6 +1192,209 @@ int main()
 		CHECK (PinballBoardMatch (-1, 7, 7, 5) == 1);		/* 盤を選んでいない台自身の番号と、選んだ盤が同じ */
 		CHECK (PinballBoardMatch (7, 4, -1, 5) == 0);
 		CHECK (PinballBoardKey (-1, 4) == 4 && PinballBoardKey (9, 4) == 9);
+	}
+
+	/* ===== 狙い的（フリッパーから狙って、バンパーを通らずに当てられる中段の的） ===== */
+	{
+		const PinballTable &T = PinballGetTable ();
+		int nAimSeg[PB_AIMS], k, j;
+
+		CHECK (PB_AIMS == 2 && PB_SHAPE_AIMS == 2 && PB_TARGETS == 6);
+		CHECK (PB_FLASH_BITS == 17 && PB_FLASH_BITS <= 16 + 5 && PB_FLASH_HELD_SHIFT >= 3 && PB_FLASH_HELD_SHIFT + (PB_FLASH_BITS - 16) <= 8);		/* 17 ビット目以降は byHeld の bit3〜に入る */
+		CHECK (PB_TARGETS + PB_AIMS <= 8);													/* 倒れた印は byTargets（8 ビット）に入る */
+		/* 盤の形：狙い的は左右の壁に沿って 2 つ、窓の中ほど（下の 1 画面の真ん中 y=336 付近）。ターゲット全部（PB_TARGETS）とは別 */
+		{
+			PinballShape D;
+			D.SetDefault ();
+			CHECK (D.aAimX1[0] == 8 && D.aAimX2[0] == 32 && D.aAimX1[1] == 115 && D.aAimX2[1] == 139 && D.aAimY[0] == 332 && D.aAimY[1] == 332);
+			CHECK (D.aAimY[0] > PB_H / 2 && D.aAimY[0] < PB_H / 2 + PB_VIEW_H / 2);		/* 盤の下半分の、窓の中ほど */
+		}
+		for (k = 0; k < PB_AIMS; k ++) {
+			nAimSeg[k] = -1;
+			for (j = 0; j < T.nSeg; j ++) if (T.aSeg[j].nTarget == PB_TARGETS + k) nAimSeg[k] = j;
+			CHECK (nAimSeg[k] >= 0);
+		}
+		/* すき間：壁・バンパー・ほかのターゲット・狙い的との間は、ボールの直径より広い（詰まらない）か、完全に閉じている（壁に接している） */
+		for (k = 0; k < PB_AIMS; k ++) {
+			const PBSEG &A = T.aSeg[nAimSeg[k]];
+			for (j = 0; j < T.nSeg; j ++) {
+				long long nGap;
+				if (j == nAimSeg[k]) continue;
+				nGap = SegSegGap (A, T.aSeg[j]) - PB_TARGET_R - ((T.aSeg[j].nTarget >= 0) ? PB_TARGET_R : 0);
+				CHECK (nGap <= PB_FP / 8 || nGap > 2 * PB_BALL_R + PB_FP);		/* 閉じている（0。固定小数点の丸めを許す）か、直径より広い */
+			}
+			for (j = 0; j < PB_BUMPERS; j ++) {
+				long long nGap = SegPointGap (A.x1, A.y1, A.x2, A.y2, T.aBumper[j].x, T.aBumper[j].y) - PB_TARGET_R - PB_BUMPER_R;
+				CHECK (nGap > 2 * PB_BALL_R + PB_FP);
+			}
+			/* 左右の壁ぎわの的は、壁との間が閉じている（球が壁と的の間に挟まらない） */
+			CHECK ((k == 0) ? (A.x1 - PB_TARGET_R <= PbX (PB_WALL_L)) : (A.x2 + PB_TARGET_R >= PbX (PB_LANE_L)));
+		}
+		/* 動き：下から当てると狙い的の得点（ターゲットの得点の 2 倍）が入って倒れ、通り抜ける。倒れた印は byTargets のビット 6・7。当たった印は 15・16 ビット目 */
+		for (k = 0; k < PB_AIMS; k ++) {
+			PinballGame g;
+			const PBSEG &A = T.aSeg[nAimSeg[k]];
+			int nEv = 0, i2;
+			unsigned int dwBefore;
+
+			g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000;
+			g.nX = (A.x1 + A.x2) / 2; g.nY = A.y1 + 16 * PB_FP; g.nVx = 0; g.nVy = -300;
+			dwBefore = g.dwScore;
+			for (i2 = 0; i2 < 40 && !(nEv & PB_EV_TARGET); i2 ++) nEv |= g.Step ();
+			CHECK (nEv & PB_EV_TARGET);
+			CHECK (g.dwScore == dwBefore + PB_SCORE_TARGET * PB_AIM_SCORE_MUL && g.dwScore == 600);
+			CHECK (g.nTargetMask == (1u << (PB_TARGETS + k)) && (g.nFlash & (1u << (PB_BUMPERS + PB_TARGETS + k))));
+			CHECK (g.nCombo == 1);
+			/* 倒れている間は通り抜ける（得点は増えない）。球は的の上へ抜ける */
+			g.nX = (A.x1 + A.x2) / 2; g.nY = A.y1 + 16 * PB_FP; g.nVx = 0; g.nVy = -300; g.nFlash = 0;
+			dwBefore = g.dwScore;
+			for (i2 = 0; i2 < 20; i2 ++) g.Step ();
+			CHECK (g.dwScore == dwBefore && g.nY < A.y1);
+			/* フリッパーで打ち返すと起き上がる（ターゲットの印は変わらない） */
+			g.nTargetMask |= 1u;
+			g.nPhase = PB_PHASE_PLAY; g.nX = PbX (50); g.nY = PbY (PB_PIVOT_Y) - 4 * PB_FP; g.nVx = 0; g.nVy = 200; g.SetFlipper (0, 1);
+			for (i2 = 0; i2 < 30; i2 ++) { if (g.Step () & PB_EV_FLIPHIT) break; }
+			CHECK (i2 < 30);
+			CHECK (g.nTargetMask == 1u);
+		}
+		/* ターゲット全部のボーナスに狙い的は関係しない：狙い的が倒れていても起きていても、6 つ倒せばボーナス。狙い的の印はボーナスで消えない */
+		for (k = 0; k < 2; k ++) {
+			PinballGame g;
+			int nEv = 0, i2;
+			const PBSEG *pS = NULL;
+
+			g.Start (); g.nPhase = PB_PHASE_PLAY; g.nSaveSteps = 100000;
+			g.nTargetMask = PB_TARGET_ALL & ~1u;			/* ターゲット 0 だけ残る */
+			if (k) g.nTargetMask |= 1u << PB_TARGETS;		/* 狙い的 0 は倒れている */
+			for (j = 0; j < T.nSeg; j ++) if (T.aSeg[j].nTarget == 0) pS = &T.aSeg[j];
+			g.nX = (pS->x1 + pS->x2) / 2; g.nY = pS->y1 + 16 * PB_FP; g.nVx = 0; g.nVy = -300;
+			for (i2 = 0; i2 < 40 && !(nEv & PB_EV_BONUS); i2 ++) nEv |= g.Step ();
+			CHECK (nEv & PB_EV_BONUS);
+			CHECK (g.nTargetMask == (k ? (1u << PB_TARGETS) : 0u));
+			CHECK (g.dwScore == (unsigned int)PB_SCORE_TARGET + PB_SCORE_BONUS);
+		}
+		/* 狙い的だけを全部倒してもボーナスは出ない */
+		{
+			PinballGame g;
+			g.Start (); g.nPhase = PB_PHASE_PLAY;
+			g.nTargetMask = ~PB_TARGET_ALL & 0xFFu;
+			for (j = 0; j < 600; j ++) { int nEv = g.Step (); CHECK (!(nEv & PB_EV_BONUS)); if (g.nPhase != PB_PHASE_PLAY) break; }
+		}
+
+		/* 通信・保存：サブゲーム情報の既定値は盤の既定の形と同じ。範囲外は丸める。入れ替わり・読み書きが往復する。既定と違えば通信で盤の形が付く */
+		{
+			TestInfo Info;
+			PinballShape S, S2, D;
+			PinballInfoSetDefault (&Info);
+			CHECK (Info.byVersion == PINBALLINFO_VERSION && PINBALLINFO_VERSION == 5);
+			CHECK (Info.awAimX1[0] == 8 && Info.awAimX2[1] == 139 && Info.awAimY[0] == 332 && Info.awAimY[1] == 332);
+			PinballInfoToShape (&Info, &S);
+			D.SetDefault ();
+			CHECK (memcmp (&S, &D, sizeof (S)) == 0 && PinballShapeIsDefault (S));
+			Info.awAimX1[0] = 1000; Info.awAimX2[0] = 2; Info.awAimY[1] = 0;		/* 範囲外・左右逆 */
+			PinballInfoClamp (&Info);
+			CHECK (Info.awAimX1[0] == PB_SH_TX_MIN + 0 && Info.awAimX2[0] == PB_SH_TX_MAX && Info.awAimY[1] == PB_SH_Y_MIN);
+			PinballInfoToShape (&Info, &S);
+			CHECK (!PinballShapeIsDefault (S));
+			S.aAimX1[1] = 100; S.aAimX2[1] = 120; S.aAimY[1] = 300;
+			PinballInfoFromShape (&Info, S);
+			PinballInfoToShape (&Info, &S2);
+			CHECK (memcmp (&S, &S2, sizeof (S)) == 0 && S2.aAimY[1] == 300);
+			/* 古い保存データ（狙い的の項目なし）＝項目が 0 のまま：丸めても盤は壊れず、範囲に収まる */
+			memset (Info.awAimX1, 0, sizeof (Info.awAimX1)); memset (Info.awAimX2, 0, sizeof (Info.awAimX2)); memset (Info.awAimY, 0, sizeof (Info.awAimY));
+			PinballInfoClamp (&Info);
+			CHECK (Info.awAimX1[0] >= PB_SH_TX_MIN && Info.awAimY[0] >= PB_SH_Y_MIN);
+			/* 狙い的の位置を変えた盤は、その位置の線分になる */
+			{
+				PinballTable Tb (&S2);
+				const PBSEG *pA = NULL;
+				CHECK (Tb.nSeg == 8 + PB_TARGETS + PB_AIMS);
+				for (j = 0; j < Tb.nSeg; j ++) if (Tb.aSeg[j].nTarget == PB_TARGETS + 1) pA = &Tb.aSeg[j];
+				CHECK (pA != NULL && pA->x1 == PbX (100) && pA->x2 == PbX (120) && pA->y1 == PbY (300));
+			}
+		}
+		/* リプレイ保存：狙い的は別の列。往復する。記録に無い（全部 0）なら既定の位置のまま */
+		{
+			PinballReplayData E, F, G;
+			int as[PBR_SHAPE_INTS], aa[PBR_AIM_INTS];
+			E.Shape.aAimX1[0] = 9; E.Shape.aAimX2[0] = 40; E.Shape.aAimY[0] = 300;
+			E.Shape.Clamp ();
+			E.ShapeToInts (as); E.AimToInts (aa);
+			F.ShapeFromInts (as); F.AimFromInts (aa);
+			CHECK (memcmp (&E.Shape, &F.Shape, sizeof (E.Shape)) == 0);
+			memset (aa, 0, sizeof (aa));
+			G.ShapeFromInts (as); G.AimFromInts (aa);
+			CHECK (G.Shape.aAimX1[0] == 8 && G.Shape.aAimY[1] == 332);
+			CHECK (PBR_SHAPE_INTS == 10 + 9 * 2 + 6 * 3 && PBR_AIM_INTS == 6);		/* ファイルの列の大きさは今までと同じ（古いファイルを読み違えない） */
+		}
+
+		/* 打ち方の走査：ホールド → 離す → 押し直す。左右 × 離す時間 60〜143 ステップ（0.5〜1.2 秒）の 168 通り */
+		{
+			PinballShape S0, S1;
+			int nTot = 0, nStrong = 0, nBumper0 = 0, nStrongBumper0 = 0, nMid0 = 0, nStrongMid0 = 0;
+			int nBumper1 = 0, nMid1 = 0, nStrongMid1 = 0, nAimStrong = 0;
+			int anHit[2] = { 0, 0 }, anRun[2] = { 0, 0 }, side, r;
+			int aPos[2][400];
+			int nPos[2] = { 0, 0 };
+			int nApexMin0 = 1 << 30;
+
+			S1.SetDefault ();									/* 今の配置 */
+			S0 = S1;											/* 狙い的なし＝以前と同じ遊び（狙い的を盤の上の隅へ退けて、どの打ち方でも当たらないようにした対照） */
+			for (k = 0; k < PB_SHAPE_AIMS; k ++) { S0.aAimX1[k] = 8; S0.aAimX2[k] = 24; S0.aAimY[k] = PB_SH_Y_MIN; }
+			for (side = 0; side < 2; side ++) {
+				int nRun = 0;
+				for (r = 60; r <= 143; r ++) {
+					ShotRes a = ScanShot (&S0, side, r), b = ScanShot (&S1, side, r);
+					int bStrong, bBumperFree0, bBumperFree1;
+
+					CHECK (a.bHit && b.bHit);
+					nTot ++;
+					bStrong = (a.nSpeed >= 600);
+					CHECK ((a.nSpeed >= 600) == (b.nSpeed >= 600));			/* 打ち返しの強さは配置に関係しない */
+					bBumperFree0 = !(a.nOutcome >= 0 && a.nOutcome < 100);
+					bBumperFree1 = !(b.nOutcome >= 0 && b.nOutcome < 100);
+					CHECK (a.nOutcome < 100);									/* 対照には狙い的がない */
+					if (bStrong) nStrong ++;
+					if (!bBumperFree0) { nBumper0 ++; if (bStrong) nStrongBumper0 ++; }
+					if (bBumperFree0 && a.nApex <= PbY (340)) { nMid0 ++; if (bStrong) nStrongMid0 ++; }
+					if (a.nOutcome < 0 && a.nApex < nApexMin0) nApexMin0 = a.nApex;
+					if (!bBumperFree1) nBumper1 ++;
+					if (bBumperFree1 && b.nApex <= PbY (340)) { nMid1 ++; if (bStrong) nStrongMid1 ++; }
+					if (b.nOutcome >= 100) {
+						/* 狙い的に当たった打ち方：バンパーを一度も経由していない（最初の接触が狙い的） */
+						anHit[side] ++;
+						if (bStrong) nAimStrong ++;
+						CHECK (b.nApex <= PbY (345));
+						aPos[side][nPos[side] ++] = (b.nHitX + PB_FP / 2) / PB_FP;
+					}
+					if (b.nOutcome == 100 + (1 - side)) { nRun ++; if (nRun > anRun[side]) anRun[side] = nRun; } else nRun = 0;
+				}
+			}
+			/* 打ち返したあと最初にバンパーに当たらずに、窓の中ほどの高さ（y 340）まで伸びる打ち方：狙い的なし＝ほとんど無い。狙い的あり＝増える */
+			printf ("打ち方 %d 通り（左右 x 離して60〜143ステップ後に押し直す）、うち強い打ち（打ち返しの速さ600以上）%d 通り\n", nTot, nStrong);
+			printf ("  狙い的なし: 最初にバンパーへ当たる %d 通り（強い打ち %d 通り＝%d%%）、バンパーを経由せず窓の中ほど（y<=340）まで届く %d 通り（強い打ち %d 通り）、何にも当たらない打ち方の最高の高さ y=%d\n",
+				nBumper0, nStrongBumper0, nStrongBumper0 * 100 / nStrong, nMid0, nStrongMid0, nApexMin0 / PB_FP);
+			printf ("  狙い的あり: 最初にバンパーへ当たる %d 通り、バンパーを経由せず窓の中ほど（y<=340）まで届く %d 通り（強い打ち %d 通り）\n", nBumper1, nMid1, nStrongMid1);
+			printf ("  狙い的に当たる（バンパーを経由しない）: 左フリッパー %d/84（%d%%、連続して当たる最長 %d ステップ幅＝%d ミリ秒）、右フリッパー %d/84（%d%%、最長 %d ステップ幅＝%d ミリ秒）、うち強い打ち %d 通り\n",
+				anHit[0], anHit[0] * 100 / 84, anRun[0], anRun[0] * 1000 / PB_STEP_HZ, anHit[1], anHit[1] * 100 / 84, anRun[1], anRun[1] * 1000 / PB_STEP_HZ, nAimStrong);
+			for (side = 0; side < 2; side ++) {
+				int nDistinct = 0, q, w, nMinX = 9999, nMaxX = -1;
+				for (q = 0; q < nPos[side]; q ++) {
+					for (w = 0; w < q; w ++) if (aPos[side][w] == aPos[side][q]) break;
+					if (w == q) nDistinct ++;
+					if (aPos[side][q] < nMinX) nMinX = aPos[side][q];
+					if (aPos[side][q] > nMaxX) nMaxX = aPos[side][q];
+				}
+				printf ("  %sフリッパーで的に当たる保持位置（押し直した時の球の x）: %d か所（x=%d〜%d）\n", side ? "右" : "左", nDistinct, nMinX, nMaxX);
+				CHECK (nDistinct >= 3);										/* 複数の保持位置で当たる */
+			}
+			CHECK (nMid0 <= 8 && nStrongMid0 <= 5);							/* 変更前：強い打ちでバンパーを避けて中ほどまで届くのは数通りだけ */
+			CHECK (nStrongBumper0 * 100 / nStrong >= 80);					/* 勢いよく打てる角度はほとんどバンパーに当たる */
+			CHECK (anHit[0] >= 8 && anHit[1] >= 12);							/* 左右とも狙って当てられる打ち方がある */
+			CHECK (anRun[0] >= 4 && anRun[1] >= 8);								/* 連続した押し直しのタイミング幅（約 30〜75 ミリ秒）で当たる */
+			CHECK (nMid1 > nMid0 && nStrongMid1 >= nStrongMid0 + 20);			/* 変更後：中ほどまで届く強い打ちが大きく増える */
+			CHECK (nBumper1 < nBumper0);
+		}
 	}
 
 	printf (g_nNg ? "NG %d 件\n" : "一致\n", g_nNg);

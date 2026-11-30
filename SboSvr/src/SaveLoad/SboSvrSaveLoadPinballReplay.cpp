@@ -304,6 +304,7 @@ typedef struct _PINBALLREPFILE {
 	BYTE		byArt;													/* 絵のセット番号 */
 	DWORD		adwCfg[PBR_CFG_INTS];									/* 盤の設定 */
 	DWORD		adwShape[PBR_SHAPE_INTS];								/* 盤の形 */
+	DWORD		adwAim[PBR_AIM_INTS];									/* 狙い的の配置（物理の版 3 から。古いファイルには列が無く 0） */
 	DWORD		dwKeyCount;												/* 入力の数 */
 	BYTE		abyKey[PBR_KEY_MAX * PBREPFILE_KEYBYTES];				/* 入力の記録 */
 } PINBALLREPFILE;
@@ -319,6 +320,7 @@ static const COLINFO s_aPinballRepCol[] = {
 	COL (PINBALLREPFILE, byArt,		COL_U8),
 	COLS(PINBALLREPFILE, adwCfg,		COL_U32ARR, PBR_CFG_INTS),
 	COLS(PINBALLREPFILE, adwShape,	COL_U32ARR, PBR_SHAPE_INTS),
+	COLS(PINBALLREPFILE, adwAim,		COL_U32ARR, PBR_AIM_INTS),
 	COL (PINBALLREPFILE, dwKeyCount,	COL_U32),
 	COLS(PINBALLREPFILE, abyKey,		COL_U8ARR, PBR_KEY_MAX * PBREPFILE_KEYBYTES),
 };
@@ -353,7 +355,7 @@ BOOL SavePinballReplay(void)
 	for (i = 0; i < nCount; i ++) {
 		const PinballReplayData &D = g_aPinballReplay[i];
 		PINBALLREPFILE *p = &aData[i];
-		int anCfg[PBR_CFG_INTS], anShape[PBR_SHAPE_INTS];
+		int anCfg[PBR_CFG_INTS], anShape[PBR_SHAPE_INTS], anAim[PBR_AIM_INTS];
 
 		p->dwPhysVer = (DWORD)D.nPhysVer;
 		p->byGame = (BYTE)D.nGame;
@@ -372,6 +374,10 @@ BOOL SavePinballReplay(void)
 		D.ShapeToInts (anShape);
 		for (j = 0; j < PBR_SHAPE_INTS; j ++) {
 			p->adwShape[j] = (DWORD)anShape[j];
+		}
+		D.AimToInts (anAim);
+		for (j = 0; j < PBR_AIM_INTS; j ++) {
+			p->adwAim[j] = (DWORD)anAim[j];
 		}
 		p->dwKeyCount = (DWORD)D.aKey.size ();
 		if (p->dwKeyCount > PBR_KEY_MAX) {
@@ -411,7 +417,7 @@ BOOL LoadPinballReplay(void)
 	for (i = 0; i < nCount; i ++) {
 		const PINBALLREPFILE *p = (const PINBALLREPFILE *)&aData[sizeof (PINBALLREPFILE) * i];
 		PinballReplayData D;
-		int anCfg[PBR_CFG_INTS], anShape[PBR_SHAPE_INTS];
+		int anCfg[PBR_CFG_INTS], anShape[PBR_SHAPE_INTS], anAim[PBR_AIM_INTS];
 		DWORD dwKeys = p->dwKeyCount, dwPrev = 0;
 		BOOL bOK = TRUE;
 
@@ -436,6 +442,10 @@ BOOL LoadPinballReplay(void)
 			anShape[j] = (int)p->adwShape[j];
 		}
 		D.ShapeFromInts (anShape);
+		for (j = 0; j < PBR_AIM_INTS; j ++) {
+			anAim[j] = (int)p->adwAim[j];
+		}
+		D.AimFromInts (anAim);
 		for (j = 0; j < (int)dwKeys; j ++) {
 			const BYTE *pb = &p->abyKey[j * PBREPFILE_KEYBYTES];
 			PinballReplayKey k;

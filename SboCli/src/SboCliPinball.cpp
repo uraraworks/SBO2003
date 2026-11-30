@@ -55,7 +55,7 @@ typedef struct _PBVIEW {
 	PinballTable			Tbl;			/* Shape から作った盤（描画が使う。先読みの Sim は自分の分を持つ） */
 	int						nArt;			/* 絵のセット番号（0〜PBI_ART_MAX） */
 	DWORD					dwOverTime;		/* 本人のゲームオーバーを受けた時刻（0=なし） */
-	DWORD					dwFlashTime[PB_BUMPERS + PB_TARGETS];	/* 当たった印を受けた時刻 */
+	DWORD					dwFlashTime[PB_FLASH_BITS];	/* 当たった印を受けた時刻（バンパー・ターゲット・狙い的の順） */
 	/* 本人の先読み */
 	PinballGame				Sim;			/* 先読みの状態 */
 	BOOL					bSim;			/* Sim が使える */
@@ -248,10 +248,12 @@ static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
 	int nArt = 0, i;
 
 	S.SetDefault ();
-	if (dwDataSize >= sizeof (CMDPARA_PINBALLSTATE) + sizeof (CMDPARA_PINBALLSHAPE)) {		/* リプレイの情報が末尾に付く時は、その分を引いた大きさで渡される */
+	if (dwDataSize >= sizeof (CMDPARA_PINBALLSTATE) + PINBALLSHAPE_BASE_SIZE) {		/* リプレイの情報が末尾に付く時は、その分を引いた大きさで渡される */
 		CMDPARA_PINBALLSHAPE Sh;
+		DWORD dwShapeSize = dwDataSize - (DWORD)sizeof (CMDPARA_PINBALLSTATE);
 
-		memcpy (&Sh, pData + sizeof (CMDPARA_PINBALLSTATE), sizeof (Sh));
+		ZeroMemory (&Sh, sizeof (Sh));
+		memcpy (&Sh, pData + sizeof (CMDPARA_PINBALLSTATE), (dwShapeSize < sizeof (Sh)) ? dwShapeSize : sizeof (Sh));
 		if (Sh.byVersion == PINBALLSHAPE_VERSION) {
 			S.nGravity = Sh.wGravity;		S.nEWall = Sh.wEWall;		S.nEArch = Sh.wEArch;
 			S.nETarget = Sh.wETarget;		S.nEBumper = Sh.wEBumper;	S.nEFlipper = Sh.wEFlipper;
@@ -265,6 +267,14 @@ static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
 				S.aTargetX1[i] = Sh.awTargetX1[i];
 				S.aTargetX2[i] = Sh.awTargetX2[i];
 				S.aTargetY[i] = Sh.awTargetY[i];
+			}
+			/* 狙い的（古いサーバーの形には付いていない。その時は既定の位置のまま） */
+			if (dwShapeSize >= sizeof (CMDPARA_PINBALLSHAPE)) {
+				for (i = 0; i < PB_SHAPE_AIMS; i ++) {
+					S.aAimX1[i] = Sh.awAimX1[i];
+					S.aAimX2[i] = Sh.awAimX2[i];
+					S.aAimY[i] = Sh.awAimY[i];
+				}
 			}
 			nArt = PbiClampInt (Sh.byArt, 0, PBI_ART_MAX);
 		}
@@ -315,8 +325,10 @@ void RecvDataProcPINBALLSTATE(PBYTE pData, DWORD dwDataSize)
 		}
 		ViewSetShape (pView, pData, dwDataSize);
 		/* 当たった印（光らせる） */
-		for (i = 0; i < PB_BUMPERS + PB_TARGETS; i ++) {
-			if (pPara->wFlash & (1 << i)) {
+		for (i = 0; i < PB_FLASH_BITS; i ++) {
+			/* 16 ビット目まで（0〜15）は wFlash、17 ビット目以降は byHeld の bit3〜（PB_FLASH_HELD_SHIFT） */
+			BOOL bHit = (i < 16) ? ((pPara->wFlash & (1 << i)) ? TRUE : FALSE) : ((pPara->byHeld & (1 << (PB_FLASH_HELD_SHIFT + i - 16))) ? TRUE : FALSE);
+			if (bHit) {
 				pView->dwFlashTime[i] = dwNow ? dwNow : 1;
 			}
 		}
@@ -727,7 +739,7 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 			pOut->bOver = FALSE;
 		}
 	}
-	for (i = 0; i < PB_BUMPERS + PB_TARGETS; i ++) {
+	for (i = 0; i < PB_FLASH_BITS; i ++) {
 		pOut->dwFlashAge[i] = pView->dwFlashTime[i] ? (DWORD)(dwNow - pView->dwFlashTime[i]) : 0xFFFFFFFF;
 		if (pOut->dwFlashAge[i] < PINBALL_FLASH_MS) {
 			g_bDraw = TRUE;

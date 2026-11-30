@@ -66,7 +66,7 @@
 #define PB_SCORE_TARGET		(300)		/* 既定：ターゲットの得点 */
 #define PB_SCORE_BONUS		(1000)		/* 既定：ターゲットを全部倒した時のボーナス */
 #define PB_BALLS_MAX		(9)			/* 球数の上限（帯に並べて描ける数） */
-#define PB_PHYSICS_VER		(2)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
+#define PB_PHYSICS_VER		(3)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
 #define PB_CFG_MS_MAX		(60000)		/* ボールセーブ・コンボの時間の上限(ミリ秒) */
 #define PB_CFG_SCORE_MAX	(60000)		/* 得点の設定の上限 */
 #define PB_STALL_MS			(5000)		/* 球がほとんど動かないままこの時間たつと、軽く弾いて救う */
@@ -74,7 +74,10 @@
 #define PB_TRAP_BOX			(40 * PB_FP)	/* はまりとみる範囲（球が通った外接四角の縦か横がこれ未満。横に長く往復していても、高さがこれ未満なら止まり扱い。縦も同じ） */
 #define PB_TRAP_VX			(240)		/* はまりを抜けさせる弾きの横の速さ（盤の真ん中へ向かう向き。1 ステップあたり） */
 #define PB_TRAP_VY			(520)		/* 同じく上向きの速さ */
-#define PB_TARGETS			(PB_UPPER ? 6 : 3)	/* 0〜2 が下側、3〜5 が上側 */
+#define PB_TARGETS			(PB_UPPER ? 6 : 3)	/* 0〜2 が下側、3〜5 が上側（倒すとボーナスの的。倒れると通り抜けられる） */
+#define PB_AIMS				(PB_UPPER ? 2 : 0)	/* 狙い的（フリッパーから狙って、バンパーを通らずに当てる中段の的）。0 が左・1 が右。当てると倒れて通り抜けられ、フリッパーで打ち返すたびに起き上がる（ボーナスには数えない）。盤が低い時は無し */
+#define PB_TARGET_ALL		((1u << PB_TARGETS) - 1)	/* nTargetMask のうち、ボーナスに数えるターゲットのビット（狙い的はこの上のビット） */
+#define PB_AIM_SCORE_MUL	(2)			/* 狙い的の得点＝ターゲットの得点の何倍（狙って当てたぶん高め。既定 300×2＝600） */
 #define PB_BUMPERS			(PB_UPPER ? 9 : 4)	/* 0〜2 が下側、3〜5 が上側（アーチの下）、6・7 が中ほど。最後の 1 つ（8。盤が低い時は 3）はフリッパーの上の真ん中（真ん中へ真っすぐ落ちるのを横へ散らす） */
 #define PB_TRIG				(1024)		/* sin/cos の表の 1.0 */
 #define PB_NORM				(1024)		/* 法線ベクトルの 1.0 */
@@ -98,7 +101,10 @@ enum {
 #define PB_EV_FLIPHIT		(0x100)		/* フリッパーで打ち返した */
 #define PB_EV_WALL			(0x200)		/* 壁・アーチに当たった */
 #define PB_EV_STALL			(0x400)		/* 動かない球を救った */
-/* 当たった印（nFlash）のビット。0〜PB_BUMPERS-1 がバンパー、PB_BUMPERS〜 がターゲット */
+/* 当たった印（nFlash）のビット。0〜PB_BUMPERS-1 がバンパー、PB_BUMPERS〜 がターゲット（PB_TARGETS 個）、その次が狙い的（PB_AIMS 個）。
+   通信では下位 16 ビットが wFlash、それより上のビットは byHeld の bit3〜（PB_FLASH_HELD_SHIFT）で送る */
+#define PB_FLASH_BITS		(PB_BUMPERS + PB_TARGETS + PB_AIMS)	/* 当たった印のビット数 */
+#define PB_FLASH_HELD_SHIFT	(3)			/* 当たった印の 16 ビット目以降は、byHeld のこのビットから順に入れる（byHeld の bit0〜2 は既存の用途。古いクライアントは bit3 以上を読まない） */
 
 /* ========================================================================= */
 /* 整数の計算																 */
@@ -195,6 +201,7 @@ typedef struct _PBCIRCLE {
 /* ========================================================================= */
 #define PB_SHAPE_BUMPERS	(9)			/* 配置を持つバンパーの数（盤が低い時は、0〜2 と最後の 8 だけを使う） */
 #define PB_SHAPE_TARGETS	(6)			/* 配置を持つターゲットの数（盤が低い時は 0〜2 だけ） */
+#define PB_SHAPE_AIMS		(2)			/* 配置を持つ狙い的の数（0=左・1=右。盤が低い時は無し） */
 /* 物理の範囲（最小, 最大）。既定は右の括弧 */
 #define PB_SH_GRAVITY_MIN	(1)			/* 重力（1 ステップあたり、下向き）。既定 PB_GRAVITY */
 #define PB_SH_GRAVITY_MAX	(20)
@@ -233,6 +240,7 @@ struct PinballShape {
 	int		nVMax;					/* 球の速さの上限（300〜1500。既定 900） */
 	int		aBumperX[PB_SHAPE_BUMPERS], aBumperY[PB_SHAPE_BUMPERS];		/* バンパーの中心（設計座標。y は盤の上端からのドット） */
 	int		aTargetX1[PB_SHAPE_TARGETS], aTargetX2[PB_SHAPE_TARGETS], aTargetY[PB_SHAPE_TARGETS];	/* ターゲット（横線）の両端の x と y */
+	int		aAimX1[PB_SHAPE_AIMS], aAimX2[PB_SHAPE_AIMS], aAimY[PB_SHAPE_AIMS];	/* 狙い的（横線）の両端の x と y（版 5） */
 
 	void SetDefault(void)
 	{
@@ -263,6 +271,12 @@ struct PinballShape {
 			aTargetX2[i] = 44 + 38 * (i % 3);
 			aTargetY[i] = (i < 3) ? (130 + PB_YOFS) : 150;
 		}
+		/* 狙い的 0=左・1=右（中段。「狙い的の置き場所」は docs/pinball.md） */
+		for (i = 0; i < PB_SHAPE_AIMS; i ++) {
+			aAimX1[i] = (i == 0) ? 8 : 115;
+			aAimX2[i] = (i == 0) ? 32 : 139;
+			aAimY[i] = 332;
+		}
 	}
 	/* 範囲に丸める（外から来た値・保存データを、そのまま使っても壊れないように）。x・y の範囲は PB_SH_BX_MIN〜PB_SH_Y_MAX */
 	void Clamp(void)
@@ -290,6 +304,14 @@ struct PinballShape {
 				int nTmp = aTargetX1[i]; aTargetX1[i] = aTargetX2[i]; aTargetX2[i] = nTmp;
 			}
 			aTargetY[i] = PbClampI (aTargetY[i], PB_SH_Y_MIN, PB_SH_Y_MAX);
+		}
+		for (i = 0; i < PB_SHAPE_AIMS; i ++) {
+			aAimX1[i] = PbClampI (aAimX1[i], PB_SH_TX_MIN, PB_SH_TX_MAX);
+			aAimX2[i] = PbClampI (aAimX2[i], PB_SH_TX_MIN, PB_SH_TX_MAX);
+			if (aAimX1[i] > aAimX2[i]) {
+				int nTmp = aAimX1[i]; aAimX1[i] = aAimX2[i]; aAimX2[i] = nTmp;
+			}
+			aAimY[i] = PbClampI (aAimY[i], PB_SH_Y_MIN, PB_SH_Y_MAX);
 		}
 	}
 };
@@ -334,6 +356,9 @@ struct PinballTable {
 		/* ターゲット（0〜2 が下側の窓の中・3〜5 が上側。盤が 1 画面分の時は下側の 3 つだけ）とバンパー。配置は Shape（既定は盤が高い時に下端に寄せた配置） */
 		for (i = 0; i < PB_TARGETS; i ++) {
 			AddSeg (Shape.aTargetX1[i], Shape.aTargetY[i], Shape.aTargetX2[i], Shape.aTargetY[i], Shape.nETarget, i);
+		}
+		for (i = 0; i < PB_AIMS; i ++) {
+			AddSeg (Shape.aAimX1[i], Shape.aAimY[i], Shape.aAimX2[i], Shape.aAimY[i], Shape.nETarget, PB_TARGETS + i);		/* 狙い的（番号は PB_TARGETS の次から） */
 		}
 		for (i = 0; i < PB_BUMPERS; i ++) {
 			int nSrc = (i == PB_BUMPERS - 1) ? PB_SHAPE_BUMPERS - 1 : i;		/* 最後の 1 つは、フリッパーの上の真ん中 */
@@ -794,16 +819,26 @@ inline int PinballGame::Step(void)
 		/* 壁・ターゲット */
 		for (j = 0; j < T.nSeg; j ++) {
 			const PBSEG &S = T.aSeg[j];
-			if (S.nTarget >= 0) {
+			if (S.nTarget >= PB_TARGETS) {
+				/* 狙い的：当てると倒れて通り抜けられ（印は nTargetMask のビット PB_TARGETS〜）、フリッパーで打ち返すたびに起き上がる。
+				   得点はターゲットの得点の PB_AIM_SCORE_MUL 倍。ターゲット全部のボーナスには数えない（上のターゲットだけで判定する） */
+				if (nTargetMask & (1u << S.nTarget)) {
+					continue;
+				}
+				if (CollideSeg (S, PB_TARGET_R)) {
+					nTargetMask |= 1u << S.nTarget;
+					nEv |= AddHit (Cfg.nScoreTarget * PB_AIM_SCORE_MUL, PB_EV_TARGET, PB_BUMPERS + S.nTarget);
+				}
+			} else if (S.nTarget >= 0) {
 				if (nTargetMask & (1u << S.nTarget)) {
 					continue;		/* 倒れたターゲットは通り抜ける */
 				}
 				if (CollideSeg (S, PB_TARGET_R)) {
 					nTargetMask |= 1u << S.nTarget;
 					nEv |= AddHit (Cfg.nScoreTarget, PB_EV_TARGET, PB_BUMPERS + S.nTarget);
-					if (nTargetMask == (1u << PB_TARGETS) - 1) {
+					if ((nTargetMask & PB_TARGET_ALL) == PB_TARGET_ALL) {
 						dwScore += (unsigned int)Cfg.nScoreBonus;
-						nTargetMask = 0;
+						nTargetMask &= ~PB_TARGET_ALL;
 						nEv |= PB_EV_BONUS;
 					}
 				}
@@ -842,6 +877,7 @@ inline int PinballGame::Step(void)
 	}
 	if (nHitL || nHitR) {
 		nEv |= PB_EV_FLIPHIT;
+		nTargetMask &= PB_TARGET_ALL;		/* 狙い的は、フリッパーで打ち返すたびに起き上がる（打ち直すたびにまた狙える） */
 	}
 	/* ほとんど動かない状態が続いたら救う（レーン以外） */
 	{

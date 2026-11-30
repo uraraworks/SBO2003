@@ -960,6 +960,30 @@ static void PbArtBltStretchV(CImg32 *pSrc, int sx, int sy, int w, int h, int dx,
 /* 打ち出しのバネ（見た目だけ）：レーンの床の下に穴（暗い箱）を重ね、頭（受け皿）を nSpring ドット沈めて、コイルを縮める。
    休み位置の球は頭の上に乗って一緒に沈む。絵（部品シートのバネ）が無ければ、頭は横棒・コイルは線のジグザグ。
    穴は盤の下端より下へはみ出すので、切り取り範囲の下端を穴の深さまで広げて描く */
+/* 狙い的（中段の的。盤の絵には描かれていないので、差し替え絵があっても図形で重ねて描く。docs/pinball-art.md）。
+   起き上がっている間は水色、当たった直後は白、倒れている間（次にフリッパーで打ち返すまで）は暗い色 */
+static void PbDrawAims(HDC hDC, const PINBALLDRAW &D, const PinballTable &T, int sx, int ty0)
+{
+	int i;
+
+	for (i = 0; i < T.nSeg; i ++) {
+		const PBSEG &S = T.aSeg[i];
+		BOOL bDown, bFlash;
+		int x1, y1, x2, y2;
+
+		if (S.nTarget < PB_TARGETS) {
+			continue;
+		}
+		bDown = (D.nTargetMask & (1u << S.nTarget)) ? TRUE : FALSE;
+		bFlash = D.dwFlashAge[PB_BUMPERS + S.nTarget] < PINBALL_FLASH_MS;
+		x1 = sx + PbPx (S.x1); y1 = ty0 + PbPx (S.y1);
+		x2 = sx + PbPx (S.x2); y2 = ty0 + PbPx (S.y2);
+		PbLine (hDC, x1, y1, x2, y2, 4, bFlash ? RGB (255, 255, 255) : (bDown ? RGB (40, 80, 95) : RGB (90, 225, 255)));
+		PbFillCircle (hDC, x1, y1, 3, bFlash ? RGB (255, 255, 255) : (bDown ? RGB (40, 80, 95) : RGB (200, 245, 255)));
+		PbFillCircle (hDC, x2, y2, 3, bFlash ? RGB (255, 255, 255) : (bDown ? RGB (40, 80, 95) : RGB (200, 245, 255)));
+	}
+}
+
 static void PbDrawSpring(HDC hDC, const PINBALLDRAW &D, int sx, int sy, int ty0, CImg32 *pParts, const int nScrL, const int nScrT, const int nScrR, const int nScrB)
 {
 	const PinballTable &T = D.pTbl ? *D.pTbl : PinballGetTable ();		/* 台ごとの盤（盤の形が台ごとに違っても、サーバーと同じ形で描く） */
@@ -1059,8 +1083,8 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 			for (i = 0; i < T.nSeg; i ++) {
 				const PBSEG &S = T.aSeg[i];
 				int nCellX, cx, cy;
-				if (S.nTarget < 0) {
-					continue;
+				if ((S.nTarget < 0) || (S.nTarget >= PB_TARGETS)) {
+					continue;		/* 狙い的は絵に無いので、PbDrawAims が図形で描く */
 				}
 				if (D.dwFlashAge[PB_BUMPERS + S.nTarget] < PINBALL_FLASH_MS) {
 					nCellX = PBART_TARGET_HIT_X;
@@ -1073,6 +1097,7 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 				cy = ty0 + PbPx ((S.y1 + S.y2) / 2);
 				PbArtBlt (pArtParts, nCellX, PBART_TARGET_Y, PBART_TARGET_W, PBART_TARGET_H, cx - PBART_TARGET_W / 2, cy - PBART_TARGET_H / 2);
 			}
+			PbDrawAims (hDC, D, T, sx, ty0);
 			/* バンパー */
 			for (i = 0; i < PB_BUMPERS; i ++) {
 				int cx = sx + PbPx (T.aBumper[i].x), cy = ty0 + PbPx (T.aBumper[i].y);
@@ -1124,7 +1149,7 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 		for (i = 0; i < T.nSeg; i ++) {
 			const PBSEG &S = T.aSeg[i];
 			BOOL bDown, bFlash;
-			if (S.nTarget < 0) {
+			if ((S.nTarget < 0) || (S.nTarget >= PB_TARGETS)) {
 				continue;
 			}
 			bDown = (D.nTargetMask & (1u << S.nTarget)) ? TRUE : FALSE;
@@ -1132,6 +1157,7 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 			PbLine (hDC, sx + PbPx (S.x1), ty0 + PbPx (S.y1), sx + PbPx (S.x2), ty0 + PbPx (S.y2), 4,
 				bFlash ? RGB (255, 255, 255) : (bDown ? RGB (90, 80, 40) : RGB (255, 215, 60)));
 		}
+		PbDrawAims (hDC, D, T, sx, ty0);
 		/* バンパー（丸い反発。当たると光る） */
 		for (i = 0; i < PB_BUMPERS; i ++) {
 			int bx = sx + PbPx (T.aBumper[i].x), by = ty0 + PbPx (T.aBumper[i].y), r = PbPx (PB_BUMPER_R);

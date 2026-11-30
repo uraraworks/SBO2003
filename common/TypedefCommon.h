@@ -1804,7 +1804,7 @@ typedef struct _SUBGAME_SUGOROKUINFOSAVE {
  *   既定値・範囲の丸めは common/PinballInfo.h。0 のままでも遊べるよう、サーバーは範囲に丸めて使う。
  *   項目を足す時は、末尾の abyReserved から切り出すか、この構造体の最後に足す（保存は項目名つきの列なので、
  *   足した項目は SboSvrSaveLoadSubGameInfo.cpp の s_aPinballField に 1 行足すだけ。前の版のサーバーはその項目を読み飛ばす） */
-#define PINBALLINFO_VERSION		(4)								/* 保存の版（項目を足したら上げる。読む側は未知の項目を読み飛ばすので、上げなくても壊れない） */
+#define PINBALLINFO_VERSION		(5)								/* 保存の版（項目を足したら上げる。読む側は未知の項目を読み飛ばすので、上げなくても壊れない） */
 #define PINBALLINFO_BOARDS		(8)								/* 選べる盤の最大件数（版 4） */
 #define PINBALLINFO_BOARDNAME	(32)							/* 盤の名前の欄のバイト数（終端含む。全角 8 文字＝24 バイト程度。UTF-8） */
 #define PINBALLINFO_RESERVED	(13)							/* 将来の項目用に空けてある保存領域（バイト） */
@@ -1849,6 +1849,10 @@ typedef struct _SUBGAME_PINBALLINFO {
 	BYTE		byBoardPad;											/* 将来用（0） */
 	WORD		awBoardInfo[PINBALLINFO_BOARDS];					/* 各盤の設定が入っているサブゲーム情報の番号（byType 6 のもの。盤の形・物理・絵だけを使う。自分自身の番号も可） */
 	char		aszBoardName[PINBALLINFO_BOARDS][PINBALLINFO_BOARDNAME];	/* 各盤の名前（メニューに出す。UTF-8。空なら「盤N」） */
+	/* ここから版 5 で追加（狙い的。保存データに無い古いデータは既定の位置） */
+	WORD		awAimX1[2];											/* 狙い的 2 つ（0=左・1=右）の横線の左端 x（8〜139。既定 [8,115]） */
+	WORD		awAimX2[2];											/* 同 右端 x（左端より小さければ入れ替える。既定 [32,139]） */
+	WORD		awAimY[2];											/* 同 y（20〜388。既定 [332,332]） */
 } SUBGAME_PINBALLINFO, *PSUBGAME_PINBALLINFO;
 
 /* サブゲーム：ピンボール情報(保存データ。管理者ウィンドウとの通信にも使う。INFO と同じ並び) */
@@ -1892,6 +1896,10 @@ typedef struct _SUBGAME_PINBALLINFOSAVE {
 	BYTE		byBoardPad;
 	WORD		awBoardInfo[PINBALLINFO_BOARDS];					/* 各盤のサブゲーム情報の番号 */
 	char		aszBoardName[PINBALLINFO_BOARDS][PINBALLINFO_BOARDNAME];	/* 各盤の名前 */
+	/* ここから版 5（INFO と同じ並び） */
+	WORD		awAimX1[2];											/* 狙い的の配置 */
+	WORD		awAimX2[2];
+	WORD		awAimY[2];
 } SUBGAME_PINBALLINFOSAVE, *PSUBGAME_PINBALLINFOSAVE;
 
 /* サブゲーム：SBOじゃんの台の情報（台1つぶんの設定。台NPCの台詞 "@j<サブゲーム情報の番号>" がこの情報を指す）
@@ -4835,11 +4843,11 @@ typedef struct _CMDPARA_PINBALLSTATE {
 	BYTE		byPhase;											/* PB_PHASE_*（common/Pinball.h） */
 	BYTE		byBalls;											/* 残り球（今の球を含む） */
 	BYTE		byTargets;											/* 倒れたターゲットの印（ビット i がターゲット i） */
-	WORD		wFlash;											/* 前回の通知から当たった印（バンパー・ターゲット。光らせる） */
+	WORD		wFlash;											/* 前回の通知から当たった印（バンパー・ターゲット・狙い的。光らせる）。下位 16 ビット。17 ビット目以降は byHeld の bit3〜（PB_FLASH_HELD_SHIFT） */
 	BYTE		byCombo;											/* 連続ヒット数 */
 	BYTE		byAngL;												/* 左フリッパーの段階（0〜PB_FLIP_STEPS） */
 	BYTE		byAngR;												/* 右フリッパーの段階 */
-	BYTE		byHeld;												/* bit0=左を上げている・bit1=右を上げている・bit2=打ち出しを溜めている */
+	BYTE		byHeld;												/* bit0=左を上げている・bit1=右を上げている・bit2=打ち出しを溜めている・bit3〜=当たった印の 17 ビット目以降（bit3 が 17 ビット目＝狙い的 1。wFlash に入りきらない分） */
 	BYTE		byCharge;											/* 溜めている打ち出しの強さ（0〜100 ％） */
 	BYTE		bySave;												/* ボールセーブの残り秒（0=なし） */
 	short		sFieldX;											/* 盤の左上（マップのドット座標。台の席の座標から決める） */
@@ -4895,7 +4903,13 @@ typedef struct _CMDPARA_PINBALLSHAPE {
 	WORD		awTargetX1[6];										/* ターゲットの配置 */
 	WORD		awTargetX2[6];
 	WORD		awTargetY[6];
+	/* ここから狙い的（版は変えない。先頭からここまでの並びは今までと同じなので、古いクライアントは今までどおり読んで狙い的だけ知らない）。
+	   新しいクライアントは、パケットの大きさが PINBALLSHAPE_BASE_SIZE ちょうどの形（古いサーバー）なら狙い的を既定の位置にして読む */
+	WORD		awAimX1[2];											/* 狙い的 2 つ（0=左・1=右）の横線の左端 x */
+	WORD		awAimX2[2];
+	WORD		awAimY[2];
 } CMDPARA_PINBALLSHAPE, *PCMDPARA_PINBALLSHAPE;
+#define PINBALLSHAPE_BASE_SIZE	((DWORD)offsetof (CMDPARA_PINBALLSHAPE, awAimX1))	/* 狙い的を足す前の CMDPARA_PINBALLSHAPE の大きさ */
 
 /* リプレイ再生中の台（byIdle に PINBALLIDLE_REPLAY が付いている時だけ）の、パケットの一番末尾に付ける再生の情報。
    CMDPARA_PINBALLSTATE ［＋ CMDPARA_PINBALLSHAPE（既定と違う盤の時だけ）］ ＋ これ。
