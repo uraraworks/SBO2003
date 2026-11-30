@@ -3499,6 +3499,24 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 				PuzText (hDC, nTx, nTy, pszName, RGB (255, 220, 120), 12, TRUE);
 			}
 		}
+		/* CPU の駒：実キャラがいないので、いるコマの中段に人の色の丸と「C」・名前を描く（簡易マーカー）。
+		   同じコマに CPU が複数いれば横に並べる。人の駒は実キャラが歩くので描かない */
+		for (i = 0; i < (int)St.byPlayers; i ++) {
+			const CMDPARA_LANDSTATE_PLAYER &P = St.aPlayer[i];
+			int nOrder = 0, j;
+
+			if (!P.byCpu || !P.byAlive || (P.byPos >= LAND_CELLS) || (i >= LAND_MAX_PLAYERS) || !LandCellScreen (St, pChar, P.byPos, nX, nY, &sx, &sy)) {
+				continue;
+			}
+			for (j = 0; j < i; j ++) {
+				if (St.aPlayer[j].byCpu && St.aPlayer[j].byAlive && (St.aPlayer[j].byPos == P.byPos)) {
+					nOrder ++;
+				}
+			}
+			MazeCircle (hDC, sx + 24 + nOrder * 24, sy + 46, 9, s_aclLandPlayer[i], RGB (40, 30, 20), 255);
+			PuzText (hDC, sx + 24 + nOrder * 24, sy + 40, (LPSTR)"C", RGB (40, 30, 20), 12, TRUE);
+			PuzText (hDC, sx + 24 + nOrder * 24, sy + 57, (LPSTR)P.szName, RGB (255, 255, 255), 12, TRUE);
+		}
 	} else {
 		/* 帯HUD：1 行目に題・手番・残り時間・出目、その下に各自の所持金・周回・土地数（位置・大きさは上で決めてある） */
 		if (!bArt) {

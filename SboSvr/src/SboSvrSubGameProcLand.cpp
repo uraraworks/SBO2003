@@ -59,6 +59,8 @@ typedef struct _LANDSVR {
 	DWORD		dwOriginX;											/* 盤の左上のマップ座標 */
 	DWORD		dwOriginY;
 	BOOL		bLeg;												/* 手番の駒が今コマ 1 つぶん（3 歩）歩いている途中か */
+	BOOL		bCpuWait;											/* CPU が動くまでの間を数えている途中か */
+	DWORD		dwCpuAt;											/* CPU が動く時刻（bCpuWait の間だけ意味がある） */
 	int			anTileX[LAND_MAX_PLAYERS];							/* 参加者ごとの駒のマップ座標（サーバーが決めた立ち位置） */
 	int			anTileY[LAND_MAX_PLAYERS];
 	DWORD		adwWalkNext[LAND_MAX_PLAYERS];						/* 次の 1 歩を送ってよい時刻 */
@@ -80,6 +82,7 @@ typedef struct _LANDWATCH {
 } LANDWATCH;
 static std::vector<LANDWATCH> s_aLandWatch;							/* 送ってある人（全ての盤ぶん） */
 static std::map<PSUBGAME_SUGOROKUINFO, DWORD> s_mapLandWatchTime;	/* 盤ごとの、最後に見直した時刻 */
+static std::map<PSUBGAME_SUGOROKUINFO, int> s_mapLandCpu;			/* 盤ごとの、募集中に選ばれた CPU の数（始まる時に使い、終了処理で捨てる。保存しない） */
 
 /* ========================================================================= */
 /* 関数プロトタイプ宣言														 */
@@ -89,6 +92,7 @@ static void LandCellPos(PLANDSVR pL, int nCell, int nSlot, DWORD *pdwX, DWORD *p
 static int LandStandSlot(PLANDSVR pL, int nIdx, int nCell);									/* 止まった時の立ち位置（-1=中央 0〜3=四隅） */
 static void LandPathAdd(PLANDSVR pL, int nIdx, int nToX, int nToY);							/* 今の位置から目的のマスまで（横→縦）の歩きを足す */
 static void LandPump(PLANDSVR pL, DWORD dwTime);
+static BOOL LandCpuReady(PLANDSVR pL, DWORD dwTime);										/* CPU が動く時刻になったか（最初に呼ぶと 1〜2 秒後の時刻を決め、TRUE を返す時に待ちを閉じる） */
 static void LandBeginLeg(PLANDSVR pL, int nTurn, DWORD dwTime);								/* 次のコマへの 3 歩を予定に入れる */											/* 歩く予定のマスを、時刻が来た人から 1 歩ずつ進める */
 static void LandBuildState(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nMe, CMDPARA_LANDSTATE *pSt);	/* 通信の構造体を作る */
 static void LandBroadcast(PSUBGAME_SUGOROKUINFO pSugoroku);									/* 遊んでいる人・観戦者・盤の近くの人全員へ盤の状態を送る */
@@ -330,6 +334,7 @@ static void LandBuildState(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nMe
 		P.bySkip = (BYTE)G.aPlayer[i].nSkip;
 		P.byLands = (BYTE)G.OwnedCount (i);
 		P.byPos = (BYTE)G.aPlayer[i].nPos;
+		P.byCpu = G.IsCpu (i) ? 1 : 0;
 	}
 	for (i = 0; i < LAND_CELLS; i ++) {
 		const LandCellDef &C = G.Board.aCell[i];
@@ -737,7 +742,7 @@ void SubLand_Start(PSUBGAME_SUGOROKUINFO pSugoroku)
 	PLANDSVR pL;
 	char szMsg[256];
 	DWORD dwTime;
-	int i, nCount;
+	int i, nCount, nHuman, nCpu;
 
 	SubLand_Release (pSugoroku);
 	pL = new LANDSVR;
@@ -752,24 +757,46 @@ void SubLand_Start(PSUBGAME_SUGOROKUINFO pSugoroku)
 	pL->dwOriginX = pSugoroku->dwStartX;
 	pL->dwOriginY = pSugoroku->dwStartY;
 	pL->bLeg = FALSE;
+	pL->bCpuWait = FALSE;
+	pL->dwCpuAt = 0;
 	for (i = 0; i < LAND_MAX_PLAYERS; i ++) {
 		pL->anTileX[i] = (int)pL->dwOriginX;
 		pL->anTileY[i] = (int)pL->dwOriginY;
 		pL->adwWalkNext[i] = dwTime;
 	}
 
-	nCount = pSugoroku->adwPlayerTblID.GetSize ();
-	if (nCount > LAND_MAX_PLAYERS) {
-		nCount = LAND_MAX_PLAYERS;
+	/* 人間の席（参加順）のあとに、選ばれた数の CPU の席を足す（合計は LAND_MAX_PLAYERS まで。人間が優先） */
+	nHuman = pSugoroku->adwPlayerTblID.GetSize ();
+	if (nHuman > LAND_MAX_PLAYERS) {
+		nHuman = LAND_MAX_PLAYERS;
 	}
-	for (i = 0; i < nCount; i ++) {
+	nCpu = SubLand_CpuWanted (pSugoroku);
+	if (nCpu > LAND_MAX_PLAYERS - nHuman) {
+		nCpu = LAND_MAX_PLAYERS - nHuman;
+	}
+	if (nCpu < 0) {
+		nCpu = 0;
+	}
+	s_mapLandCpu.erase (pSugoroku);
+	nCount = nHuman + nCpu;
+	for (i = 0; i < nHuman; i ++) {
 		DWORD dwTblID = pSugoroku->adwPlayerTblID[i];
 
 		pL->adwTbl[i] = dwTblID;
 		SboTextCopy (pL->aszName[i], sizeof (pL->aszName[i]), g_aCharInfo[dwTblID]->szName);
 	}
+	for (i = nHuman; i < nCount; i ++) {
+		char szCpu[LANDSTATE_NAME_LEN];
+
+		pL->adwTbl[i] = (DWORD)-1;					/* 実キャラはいない（ほかの処理は範囲を調べるので触らない） */
+		wsprintf (szCpu, "CPU%d", i - nHuman + 1);
+		SboTextCopy (pL->aszName[i], sizeof (pL->aszName[i]), szCpu);
+	}
 	LandLoadBoard (&pL->Game.Board);
 	pL->Game.Start (nCount, dwTime);
+	for (i = nHuman; i < nCount; i ++) {
+		pL->Game.SetCpu (i);
+	}
 #ifdef SBO_LAND_TEST
 	LandTestSetup (&pL->Game);
 #endif
@@ -797,6 +824,41 @@ void SubLand_Stop(PSUBGAME_SUGOROKUINFO pSugoroku)
 	if (pL) {
 		pL->bPlaying = FALSE;
 	}
+	/* 募集の途中で終わった時、選ばれた CPU の数を次のゲームへ持ち越さない */
+	s_mapLandCpu.erase (pSugoroku);
+}
+
+/* ========================================================================= */
+/* 関数名：SubLand_AddCpu / SubLand_CpuWanted								 */
+/* 内容：参加時に選ばれた CPU の数を覚える（複数人が選んだら多い方）・今の希望数を返す	 */
+/*		 土地取りでなければ 0。人間との合計の上限は始まる時に SubLand_Start が決める	 */
+/* ========================================================================= */
+void SubLand_AddCpu(PSUBGAME_SUGOROKUINFO pSugoroku, int nCpu)
+{
+	if ((pSugoroku->byRule != SUBGAME_SUGOROKU_RULE_LAND) || (nCpu <= 0)) {
+		return;
+	}
+	if (nCpu > LAND_MAX_PLAYERS - 1) {
+		nCpu = LAND_MAX_PLAYERS - 1;
+	}
+	if (s_mapLandCpu[pSugoroku] < nCpu) {
+		s_mapLandCpu[pSugoroku] = nCpu;
+	}
+}
+
+int SubLand_CpuWanted(PSUBGAME_SUGOROKUINFO pSugoroku)
+{
+	std::map<PSUBGAME_SUGOROKUINFO, int>::iterator it;
+	int nRet = 0;
+
+	if (pSugoroku->byRule != SUBGAME_SUGOROKU_RULE_LAND) {
+		return nRet;
+	}
+	it = s_mapLandCpu.find (pSugoroku);
+	if (it != s_mapLandCpu.end ()) {
+		nRet = it->second;
+	}
+	return nRet;
 }
 
 void SubLand_Release(PSUBGAME_SUGOROKUINFO pSugoroku)
@@ -898,6 +960,25 @@ void SubLand_OnLeave(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTblID)
 }
 
 /* ========================================================================= */
+/* 関数名：LandCpuReady														 */
+/* 内容：CPU の手番で、動く時刻（LAND_CPU_WAIT_MIN_MS〜+LAND_CPU_WAIT_RAND_MS-1 後）になったか。	 */
+/*		 初めて呼ばれた時に時刻を決めて FALSE。時刻が来たら待ちを閉じて TRUE（次の行動で改めて決め直す）	 */
+/* ========================================================================= */
+static BOOL LandCpuReady(PLANDSVR pL, DWORD dwTime)
+{
+	if (!pL->bCpuWait) {
+		pL->bCpuWait = TRUE;
+		pL->dwCpuAt = dwTime + LAND_CPU_WAIT_MIN_MS + (DWORD)(genrand () % LAND_CPU_WAIT_RAND_MS);
+		return FALSE;
+	}
+	if ((int)(dwTime - pL->dwCpuAt) < 0) {
+		return FALSE;
+	}
+	pL->bCpuWait = FALSE;
+	return TRUE;
+}
+
+/* ========================================================================= */
 /* 関数名：LandBeginLeg														 */
 /* 内容：手番の駒が次のコマの中央まで歩く 3 歩（四隅にいる時は先に中央へ）を予定に入れ、最初の 1 歩を送る	 */
 /* ========================================================================= */
@@ -960,6 +1041,20 @@ void SubLand_Proc(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 	LandPump (pL, dwTime);
 	switch (pG->nPhase) {
 	case LANDPHASE_ROLL:
+		/* CPU の手番：少し間を置いてから自動でサイコロを振る */
+		if (pG->IsCpu (nTurn)) {
+			if (LandCpuReady (pL, dwTime)) {
+				int nD1 = 1, nD2 = 1;
+
+				LAND_DICE (nD1, nD2);
+				if (pG->Roll (nTurn, nD1, nD2, false)) {
+					pL->dwLastStep = dwTime;
+					LandDrain (pSugoroku, dwTime);
+				}
+			}
+			break;
+		}
+		pL->bCpuWait = FALSE;
 		/* 制限時間切れ：自動でサイコロを振る */
 		if (pG->TimeoutAction (dwTime) == LANDTIMEOUT_ROLL) {
 			int nD1, nD2;
@@ -973,6 +1068,7 @@ void SubLand_Proc(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 		break;
 
 	case LANDPHASE_MOVE:
+		pL->bCpuWait = FALSE;
 		/* 駒を 1 コマずつ進める。コマ 1 つは、中央から次のコマの中央まで 3 歩（LandPump が 1 歩ずつ送る）。
 		   3 歩目の分の時間が過ぎてから LandGame::Step を呼び、そのコマの処理（購入・通行料・四隅）を行う。
 		   移動中は制限時間を見ない（最大 12 コマ＝36 歩＝約 11 秒。サイコロ・購入の制限時間はそのあとから数え直される） */
@@ -1017,6 +1113,16 @@ void SubLand_Proc(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 		break;
 
 	case LANDPHASE_BUY:
+		/* CPU の手番：少し間を置いてから、買っても所持金が LAND_CPU_RESERVE 以上残るなら買う */
+		if (pG->IsCpu (nTurn)) {
+			if (LandCpuReady (pL, dwTime)) {
+				if (pG->Buy (nTurn, pG->CpuWantsBuy (nTurn), dwTime)) {
+					LandDrain (pSugoroku, dwTime);
+				}
+			}
+			break;
+		}
+		pL->bCpuWait = FALSE;
 		/* 制限時間切れ：「やめる」にする */
 		if (pG->TimeoutAction (dwTime) == LANDTIMEOUT_DECLINE) {
 			if (pG->Buy (nTurn, false, dwTime, true)) {
@@ -1040,6 +1146,10 @@ static void LandDrain(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 	char szMsg[512];
 	int i, j;
 
+	/* 生きている人間がいなくなったら（CPU だけでは続けない）終わらせる。終了の出来事も同じ回で流す */
+	if (pL->bPlaying && !G.IsOver () && (G.HumanAliveCount () == 0)) {
+		G.Abort (LANDOVER_EMPTY);
+	}
 	aEvent = G.aEvent;
 	G.ClearEvents ();
 	if (aEvent.empty () && pL->bPlaying) {
@@ -1054,7 +1164,11 @@ static void LandDrain(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 		szMsg[0] = 0;
 		switch (E.nType) {
 		case LANDEV_TURN:
-			wsprintf (szMsg, "%sの番です。（%d秒以内にサイコロを振ってください）", pszWho, LAND_TURN_SEC);
+			if (G.IsCpu (E.nPlayer)) {
+				wsprintf (szMsg, "%sの番です。", pszWho);
+			} else {
+				wsprintf (szMsg, "%sの番です。（%d秒以内にサイコロを振ってください）", pszWho, LAND_TURN_SEC);
+			}
 			/* 本人のクライアントに「行動選択」を知らせる（コマンドを開くとサイコロ） */
 			if (pL->adwTbl[E.nPlayer] < (DWORD)g_aCharInfo.GetSize ()) {
 				SendCmdSubSugorokuCHGSTATE (g_aCharInfo[pL->adwTbl[E.nPlayer]]->pID, SUBGAME_SUGOROKU_STATE_COMMAND);
@@ -1088,7 +1202,9 @@ static void LandDrain(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 			wsprintf (szMsg, "%sは自分の土地「%s」に止まりました。", pszWho, pszCell);
 			break;
 		case LANDEV_ASK:
-			wsprintf (szMsg, "「%s」は空き地です。%sは%dGで買いますか？", pszCell, pszWho, E.nValue);
+			if (!G.IsCpu (E.nPlayer)) {		/* CPU は自分で決めるので、聞くメッセージは出さない（続く「買いました／買いませんでした」で分かる） */
+				wsprintf (szMsg, "「%s」は空き地です。%sは%dGで買いますか？", pszCell, pszWho, E.nValue);
+			}
 			break;
 		case LANDEV_CANTBUY:
 			wsprintf (szMsg, "「%s」は空き地ですが、%sはお金が足りません。（%dG）", pszCell, pszWho, E.nValue);
@@ -1128,6 +1244,14 @@ static void LandDrain(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 			/* 抜けた人は SubSugoroku_RemoveAndMove が「ゲームを抜けました。」を出す */
 			break;
 		case LANDEV_OVER:
+			if (E.nValue == LANDOVER_EMPTY) {
+				for (j = 0; j < G.nPlayers; j ++) {
+					if (G.IsCpu (j)) {
+						SubSugoroku_Msg (pSugoroku, "人間のプレイヤーがいなくなったので、ここで終了です。");
+						break;
+					}
+				}
+			}
 			if (E.nValue == LANDOVER_LAPS) {
 				wsprintf (szMsg, "%d周に達したので終了です。総資産（現金＋土地）を数えます。", G.nMaxLaps);
 				SubSugoroku_Msg (pSugoroku, szMsg);

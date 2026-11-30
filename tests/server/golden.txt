@@ -3310,4 +3310,25 @@ land api land events preview=1 write=1 fit=1
 land api refused=7/7 events unchanged=1
 land api omit events ok=1 max=3 events=1
 land api back to normal refused=1 rule=2
+== AY3. Land sugoroku CPU ==
+cpu non-land refused players=0 wanted=0 msg=1
+cpu bad mode refused players=0 wanted=0
+cpu join players=1 wanted=2 state=3
+cpu recruiting state=3 land=0
+cpu start land=1 players=3 cpu=0,1,1 human=1 wanted=0 state=8
+cpu state got=1 players=3 me=0 byCpu=011 name1=CPU1 name2=CPU2
+cpu played over=1 reason>0=1 cpuTurns>0=1 waits>0=1 waitBad=0 timeoutMsg=0
+cpu msgs roll=1 turn=1 buy-or-decline=1
+cpu buy rule ok>0=1 bad=0
+cpu A rolled>0=1 fast=1
+cpu closed state=0 land=0 players=0 wanted=0 A=1
+cpu cap join players=2 wanted=3
+cpu cap start players=4 cpu=0011 human=2
+cpu A left over=0 human=1 players=3
+cpu still playing over=0 phase=0
+cpu all humans left over=1 reason=3 win=0 state=9
+cpu result state=9 land=1
+cpu closed2 state=0 land=0 players=0 wanted=0
+cpu recruit join wanted=1 players=1
+cpu recruit left wanted=0 state=0 players=0
 == done ==

@@ -4446,6 +4446,9 @@ void DrawWindowSUBSUGOROKU_JOINMODE(PWNDINFO pWnd)
 
 	TextOut2 (hDC, 32, 16, "参加する", RGB (255, 255, 255));
 	TextOut2 (hDC, 32, 32, "観戦する", RGB (255, 255, 255));
+	TextOut2 (hDC, 32, 48, "CPU1人と参加", RGB (255, 255, 255));
+	TextOut2 (hDC, 32, 64, "CPU2人と参加", RGB (255, 255, 255));
+	TextOut2 (hDC, 32, 80, "CPU3人と参加", RGB (255, 255, 255));
 
 	SelectObject (hDC, hFontOld);
 	pWnd->pDib->Unlock ();

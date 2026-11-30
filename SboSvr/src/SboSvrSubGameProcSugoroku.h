@@ -27,6 +27,8 @@ extern BOOL SubSugoroku_IsAllGoal(PSUBGAME_SUGOROKUINFO);						/* 全員ゴー�
 extern void SubSugoroku_GoalProc(PSUBGAME_SUGOROKUINFO, BYTE);					/* ゴール処理 */
 
 /* すごろくの土地取りルール（SboSvrSubGameProcLand.cpp。仕様は docs/land-sugoroku.md） */
+extern void SubLand_AddCpu(PSUBGAME_SUGOROKUINFO, int);							/* 参加時に選ばれた CPU の数を覚える（多い方） */
+extern int SubLand_CpuWanted(PSUBGAME_SUGOROKUINFO);							/* 募集中に選ばれた CPU の数（土地取りでなければ 0） */
 extern void SubLand_Start(PSUBGAME_SUGOROKUINFO);								/* 土地取りを始める */
 extern void SubLand_Stop(PSUBGAME_SUGOROKUINFO);								/* 進行を止める（終了処理の最初） */
 extern void SubLand_Release(PSUBGAME_SUGOROKUINFO);								/* 進行の情報を捨てる（終了処理の最後） */

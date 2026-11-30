@@ -3163,10 +3163,10 @@ PWNDINFO MakeWindowSUBSUGOROKU_JOINMODE(void)
 	ZeroMemory (pWnd, sizeof (WNDINFO));
 	pWnd->dwID = g_dwNewID;
 	g_dwNewID ++;
-	pWnd->nData2 = 2;
+	pWnd->nData2 = 5;							/* 参加する・観戦する・CPU1〜3人と参加（土地取りだけ。選んだ番号がそのままサーバーへ送るモード） */
 	pWnd->nX = 16 * 4;
 	pWnd->nY = 16 * 4;
-	pWnd->nCx = 16 * 8;
+	pWnd->nCx = 16 * 10;
 	pWnd->nCy = 16 * (2 + pWnd->nData2);
 	pWnd->nType = WNDTYPE_SUBSUGOROKU_JOINMODE;
 	pWnd->pDib = new CImg32;

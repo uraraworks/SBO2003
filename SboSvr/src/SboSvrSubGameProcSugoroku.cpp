@@ -166,7 +166,9 @@ void SubSugoroku_RemoveAndMove(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTblID)
 	}
 
 	/* 参加者がいなくなった？（土地取りは、始まってからは LandGame が勝敗を決め、結果を見せてから SubLand_Proc が終わらせる） */
-	if ((pSugoroku->adwPlayerTblID.GetSize () < 2) && !SubLand_Active (pSugoroku)) {
+	/* （土地取りの募集中は、選ばれた CPU も席に数える。人間が 0 人になれば終わる） */
+	if (((pSugoroku->adwPlayerTblID.GetSize () < 1) ||
+		 (pSugoroku->adwPlayerTblID.GetSize () + SubLand_CpuWanted (pSugoroku) < 2)) && !SubLand_Active (pSugoroku)) {
 		SubSugoroku_Quit (pSugoroku);
 	}
 
