@@ -283,6 +283,9 @@ struct Match {
 	int			nCoin;											/* コイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
 	bool		bPractice;										/* 練習試合（始める時にコートの床に人間がいた） */
 	int			anHuman[2];										/* 練習試合で、始める時に各チームの側にいた人間の数 */
+	bool		abSheet[2];										/* チームの作戦はプレイヤーの指示書（受付の「<チーム名>指示書<名前>」）。true の間は aSheet を使う（nTacticID は見ない） */
+	SOCCERTACTIC aSheet[2];										/* 指示書の作戦表の写し（その時点の中身。あとで指示書が直されても消されても、この試合は変わらない。両チームが同じ指示書でも別々の写し） */
+	std::string	astrSheetName[2];								/* 指示書の名前 */
 	bool		abHelper[2][SOCCER_TEAM_MAX];					/* 埋め NPC（人間のいる側の味方 NPC。名前に目印が付く） */
 	bool		bNoHuman;										/* 練習試合で、コートの床に人間がいない状態が続いている */
 	DWORD		dwNoHumanTime;									/* その状態になった時刻 */
@@ -310,6 +313,11 @@ struct Match {
 		anHuman[0] = anHuman[1] = 0;
 		bNoHuman = false;
 		dwNoHumanTime = 0;
+		for (i = 0; i < 2; i ++) {
+			abSheet[i] = false;
+			aSheet[i] = SOCCERTACTIC ();
+			astrSheetName[i].clear ();
+		}
 		nWinner = -1;
 		nWinScore = SOCCER_WIN_SCORE;
 		dwTimeLimitMs = SOCCER_TIME_LIMIT_MS;
@@ -926,6 +934,24 @@ static void SpawnCell(int nTeam, int nIndex, int &x, int &y)
 	y = Entry.nSpawnY;
 }
 
+/* チームの今の作戦表（指示書ならその写し。作戦の番号が表に無ければ番号 1・表の先頭。表が空なら NULL） */
+static const SOCCERTACTIC *TeamTactic(int nTeam)
+{
+	const SOCCERTACTIC *pT;
+
+	if (g_Match.abSheet[nTeam]) {
+		return &g_Match.aSheet[nTeam];
+	}
+	pT = SoccerTacticGet (g_Match.aTeam[nTeam].nTacticID);
+	if (pT == NULL) {
+		pT = SoccerTacticGet (1);
+	}
+	if (pT == NULL) {
+		pT = SoccerTacticFirst ();
+	}
+	return pT;
+}
+
 /* 整列の位置を決める（作戦の持ち場。キックオフの側でない方は、ボールから離れた位置へ） */
 static void MakeLineup(void)
 {
@@ -936,14 +962,8 @@ static void MakeLineup(void)
 
 	memset (abUsed, 0, sizeof (abUsed));
 	for (t = 0; t < 2; t ++) {
-		const SOCCERTACTIC *pT = SoccerTacticGet (g_Match.aTeam[t].nTacticID);
+		const SOCCERTACTIC *pT = TeamTactic (t);
 		nDir = (t == 0) ? 1 : -1;
-		if (pT == NULL) {
-			pT = SoccerTacticGet (1);
-		}
-		if (pT == NULL) {
-			pT = SoccerTacticFirst ();
-		}
 		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
 			if (pT) {
 				const std::string &strRole = pT->aRole[((size_t)i < pT->aRole.size ()) ? (size_t)i : pT->aRole.size () - 1];
@@ -1210,7 +1230,7 @@ int SoccerMatchStartPractice(const SoccerTeam &Team0, const SoccerTeam &Team1)
 /* チーム 1 つの判断と実行（今回の 1 行動を各選手へ） */
 static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 {
-	const SOCCERTACTIC *pT = SoccerTacticGet (g_Match.aTeam[nTeam].nTacticID);
+	const SOCCERTACTIC *pT = TeamTactic (nTeam);
 	SOCCERCTX Ctx;
 	SOCCERMOVE aMove[SOCCER_TEAM_MAX];
 	PCHARINFO apPlayer[SOCCER_TEAM_MAX];
@@ -1219,12 +1239,6 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 	int i, nCount = 0;
 	DWORD dwElapsed = (dwNow >= g_Match.dwPlayStart) ? dwNow - g_Match.dwPlayStart : 0;
 
-	if (pT == NULL) {
-		pT = SoccerTacticGet (1);
-	}
-	if (pT == NULL) {
-		pT = SoccerTacticFirst ();
-	}
 	if (pT == NULL) {
 		return;
 	}
@@ -1787,6 +1801,7 @@ static std::map<std::string, std::string> TextVars(void)
 	mapVar["tactics"] = strTactics;
 	mapVar["range"] = szNum;
 	mapVar["cmdTactic"] = SoccerConfigText ("cmdTactic");
+	mapVar["cmdSheet"] = SoccerConfigText ("cmdSheet");
 	mapVar["cmdStart"] = SoccerConfigText ("cmdStart");
 	mapVar["cmdEnd"] = SoccerConfigText ("cmdEnd");
 	mapVar["cmdReset"] = SoccerConfigText ("cmdReset");
@@ -1904,7 +1919,7 @@ static std::string TrimSpeech(const char *pszSpeech)
 int SoccerReceptionParseCommand(const char *pszSpeech, const std::vector<std::string> &aTeam, SoccerCommand &Cmd)
 {
 	std::string str = TrimSpeech (pszSpeech);
-	std::string strTactic = SoccerConfigText ("cmdTactic"), strStart = SoccerConfigText ("cmdStart");
+	std::string strTactic = SoccerConfigText ("cmdTactic"), strStart = SoccerConfigText ("cmdStart"), strSheet = SoccerConfigText ("cmdSheet");
 	std::string strEnd = SoccerConfigText ("cmdEnd"), strReset = SoccerConfigText ("cmdReset");
 	std::vector<size_t> aOrder;
 	size_t i, j;
@@ -1943,6 +1958,21 @@ int SoccerReceptionParseCommand(const char *pszSpeech, const std::vector<std::st
 		if (strRest == strStart) {
 			Cmd.nKind = SOCCERCMD_START;
 			Cmd.strTeam = strName;
+			return Cmd.nKind;
+		}
+		/* 指示書：語の後ろが名前（作戦の語の前半が指示書の語と重なる設定でも、長い方の語を先に見る） */
+		if ((strRest.size () > strSheet.size ()) && (strRest.compare (0, strSheet.size (), strSheet) == 0) &&
+			!((strRest.size () > strTactic.size ()) && (strRest.compare (0, strTactic.size (), strTactic) == 0) && (strTactic.size () > strSheet.size ()))) {
+			Cmd.nKind = SOCCERCMD_SHEET;
+			Cmd.strTeam = strName;
+			Cmd.strTactic = strRest.substr (strSheet.size ());
+			while (!Cmd.strTactic.empty () && (Cmd.strTactic[0] == ' ')) {
+				Cmd.strTactic.erase (0, 1);
+			}
+			if (Cmd.strTactic.empty ()) {
+				Cmd = SoccerCommand ();									/* 名前が空白だけ */
+				continue;
+			}
 			return Cmd.nKind;
 		}
 		if ((strRest.size () > strTactic.size ()) && (strRest.compare (0, strTactic.size (), strTactic) == 0)) {
@@ -2038,7 +2068,46 @@ BOOL SoccerReceptionHear(PCHARINFO pChar, const char *pszSpeech)
 			break;
 		}
 		g_Match.aTeam[t].nTacticID = Cmd.nTacticID;					/* 選手は判断のたびに引くので、次の判断から変わる */
+		g_Match.abSheet[t] = false;									/* 指示書を使っていたなら、基本の作戦へ戻る */
 		strReply = SoccerConfigTextF ("replyTactic", mapVar);
+		break;
+	case SOCCERCMD_SHEET:
+		if (g_Match.nState == SOCCERSTATE_IDLE) {
+			strReply = SoccerConfigTextF ("replyIdle", mapVar);
+			break;
+		}
+		for (t = 0; t < 2; t ++) {
+			if (g_Match.aTeam[t].strName == Cmd.strTeam) {
+				break;
+			}
+		}
+		if (t >= 2) {
+			return FALSE;
+		}
+		{
+			/* 引く順：話した人本人の指示書（公開・非公開どちらも）→ 基本の作戦（名前）→ 公開された他人の指示書 */
+			const SoccerSheet *pSheet = SoccerSheetFindMine (Cmd.strTactic.c_str (), pChar->szAcc);
+			const SOCCERTACTIC *pBase = pSheet ? NULL : SoccerTacticFindByName (Cmd.strTactic.c_str ());
+
+			if (pSheet == NULL && pBase == NULL) {
+				pSheet = SoccerSheetFindPublic (Cmd.strTactic.c_str (), pChar->szAcc);
+			}
+			if (pSheet) {
+				g_Match.aSheet[t] = pSheet->Tactic;						/* 写しを持つ（次の判断から変わる） */
+				g_Match.astrSheetName[t] = pSheet->strName;
+				g_Match.abSheet[t] = true;
+				strReply = SoccerConfigTextF ("replySheet", mapVar);
+			} else if (pBase) {
+				g_Match.aTeam[t].nTacticID = pBase->nID;
+				g_Match.abSheet[t] = false;
+				g_Match.astrSheetName[t].clear ();
+				strReply = SoccerConfigTextF ("replySheet", mapVar);
+			} else if (SoccerSheetIsOthersPrivate (Cmd.strTactic.c_str (), pChar->szAcc)) {
+				strReply = SoccerConfigTextF ("replySheetPrivate", mapVar);
+			} else {
+				strReply = SoccerConfigTextF ("replySheetNone", mapVar);
+			}
+		}
 		break;
 	case SOCCERCMD_START:
 		/* 試合中は作戦の切り替えだけ（開始は受け付けない） */
@@ -2106,6 +2175,16 @@ DWORD SoccerMatchGetTimeLimitMs(void)
 std::string SoccerMatchGetTeamName(int nTeam)
 {
 	return ((nTeam >= 0) && (nTeam < 2)) ? g_Match.aTeam[nTeam].strName : std::string ();
+}
+
+std::string SoccerMatchGetSheetName(int nTeam)
+{
+	return ((nTeam >= 0) && (nTeam < 2) && g_Match.abSheet[nTeam]) ? g_Match.astrSheetName[nTeam] : std::string ();
+}
+
+std::string SoccerMatchGetSheetDesc(int nTeam)
+{
+	return ((nTeam >= 0) && (nTeam < 2) && g_Match.abSheet[nTeam]) ? g_Match.aSheet[nTeam].strDesc : std::string ();
 }
 
 int SoccerMatchGetTacticID(int nTeam)

@@ -2423,6 +2423,37 @@ static std::string EfcJson(PEFCINFO pEfc)
 /* ------------------------------------------------------------------------- */
 static std::string s_strResult;
 
+/* サッカーの指示書（プレイヤーが登録する作戦表。保存と API は server/node/sbosvr_soccer_sheet.js、検証と試合での参照は SboSvrSoccerConfig.cpp） */
+/* 登録・更新の前の検証。通れば {"ok":true,"tactic":{正規化した作戦表}}、だめなら {"ok":false,"error":"理由"} */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSheetCheck(const char *pszName, const char *pszDesc, const char *pszTacticJson)
+{
+	std::string strOut;
+
+	if (SoccerSheetCheck(pszName, pszDesc, pszTacticJson, strOut)) {
+		s_strResult = "{\"ok\":true,\"tactic\":" + strOut + "}";
+	} else {
+		s_strResult = "{\"ok\":false,\"error\":" + JsonStr(strOut.c_str()) + "}";
+	}
+	return s_strResult.c_str();
+}
+
+/* 登録されている指示書の全部を試合側へ渡す（丸ごと入れ替え。再起動は要らない）。{"ok":true,"count":読めた数} か {"ok":false,"error":"理由"} */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSheetsLoad(const char *pszJson)
+{
+	std::string strErr;
+	int nCount = SoccerSheetLoad(pszJson, strErr);
+
+	if (nCount < 0) {
+		s_strResult = "{\"ok\":false,\"error\":" + JsonStr(strErr.c_str()) + "}";
+	} else {
+		char sz[32];
+
+		snprintf(sz, sizeof(sz), "%d", nCount);
+		s_strResult = std::string("{\"ok\":true,\"count\":") + sz + "}";
+	}
+	return s_strResult.c_str();
+}
+
 /* 扱えるデータの種類と項目の一覧 */
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 {
@@ -2590,7 +2621,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 			out += ",\"9\":[{\"name\":\"court\",\"type\":\"object\",\"label\":\"コート\",\"note\":\"mapId・x1,y1,x2,y2（床の範囲）・goalY1,goalY2・ballX,ballY・gateX,gateY（入口）・spawnY,spawnX0,spawnX1（登場場所）・scoreY（得点板NPCの行）。変えたい項目だけでよい\"}"
 					",{\"name\":\"rules\",\"type\":\"object\",\"label\":\"ルール\",\"note\":\"byWinScore（先取点 1〜99）・timeSec（試合時間 30〜3600）・noticeFive・noticeOne（残り5分・1分の案内 0/1）。調整値（省くと既定）judgeMs・enterSec・lineupSec・leaveSec・stallSec・stalemateSec・stalemateRange・stalemateRestartSec・yieldBeats・restartMax・matchExtraSec・resetAfterSec・hearRange（受付が発言を聞き取る距離 1〜20。既定 5。範囲は docs/soccer.md）\"}"
 					",{\"name\":\"teams\",\"type\":\"object[]\",\"label\":\"チーム（2〜4）\",\"note\":\"name・wGrpID・tacticId。配列で丸ごと置き換え。[] で既定の 2 チーム（あか・あお）\"}"
-					",{\"name\":\"texts\",\"type\":\"object\",\"label\":\"受付・選手の台詞\",\"note\":\"コマンド語 cmdTactic・cmdStart・cmdEnd・cmdReset、返事 replyTactic・replyTacticNone・replyIdle・replyStart・replyBusy・replyStartFail・replyEnd・replyEndNg、説明 talkExplain、あいさつ greetPlayer・greetEnd、コイントス coinHeads・coinTails・coinToss。書いた項目だけ変わる（空文字でその項目を既定に戻す・[] で全部既定）。文の {team} {tactic} {tactics} {teams} {coin} {first} {range} {cmdTactic} などは試合の中身に置き換わる（docs/soccer.md）\"},{\"name\":\"tactics\",\"type\":\"object[]\",\"label\":\"作戦の表（最大8）\",\"note\":\"id・name・desc・roles・params・rules（ルールは最大32個。条件・行動の名前は docs/soccer.md の一覧のものだけ）。配列で丸ごと置き換え。[] で既定の 2 種\"}]";
+					",{\"name\":\"texts\",\"type\":\"object\",\"label\":\"受付・選手の台詞\",\"note\":\"コマンド語 cmdTactic・cmdSheet・cmdStart・cmdEnd・cmdReset、返事 replyTactic・replyTacticNone・replySheet・replySheetNone・replySheetPrivate・replyIdle・replyStart・replyBusy・replyStartFail・replyEnd・replyEndNg、説明 talkExplain、あいさつ greetPlayer・greetEnd、コイントス coinHeads・coinTails・coinToss。書いた項目だけ変わる（空文字でその項目を既定に戻す・[] で全部既定）。文の {team} {tactic} {tactics} {teams} {coin} {first} {range} {cmdTactic} {cmdSheet} などは試合の中身に置き換わる（docs/soccer.md）\"},{\"name\":\"tactics\",\"type\":\"object[]\",\"label\":\"作戦の表（最大8）\",\"note\":\"id・name・desc・roles・params・rules（ルールは最大32個。条件・行動の名前は docs/soccer.md の一覧のものだけ）。配列で丸ごと置き換え。[] で既定の 2 種\"}]";
 			out += "}";
 			break;
 		}

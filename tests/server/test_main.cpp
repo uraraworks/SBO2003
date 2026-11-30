@@ -1612,7 +1612,7 @@ static void TestSoccerReception(TestSoccerEnv &E)
 		printf("soccerhear default count=%d same=%d empty=%d cmd=%s/%s/%s/%s toss=%s greet=%s/%s reply=%s unknown-key=[%s]\n", nCount, nSame, nEmpty,
 			SoccerConfigText("cmdTactic").c_str(), SoccerConfigText("cmdStart").c_str(), SoccerConfigText("cmdEnd").c_str(), SoccerConfigText("cmdReset").c_str(), strToss.c_str(),
 			SoccerConfigText("greetPlayer").c_str(), SoccerConfigText("greetEnd").c_str(), SoccerConfigTextF("replyTactic", mapRep).c_str(), SoccerConfigText("nothing").c_str());
-		if (nCount != 24 || !nSame || nEmpty || strToss != "コイントス 裏 あおが先攻です") abort();
+		if (nCount != 28 || !nSame || nEmpty || strToss != "コイントス 裏 あおが先攻です") abort();
 		/* 説明文の既定は、コマンドの出し方（コマンド語・距離・チームと作戦の一覧）を含む */
 		std::string strEx = SoccerConfigTextF("talkExplain", std::map<std::string, std::string>());
 		printf("soccerhear explain-raw-vars-removed=%d\n", strEx.find('{') == std::string::npos);
@@ -2090,6 +2090,251 @@ static void TestSoccerPractice(TestSoccerEnv &E)
 	(void)E;
 }
 
+/* ========================================================================= */
+/* 関数名：	TestSoccerSheet													 */
+/* 内容：	プレイヤーの指示書（段階3-d）：検証・登録の読み込み・受付の「<チーム名>指示書<名前>」・権限・同じ指示書同士の対戦 */
+/* ========================================================================= */
+/* 3 役割の作戦表の JSON（1 人目がボールを追い、残りは持ち場に残る）。desc で見分ける。pszExtra は rules の前に足す項目（"" か ",\"x\":1" の形） */
+static std::string TestSheetTactic(const char *pszDesc, const char *pszExtra)
+{
+	return std::string("{\"desc\":\"") + pszDesc + "\",\"roles\":[\"a\",\"b\",\"c\"],\"params\":{\"aGX\":6,\"aGY\":3,\"bGX\":4,\"bGY\":2,\"cGX\":4,\"cGY\":4}" + pszExtra +
+		",\"rules\":[{\"name\":\"追う\",\"when\":[],\"do\":[{\"act\":\"pushAround\"},{\"act\":\"hold\"},{\"act\":\"hold\"}]}]}";
+}
+
+static std::string TestSheetEntry(const char *pszID, const char *pszOwner, const char *pszName, bool bPublic, const std::string &strTactic)
+{
+	return std::string("{\"id\":\"") + pszID + "\",\"owner\":\"" + pszOwner + "\",\"name\":\"" + pszName + "\",\"public\":" + (bPublic ? "true" : "false") + ",\"tactic\":" + strTactic + "}";
+}
+
+static void TestSoccerSheet(TestSoccerEnv &E)
+{
+	SoccerTeam Def0 = SoccerTeamDefault(0), Def1 = SoccerTeamDefault(1);
+	std::vector<SOCCERTACTIC> aDef;
+	std::string strOut;
+	SoccerTacticDefaults(aDef);
+	SoccerTacticLoad(aDef);
+	SoccerConfigRefresh();
+	SoccerMatchSetCoinFix(0);
+	std::string strOk = TestSheetTactic("説明", "");
+
+	/* 検証：通るもの（id は無しでも 0〜9999 でもよく、保存する形は id=0・名前と説明はメタのもの） */
+	{
+		BOOL b1 = SoccerSheetCheck("ほし", "説明です", strOk.c_str(), strOut);
+		std::string strN1 = strOut;
+		std::string strWithID = std::string("{\"id\":5555,\"name\":\"別名\",") + strOk.substr(1);
+		BOOL b2 = SoccerSheetCheck("ほし", "", strWithID.c_str(), strOut);
+		std::string strN2 = strOut;
+		/* 名前は 31 バイトちょうど（日本語 10 文字＋半角 1）は通る */
+		BOOL b3 = SoccerSheetCheck("あいうえおかきくけこa", "", strOk.c_str(), strOut);
+		/* 32 ルールはちょうど通る */
+		std::string strRules = "{\"roles\":[\"a\"],\"params\":{\"aGX\":4,\"aGY\":3},\"rules\":[";
+		for (int i = 0; i < 32; i ++) strRules += std::string(i ? "," : "") + "{\"name\":\"r\",\"when\":[],\"do\":[{\"act\":\"hold\"}]}";
+		strRules += "]}";
+		BOOL b4 = SoccerSheetCheck("ルール32", "", strRules.c_str(), strOut);
+		printf("sheet check ok=%d%d%d%d id0=%d name=%d desc=%d id2-name=%d,%d\n", b1, b2, b3, b4, strN1.find("\"id\":0,") != std::string::npos,
+			strN1.find("\"name\":\"ほし\"") != std::string::npos, strN1.find("\"desc\":\"説明です\"") != std::string::npos,
+			strN2.find("\"id\":0,") != std::string::npos, strN2.find("\"name\":\"ほし\"") != std::string::npos);
+		if (!b1 || !b2 || !b3 || !b4 || strN1.find("\"id\":0,") == std::string::npos || strN1.find("\"name\":\"ほし\"") == std::string::npos ||
+			strN1.find("\"desc\":\"説明です\"") == std::string::npos || strN2.find("\"id\":0,") == std::string::npos || strN2.find("\"name\":\"ほし\"") == std::string::npos) abort();
+	}
+	/* 検証：断るもの（理由つき） */
+	{
+		std::string strBig = "{\"roles\":[\"a\"],\"params\":{";
+		for (int i = 0; i < 700; i ++) { char sz[40]; snprintf(sz, sizeof(sz), "%s\"param%04d\":1", i ? "," : "", i); strBig += sz; }
+		strBig += "},\"rules\":[]}";
+		std::string strRules33 = "{\"roles\":[\"a\"],\"rules\":[";
+		for (int i = 0; i < 33; i ++) strRules33 += std::string(i ? "," : "") + "{\"name\":\"r\",\"when\":[],\"do\":[]}";
+		strRules33 += "]}";
+		struct { const char *pszLabel; std::string strName; std::string strDesc; std::string strJson; const char *pszWant; } aBad[] = {
+			{ "empty-name", "", "", strOk, "空にできません" },
+			{ "at-name", "あ@2", "", strOk, "@" },
+			{ "lead-space", " ほし", "", strOk, "前後に空白" },
+			{ "trail-wide-space", "ほし\xE3\x80\x80", "", strOk, "前後に空白" },
+			{ "ctrl-name", "ほ\nし", "", strOk, "制御文字" },
+			{ "long-name", "あいうえおかきくけこさ", "", strOk, "31 バイト" },
+			{ "long-desc", "ほし", std::string(201, 'x'), strOk, "説明は" },
+			{ "not-json", "ほし", "", "{roles", "JSON" },
+			{ "not-object", "ほし", "", "[1]", "オブジェクト" },
+			{ "unknown-key", "ほし", "", std::string("{\"zzz\":1,") + strOk.substr(1), "zzz" },
+			{ "no-roles", "ほし", "", "{\"rules\":[]}", "roles" },
+			{ "bad-act", "ほし", "", "{\"roles\":[\"a\"],\"rules\":[{\"name\":\"r\",\"when\":[],\"do\":[{\"act\":\"fly\"}]}]}", "fly" },
+			{ "rules-33", "ほし", "", strRules33, "32" },
+			{ "bad-id", "ほし", "", std::string("{\"id\":99999,") + strOk.substr(1), "id" },
+			{ "too-big", "ほし", "", strBig, "大きすぎます" },
+			{ "no-cell", "ほし", "", "{\"roles\":[\"a\"],\"rules\":[{\"name\":\"r\",\"when\":[],\"do\":[{\"act\":\"stand\"}]}]}", "params" },
+		};
+		int nNg = 0, nWhy = 0;
+		for (size_t i = 0; i < sizeof(aBad) / sizeof(aBad[0]); i ++) {
+			BOOL b = SoccerSheetCheck(aBad[i].strName.c_str(), aBad[i].strDesc.c_str(), aBad[i].strJson.c_str(), strOut);
+			bool bWhy = strOut.find(aBad[i].pszWant) != std::string::npos;
+			nNg += !b; nWhy += bWhy;
+			printf("sheet check bad %s ng=%d reason=%d\n", aBad[i].pszLabel, !b, bWhy);
+		}
+		BOOL bNull = SoccerSheetCheck(NULL, NULL, NULL, strOut);
+		printf("sheet check bad total ng=%d reason=%d of=%d null-ng=%d\n", nNg, nWhy, (int)(sizeof(aBad) / sizeof(aBad[0])), !bNull);
+		if (nNg != (int)(sizeof(aBad) / sizeof(aBad[0])) || nWhy != nNg || bNull) abort();
+	}
+	/* 設定の texts：cmdSheet を cmdTactic と同じ語にはできない（何も変わらない）。コマンド語の既定 */
+	{
+		int nSub = g_aSubaGameInfo.GetSize();
+		std::string strRes = FlagGroupApi("subGame", nSub, "{\"byType\":9,\"detail\":{\"texts\":{\"cmdSheet\":\"作戦\"}}}");
+		printf("sheet texts same-word ng=%d reason=%d count-same=%d default-word=%s\n", strRes.find("\"ok\":false") != std::string::npos, strRes.find("別の語") != std::string::npos,
+			g_aSubaGameInfo.GetSize() == nSub, SoccerConfigText("cmdSheet").c_str());
+		if (strRes.find("\"ok\":false") == std::string::npos || strRes.find("別の語") == std::string::npos || g_aSubaGameInfo.GetSize() != nSub || SoccerConfigText("cmdSheet") != "指示書") abort();
+	}
+
+	/* 登録の読み込み：読めない 1 件（検証に通らない作戦表・名前なし・配列でない）は飛ばす。丸ごと入れ替わる */
+	std::string strReg = "[" +
+		TestSheetEntry("s1", "acc-a", "ほし", false, TestSheetTactic("A私", "")) + "," +
+		TestSheetEntry("s2", "acc-b", "つき", true, TestSheetTactic("B公", "")) + "," +
+		TestSheetEntry("s3", "acc-b", "かげ", false, TestSheetTactic("B私", "")) + "," +
+		TestSheetEntry("s4", "acc-a", "つき", true, TestSheetTactic("A公", "")) + "," +
+		TestSheetEntry("s5", "acc-a", "こわれ", true, "{\"roles\":[],\"rules\":[]}") + "," +
+		"{\"id\":\"s6\",\"owner\":\"acc-a\",\"public\":true,\"tactic\":" + TestSheetTactic("名前なし", "") + "}]";
+	{
+		std::string strErr;
+		int nLoad = SoccerSheetLoad(strReg.c_str(), strErr);
+		int nBad = SoccerSheetLoad("{\"a\":1}", strErr);
+		std::string strBadReason = strErr;
+		int nKept = SoccerSheetCount();
+		printf("sheet load count=%d count-now=%d not-array=%d kept=%d reason=%d\n", nLoad, SoccerSheetCount(), nBad, nKept, strBadReason.find("配列") != std::string::npos);
+		if (nLoad != 4 || nBad != -1 || nKept != 4 || strBadReason.find("配列") == std::string::npos) abort();
+		const SoccerSheet *pMine = SoccerSheetFindMine("つき", "acc-a"), *pPub = SoccerSheetFindPublic("つき", "acc-a"), *pPub2 = SoccerSheetFindPublic("つき", "acc-c");
+		printf("sheet find mine=%s public-others=%s anon-public=%s mine-private=%d others-private-hoshi(b)=%d others-private-hoshi(a)=%d none=%d nonpublic-hidden=%d empty-acc-mine=%d\n",
+			pMine ? pMine->Tactic.strDesc.c_str() : "-", pPub ? pPub->Tactic.strDesc.c_str() : "-", pPub2 ? pPub2->Tactic.strDesc.c_str() : "-",
+			SoccerSheetFindMine("ほし", "acc-a") != NULL, SoccerSheetIsOthersPrivate("ほし", "acc-b"), SoccerSheetIsOthersPrivate("ほし", "acc-a"),
+			SoccerSheetFindPublic("ほげ", "acc-a") == NULL, SoccerSheetFindPublic("ほし", "acc-b") == NULL, SoccerSheetFindMine("つき", "") == NULL);
+		if (!pMine || pMine->Tactic.strDesc != "A公" || !pPub || pPub->Tactic.strDesc != "B公" || !pPub2 || pPub2->Tactic.strDesc != "B公" ||
+			!SoccerSheetFindMine("ほし", "acc-a") || !SoccerSheetIsOthersPrivate("ほし", "acc-b") || SoccerSheetIsOthersPrivate("ほし", "acc-a") ||
+			SoccerSheetFindPublic("ほげ", "acc-a") != NULL || SoccerSheetFindPublic("ほし", "acc-b") != NULL || SoccerSheetFindMine("つき", "") != NULL) abort();
+	}
+
+	/* 聞き取りの解析：「<チーム名>指示書<名前>」 */
+	{
+		std::vector<std::string> aTeam;
+		aTeam.push_back("あか"); aTeam.push_back("あお");
+		const char *apszSay[] = { "あか指示書ほし", "あお指示書 つき。", "あか指示書", "あか指示書 ", "指示書ほし", "きいろ指示書ほし", "あか作戦押し継ぎ型", "あか指示書あか指示書" };
+		std::string strAll;
+		for (size_t i = 0; i < sizeof(apszSay) / sizeof(apszSay[0]); i ++) {
+			SoccerCommand Cmd;
+			int nKind = SoccerReceptionParseCommand(apszSay[i], aTeam, Cmd);
+			printf("sheet parse [%s] -> kind=%d team=%s name=%s\n", apszSay[i], nKind, Cmd.strTeam.c_str(), Cmd.strTactic.c_str());
+			strAll += std::to_string(nKind) + ":" + Cmd.strTeam + ":" + Cmd.strTactic + ",";
+		}
+		if (strAll != "4:あか:ほし,4:あお:つき,0::,0::,0::,0::,1:あか:押し継ぎ型,4:あか:あか指示書,") abort();
+	}
+
+	/* 受付の聞き取り：試合中だけ・本人の指示書・基本の作戦名・公開された他人の指示書・他人の非公開は断る・見つからない */
+	PCHARINFO pNpc = TestSoccerNewChar(NPCTYPE_SCORE, GAMESTATE_NPC, 35, 70);
+	pNpc->pszNpcSpeech = new char[8];
+	strcpy(pNpc->pszNpcSpeech, "@s");
+	PCHARINFO pA = TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, 35, 65), pB = TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, 36, 66);
+	PCHARINFO pAnon = TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, 34, 66);
+	strcpy(pA->szAcc, "acc-a");
+	strcpy(pB->szAcc, "acc-b");
+	{
+		BOOL bIdle = SoccerReceptionHear(pA, "あか指示書ほし");
+		std::string strIdle = TestSoccerSpeech(pNpc);
+		printf("sheet hear idle heard=%d reply=%s\n", bIdle, strIdle.c_str());
+		if (!bIdle || strIdle != "いまは試合中ではありません。") abort();
+		/* 人間が床にいる（練習試合）で始めて、左＝あか・右＝あお */
+		if (SoccerReceptionHear(pA, "試合") != TRUE || SoccerMatchGetState() == SOCCERSTATE_IDLE) abort();
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		struct { const char *pszWho; PCHARINFO p; const char *pszSay; const char *pszReply; const char *pszSheet; const char *pszDesc; } aStep[] = {
+			{ "a-own-private", pA, "あか指示書ほし", "あかの作戦を指示書「ほし」に変えました。", "ほし", "A私" },
+			{ "a-own-over-public", pA, "あお指示書つき", "あおの作戦を指示書「つき」に変えました。", "つき", "A公" },
+			{ "b-own-over-others", pB, "あか指示書つき", "あかの作戦を指示書「つき」に変えました。", "つき", "B公" },
+			{ "b-others-private", pB, "あお指示書ほし", "「ほし」は他の人の非公開の指示書なので使えません。", "つき", "A公" },
+			{ "a-others-private", pA, "あお指示書かげ", "「かげ」は他の人の非公開の指示書なので使えません。", "つき", "A公" },
+			{ "b-own-private", pB, "あお指示書かげ", "あおの作戦を指示書「かげ」に変えました。", "かげ", "B私" },
+			{ "none", pB, "あか指示書ほげ", "あかには「ほげ」という指示書はありません。（基本：押し継ぎ型・守り重視型）", "つき", "B公" },
+			{ "anon-public", pAnon, "あお指示書つき", "あおの作戦を指示書「つき」に変えました。", "つき", "B公" },
+			{ "anon-private", pAnon, "あお指示書ほし", "「ほし」は他の人の非公開の指示書なので使えません。", "つき", "B公" },
+		};
+		for (size_t i = 0; i < sizeof(aStep) / sizeof(aStep[0]); i ++) {
+			SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+			BOOL bHeard = SoccerReceptionHear(aStep[i].p, aStep[i].pszSay);
+			/* 「あか」の指示書は 2 番目の「あか指示書つき」「あか指示書ほし」だけが対象。ほかの行は あお を見る */
+			int nTeam = (strncmp(aStep[i].pszSay, "あか", 6) == 0) ? 0 : 1;
+			std::string strReply = TestSoccerSpeech(pNpc), strName = SoccerMatchGetSheetName(nTeam), strDesc = SoccerMatchGetSheetDesc(nTeam);
+			printf("sheet hear %s heard=%d reply=%s team%d=%s/%s\n", aStep[i].pszWho, bHeard, strReply.c_str(), nTeam, strName.c_str(), strDesc.c_str());
+			/* 断った行は、そのチームの指示書が前のまま。none の行は あか が前のまま「つき」(B公) */
+			if (!bHeard || strReply != aStep[i].pszReply) abort();
+			if (i != 6 && (strName != aStep[i].pszSheet || strDesc != aStep[i].pszDesc)) abort();
+			if (i == 6 && (SoccerMatchGetSheetName(0) != "つき" || SoccerMatchGetSheetDesc(0) != "B公")) abort();
+		}
+		/* 基本の作戦の名前：指示書の写しから基本へ戻る（作戦の番号が変わる）・「作戦」でも戻る */
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		BOOL bBase = SoccerReceptionHear(pB, "あか指示書守り重視型");
+		printf("sheet hear base heard=%d reply=%s sheet=[%s] id=%d\n", bBase, TestSoccerSpeech(pNpc).c_str(), SoccerMatchGetSheetName(0).c_str(), SoccerMatchGetTacticID(0));
+		if (!bBase || !SoccerMatchGetSheetName(0).empty() || SoccerMatchGetTacticID(0) != 2 || TestSoccerSpeech(pNpc) != "あかの作戦を指示書「守り重視型」に変えました。") abort();
+		SoccerReceptionHear(pB, "あか指示書つき");
+		SoccerReceptionHear(pB, "あか作戦押し継ぎ型");
+		printf("sheet hear tactic-after-sheet sheet=[%s] id=%d\n", SoccerMatchGetSheetName(0).c_str(), SoccerMatchGetTacticID(0));
+		if (!SoccerMatchGetSheetName(0).empty() || SoccerMatchGetTacticID(0) != 1) abort();
+		/* 試合のチームでない名前は聞こえなかったことにする */
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		BOOL bOther = SoccerReceptionHear(pA, "きいろ指示書ほし");
+		printf("sheet hear other-team heard=%d silent=%d\n", bOther, TestSoccerSpeech(pNpc).empty());
+		if (bOther || !TestSoccerSpeech(pNpc).empty()) abort();
+		/* 再起動なしの反映：登録を入れ替えると次の指示から新しい中身。写した後の入れ替え・削除は、その試合の作戦を変えない */
+		SoccerReceptionHear(pA, "あお指示書ほし");
+		std::string strReg2 = "[" + TestSheetEntry("s1", "acc-a", "ほし", false, TestSheetTactic("A私2", "")) + "]";
+		SoccerSheetLoad(strReg2.c_str(), strOut);
+		std::string strKept = SoccerMatchGetSheetDesc(1);
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		SoccerReceptionHear(pA, "あか指示書ほし");
+		std::string strNew = SoccerMatchGetSheetDesc(0);
+		SoccerSheetLoad("[]", strOut);
+		std::string strAfterDelete0 = SoccerMatchGetSheetDesc(0), strAfterDelete1 = SoccerMatchGetSheetDesc(1);
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		SoccerReceptionHear(pA, "あか指示書ほし");
+		printf("sheet hear reload kept=%s new=%s after-delete=%s/%s gone-reply=%s sheet0=%s\n", strKept.c_str(), strNew.c_str(), strAfterDelete0.c_str(), strAfterDelete1.c_str(), TestSoccerSpeech(pNpc).c_str(), SoccerMatchGetSheetName(0).c_str());
+		if (strKept != "A私" || strNew != "A私2" || strAfterDelete0 != "A私2" || strAfterDelete1 != "A私" || SoccerMatchGetSheetName(0) != "ほし" ||
+			TestSoccerSpeech(pNpc).find("という指示書はありません") == std::string::npos) abort();
+		SoccerMatchAbort();
+		/* 試合が終わると写しも消える */
+		printf("sheet hear after-abort name0=[%s] desc1=[%s]\n", SoccerMatchGetSheetName(0).c_str(), SoccerMatchGetSheetDesc(1).c_str());
+		if (!SoccerMatchGetSheetName(0).empty() || !SoccerMatchGetSheetDesc(1).empty()) abort();
+	}
+
+	/* 同じ指示書同士の対戦：両チームが同じ指示書でも、それぞれ写しを持って動き、どちらの選手も指示の行動を採る */
+	{
+		/* 人間は 1 人（左）だけにする（3 人いると左は選手 NPC がいなくなるので） */
+		TestSoccerKillHuman(pB); TestSoccerKillHuman(pAnon);
+		pB = pAnon = NULL;
+		std::string strSame = "[" + TestSheetEntry("p1", "acc-a", "同じ", true, TestSheetTactic("同", "")) + "]";
+		SoccerSheetLoad(strSame.c_str(), strOut);
+		if (SoccerReceptionHear(pA, "試合") != TRUE) abort();
+		SoccerReceptionHear(pA, "あか指示書同じ");
+		SoccerReceptionHear(pA, "あお指示書同じ");
+		SoccerMatchSetCoinFix(0);
+		bool bSame = SoccerMatchGetSheetName(0) == "同じ" && SoccerMatchGetSheetName(1) == "同じ";
+		int nOut = 0, nTick = 0, nPlayed = 0;
+		for (; nTick < 1200 && SoccerMatchGetState() != SOCCERSTATE_FINISH && SoccerMatchGetState() != SOCCERSTATE_IDLE; nTick ++) {
+			TestSoccerTick(500);
+			if (SoccerMatchGetState() == SOCCERSTATE_PLAY) nPlayed ++;
+			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (p && SoccerMatchGetState() >= SOCCERSTATE_PLAY && !SoccerInCourt((int)p->dwX, (int)p->dwY)) nOut ++;
+			}
+		}
+		int nAct0 = SoccerMatchGetActCount(0, SACT_PUSH_AROUND), nAct1 = SoccerMatchGetActCount(1, SACT_PUSH_AROUND);
+		printf("sheet same-vs-same same=%d played=%d out=%d act0>0=%d act1>0=%d\n", bSame, nPlayed >= 40, nOut, nAct0 > 0, nAct1 > 0);
+		if (!bSame || nPlayed < 40 || nOut || nAct0 <= 0 || nAct1 <= 0) abort();
+		SoccerMatchAbort();
+	}
+
+	/* 後始末：登録を空にして、作ったキャラを消す */
+	SoccerSheetLoad("[]", strOut);
+	printf("sheet cleanup count=%d\n", SoccerSheetCount());
+	TestSoccerKillHuman(pA);
+	SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+	delete [] pNpc->pszNpcSpeech;
+	pNpc->pszNpcSpeech = NULL;
+	(void)E; (void)Def0; (void)Def1;
+}
+
 static void TestSoccerMatch(void)
 {
 	printf("== SOCCER MATCH ==\n");
@@ -2388,6 +2633,11 @@ static void TestSoccerMatch(void)
 	/* 練習試合（段階3-c）：人間のいる側の判定・埋め NPC・目印・途中退場 */
 	{
 		TestSoccerPractice(E);
+	}
+
+	/* プレイヤーの指示書（段階3-d）：検証・登録の読み込み・受付の「<チーム名>指示書<名前>」・権限・同じ指示書同士 */
+	{
+		TestSoccerSheet(E);
 	}
 
 	TestSoccerEnvEnd(E);
