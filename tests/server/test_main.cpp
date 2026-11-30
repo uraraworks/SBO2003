@@ -25212,7 +25212,7 @@ static void TestJan(const std::vector<int> &aLogin)
 		JanSitCoin(pA, pT, 2, wCoin);
 		printf("jan short seated=%d coin=%d msg=%d\n", JanIsSeated(pA), PuzzleCoinCount(pA, wCoin), MockHasText(anConn[0], CMD_SYSMSG, "チケットがありません"));
 	}
-	/* 2 枚で座る（席 2＝中心の上 4 マス）。2 枚減って、状態が届く */
+	/* 2 枚で座る（席 2＝中心の上 4 マス）。2 枚減って、状態が届く。「チケットを使いました」の通知は出ない（used=0） */
 	JanSetCoins(pA, wCoin, 2);
 	int nItem0 = MockCmdCount(anConn[0], CMD_CHARITEM), nA0 = JanCount(anConn[0]);
 	JanSitCoin(pA, pT, 2, wCoin);
@@ -25382,7 +25382,7 @@ static void TestJan(const std::vector<int> &aLogin)
 		PuzzlePlace(pA, pT, dwCx + 1, dwCy);
 		PuzzleAnswerSend(pA, pT, TRUE);
 		printf("jan ticket moved seated=%d coin=%d\n", JanIsSeated(pA), PuzzleCoinCount(pA, wCoin));
-		/* (e) 29 秒以内の「はい」：座って 2 枚取り上げる（持ち物も本人に送る） */
+		/* (e) 29 秒以内の「はい」：座って 2 枚取り上げる（持ち物も本人に送る。「使いました」の通知は出さない＝used=0） */
 		int nItem0 = MockCmdCount(anConn[0], CMD_CHARITEM);
 		JanSitCoin(pA, pT, 2, wCoin, -1);
 		JanTick(JAN_ASK_TIMEOUT_MS - 1000);

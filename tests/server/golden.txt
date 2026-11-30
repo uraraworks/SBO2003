@@ -3054,7 +3054,7 @@ jan idle field x=1 y=1 tables idle=1
 jan other cells seated=0 coin=2
 jan skey paid seated=0 coin=2 help=+1 msg=0
 jan short seated=0 coin=1 msg=1
-jan sit seated=1 seat=2 coin=0 used=1 charitem+1 packets+1
+jan sit seated=1 seat=2 coin=0 used=0 charitem+1 packets+1
 jan sit state A kind=1 myseat=2 idle=0 phase=3 states=0010 names=,,1, hand=0
 jan sit state C myseat=255 idle=0 phase=3
 jan busy seatedB=0 coinB=2 msg=1
@@ -3081,7 +3081,7 @@ jan ticket ask shown=+1 text=1 seated=0 coin=2
 jan ticket no seated=0 coin=2 again seated=0 coin=2
 jan ticket timeout seated=0 coin=2
 jan ticket moved seated=0 coin=2
-jan ticket yes seated=1 seat=2 coin=0 charitem+1 used=1
+jan ticket yes seated=1 seat=2 coin=0 charitem+1 used=0
 jan ticket busy ask=+0 seatedB=0 coinB=2 msg=1
 jan ticket seated use ask=+0 coin=2
 jan ticket stray seatedB=0 coinB=2

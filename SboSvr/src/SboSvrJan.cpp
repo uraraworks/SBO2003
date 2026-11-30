@@ -1095,8 +1095,6 @@ void JanSit(PCHARINFO pChar, PCHARINFO pNpc, BOOL bCoinUsed)
 		}
 		/* 取り上げた分を本人の画面の持ち物に反映する（送らないと、座った後も画面にコインが残り、捨てると切断になる） */
 		SendCmdCHARITEM (pChar->pID, pChar->dwTblID);
-		sprintf (szMsg, "チケットを%d枚使いました。", Param.nCoinCount);
-		SendCmdSYSMSG (pChar->pID, szMsg);
 	}
 
 	bNew = ((nTable < 0) || (s_aTable[nTable].nMode == JANMODE_IDLE));

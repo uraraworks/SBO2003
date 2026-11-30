@@ -2414,16 +2414,14 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 
 		/* 真ん中の帯：山の残りと手番（待機中は案内） */
 		if (bIdle) {
-			const char *pszHelp = (St.byMySeat < JANJAN_SEATS) ? "？(S)で遊び方" : "Sで遊び方";		/* 座っている時は？(S)、立っている時・観戦は S で */
-			/* 座る場所に立っている時は、下の「TICKET／道具→チケット」の点滅と同じ帯を使うので、重ならないよう
-			   点滅の消えている間だけ「SBOじゃん／？(S)で遊び方」を出す（立っていない時は「空き卓」と交互） */
-			if ((St.byIdle & JANIDLE_SEAT) == 0) {
-				PuzText (hDC, nBandCX, nBandY, (LPSTR)"SBOじゃん", RGB (255, 240, 150), 14, TRUE);
-				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)((((dwNow / 1600) & 1) == 0) ? "空き卓" : pszHelp), RGB (210, 230, 210), 14, TRUE);
-				g_bDraw = TRUE;		/* 交互に出すので描き続ける */
-			} else if (!bBlink) {
-				PuzText (hDC, nBandCX, nBandY, (LPSTR)"SBOじゃん", RGB (255, 240, 150), 14, TRUE);
-				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)pszHelp, RGB (210, 230, 210), 14, TRUE);
+			/* 「SBOじゃん」は常に 1 行目に出し、案内は 2 行目に 1 つだけ（交互には出さない）。
+			   座る場所に立っている時は「PUSH START（Sキー）」「TICKET 道具→チケット」、それ以外は「空き卓」と遊び方 */
+			PuzText (hDC, nBandCX, nBandY, (LPSTR)"SBOじゃん", RGB (255, 240, 150), 14, TRUE);
+			if (St.byIdle & JANIDLE_SEAT) {
+				BOOL bFree = (St.byIdle & JANIDLE_FREE) ? TRUE : FALSE;
+				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)(bFree ? "PUSH START（Sキー）" : "TICKET 道具→チケット"), RGB (255, 235, 120), 14, TRUE);
+			} else {
+				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)((St.byMySeat < JANJAN_SEATS) ? "空き卓 ？(S)で遊び方" : "空き卓 Sで遊び方"), RGB (210, 230, 210), 14, TRUE);
 			}
 		} else if (bRecruit) {
 			/* 参加募集中：残り時間（座れる席の座る場所に立っている人には、下で案内を点滅させる） */
@@ -2463,7 +2461,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 					JanEdge (hDC, nX2 + 2, nY2 + 2, 28, 28, RGB (255, 245, 90));
 				}
 			}
-			if (bBlink) {
+			if (bBlink && bRecruit) {		/* 空卓（待機中）は上の帯に常に出しているので、募集中だけ点滅で重ねる */
 				BOOL bFree = (St.byIdle & JANIDLE_FREE) ? TRUE : FALSE;
 				PuzText (hDC, nBandCX, nBandY, (LPSTR)(bFree ? "PUSH START" : "TICKET"), RGB (255, 235, 120), 14, TRUE);
 				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)(bFree ? "（Sキー）" : "道具→チケット"), RGB (255, 255, 255), 14, TRUE);
