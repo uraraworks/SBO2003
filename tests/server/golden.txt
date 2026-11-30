@@ -3321,12 +3321,15 @@ maze ticket fix num=99
 maze done seats=0 idleTables=0
 == AY. Land sugoroku ==
 land join players=2 state=3
+land join recruit A got=1 +2 kind=2 joined=2 players=0 origin=0,0 cells=1 / B got=1 +1 kind=2 joined=2
 land recruiting state=3 land=0
-land idle C got=1 count+1 kind=2 players=0 me=255 origin=0,0 cells=28 owned=0 town=24 named=24 A+0
+land idle C got=1 count+1 kind=2 players=0 me=255 origin=0,0 cells=28 owned=0 town=24 named=24 A+2
 land idle not resent C+1
+land recruit A got=1 kind=2 joined=2 sec<=60=1 C joined=2 sec<=60=1
+land recruit resend A+1 B+1 again+0 kind=2 sec>0=1
 land start land=1 state=8 turn=0 phase=0 players=2 gold=1500,1500
 land start corners A=0,0 B=2,0
-land start msg=1 turnmsg=1 stateA=1
+land start msg=1 turnmsg=1 stateA=3
 land watcher live at start got=1 count+1 kind=1 players=2 viewer=1
 land late join players=2 viewers=0
 land viewer players=2 viewers=1 state+2
@@ -3370,8 +3373,7 @@ land api back to normal refused=1 rule=2
 == AY3. Land sugoroku CPU ==
 cpu non-land refused players=0 wanted=0 msg=1
 cpu bad mode refused players=0 wanted=0
-cpu join players=1 wanted=2 state=3
-cpu recruiting state=3 land=0
+cpu join players=1 wanted=0 state=8 msg=1
 cpu start land=1 players=3 cpu=0,1,1 human=1 wanted=0 state=8
 cpu state got=1 players=3 me=0 byCpu=011 name1=CPU1 name2=CPU2
 cpu played over=1 reason>0=1 cpuTurns>0=1 waits>0=1 waitBad=0 timeoutMsg=0
@@ -3379,13 +3381,20 @@ cpu msgs roll=1 turn=1 buy-or-decline=1
 cpu buy rule ok>0=1 bad=0
 cpu A rolled>0=1 fast=1
 cpu closed state=0 land=0 players=0 wanted=0 A=1
-cpu cap join players=2 wanted=3
+cpu cap join B players=1 wanted=0 state=3 land=0
+cpu cap recruiting state=3 land=0
+cpu cap join A players=2 wanted=0 state=8
 cpu cap start players=4 cpu=0011 human=2
 cpu A left over=0 human=1 players=3
 cpu still playing over=0 phase=0
 cpu all humans left over=1 reason=3 win=0 state=9
 cpu result state=9 land=1
 cpu closed2 state=0 land=0 players=0 wanted=0
-cpu recruit join wanted=1 players=1
+cpu one start wanted=0 players=1 land players=2
+cpu one left wanted=0 players=0 over=1
+cpu human recruit state=3 land=0
+cpu human waiting state=3 land=0
+cpu human full start state=8 land=1 players=2 cpu=0 msg=1
+cpu recruit join wanted=0 players=1 state=3
 cpu recruit left wanted=0 state=0 players=0
 == done ==

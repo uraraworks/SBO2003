@@ -975,6 +975,26 @@ static void SubGameProc_WAR(PSUBGAMEINFO pInfo)
 }
 
 /* ========================================================================= */
+/* 関数名：SubSugoroku_BeginGame											 */
+/* 内容：募集を締めてゲームを始める（募集の時間切れ・土地取りの CPU 選択／満員での即開始）	 */
+/*		 呼ぶ前に参加者が足りているか確かめておく（メッセージは呼ぶ側が出す）	 */
+/* ========================================================================= */
+void SubSugoroku_BeginGame(PSUBGAME_SUGOROKUINFO pSugoroku)
+{
+	pSugoroku->dwLastTimeProc = 0;
+	pSugoroku->dwFirstTimeProc = timeGetTime ();
+	pSugoroku->dwNextTimeProc = pSugoroku->dwFirstTimeProc + 10 * 1000;
+	SubSugoroku_GetStartPos (pSugoroku, &pSugoroku->dwStartX, &pSugoroku->dwStartY);
+	SubSugoroku_GetGoalPos (pSugoroku, &pSugoroku->dwGoalX, &pSugoroku->dwGoalY);
+
+	/* 状態遷移（土地取りは SubLand_Start が状態も決める） */
+	pSugoroku->byState = SUBGAME_SUGOROKU_STATE_COMMAND;
+	if (pSugoroku->byRule == SUBGAME_SUGOROKU_RULE_LAND) {
+		SubLand_Start (pSugoroku);
+	}
+}
+
+/* ========================================================================= */
 /* 関数名：SubGameProc_SUGOROKU												 */
 /* 内容：サブゲーム処理(すごろく)											 */
 /* 日付：2004/12/21															 */
@@ -1043,18 +1063,7 @@ static void SubGameProc_SUGOROKU(PSUBGAMEINFO pInfo)
 #endif
 			SubSugoroku_Msg (pSugoroku, "参加者募集終了しました。");
 			SubSugoroku_Msg (pSugoroku, "ゲーム開始します。");
-
-			pSugoroku->dwLastTimeProc = 0;
-			pSugoroku->dwFirstTimeProc = timeGetTime ();
-			pSugoroku->dwNextTimeProc = pSugoroku->dwFirstTimeProc + 10 * 1000;
-			SubSugoroku_GetStartPos (pSugoroku, &pSugoroku->dwStartX, &pSugoroku->dwStartY);
-			SubSugoroku_GetGoalPos (pSugoroku, &pSugoroku->dwGoalX, &pSugoroku->dwGoalY);
-
-			/* 状態遷移（土地取りは SubLand_Start が状態も決める） */
-			pSugoroku->byState = SUBGAME_SUGOROKU_STATE_COMMAND;
-			if (pSugoroku->byRule == SUBGAME_SUGOROKU_RULE_LAND) {
-				SubLand_Start (pSugoroku);
-			}
+			SubSugoroku_BeginGame (pSugoroku);
 
 		} else {
 			char szMsg[256];
