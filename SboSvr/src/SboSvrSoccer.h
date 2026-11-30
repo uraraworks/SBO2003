@@ -78,7 +78,9 @@ enum {
 	SOCCERSTATE_READY,											/* 再開の合図待ち */
 	SOCCERSTATE_FINISH,											/* 終了の表示 */
 	SOCCERSTATE_LEAVE,											/* 退場：登場場所へ歩いて戻って消える */
-	SOCCERSTATE_RETURN											/* ゴールのあとのボールの押し戻し（失点した側の選手がボールを押して中央の定位置へ戻す。ほかの選手は整列へ歩く。ballReturnSec を超えたら今までのワープで戻す。既存の状態の番号を変えないよう末尾） */
+	SOCCERSTATE_RETURN,											/* ゴールのあとのボールの押し戻し（失点した側の選手がボールを押して中央の定位置へ戻す。ほかの選手は整列へ歩く。ballReturnSec を超えたら今までのワープで戻す。既存の状態の番号を変えないよう末尾） */
+	SOCCERSTATE_WHISTLE,										/* キックオフの笛（笛の吹き出しを出してから、whistleWaitMs だけ待って動き出す。RETURN の次。既存の状態の番号は変えない） */
+	SOCCERSTATE_DOTS										/* キックオフの「...」（キックオフ側の追い手か受付が「...」の吹き出しを出してから、kickoffWaitMs 待って笛を吹く。WHISTLE の次。既存の状態の番号は変えない） */
 };
 
 /* 強制終了の理由（SoccerMatchGetLastForcedEnd） */
@@ -163,6 +165,8 @@ extern int  SoccerMatchGetScore(int nTeam);										/* 得点 */
 extern PCHARINFO SoccerMatchGetPlayer(int nTeam, int nIndex);					/* 選手（いなければ NULL） */
 extern int  SoccerMatchGetPlayerCount(void);									/* 今いる選手の数 */
 extern DWORD SoccerMatchGetElapsed(void);										/* プレイを始めてからの経過（ミリ秒。始まる前は 0） */
+extern int  SoccerMatchGetDotsCount(void);									/* キックオフの「...」の吹き出しを出した回数（試合の間の合計） */
+extern int  SoccerMatchGetWhistleCount(void);									/* キックオフの笛の吹き出しを出した回数（試合の間の合計） */
 extern int  SoccerMatchGetKickoff(void);										/* 次に（今）キックオフするチーム */
 extern int  SoccerMatchGetStallCount(void);										/* ボールが動かず仕切り直した回数 */
 extern int  SoccerMatchGetStalemate(void);										/* 膠着中か（1=膠着中） */

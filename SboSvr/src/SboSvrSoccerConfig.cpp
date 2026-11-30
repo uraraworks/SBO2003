@@ -55,7 +55,9 @@ const TuneDef s_aTuneDef[SOCCERTUNE_MAX] = {
 	{"helperMode",			1,		0,		1,		1},				/* 練習試合で人間が足りない側を味方 NPC で埋めるか（0=埋めない・1=埋める）。保存は 1 or 2 */
 	{"helperLeaveSec",		10,		1,		600,	0},				/* 練習試合で、コートから人間が全員いなくなってから試合を終えるまでの秒数 */
 	{"ballReturnSec",		12,		0,		60,		1},				/* ゴールのあと、ボールを押して中央へ戻す上限の秒数（0=押し戻さずワープ）。保存は 1〜61 */
-	{"greetJitterMs",		1500,	0,		5000,	1}				/* あいさつを選手ごとにずらす最大のミリ秒（0=全員一斉）。保存は 1〜5001 */
+	{"greetJitterMs",		1500,	0,		5000,	1},				/* あいさつを選手ごとにずらす最大のミリ秒（0=全員一斉）。保存は 1〜5001 */
+	{"kickoffWaitMs",		3000,	0,		10000,	1},				/* キックオフの「...」の吹き出しを出してから笛を吹くまでの待ちのミリ秒（0=続けて笛）。保存は 1〜10001 */
+	{"whistleWaitMs",		700,	0,		5000,	1}				/* キックオフの笛の吹き出しを出してから動き出すまでの待ちのミリ秒（0=待たない）。保存は 1〜5001 */
 };
 DWORD						s_adwTune[SOCCERTUNE_MAX];						/* 今の調整値（Refresh で入れる。始めは既定） */
 bool						s_bTuneInit = false;
@@ -100,7 +102,11 @@ const TextDef s_aTextDef[] = {
 	{"practiceLeave",	"コートに人がいなくなったので、練習試合を終わります。",		SOCCERCFG_TEXT_SENT_MAX, false},
 	/* ゴールの吹き出し（COMEFC の番号。0=出さない。25=笑顔（吹き出し情報の番号 24 の絵）・26=泣き顔（同 25）） */
 	{"cheerBalloon",	"25",			SOCCERCFG_TEXT_WORD_MAX, true, MAX_COMEFC},
-	{"sadBalloon",		"26",			SOCCERCFG_TEXT_WORD_MAX, true, MAX_COMEFC}
+	{"sadBalloon",		"26",			SOCCERCFG_TEXT_WORD_MAX, true, MAX_COMEFC},
+	/* キックオフの「...」の吹き出し（75=「.」「..」「...」と変わるアニメの吹き出し。0=出さない） */
+	{"kickoffBalloon",	"75",			SOCCERCFG_TEXT_WORD_MAX, true, MAX_COMEFC},
+	/* キックオフの笛の吹き出し（19=笛の絵。吹き出し情報の番号 19 は efc01.png の笛の絵を指す。0=出さない） */
+	{"whistleBalloon",	"19",			SOCCERCFG_TEXT_WORD_MAX, true, MAX_COMEFC}
 };
 const int s_nTextDef = (int)(sizeof (s_aTextDef) / sizeof (s_aTextDef[0]));
 /* 文の中で使える {名前} */
@@ -956,7 +962,7 @@ BOOL ApplyRules(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 {
 	static const char *const apszKey[] = { "byWinScore", "timeSec", "noticeFive", "noticeOne",
 		"judgeMs", "enterSec", "lineupSec", "leaveSec", "stallSec", "stalemateSec", "stalemateRange", "stalemateRestartSec",
-		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", "ballReturnSec", "greetJitterMs", NULL };
+		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", "ballReturnSec", "greetJitterMs", "kickoffWaitMs", "whistleWaitMs", NULL };
 	int k;
 	const JVal *p;
 	int n;

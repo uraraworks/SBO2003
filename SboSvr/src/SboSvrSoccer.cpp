@@ -294,6 +294,8 @@ struct Match {
 	bool		abGreetPending[2][SOCCER_TEAM_MAX];				/* あいさつを待っている選手（選手ごとにずらして言う） */
 	DWORD		adwGreetAt[2][SOCCER_TEAM_MAX];					/* そのあいさつを言う時刻 */
 	std::string	strGreetText;									/* 言うあいさつの文（チーム名を差し込む前。{team}） */
+	int			nDotsCount;										/* キックオフの「...」の吹き出しを出した回数（テスト用） */
+	int			nWhistleCount;									/* キックオフの笛の吹き出しを出した回数（テスト用） */
 	Match() { Clear (); }
 	void Clear(void) {
 		int i, j;
@@ -320,6 +322,7 @@ struct Match {
 		dwNoHumanTime = 0;
 		nRetTeam = nRetIdx = -1;
 		strGreetText.clear ();
+		nDotsCount = nWhistleCount = 0;
 		for (i = 0; i < 2; i ++) {
 			abSheet[i] = false;
 			aSheet[i] = SOCCERTACTIC ();
@@ -567,13 +570,14 @@ static PCHARINFO GetReception(void)
 }
 
 /* 吹き出し（COMEFC。喜び・悲しみなど）を出す。番号は吹き出し情報の番号（1〜99。0=出さない）。その番号の絵（アニメ）が無ければ出さない */
-static void Emote(PCHARINFO pChar, int nBalloon)
+static bool Emote(PCHARINFO pChar, int nBalloon)
 {
 	if ((pChar == NULL) || (nBalloon <= 0) || (nBalloon > MAX_COMEFC) || (g_pComEfcInfo == NULL) || (g_pComEfcInfo[nBalloon - 1].byAnimeCount == 0)) {
-		return;
+		return false;
 	}
 	pChar->byComEfc = (BYTE)nBalloon;
 	SendCmdCOMEFC (pChar);
+	return true;
 }
 
 /* あいさつを言う（{team} は選手のチーム名） */
@@ -1616,6 +1620,63 @@ static void RestartPlay(PCHARINFO pBall, DWORD dwNow, const char *pszMessage)
 	BeginLineup (pBall, dwNow);
 }
 
+/* プレイを始める（最初の 1 回なら試合時間の数え始め。ボールを見張る基準を今の位置にして、プレイの状態へ。再開の時は試合時間はそのまま数え続ける） */
+static void StartPlay(PCHARINFO pBall, DWORD dwNow)
+{
+	if (g_Match.dwPlayStart == 0) {
+		g_Match.dwPlayStart = dwNow;
+	}
+	g_Match.nBallX = (int)pBall->dwX;
+	g_Match.nBallY = (int)pBall->dwY;
+	g_Match.dwBallMoveTime = dwNow;
+	ResetStalemate (g_Match.nBallX, g_Match.nBallY, dwNow);
+	SetState (SOCCERSTATE_PLAY, dwNow);
+}
+
+/* 笛を吹く選手：キックオフ側（先に動く側）の追い手（作戦の役割 chaser）の 1 人。いなければ受付（受付も無ければ NULL） */
+static PCHARINFO WhistleBlower(void)
+{
+	const SOCCERTACTIC *pT = TeamTactic (g_Match.nKickoff);
+	int i;
+
+	if ((pT != NULL) && !pT->aRole.empty ()) {
+		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+			const std::string &strRole = pT->aRole[((size_t)i < pT->aRole.size ()) ? (size_t)i : pT->aRole.size () - 1];
+
+			if ((strRole == "chaser") && (GetPlayer (g_Match.nKickoff, i) != NULL)) {
+				return GetPlayer (g_Match.nKickoff, i);
+			}
+		}
+	}
+	return GetReception ();
+}
+
+/* 笛：笛の吹き出しを出してから、whistleWaitMs 待って動き出す（0 なら待たずにすぐ動き出す。番号 0・絵が無い番号なら吹き出しは出ない） */
+static void BeginWhistle(PCHARINFO pBall, DWORD dwNow)
+{
+	if (Emote (WhistleBlower (), SoccerConfigTextNum ("whistleBalloon"))) {
+		g_Match.nWhistleCount ++;
+	}
+	if (SoccerConfigTune (SOCCERTUNE_WHISTLE_WAIT_MS) == 0) {
+		StartPlay (pBall, dwNow);
+		return;
+	}
+	SetState (SOCCERSTATE_WHISTLE, dwNow);
+}
+
+/* キックオフ（試合開始・ゴール後の再開どちらも）：まず「...」の吹き出しを出し、kickoffWaitMs 待ってから笛（BeginWhistle）。0 なら続けて笛。番号 0・絵が無い番号なら「...」は出ない */
+static void BeginKickoff(PCHARINFO pBall, DWORD dwNow)
+{
+	if (Emote (WhistleBlower (), SoccerConfigTextNum ("kickoffBalloon"))) {
+		g_Match.nDotsCount ++;
+	}
+	if (SoccerConfigTune (SOCCERTUNE_KICKOFF_WAIT_MS) == 0) {
+		BeginWhistle (pBall, dwNow);
+		return;
+	}
+	SetState (SOCCERSTATE_DOTS, dwNow);
+}
+
 /* プレイ中の 1 回の判断 */
 static void ProcPlay(PCHARINFO pBall, DWORD dwNow)
 {
@@ -1758,13 +1819,8 @@ void SoccerMatchProc(void)
 
 	case SOCCERSTATE_GREET:
 		if ((dwNow - g_Match.dwStateTime) >= (DWORD)SOCCER_GREET_MS) {
-			g_Match.dwPlayStart = dwNow;						/* 試合時間はここから */
-			g_Match.nPusher = -1;
-			g_Match.nBallX = (int)pBall->dwX;
-			g_Match.nBallY = (int)pBall->dwY;
-			g_Match.dwBallMoveTime = dwNow;
-			ResetStalemate (g_Match.nBallX, g_Match.nBallY, dwNow);
-			SetState (SOCCERSTATE_PLAY, dwNow);
+			g_Match.nPusher = -1;								/* 試合時間は、最初に動き出す時（StartPlay）から数える（「...」・笛の待ちは入らない） */
+			BeginKickoff (pBall, dwNow);						/* 「...」→笛→動き出し */
 		}
 		break;
 
@@ -1799,11 +1855,21 @@ void SoccerMatchProc(void)
 
 	case SOCCERSTATE_READY:
 		if ((dwNow - g_Match.dwStateTime) >= (DWORD)SOCCER_READY_MS) {
-			g_Match.nBallX = (int)pBall->dwX;
-			g_Match.nBallY = (int)pBall->dwY;
-			g_Match.dwBallMoveTime = dwNow;
-			ResetStalemate (g_Match.nBallX, g_Match.nBallY, dwNow);
-			SetState (SOCCERSTATE_PLAY, dwNow);
+			BeginKickoff (pBall, dwNow);						/* 「...」→笛→動き出し */
+		}
+		break;
+
+	case SOCCERSTATE_DOTS:
+		/* 「...」のあと、kickoffWaitMs 待ってから笛。待ちの間は選手もボールも動かさない（安全装置・時間切れは上で見ている） */
+		if ((DWORD)(dwNow - g_Match.dwStateTime) >= SoccerConfigTune (SOCCERTUNE_KICKOFF_WAIT_MS)) {
+			BeginWhistle (pBall, dwNow);
+		}
+		break;
+
+	case SOCCERSTATE_WHISTLE:
+		/* 笛のあと、whistleWaitMs 待ってから動き出す。待ちの間は選手もボールも動かさない（安全装置・時間切れは上で見ている） */
+		if ((DWORD)(dwNow - g_Match.dwStateTime) >= SoccerConfigTune (SOCCERTUNE_WHISTLE_WAIT_MS)) {
+			StartPlay (pBall, dwNow);
 		}
 		break;
 
@@ -2401,6 +2467,16 @@ DWORD SoccerMatchGetElapsed(void)
 	DWORD dwNow = timeGetTime ();
 
 	return (g_Match.dwPlayStart && (dwNow >= g_Match.dwPlayStart)) ? dwNow - g_Match.dwPlayStart : 0;
+}
+
+int SoccerMatchGetDotsCount(void)
+{
+	return g_Match.nDotsCount;
+}
+
+int SoccerMatchGetWhistleCount(void)
+{
+	return g_Match.nWhistleCount;
 }
 
 int SoccerMatchGetKickoff(void)
