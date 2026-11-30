@@ -3303,6 +3303,7 @@ land idle again A=1,kind=2,+1 C=1,kind=2,+1 players=0 owned=0
 land leave near+0 far kind=0 +1
 land far silent +0
 land return kind=2 +1
+land reception hidden none+1 recept+0 at7+0 at6+1 at9+0 at10+1 lastKind=0
 == AY2. Land sugoroku events API ==
 land api non-land events refused=1 parts refused=1
 land api land events preview=1 write=1 fit=1

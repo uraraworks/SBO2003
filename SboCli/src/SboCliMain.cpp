@@ -1543,10 +1543,14 @@ void ReadGrpData2(LPSTR pszName, CImg32 **pDib, int nSize)
 	int CompressionType;
 	int FilterType;
 	png_get_IHDR (Png, Info, &Width, &Height, &BitDepth, &ColorType, &InterlaceType, &CompressionType, &FilterType);
-	/* パレット（インデックスカラー）の PNG だけ読める（色数が少ないと 1・2・4 ビットで保存されるので、8 ビットに広げて読む）。
-	   RGB・RGBA・16 ビット・インターレースは読み出しで壊れるので、読まずに空の絵のまま返す
-	   （ピンボールの差し替え絵など、後から人が置く PNG の取り違え対策） */
-	if ((BitDepth > 8) || (ColorType != PNG_COLOR_TYPE_PALETTE) || (InterlaceType != PNG_INTERLACE_NONE)) {
+	/* 読めるのは、パレット（インデックスカラー。色数が少ないと 1・2・4 ビットで保存されるので 8 ビットに広げて読む）と、
+	   8 ビットの RGB・RGBA（土地取りすごろくの素材。下で 8 ビット BGR(A) に揃える）。
+	   それ以外（16 ビットのパレット・グレー、インターレース）は読み出しで壊れるので、読まずに空の絵のまま返す
+	   （ピンボールの差し替え絵など、後から人が置く PNG の取り違え対策）。
+	   以前は RGB・RGBA もここで弾いていたため、ブラウザ版・exe とも土地取りのコマ絵・枠絵が空になっていた */
+	BOOL bTrueColor = ((ColorType == PNG_COLOR_TYPE_RGB) || (ColorType == PNG_COLOR_TYPE_RGB_ALPHA)) ? TRUE : FALSE;
+	if ((InterlaceType != PNG_INTERLACE_NONE) || (!bTrueColor && ((BitDepth > 8) || (ColorType != PNG_COLOR_TYPE_PALETTE)))
+			|| (bTrueColor && (BitDepth != 8) && (BitDepth != 16))) {
 		png_destroy_read_struct (&Png, &Info, NULL);
 		delete pDibTmp;
 		return;

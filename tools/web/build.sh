@@ -45,6 +45,8 @@ python3 "$ROOT/tools/web/src_prepass.py" -I SboCli "$ROOT" "$SRC" SboCli common 
 
 echo "[build] 2/3 リソース表"
 python3 "$ROOT/tools/web/gen_resources.py" "$ROOT" "$GEN"
+# 土地取りすごろくの素材が入る・読めることの確認（失敗したらビルドを止める）
+python3 "$ROOT/tools/web/check_land_assets.py" "$ROOT"
 
 # ---------------------------------------------------------------------------
 # コンパイルするソース

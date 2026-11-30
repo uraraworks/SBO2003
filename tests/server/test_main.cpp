@@ -25843,6 +25843,28 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 		LandAdvance(nID, 600, 2);
 		bC = LandLastState(nConnC, &StC);
 		printf("land return kind=%d +%d\n", (int)StC.byKind, MockCmdCount(nConnC, CMD_LANDSTATE) - nC2);
+		/* 受付（盤の外枠から約 10 マス）では出さない。参加→抜けて受付へ戻っても盤の窓が残らない（出すのは外枠から 6 マス以内・消すのは 9 マス超） */
+		int nW0 = MockCmdCount(nConnC, CMD_LANDSTATE);
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 40;
+		LandAdvance(nID, 600, 2);
+		int nWNone = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0;			/* 遠くへ離れて NONE（1 通） */
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 10;
+		LandAdvance(nID, 600, 2);
+		int nWRecept = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0 - nWNone;	/* 受付の距離（10 マス）では何も来ない */
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 7;
+		LandAdvance(nID, 600, 2);
+		int nW7 = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0 - nWNone - nWRecept;	/* 7 マスもまだ来ない（出すのは 6 以内） */
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 6;
+		LandAdvance(nID, 600, 2);
+		int nW6 = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0 - nWNone - nWRecept - nW7;	/* 6 マスで待機中の盤が 1 通 */
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 9;
+		LandAdvance(nID, 600, 2);
+		int nW9 = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0 - nWNone - nWRecept - nW7 - nW6;	/* 9 マスはまだ消さない */
+		pC->dwX = dwOriginX + LAND_CELL_TILES * 8 - 1 + 10;
+		LandAdvance(nID, 600, 2);
+		int nW10 = MockCmdCount(nConnC, CMD_LANDSTATE) - nW0 - nWNone - nWRecept - nW7 - nW6 - nW9;	/* 10 マスで NONE が 1 通 */
+		bC = LandLastState(nConnC, &StC);
+		printf("land reception hidden none+%d recept+%d at7+%d at6+%d at9+%d at10+%d lastKind=%d\n", nWNone, nWRecept, nW7, nW6, nW9, nW10, (int)StC.byKind);
 	}
 	MockTrace(0);
 
