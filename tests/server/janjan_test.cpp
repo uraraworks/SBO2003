@@ -392,6 +392,66 @@ int main()
 		Info.wWaitSec = 30; JanjanInfoClamp (&Info); CHECK (Info.wWaitSec == 30);
 	}
 
+	/* 上がりの組の並び（JanjanArrangeWin）：上がり判定と一致・そろい／組そろいの種別・牌の枚数が保たれる */
+	{
+		int aSet[3][4], n;
+		const int a0[9] = { 0, 1, 2, 5, 5, 5, 8, 9, 10 };		/* 組そろい(0,1,2)・そろい(5×3)・組そろい(8,9,10) */
+		const int a1[6] = { 4, 4, 4, 12, 13, 14 };				/* そろい・組そろい（組 3） */
+		const int a2[6] = { 0, 1, 4, 5, 8, 9 };				/* 分けられない */
+		const int aMix[9] = { 5, 0, 12, 5, 1, 13, 2, 5, 14 };	/* 順不同でも並べられる */
+		int nOut;
+		n = JanjanArrangeWin (a0, 9, aSet);
+		CHECK (n == 3);
+		CHECK (aSet[0][3] == JANJAN_MELD_GUMI && aSet[0][0] == 0 && aSet[0][1] == 1 && aSet[0][2] == 2);
+		CHECK (aSet[1][3] == JANJAN_MELD_SOROI && aSet[1][0] == 5 && aSet[1][2] == 5);
+		CHECK (aSet[2][3] == JANJAN_MELD_GUMI && aSet[2][0] == 8 && aSet[2][2] == 10);
+		n = JanjanArrangeWin (a1, 6, aSet);
+		CHECK (n == 2 && aSet[0][3] == JANJAN_MELD_SOROI && aSet[1][3] == JANJAN_MELD_GUMI);
+		CHECK (JanjanArrangeWin (a2, 6, aSet) == -1 && !Win (a2, 6));
+		CHECK (JanjanArrangeWin (a0, 8, aSet) == -1);
+		n = JanjanArrangeWin (aMix, 9, aSet);
+		CHECK (n == 3 && Win (aMix, 9));
+		for (nOut = 0, i = 0; i < n; i ++) {
+			CHECK (JanjanIsSet (aSet[i][0], aSet[i][1], aSet[i][2]));
+			CHECK ((aSet[i][3] == JANJAN_MELD_SOROI) == (aSet[i][0] == aSet[i][1]));
+			nOut += 3;
+		}
+		CHECK (nOut == 9);
+		/* 局を打ち切って上がった手は、必ず並べられる（鳴きの分だけ組が減る） */
+		for (uint32_t sd = 1; sd <= 60; sd ++) {
+			JanjanGame gg;
+			int nSteps = 0;
+			JanjanStart (gg, sd * 7919u);
+			while (gg.nPhase != JANJAN_PHASE_END && ++ nSteps < 400) {
+				if (gg.nPhase == JANJAN_PHASE_DRAW) {
+					if (gg.bLastLive) {
+						int s2, aC[JANJAN_SEATS] = {0}, aA[JANJAN_SEATS] = {0}, aB[JANJAN_SEATS] = {0}, nSeat = -1, nT;
+						for (s2 = 0; s2 < JANJAN_SEATS; s2 ++) aC[s2] = JanjanCpuClaim (gg, s2, 3, &aA[s2], &aB[s2]);
+						nT = JanjanResolveClaim (gg, aC, &nSeat);
+						if (nT == JANJAN_CLAIM_RON) { JanjanFinishWin (gg, nSeat, JANJAN_HOW_RON); break; }
+						if (nT == JANJAN_CLAIM_SOROI) JanjanSoroi (gg, nSeat); else if (nT == JANJAN_CLAIM_GUMI) JanjanGumi (gg, nSeat, aA[nSeat], aB[nSeat]);
+						if (nT != JANJAN_CLAIM_NONE) continue;
+					}
+					if (JanjanIsExhausted (gg)) { JanjanFinishDraw (gg); break; }
+					JanjanDraw (gg, gg.nTurn);
+				} else {
+					if (JanjanCanTsumo (gg, gg.nTurn)) { JanjanTsumo (gg, gg.nTurn); break; }
+					JanjanDiscard (gg, gg.nTurn, JanjanCpuDiscard (gg, gg.nTurn, 3));
+				}
+			}
+			if (gg.nResult == JANJAN_RESULT_WIN) {
+				int aT[JANJAN_HAND + 2], nT = gg.anHand[gg.nWinner], aS[3][4];
+				memcpy (aT, gg.aHand[gg.nWinner], sizeof (int) * nT);
+				if (gg.nWinHow == JANJAN_HOW_RON) aT[nT ++] = gg.nLastTile;
+				CHECK (JanjanArrangeWin (aT, nT, aS) == nT / JANJAN_SET_SIZE);
+				CHECK (nT + gg.anMeld[gg.nWinner] * JANJAN_SET_SIZE == JANJAN_HAND + 1);
+			}
+		}
+	}
+	/* 演出の時間は配牌＝裏＋表・上がりの宣言は局の表示時間より短い（宣言のあとに公開を見せる時間が残る） */
+	CHECK (JANJAN_DEAL_MS == JANJAN_DEAL_BACK_MS + JANJAN_DEAL_FLIP_MS && JANJAN_DEAL_BACK_MS >= 1000 && JANJAN_DEAL_FLIP_MS >= 500);
+	CHECK (JANJAN_OVER_MS >= 8000 && JANJAN_OVER_MS <= 10000 && JANJAN_DECL_MS >= 1500 && JANJAN_OVER_MS - JANJAN_DECL_MS >= 5000);
+
 	printf (g_nNg ? "NG %d 件\n" : "一致\n", g_nNg);
 	return g_nNg ? 1 : 0;
 }

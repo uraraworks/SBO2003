@@ -5018,8 +5018,9 @@ typedef struct _CMDPARA_MAZEKEY {
 /* CMDPARA_JANSTATE の byPhase（卓の進行） */
 #define JANPHASE_IDLE		(0)										/* 待機（空卓） */
 #define JANPHASE_PLAY		(1)										/* 進行中 */
-#define JANPHASE_OVER		(2)										/* 終局表示（全員の手牌が表。数秒後に席を立たせる） */
+#define JANPHASE_OVER		(2)										/* 終局表示（全員の手牌が表。dwLimitMs＝席を立たせるまでの残り（受取人全員に）。クライアントは JANJAN_OVER_MS からの経過で、上がりの宣言→手牌と組の公開の順に見せる） */
 #define JANPHASE_RECRUIT	(3)										/* 参加募集中（最初の人が座ってから開始まで。dwLimitMs=開始までの残り。手牌は空。席の byState は座っている人だけ HUMAN・ほかは EMPTY） */
+#define JANPHASE_DEAL		(4)										/* 配牌の演出中（手牌を裏→表の順に見せる。dwLimitMs＝演出の残り（受取人全員に）。サーバーは手番を進めない。旧クライアントは未知の値を「進行中で手牌なし」として扱う） */
 /* CMDPARA_JANSTATE の byCanAct のビット（受取人が今できる操作） */
 #define JAN_CAN_TSUMO		(0x01)
 #define JAN_CAN_RON			(0x02)

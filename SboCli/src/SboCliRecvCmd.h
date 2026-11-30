@@ -53,6 +53,10 @@ typedef struct _JANDRAW {
 	int			nLeftMs;				/* 自分の待ち時間の残り（ms。待ちが無ければ 0） */
 	int			nLimitMax;				/* この待ちの最初の長さ（ms。バーの割合用） */
 	BOOL		bCanDiscard;			/* 今、自分が牌を捨てる番か */
+	int			nStageMs;				/* 演出の経過(ms)。JANPHASE_DEAL は配牌の演出の頭から（JANJAN_DEAL_MS で終わり）・JANPHASE_OVER は局が終わってから（JANJAN_OVER_MS で終わり）。サーバーの dwLimitMs（残り）から逆算 */
+	int			nCallSeat;				/* 直前に鳴いた席（0〜3。出す時間が過ぎたら -1。「○○さん そろい」の表示用） */
+	int			nCallKind;				/* その鳴き（JANJAN_MELD_*） */
+	int			nCallMs;				/* 鳴いてからの経過(ms) */
 } JANDRAW;
 extern BOOL		IsJanSeated				(void);														/* SBOじゃんの席に座っているか */
 extern BOOL		GetJanState				(int nIdx, JANDRAW *pOut);									/* SBOじゃんの重ね描きの状態（nIdx は 0〜15。見えている卓だけ TRUE） */

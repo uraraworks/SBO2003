@@ -9443,11 +9443,15 @@ void GetPuzzleReplay(int nIdx, PPUZZLEREPLAYDRAW pOut, BOOL *pbOver)
 /*		 （自分が捨てる番は手牌の行・引いた牌、他人の捨て牌への申し出待ちは操作の行）			 */
 /* ========================================================================= */
 #define JAN_VIEW_MAX		(16)
+#define JAN_CALL_SHOW_MS	(1500)		/* 鳴いた時の「○○さん そろい」を出す時間(ms) */
 static_assert (sizeof (CMDPARA_JANSTATE) == 385, "CMDPARA_JANSTATE");
 typedef struct _JANVIEW {
 	BOOL			bUse;
 	DWORD			dwRecv;				/* 最後に受け取った時刻（待ち残りを減らす・古い順に捨てる） */
 	DWORD			dwLimitMax;			/* この待ちの最初の長さ(ms) */
+	DWORD			dwCallTime;			/* 最後に鳴きを見た時刻（「○○さん そろい」を出す間の起点） */
+	int				nCallSeat;			/* その席（なければ -1） */
+	int				nCallKind;			/* その鳴き（JANJAN_MELD_*） */
 	JANDRAW			Draw;				/* 状態（St）・席名・カーソル */
 } JANVIEW;
 static JANVIEW			s_aJanView[JAN_VIEW_MAX];
@@ -9586,6 +9590,20 @@ void RecvDataProcJANSTATE(PBYTE pData, DWORD dwDataSize)
 	}
 	memcpy (&pView->Draw.St, pData, sizeof (CMDPARA_JANSTATE));
 	pView->dwRecv = timeGetTime ();
+	if (!bOld) {
+		pView->nCallSeat = -1;
+	}
+	/* 進行中に鳴きの組が増えた席があれば、「○○さん そろい／組そろい」を出す起点にする（見え始めの 1 回目は出さない） */
+	if (bOld && (Old.byPhase == JANPHASE_PLAY) && (pPara->byPhase == JANPHASE_PLAY)) {
+		for (i = 0; i < JANJAN_SEATS; i ++) {
+			int nNew = min ((int)pPara->aSeat[i].byMeldNum, JAN_MELD_WIRE);
+			if ((nNew > (int)Old.aSeat[i].byMeldNum) && (nNew > 0)) {
+				pView->nCallSeat = i;
+				pView->nCallKind = pPara->aSeat[i].aMeld[nNew - 1].byKind;
+				pView->dwCallTime = pView->dwRecv;
+			}
+		}
+	}
 	for (i = 0; i < JANJAN_SEATS; i ++) {
 		pView->Draw.St.aSeat[i].szName[JAN_NAME_LEN - 1] = '\0';
 		/* 席名はサーバーが UTF-8 で送ってくる。ゲーム内の文字列も UTF-8 なのでそのまま使う（変換すると全角が文字化けする） */
@@ -9653,6 +9671,23 @@ BOOL GetJanState(int nIdx, JANDRAW *pOut)
 	pOut->bCanDiscard = JanCanDiscard (pView->Draw.St);
 	pOut->nLeftMs = 0;
 	pOut->nLimitMax = (int)pView->dwLimitMax;
+	/* 演出の経過：サーバーの残り（dwLimitMs）を受信時刻から減らして、演出の長さから引く。残りが無ければ演出は終わっている */
+	pOut->nStageMs = 0;
+	if ((pView->Draw.St.byPhase == JANPHASE_DEAL) || (pView->Draw.St.byPhase == JANPHASE_OVER)) {
+		int nTotal = (pView->Draw.St.byPhase == JANPHASE_DEAL) ? JANJAN_DEAL_MS : JANJAN_OVER_MS;
+		int nLeft = max (0, (int)pView->Draw.St.dwLimitMs - (int)(dwNow - pView->dwRecv));
+		pOut->nStageMs = max (0, min (nTotal, nTotal - nLeft));
+		g_bDraw = TRUE;		/* めくる・宣言の演出を描き続ける */
+	}
+	pOut->nCallSeat = -1;
+	pOut->nCallKind = 0;
+	pOut->nCallMs = 0;
+	if ((pView->nCallSeat >= 0) && ((int)(dwNow - pView->dwCallTime) < JAN_CALL_SHOW_MS) && (pView->Draw.St.byPhase == JANPHASE_PLAY)) {
+		pOut->nCallSeat = pView->nCallSeat;
+		pOut->nCallKind = pView->nCallKind;
+		pOut->nCallMs = (int)(dwNow - pView->dwCallTime);
+		g_bDraw = TRUE;
+	}
 	if (pView->Draw.St.dwLimitMs > 0) {
 		int nElapsed = (int)(dwNow - pView->dwRecv);
 		pOut->nLeftMs = max (0, (int)pView->Draw.St.dwLimitMs - nElapsed);
