@@ -83,6 +83,8 @@ typedef struct _LANDWATCH {
 } LANDWATCH;
 static std::vector<LANDWATCH> s_aLandWatch;							/* 送ってある人（全ての盤ぶん） */
 static std::map<PSUBGAME_SUGOROKUINFO, DWORD> s_mapLandWatchTime;	/* 盤ごとの、最後に見直した時刻 */
+static std::map<PSUBGAME_SUGOROKUINFO, DWORD> s_mapLandRecruitTime;	/* 盤ごとの、募集中の状況を参加者へ最後に送った時刻 */
+#define LAND_RECRUIT_RESEND_MS	(2000)								/* 募集中の状況を参加者へ送り直す間隔（ms） */
 static std::map<PSUBGAME_SUGOROKUINFO, int> s_mapLandCpu;			/* 盤ごとの、募集中に選ばれた CPU の数（始まる時に使い、終了処理で捨てる。保存しない） */
 
 /* ========================================================================= */
@@ -567,6 +569,17 @@ void SubLand_Watch(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 		return;
 	}
 	s_mapLandWatchTime[pSugoroku] = dwTime;
+
+	/* 募集中の参加者・観戦者へは、参加した時に送るだけでなく一定間隔でも送り直す（参加で受付へ飛ばされるフェードの前後で
+	   受け取りそこねても、盤の絵と帯が出る。人数・残り秒も最新になる）。盤の近くの人の分は下で、変化があった時だけ送る */
+	if ((pSugoroku->byState == SUBGAME_SUGOROKU_STATE_JOIN) && !SubLand_Active (pSugoroku)) {
+		std::map<PSUBGAME_SUGOROKUINFO, DWORD>::iterator itRec = s_mapLandRecruitTime.find (pSugoroku);
+
+		if ((itRec == s_mapLandRecruitTime.end ()) || ((int)(dwTime - itRec->second) >= LAND_RECRUIT_RESEND_MS)) {
+			s_mapLandRecruitTime[pSugoroku] = dwTime;
+			SubLand_SendRecruit (pSugoroku);
+		}
+	}
 
 	/* 盤の左上（遊んでいる間は進行が持つ。開始前はスタートのイベントの座標。0 は未設定で盤が無い） */
 	bActive = SubLand_Active (pSugoroku);

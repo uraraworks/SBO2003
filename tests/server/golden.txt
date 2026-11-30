@@ -3321,13 +3321,15 @@ maze ticket fix num=99
 maze done seats=0 idleTables=0
 == AY. Land sugoroku ==
 land join players=2 state=3
+land join recruit A got=1 +2 kind=2 joined=2 players=0 origin=0,0 cells=1 / B got=1 +1 kind=2 joined=2
 land recruiting state=3 land=0
-land idle C got=1 count+1 kind=2 players=0 me=255 origin=0,0 cells=28 owned=0 town=24 named=24 A+0
+land idle C got=1 count+1 kind=2 players=0 me=255 origin=0,0 cells=28 owned=0 town=24 named=24 A+2
 land idle not resent C+1
 land recruit A got=1 kind=2 joined=2 sec<=60=1 C joined=2 sec<=60=1
+land recruit resend A+1 B+1 again+0 kind=2 sec>0=1
 land start land=1 state=8 turn=0 phase=0 players=2 gold=1500,1500
 land start corners A=0,0 B=2,0
-land start msg=1 turnmsg=1 stateA=1
+land start msg=1 turnmsg=1 stateA=3
 land watcher live at start got=1 count+1 kind=1 players=2 viewer=1
 land late join players=2 viewers=0
 land viewer players=2 viewers=1 state+2

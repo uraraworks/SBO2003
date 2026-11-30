@@ -26305,6 +26305,7 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 
 	/* 参加（A・B）と、始まる前の観戦（C は途中から入る確認のため、あとで） */
 	PCHARINFO apPC[2] = { pA, pB };
+	int nJoinA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nJoinB0 = MockCmdCount(nConnB, CMD_LANDSTATE);
 	for (int i = 0; i < 2; i ++) {
 		PSUBSTATUS_SUGOROKU pSub = (PSUBSTATUS_SUGOROKU)apPC[i]->abySubStatus;
 		ZeroMemory(pSub, sizeof(SUBSTATUS_SUGOROKU));
@@ -26314,6 +26315,15 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 		LandSend(apPC[i], CMDSUBSUGOROKU_JOINMODE, 0);
 	}
 	printf("land join players=%d state=%d\n", pSg->adwPlayerTblID.GetSize(), pSg->byState);
+	/* 参加した直後に、参加者へ待機中の盤（募集の状況つき）が届く（A は A の参加と B の参加で 2 通・B は自分の参加で 1 通）。盤の絵と帯がすぐ出る */
+	{
+		CMDPARA_LANDSTATE StA, StB;
+		BOOL bGotA = LandLastState(nConnA, &StA), bGotB = LandLastState(nConnB, &StB);
+		printf("land join recruit A got=%d +%d kind=%d joined=%d players=%d origin=%d,%d cells=%d / B got=%d +%d kind=%d joined=%d\n", (int)bGotA,
+			MockCmdCount(nConnA, CMD_LANDSTATE) - nJoinA0, (int)StA.byKind, (int)StA.wRound, (int)StA.byPlayers,
+			(int)(StA.wOriginX - dwOriginX), (int)(StA.wOriginY - dwOriginY), (int)(StA.aCell[12].wPrice > 0),
+			(int)bGotB, MockCmdCount(nConnB, CMD_LANDSTATE) - nJoinB0, (int)StB.byKind, (int)StB.wRound);
+	}
 
 	/* 募集中に回しても始まらない。60 秒たつと始まる */
 	int nIdleA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nIdleC0 = MockCmdCount(nConnC, CMD_LANDSTATE);
@@ -26347,6 +26357,16 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 		BOOL bGotA = LandLastState(nConnA, &StA), bGotC = LandLastState(nConnC, &StC);
 		printf("land recruit A got=%d kind=%d joined=%d sec<=60=%d C joined=%d sec<=60=%d\n", (int)bGotA, (int)StA.byKind, (int)StA.wRound, StA.wSecLeft > 0 && StA.wSecLeft <= 60,
 			(int)StC.wRound, StC.wSecLeft > 0 && StC.wSecLeft <= 60);
+	}
+	/* 募集中は参加者へ一定間隔（2 秒）でも送り直される（受け取りそこねても盤と帯が出る・残り秒が最新になる）。間隔の途中では送らない */
+	{
+		int nA1 = MockCmdCount(nConnA, CMD_LANDSTATE), nB1 = MockCmdCount(nConnB, CMD_LANDSTATE);
+		CMDPARA_LANDSTATE StB;
+		LandAdvance(nID, 2100, 1);
+		int nA2 = MockCmdCount(nConnA, CMD_LANDSTATE), nB2 = MockCmdCount(nConnB, CMD_LANDSTATE);
+		LandAdvance(nID, 600, 1);
+		BOOL bGotB = LandLastState(nConnB, &StB);
+		printf("land recruit resend A+%d B+%d again+%d kind=%d sec>0=%d\n", nA2 - nA1, nB2 - nB1, MockCmdCount(nConnA, CMD_LANDSTATE) - nA2, (int)StB.byKind, (int)(bGotB && StB.wSecLeft > 0));
 	}
 	int nStateA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nStateC0 = MockCmdCount(nConnC, CMD_LANDSTATE);
 	LandAdvance(nID, 20000, 2);
