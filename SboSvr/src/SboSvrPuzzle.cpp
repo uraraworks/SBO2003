@@ -1242,8 +1242,10 @@ BOOL PuzzleReplayTalk(PCHARINFO pChar, PCHARINFO pNpc)
 	if (!PuzzleIsTableNpc (pNpc) || (pChar->byNpcType != NPCTYPE_INIT)) {
 		return FALSE;
 	}
-	if (PuzzleOnSeatCell (pChar, pNpc)) {
-		return FALSE;		/* 座る場所のマス：今まで通り座る（PuzzleSit） */
+	ParseParam (pNpc->pszNpcSpeech, &Param);
+	/* 座る場所のマス：無料の台は今まで通り座る（PuzzleSit）。有料の台は S キーでは始まらず「コインを使って」と案内するだけなので、そこでもリプレイのメニューを出す（遊び終わった席のマスで話しかけてもリプレイを見られる） */
+	if (PuzzleOnSeatCell (pChar, pNpc) && !((Param.wCoinItem != 0) && (Param.nCoinCount > 0))) {
+		return FALSE;
 	}
 	/* 台の近く（2 マス以内・同じ空間）の、どこにも座っていない人だけ。それ以外は何も起きない（今まで通り） */
 	if (PuzzleIsSeated (pChar) || PinballIsSeated (pChar) || MazeIsSeated (pChar) || JanIsSeated (pChar) ||
@@ -1251,7 +1253,6 @@ BOOL PuzzleReplayTalk(PCHARINFO pChar, PCHARINFO pNpc)
 		(abs ((int)pChar->dwX - (int)pNpc->dwX) > 2) || (abs ((int)pChar->dwY - (int)pNpc->dwY) > 2)) {
 		return TRUE;
 	}
-	ParseParam (pNpc->pszNpcSpeech, &Param);
 	if (PuzzleReplayPlaylist (Param.nCols, Param.nRows, NULL, NULL, PZR_KEEP_MAX) <= 0) {
 		SendCmdSYSMSG (pChar->pID, (PuzzleReplayCount () > 0) ? "この台の盤面の大きさのリプレイはまだありません。" : "リプレイはまだありません。");
 		return TRUE;
