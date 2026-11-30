@@ -5,7 +5,8 @@
 /* ========================================================================= */
 /*
  * 舞台はマップ007のコート（座標は CharProcSOCCER.h の SoccerGetCourt）。
- *   流れ：待機 → 登場（登場場所から歩いて入場して整列）→ あいさつ → プレイ → ゴール → 整列（失点した側から再開）→ … → 終了 → 退場。
+ *   流れ：待機 → 登場（登場場所から歩いて入場して整列）→ あいさつ → プレイ → ゴール（得点側は喜び・失点側は悲しむ吹き出し）→ ボールの押し戻し（失点した側の選手がボールをゴールの口から押し出して中央へ運ぶ。ほかの選手は整列へ歩く）→ 整列（失点した側から再開）→ … → 終了 → 退場。
+ *   選手の移動（入場・整列・退場・押し戻し）は経路探索で、ボールも障害物として迂回する。押し戻しが rules.ballReturnSec を超えたら、ボールを中央へ置いて（ワープ）続ける。
  *   終わりは 5 点先取か 10 分。残り 5 分と 1 分に、ゴールの時と終了の時にシステムメッセージを全員へ送る。
  *   選手（NPCTYPE_SOCCER）は試合の開始時にサーバー内で作り、終わると消す。保存しない：
  *   NPC発生から出る敵と同じく dwParentTblID を「親あり」にして（自分自身の番号）、保存の対象から外す（CheckSaveChar）。
@@ -76,7 +77,8 @@ enum {
 	SOCCERSTATE_LINEUP,											/* 再開前の整列（ボールは定位置へ戻した後） */
 	SOCCERSTATE_READY,											/* 再開の合図待ち */
 	SOCCERSTATE_FINISH,											/* 終了の表示 */
-	SOCCERSTATE_LEAVE											/* 退場：登場場所へ歩いて戻って消える */
+	SOCCERSTATE_LEAVE,											/* 退場：登場場所へ歩いて戻って消える */
+	SOCCERSTATE_RETURN											/* ゴールのあとのボールの押し戻し（失点した側の選手がボールを押して中央の定位置へ戻す。ほかの選手は整列へ歩く。ballReturnSec を超えたら今までのワープで戻す。既存の状態の番号を変えないよう末尾） */
 };
 
 /* 強制終了の理由（SoccerMatchGetLastForcedEnd） */
@@ -175,4 +177,5 @@ extern BOOL SoccerMatchIsPractice(void);										/* 今の試合は練習試合
 extern int  SoccerMatchGetHumanCount(int nTeam);								/* 練習試合で、始める時にチーム nTeam の側にいた人間の数 */
 extern BOOL SoccerMatchIsHelper(int nTeam, int nIndex);							/* その選手は埋め NPC（人間のいる側の味方 NPC）か */
 extern int  SoccerMatchGetCoin(void);											/* 今の試合のコイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
+extern int  SoccerMatchGetReturnCount(int nKind);								/* ゴールのあとのボールの戻し方の回数（試合を始めると 0 に戻る。nKind 0=選手が押して戻した・1=時間切れでワープで戻した） */
 extern int  SoccerMatchGetNoticeFlags(void);									/* 残り時間の案内を済ませたか（1=残り5分 2=残り1分） */

@@ -8,7 +8,7 @@
      {
       "id": 1,
       "name": "押し継ぎ型",
-      "desc": "追い手と受け手の2人で押し継ぎ、守りの1人はゴール前に残る",
+      "desc": "追い手が押し、受け手が先回りして押し継ぎ、守りの1人はボールの後ろに付いて自陣を守る",
       "roles": [
        "chaser",
        "relay",
@@ -22,7 +22,9 @@
        "backX": 3,
        "backY": 66,
        "keeperX": 1,
-       "keeperY": 65
+       "keeperY": 65,
+       "keeperAhead": -3,
+       "keeperOff": 0
       },
       "rules": [
        {
@@ -84,7 +86,8 @@
           "param": "back"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          }
         ]
        },
@@ -110,7 +113,8 @@
           "act": "receive"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          }
         ]
        },
@@ -133,7 +137,8 @@
           "act": "pushAround"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          }
         ]
        },
@@ -145,11 +150,11 @@
           "act": "pushAround"
          },
          {
-          "act": "switchPush",
-          "param": "relay"
+          "act": "receive"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          }
         ]
        }
@@ -158,7 +163,7 @@
      {
       "id": 2,
       "name": "守り重視型",
-      "desc": "1人が追い、2人はゴール前と中央に残る",
+      "desc": "追い手が押し、残る2人はボールの後ろに付いて守る",
       "roles": [
        "chaser",
        "keeper",
@@ -172,7 +177,11 @@
        "midX": 4,
        "midY": 66,
        "waitX": 5,
-       "waitY": 65
+       "waitY": 65,
+       "keeperAhead": -4,
+       "keeperOff": -1,
+       "midAhead": -2,
+       "midOff": 1
       },
       "rules": [
        {
@@ -255,10 +264,12 @@
           "param": "wait"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "mid"
          }
         ]
        },
@@ -277,7 +288,8 @@
           "act": "pushAround"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          },
          {
           "act": "cutBack"
@@ -297,7 +309,8 @@
           "act": "pushAround"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          },
          {
           "act": "tap"
@@ -312,10 +325,12 @@
           "act": "pushAround"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "keeper"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "mid"
          }
         ]
        }

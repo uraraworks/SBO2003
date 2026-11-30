@@ -13,14 +13,14 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 2. **始める**：受付の NPC（台詞が `@s`）に話しかけると始まる（下の「受付」）。選手 3 人ずつを登場場所に作る。
 3. **登場**：選手が登場場所から経路探索で歩き、入口を通ってコートへ入り、整列の位置につく（30 秒たっても着かない選手は整列の位置へ置く）。
 4. **あいさつ**：「サッカーの試合を始めます！ あか 対 あお（5点先取・10分）」を全員へ。3 秒。
-   このとき、試合を始めた受付 NPC が **コイントスの結果**（既定「コイントス 表 あかが先攻です」）を発言し、選手が全員 **あいさつ**（既定「よろしくお願いします」）の吹き出しを出します。文は設定の `texts` で変えられます（下の「受付の聞き取りと台詞」）。受付に話しかけずに `SoccerMatchStart` を直接呼んだ時は、受付の発言は出ません。
+   このとき、試合を始めた受付 NPC が **コイントスの結果**（既定「コイントス 表 あかが先攻です」）を発言し、選手が全員 **あいさつ**（既定「よろしくお願いします」）の吹き出しを出します。あいさつは全員一斉ではなく、**選手ごとに 0〜`greetJitterMs`（既定 1500ms）のランダムな遅れ**で言います（0 にすると一斉。遅れは選手ごとに決まった値で、試合ごとに変わります）。文は設定の `texts` で変えられます（下の「受付の聞き取りと台詞」）。受付に話しかけずに `SoccerMatchStart` を直接呼んだ時は、受付の発言は出ません。
    コイントスは試合を始める時に投げ、**表ならチーム 0（左）・裏ならチーム 1（右）が最初のキックオフ**です（その後の再開は今までどおり失点した側から）。
-5. **プレイ**：指揮役が 0.5 秒ごとに各選手へ 1 つの行動（向きを変える・1 歩・ボールを押す・待つ）を出す。試合時間はここから数える。
+5. **プレイ**：指揮役が `judgeMs`（既定 320ms）ごとに各選手へ 1 つの行動（向きを変える・1 歩・ボールを押す・待つ）を出す。試合時間はここから数える。
    - 残り 5 分・残り 1 分に、システムメッセージで案内する（設定で消せる。試合時間が 5 分以下なら 5 分の案内は出ない）。
    - ボールが 20 秒動かないと仕切り直す（次のキックオフは相手側）。押し合いで動いていても、ボールが狭い範囲（起点から縦横の距離の和が 2 以内）から 6 秒出ないと **膠着** とみなし、片方の追い手が押す手を引き、もう片方が横（中央の行の方）へ逃がす（8 拍ごとに入れ替わる）。膠着が 20 秒続くと仕切り直す。
    - ゴール無しで仕切り直しが 5 回続くと、試合を打ち切る（下の「安全装置」）。
-6. **ゴール**：ボールがゴールのマスに入ると、得点板（NPC）に点が出て、全員へお知らせ。3 秒止まる。
-7. **整列 → 再開**：ボールを定位置へ戻し、選手を整列の位置へ。再開は失点した側から。先取点に届いていなければ 5 へ。
+6. **ゴール**：ボールがゴールのマスに入ると、得点板（NPC）に点が出て、全員へお知らせ。3 秒止まる。このとき、**得点した側の選手に喜びの吹き出し・失点した側の選手に悲しみの吹き出し**（`COMEFC`）を出します（番号は `texts` の `cheerBalloon`・`sadBalloon`。0 なら出さない）。
+7. **ボールを押し戻す → 整列 → 再開**：ゴールのあと、**選手がボールを押して中央（定位置）へ戻します**（状態 `RETURN`）。失点した側（再開する側）で一番近い選手がボールの反対側へ回り込んで押し、ほかの選手は整列の位置へ向かいます。経路探索で歩くので、ボールは障害物として避けて回り込みます。ゴールの口のマス（選手が入れない所）のボールは横へは押し出せないので、サーバーが判断のたびに 1 マスずつ床の側へ転がして、押せる形にします。`ballReturnSec`（既定 12 秒）を超えても戻せなければ、今までどおり **定位置へワープ**して整列します（`ballReturnSec` を 0 にすると最初からワープ）。整列でも、選手の歩きは経路探索で（ボールを避けて）進み、`lineupSec`（既定 5 秒）を超えた選手だけ整列の位置へ置きます。再開は失点した側から。先取点に届いていなければ 5 へ。
 8. **終了**：先取点に届くか時間切れで「試合終了！ …の勝ち！」（同点は引き分け）。3 秒。選手が全員、終わりのあいさつ（既定「ありがとうございました」）を出します。
 9. **退場**：選手が登場場所へ歩いて戻って消える。ボールは定位置へ、得点板は 0 に戻る。
 
@@ -60,9 +60,9 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 
 | 項目（`rules`） | 既定 | 範囲 | 意味 |
 | --- | --- | --- | --- |
-| `judgeMs` | 500 | 300〜5000 | 指揮役の判断の間隔（ミリ秒。ボールは 300ms 以内に続けて押せない） |
+| `judgeMs` | 320 | 300〜5000 | 指揮役の判断の間隔（ミリ秒）。ボールは 300ms 以内に続けて押せないので 300 未満は不可。クライアントが 1 マスを歩ききる 280ms と、サーバーの NPC の歩き（320ms）に合わせた値で、これより長いと「1 歩→止まる→1 歩」になる |
 | `enterSec` | 30 | 5〜600 | 登場の待ち時間（秒）。超えたら残りの選手を整列の位置へ置く |
-| `lineupSec` | 10 | 2〜600 | 再開前の整列の待ち時間（秒） |
+| `lineupSec` | 5 | 2〜600 | 再開前の整列の待ち時間（秒）。超えた選手は整列の位置へ置く |
 | `leaveSec` | 30 | 5〜600 | 退場の待ち時間（秒）。超えたら残りの選手を消す |
 | `stallSec` | 20 | 5〜600 | ボールがまったく動かないまま仕切り直すまでの秒数 |
 | `stalemateSec` | 6 | 2〜300 | ボールが狭い範囲から出ないまま、膠着とみなす秒数 |
@@ -75,6 +75,8 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | `hearRange` | 5 | 1〜20 | 受付が発言を聞き取る距離（マス。縦・横の離れ方の大きい方） |
 | `helperMode` | 1 | 0〜1 | 練習試合で、人間が 3 人に足りない側を味方 NPC で埋めるか（0＝埋めない・1＝埋める。段階3-c） |
 | `helperLeaveSec` | 10 | 1〜600 | 練習試合で、コートの床から人間が全員いなくなって、試合を終えるまでの秒数 |
+| `ballReturnSec` | 12 | 0〜60 | ゴールのあと、選手がボールを押して中央へ戻す動きの上限（秒）。超えたらワープで戻す。0＝押し戻さずワープ |
+| `greetJitterMs` | 1500 | 0〜5000 | 選手のあいさつを、選手ごとにこの範囲（0〜この値のミリ秒）でランダムにずらす。0＝全員一斉 |
 
 チームの既定は 2 つ：「あか」（絵 2・作戦 1）と「あお」（絵 3・作戦 2）。選手の名前は「チーム名＋A/B/C」です。
 
@@ -184,44 +186,47 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | `sidePush` | 横へ逃がす（ボールの縦隣から、中央の行の方へボールを 1 つ押して、押し合いの行から外す。ボールが中央の行なら横へはずらさず前へ押す。ずらせない形なら回り込んで押す） |
 | `stand` | 立つ（`param` の持ち場へ歩き、着いたら `<param>Face` の向きを合わせて待つ。持ち場が無く `Face` だけなら、**その場で向きだけ合わせる**） |
 | `pushDir` | 押す向きを決めて押す（`<param>Dir` の向きへボールを押せるマス＝ボールの反対側へ回り込んで押す。`Dir` 2＝ゴール方向は `pushAround` と同じ。自陣側（3）・押す先がふさがっている時は押さない。`Dir` は必須で、3 は断る） |
+| `follow` | ボールに付いていく（ボールの `<param>Ahead` 列先〈攻める向きが正。既定 -2＝2 マス後ろ〉・`<param>Off` 行ずれ〈既定 0〉のマスへ歩き、着いたら攻める向きを向いて待つ。ボールは押さない。列はコートの床の中に収め、ボールのマスに重なる時は 1 マス後ろへずらす。目標が床でなければ待つ。**`param` が必須**で、`Ahead`・`Off` は `params` に書く） |
 | `waitAt` | 先読み待ち（`param` の持ち場で待ち、**隣にボールが来たら押す**。`<param>Dir` があればその向きに来た時だけ押し、待つ間はその向きへ向きを合わせておく。無ければ前や横から押せる時に押し、待つ間は `Face` の向き） |
 
-`stand`・`pushDir`・`waitAt` は `param`（持ち場の名前）が **必須** で、`params` に無い名前は断ります。
+`stand`・`pushDir`・`waitAt`・`follow` は `param`（持ち場の名前）が **必須** で、`params` に無い名前は断ります。
 部品名は `SboSvrSoccerTactic.cpp` の表（`SoccerCondName`・`SoccerActName`）と同じです。**表に無い名前は保存を断ります**（`ballMid` のような綴りの違いも）。
 
 ### 既定の作戦 2 種
 
 設定に `tactics` が無い時の表です（1 押し継ぎ型・2 守り重視型）。書き換える時の出発点にできます。そのまま `detail.tactics` に使える JSON を [soccer-default-tactics.json](soccer-default-tactics.json) に置いています（下と同じ中身。`tools/data/sbo-data.mjs import` や `sbo_add` の `records` に貼れる形）。
 
+3 人とも動くように、追い手のほかの 2 人は `hold`（その場で待つ）ではなく **`follow`**（ボールの後ろ・脇へ付いていく）を使います。以前の既定では実際に動くのが 1 人ほどで、残りは持ち場で立っているだけでした。保存済みの設定に古い `tactics`（や `judgeMs` 500・`lineupSec` 10 の明記）があると、省いた時の既定は効かないので、書き換えるか省いてください。
+
 ```json
 [
   {
     "id": 1, "name": "押し継ぎ型",
-    "desc": "追い手と受け手の2人で押し継ぎ、守りの1人はゴール前に残る",
+    "desc": "追い手が押し、受け手が先回りして押し継ぎ、守りの1人はボールの後ろに付いて自陣を守る",
     "roles": ["chaser", "relay", "keeper"],
-    "params": {"chaserX": 4, "chaserY": 65, "relayX": 6, "relayY": 64, "backX": 3, "backY": 66, "keeperX": 1, "keeperY": 65},
+    "params": {"chaserX": 4, "chaserY": 65, "relayX": 6, "relayY": 64, "backX": 3, "backY": 66, "keeperX": 1, "keeperY": 65, "keeperAhead": -3, "keeperOff": 0},
     "rules": [
       {"name": "膠着で押し手を引く", "when": [{"type": "stalemate", "value": 1}], "do": [{"act": "wait"}, {"act": "hold"}, {"act": "hold"}]},
       {"name": "膠着で横へ逃がす", "when": [{"type": "stalemate", "value": 2}], "do": [{"act": "sidePush"}, {"act": "hold"}, {"act": "hold"}]},
-      {"name": "敵が押している自陣", "when": [{"type": "pusherEnemy"}, {"type": "ballOwn"}], "do": [{"act": "pushAround"}, {"act": "waitReturn", "param": "back"}, {"act": "hold"}]},
-      {"name": "敵陣の壁際で押し継ぎ", "when": [{"type": "ballEnemy"}, {"type": "ballWall", "value": 1}, {"type": "pusherOwn"}], "do": [{"act": "pushAround"}, {"act": "receive"}, {"act": "hold"}]},
-      {"name": "受け手が近い", "when": [{"type": "nearest", "role": "relay"}, {"type": "ballEnemy"}], "do": [{"act": "tap"}, {"act": "pushAround"}, {"act": "hold"}]},
-      {"name": "通常", "when": [], "do": [{"act": "pushAround"}, {"act": "switchPush", "param": "relay"}, {"act": "hold"}]}
+      {"name": "敵が押している自陣", "when": [{"type": "pusherEnemy"}, {"type": "ballOwn"}], "do": [{"act": "pushAround"}, {"act": "waitReturn", "param": "back"}, {"act": "follow", "param": "keeper"}]},
+      {"name": "敵陣の壁際で押し継ぎ", "when": [{"type": "ballEnemy"}, {"type": "ballWall", "value": 1}, {"type": "pusherOwn"}], "do": [{"act": "pushAround"}, {"act": "receive"}, {"act": "follow", "param": "keeper"}]},
+      {"name": "受け手が近い", "when": [{"type": "nearest", "role": "relay"}, {"type": "ballEnemy"}], "do": [{"act": "tap"}, {"act": "pushAround"}, {"act": "follow", "param": "keeper"}]},
+      {"name": "通常", "when": [], "do": [{"act": "pushAround"}, {"act": "receive"}, {"act": "follow", "param": "keeper"}]}
     ]
   },
   {
     "id": 2, "name": "守り重視型",
-    "desc": "1人が追い、2人はゴール前と中央に残る",
+    "desc": "追い手が押し、残る2人はボールの後ろに付いて守る",
     "roles": ["chaser", "keeper", "mid"],
-    "params": {"chaserX": 4, "chaserY": 65, "keeperX": 1, "keeperY": 64, "midX": 4, "midY": 66, "waitX": 5, "waitY": 65},
+    "params": {"chaserX": 4, "chaserY": 65, "keeperX": 1, "keeperY": 64, "midX": 4, "midY": 66, "waitX": 5, "waitY": 65, "keeperAhead": -4, "keeperOff": -1, "midAhead": -2, "midOff": 1},
     "rules": [
       {"name": "膠着で押し手を引く", "when": [{"type": "stalemate", "value": 1}], "do": [{"act": "wait"}, {"act": "hold"}, {"act": "hold"}]},
       {"name": "膠着で横へ逃がす", "when": [{"type": "stalemate", "value": 2}], "do": [{"act": "sidePush"}, {"act": "hold"}, {"act": "hold"}]},
       {"name": "負けていて残りわずか", "when": [{"type": "remainLe", "value": 60}, {"type": "diffLe", "value": -1}], "do": [{"act": "pushAround"}, {"act": "hold"}, {"act": "pushAround"}]},
-      {"name": "壁際で戻り球", "when": [{"type": "ballWall"}, {"type": "pusherEnemy"}], "do": [{"act": "waitReturn", "param": "wait"}, {"act": "hold"}, {"act": "hold"}]},
-      {"name": "敵に押されている自陣", "when": [{"type": "ballOwn"}, {"type": "pusherEnemy"}], "do": [{"act": "pushAround"}, {"act": "hold"}, {"act": "cutBack"}]},
-      {"name": "中央", "when": [{"type": "ballCenter", "value": 1}], "do": [{"act": "pushAround"}, {"act": "hold"}, {"act": "tap"}]},
-      {"name": "通常", "when": [], "do": [{"act": "pushAround"}, {"act": "hold"}, {"act": "hold"}]}
+      {"name": "壁際で戻り球", "when": [{"type": "ballWall"}, {"type": "pusherEnemy"}], "do": [{"act": "waitReturn", "param": "wait"}, {"act": "follow", "param": "keeper"}, {"act": "follow", "param": "mid"}]},
+      {"name": "敵に押されている自陣", "when": [{"type": "ballOwn"}, {"type": "pusherEnemy"}], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "cutBack"}]},
+      {"name": "中央", "when": [{"type": "ballCenter", "value": 1}], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "tap"}]},
+      {"name": "通常", "when": [], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "follow", "param": "mid"}]}
     ]
   }
 ]
@@ -319,6 +324,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | `replyEndNg` | いまは中断できません。コートに人がいなくなって、しばらくすると中断できます。 | 中断の条件を満たしていない返事 |
 | `talkExplain` | 近く（{range}マス以内）で話すと、私が聞き取ります。@1「（チーム名）{cmdTactic}（作戦名）」で作戦を変え、… | 受付に話しかけた時のコマンドの説明（400 バイトまで。`@1` 改行などの台詞の制御コードが使える） |
 | `greetPlayer`・`greetEnd` | よろしくお願いします・ありがとうございました | 選手の試合開始・終了のあいさつ（吹き出し） |
+| `cheerBalloon`・`sadBalloon` | 25・26 | ゴールの時に、得点した側の選手（`cheerBalloon`）・失点した側の選手（`sadBalloon`）が出す吹き出しの番号（**数**。0〜99。0＝出さない。25 は笑顔・26 は泣き顔の絵）。番号はクライアントの吹き出し（`COMEFC`）の絵の通し番号（1〜）で、絵が無い番号は出ません。数でも `"25"` のような数字の文字列でも書け、空文字で既定に戻る |
 | `coinHeads`・`coinTails` | 表・裏 | コイントスの目（31 バイトまで） |
 | `coinToss` | コイントス {coin} {first}が先攻です | 試合の始めに受付が言うコイントスの結果 |
 | `helperMark` | （助） | 埋め NPC の名前に付く目印（**20 バイトまで**。`{ }` や前後の空白は不可。チーム名＋A/B/C の後ろに付く） |
@@ -328,7 +334,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | `practiceLeave` | コートに人がいなくなったので、練習試合を終わります。 | 人間が全員コートから出て、練習試合を打ち切った時のお知らせ（システムメッセージ） |
 
 - 返事・あいさつ・コイントスは 200 バイトまで。文の中の `{名前}` は、その場の中身に置き換わります：`{team}`（チーム名。あいさつでは選手のチーム）・`{tactic}`（作戦名）・`{teams}`（設定のチームの一覧）・`{tactics}`（作戦の一覧）・`{coin}`（コインの目）・`{first}`（先攻のチーム名）・`{range}`（聞き取りの距離）・`{cmdTactic}`・`{cmdSheet}`・`{cmdStart}`・`{cmdEnd}`・`{cmdReset}`（今のコマンド語）・`{helperMark}`（今の目印）。練習試合の返事では、さらに `{left}`・`{right}`（左右のチーム名）・`{leftHumans}`・`{rightHumans}`（人間の数）・`{leftNpc}`・`{rightNpc}`（選手 NPC の数）・`{helperNote}`（人数不足の説明）。その場で意味の無い名前は空になります。
-- **検証**（下見の時点で断ります）：知らない項目名・文字列でない値・長さの超過・制御文字・知らない `{名前}`・閉じていない `{`・コマンド語（`cmd*`・`coin*`）に `{ }` や前後の空白・`cmdStart` が `cmdEnd`/`cmdReset` と同じ語・`cmdSheet` が `cmdTactic` と同じ語・`texts` 全体が JSON で 4095 バイトを超える、など。
+- **検証**（下見の時点で断ります）：知らない項目名・文字列でない値（`cheerBalloon`・`sadBalloon` は数または数字の文字列で、0〜99 の整数のみ）・長さの超過・制御文字・知らない `{名前}`・閉じていない `{`・コマンド語（`cmd*`・`coin*`）に `{ }` や前後の空白・`cmdStart` が `cmdEnd`/`cmdReset` と同じ語・`cmdSheet` が `cmdTactic` と同じ語・`texts` 全体が JSON で 4095 バイトを超える、など。
 - 書き方：`texts` に **書いた項目だけ** 変わります。空文字 `""` を書くとその項目が既定に戻り、`"texts": []` で全部が既定に戻ります。
 - 例：`{"texts": {"cmdStart": "キックオフ", "replyStart": "{cmdStart}しますよ！", "coinToss": "{coin}が出ました。{first}から"}}`
 

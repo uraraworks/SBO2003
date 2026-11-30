@@ -47,6 +47,8 @@ enum {
 	SOCCERTUNE_HEAR_RANGE,										/* hearRange：受付が発言を聞き取る距離（マス。縦横の大きい方） */
 	SOCCERTUNE_HELPER_MODE,										/* helperMode：練習試合で人間が足りない側を味方 NPC で埋めるか（0=埋めない・1=埋める。既定 1） */
 	SOCCERTUNE_HELPER_LEAVE_SEC,								/* helperLeaveSec：練習試合で、コートから人間が全員いなくなってから試合を終えるまでの秒数 */
+	SOCCERTUNE_BALL_RETURN_SEC,									/* ballReturnSec：ゴールのあと、選手がボールを押して中央へ戻す動きの上限の秒数（超えたら今までのワープで戻す。0=押し戻さずワープ。既定 12） */
+	SOCCERTUNE_GREET_JITTER_MS,									/* greetJitterMs：あいさつを選手ごとにずらす最大のミリ秒（0=全員一斉。既定 1500） */
 	SOCCERTUNE_MAX
 };
 extern DWORD SoccerConfigTune(int nIndex);																			/* 調整値の今の値（範囲外の番号は 0） */
@@ -74,6 +76,7 @@ extern int  SoccerConfigTextCount(void);																			/* 台詞の項目の
 extern const char *SoccerConfigTextKey(int nIndex);																/* 項目名（範囲外は NULL） */
 extern std::string SoccerConfigTextDefault(const char *pszKey);														/* 既定文（知らない項目名は空） */
 extern std::string SoccerConfigText(const char *pszKey);															/* 今の文（設定で変えていればそれ、無ければ既定。知らない項目名は空） */
+extern int  SoccerConfigTextNum(const char *pszKey);																/* 数の項目（cheerBalloon・sadBalloon。吹き出し番号 0〜99）の今の値（0=出さない。数の項目でなければ 0） */
 extern std::string SoccerTextFormat(const std::string &strTmpl, const std::map<std::string, std::string> &mapVar);	/* {名前} を mapVar で置き換える（無い名前は空） */
 extern std::string SoccerConfigTextF(const char *pszKey, const std::map<std::string, std::string> &mapVar);			/* 今の文を置き換えて返す */
 
