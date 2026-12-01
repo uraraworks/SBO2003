@@ -19,6 +19,7 @@
 #include "common/FallingPuzzle.h"
 #include "common/Pinball.h"
 #include "SboCliPinball.h"
+#include "AdminWindowOld/AdminDlgEtcSubGameEditPinballBoard.h"
 #include "common/Janjan.h"
 #include "common/MazeAttack.h"
 #include "common/MazeTable.h"
@@ -9962,6 +9963,22 @@ void CmdProcHanasu(PWNDINFO pWnd)
 		/* 所持金の窓とメニューを出す（窓は MarketOpen が登録する） */
 		MarketOpen ();
 		pWndTmp = NULL;
+
+	/* ピンボールの盤工房（プレイヤーが盤を作るエディタ）？ 台詞が "@w"。開くのはクライアントだけで、サーバーへは何も送らない（docs/pinball.md の「盤工房」） */
+	} else if (pChar2->pszNpcSpeech[0] == '@' && pChar2->pszNpcSpeech[1] == 'w') {
+		/* コマンドウィンドウを閉じる */
+		int nNo = GetWindowID (g_dwMsgIDCommand);
+		if (nNo >= 0) {
+			EraseWindow ((PWNDINFO)g_WndInfo[nNo]);
+			g_dwMsgIDCommand = 0;
+			g_bDraw = TRUE;
+		}
+		pChar2->byDirection = abyDirectionTbl[pChar->byDirection];
+		if (!ShowDlgPinballPlayerEditor (g_hWndMain)) {
+			pWndTmp = MakeWindowMSG ("盤工房は、パソコンのブラウザで開いてください。@2", FALSE);
+		} else {
+			pWndTmp = NULL;
+		}
 
 	/* 冒険者登録所？ */
 	} else if (pChar2->pszNpcSpeech[0] == '@' && pChar2->pszNpcSpeech[1] == 'a') {

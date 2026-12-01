@@ -44,6 +44,15 @@
  *     読めたら、編集中の形（配置・個数・使う／使わない・物理）を丸ごと置き換える（OK を押すまでサブゲーム情報には書かない）。
  *   ・名前・作者・説明はこの画面に欄が無いので、開いている間だけ覚えて（s_Meta）、書き出す時にそのまま書く（サブゲーム情報には保存しない）。
  *
+ * プレイヤー用（盤工房。ShowDlgPinballPlayerEditor。台詞が @w の NPC に話しかけると開く。docs/pinball.md の「盤工房」）：
+ *   ・同じ編集画面を、別のダイアログ（IDD_PINBALL_PLAYER_BOARD。部品・物理・試し打ち・JSON のボタンは同じ ID で、下に名前・作者・ひとことの欄が付く）で開く。
+ *     管理者用（ShowDlgEtcSubGameEditPinballBoard）の画面・動きは変えない（s_bPlayer の時だけ分かれる）。
+ *   ・サブゲーム情報（g_pSubGameInfo）には一切触れない（読まない・書かない）。サーバーへは何も送らない。台の設定（コイン・球数・得点・座る場所・盤の選択）も出さない。
+ *     始まりは、この端末に残した作りかけ（ini の [PinballBoard] Draft。盤 JSON を 1 行にしたもの）か、無ければ既定の盤。
+ *   ・編集内容は自動で残す：変えるたびに「変わった」印（s_bDirty）を立て、PBB_SAVE_MS ごとのタイマーと、閉じる時に、印があれば書く。
+ *     ブラウザ版は ini が IndexedDB に保存される（W32 互換層。ほかの設定と同じ SboCli.ini）。この端末のブラウザだけに残り、アカウントとは結びつかない。
+ *   ・提案の送り方は無い（次の段階）。盤の持ち出しは「JSON書き出し」。「JSON読み込み」で読んだ盤からの続きができる。
+ *
  * ブラウザ版（W32 互換層）での注意：
  *   ・SetCapture は使わない（互換層ではゲーム画面のマウスがこの窓へ回ってしまう）。ドラッグは WM_MOUSEMOVE の MK_LBUTTON で続きを見る。
  *   ・小窓の中のキー入力は、WS_TABSTOP の付いた自前ウィンドウにだけ WM_KEYDOWN で届く（web/w32_popup_js.inc）。
@@ -57,6 +66,9 @@
 #include "../../../common/PinballBoardJson.h"
 #include "AdminDlgEtcSubGameEditPinball.h"
 #include "AdminDlgEtcSubGameEditPinballBoard.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 /* ========================================================================= */
 /* 定数・構造体の定義														 */
@@ -82,6 +94,11 @@
 #define PBB_TRIAL_MAX_MS	(250)								/* 1 回のタイマーで進める実時間の上限(遅れすぎは捨てる。固定ステップで 30 ステップまで) */
 #define PBB_TRIAL_FLASH_MS	(200)								/* 当たった部品を光らせる時間 */
 #define PBB_TRIAL_LAUNCH_MS	(700)								/* 「打ち出し」ボタンの強さ(↓を押していた時間に直した値) */
+#define PBB_SAVE_TIMER		(2)									/* プレイヤー用：作りかけを自動で残すタイマーの ID */
+#define PBB_SAVE_MS			(1500)								/* プレイヤー用：作りかけを残す間隔(ミリ秒。変わった時だけ書く) */
+#define PBB_INI_SECTION		"PinballBoard"						/* プレイヤー用：作りかけを残す ini の節 */
+#define PBB_INI_KEY			"Draft"								/* 同じくキー（値は盤 JSON を 1 行にしたもの） */
+#define PBB_DRAFT_BUF		(PBJ_MAX_BYTES + 8)					/* 作りかけを読む入れ物（盤 JSON の上限 16 KiB まで） */
 
 enum {
 	PBB_KIND_BUMPER = 0,		/* バンパー（丸） */
@@ -165,7 +182,12 @@ static const int s_anTrialLock[] = {							/* 試し打ち中は使えない編�
 };
 static HWND s_hWndJson = NULL;									/* 盤 JSON の小窓 */
 static int s_nJsonMode = 0;										/* 小窓の使い方（0=書き出し 1=読み込み） */
-static PinballBoardMeta s_Meta;									/* 盤の名前・作者・説明（この画面に欄が無いので、開いている間だけ覚える） */
+static PinballBoardMeta s_Meta;									/* 盤の名前・作者・説明（管理者用はこの画面に欄が無いので開いている間だけ覚える。プレイヤー用は画面の欄と作りかけに入る） */
+static BOOL s_bPlayer = FALSE;									/* プレイヤー用（盤工房）で開いている（サブゲーム情報には触れない） */
+static BOOL s_bDirty = FALSE;									/* プレイヤー用：作りかけに残していない変更がある */
+static std::string s_strOpenMsg;								/* プレイヤー用：開いた時に出す案内（続きからか、既定の盤からか） */
+static std::string s_strMetaErr;								/* プレイヤー用：名前・作者・ひとことが使えない時の理由（空なら問題なし） */
+static PinballGame s_GameChk;									/* プレイヤー用：球がレーンを出られるかの検査に使うゲーム（盤が大きいので static） */
 static const char s_szHelp[] =
 	"クリックで選び、ドラッグで動かす\n"
 	"刻みは 2 ドット（Ctrl で 1 ドット）\n"
@@ -174,6 +196,13 @@ static const char s_szHelp[] =
 	"赤い部品は、すき間が狭いです\n"
 	"点線の灰色は「使わない」部品です\n"
 	"バンパー最大 16・ターゲット最大 12 まで足せます";
+static const char s_szPlayerHelp[] =
+	"クリックで選び、ドラッグで動かす（刻み 2・Ctrl で 1）\n"
+	"カーソルキーで 1 ドット（Shift で 8）\n"
+	"横線は選ぶと両端をつかめる（Ctrl+←→ で右端）\n"
+	"赤い部品＝すき間が狭い／灰色の点線＝使わない\n"
+	"バンパー最大 16・ターゲット最大 12 まで足せます\n"
+	"編集中の盤は自動で保存（この端末）";
 static const char s_szTrialHelp[] =
 	"試し打ち中（部品は動かせません）\n"
 	"X・← ＝ 左フリッパー\n"
@@ -188,6 +217,21 @@ static const char s_szTrialHelp[] =
 /* ========================================================================= */
 void ShowDlgEtcSubGameEditPinballBoard(HWND hWndParent);						/* ダイアログ表示(盤の配置の編集) */
 void CloseDlgEtcSubGameEditPinballBoard(void);									/* ダイアログ終了(盤の配置の編集) */
+BOOL ShowDlgPinballPlayerEditor(HWND hWndParent);								/* ダイアログ表示(プレイヤー用の盤工房。開けない端末（スマホ）なら FALSE) */
+void ClosePinballPlayerEditor(void);											/* ダイアログ終了(プレイヤー用の盤工房。作りかけは残す) */
+static BOOL OpenBoardDlg(HWND hWndParent, int nDlgID);							/* 盤の編集ダイアログを開く(管理者用・プレイヤー用の共通) */
+static void CloseBoardDlg(void);												/* 盤の編集ダイアログを閉じる(共通) */
+static const char *HelpText(void);												/* 編集中に出す使い方 */
+static void DraftIniName(char *pszName);										/* 作りかけを残す ini のファイル名 */
+static void DraftLoad(void);													/* 作りかけを読む(無い・読めない時は既定の盤) */
+static BOOL DraftSave(void);													/* 作りかけを残す */
+static void DraftFlush(void);													/* 変更があれば作りかけを残す */
+static void JsonOneLine(const std::string &strIn, std::string *pstrOut);		/* 盤 JSON の改行・字下げを取って 1 行にする */
+static void MetaFixText(std::string *pstr, int nMaxBytes);						/* 名前などを残せる形にする(制御文字を除き、UTF-8 の境目で切る) */
+static void MetaLoadEdits(void);												/* 名前・作者・ひとことを入力欄へ */
+static void MetaReadEdits(void);												/* 入力欄の名前・作者・ひとことを覚える */
+static void PhysReadSilent(PinballShape *pShape);								/* 入力欄の物理の値を、欄は触らずに pShape へ(範囲に丸める。数でない欄は今の値のまま) */
+static BOOL LaunchOut(const PinballShape &S);									/* 最大の強さで打ち出した球が、レーンを出られるか */
 static LRESULT CALLBACK DlgProc(HWND, UINT, WPARAM, LPARAM);					/* ダイアログ処理 */
 static LRESULT CALLBACK BoardProc(HWND, UINT, WPARAM, LPARAM);					/* 盤のウィンドウの処理 */
 static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam);				/* メッセージハンドラ(WM_INITDIALOG) */
@@ -279,6 +323,47 @@ void ShowDlgEtcSubGameEditPinballBoard(HWND hWndParent)
 	/* 今のサブゲーム情報から盤の形を作る（範囲に丸めた値）。部品の一覧は、その個数に合わせて作る */
 	pInfo = (PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo;
 	PinballInfoToShape (pInfo, &s_Shape);
+	s_bPlayer = FALSE;
+	s_Meta = PinballBoardMeta ();
+	OpenBoardDlg (hWndParent, IDD_ETC_SUBGAME_EDIT_PINBALL_BOARD);
+}
+
+/* ========================================================================= */
+/* 関数名：ShowDlgPinballPlayerEditor										 */
+/* 内容：ダイアログ表示(プレイヤー用の盤工房)								 */
+/*       サブゲーム情報には触れない。この端末の作りかけ（無ければ既定の盤）から始める	 */
+/*       戻り値：開けない端末（ブラウザ版のスマホ表示。小窓を出さない作りなので、画面が隠れず操作もできない）は FALSE	 */
+/*               呼ぶ側が「パソコンで開いてください」と案内する					 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+BOOL ShowDlgPinballPlayerEditor(HWND hWndParent)
+{
+#ifdef __EMSCRIPTEN__
+	/* スマホ表示（body.sbo-pad。web/shell/sbocli.html）では小窓が出ない（#sbo-popups を隠す） */
+	if (EM_ASM_INT({ return document.body.classList.contains('sbo-pad') ? 1 : 0; })) {
+		return FALSE;
+	}
+#endif
+	if (s_hWndDlg) {
+		SetForegroundWindow (s_hWndDlg);
+		return TRUE;
+	}
+	s_bPlayer = TRUE;
+	DraftLoad ();					/* s_Shape・s_Meta・s_strOpenMsg を決める */
+	if (!OpenBoardDlg (hWndParent, IDD_PINBALL_PLAYER_BOARD)) {
+		s_bPlayer = FALSE;
+	}
+	return TRUE;
+}
+
+/* ========================================================================= */
+/* 関数名：OpenBoardDlg														 */
+/* 内容：盤の編集ダイアログを開く（s_Shape・s_Meta・s_bPlayer は呼ぶ側が決めておく）	 */
+/*       管理者用は管理者ウィンドウを閉じるまで触れなくする。プレイヤー用はゲーム画面を止めない	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static BOOL OpenBoardDlg(HWND hWndParent, int nDlgID)
+{
 	BuildParts ();
 
 	s_hWndParent	= hWndParent;
@@ -287,31 +372,61 @@ void ShowDlgEtcSubGameEditPinballBoard(HWND hWndParent)
 	s_bShift		= FALSE;
 	s_bCtrl			= FALSE;
 	s_bTrial		= FALSE;
-	s_Meta = PinballBoardMeta ();
-	s_hWndDlg = CreateDialog (NULL, (LPCTSTR)IDD_ETC_SUBGAME_EDIT_PINBALL_BOARD, hWndParent, (DLGPROC)DlgProc);
+	s_bDirty		= FALSE;
+	s_hWndDlg = CreateDialog (NULL, (LPCTSTR)nDlgID, hWndParent, (DLGPROC)DlgProc);
 	if (s_hWndDlg == NULL) {
-		return;
+		return FALSE;
 	}
 
-	/* 管理者ウィンドウに重ねて出す */
+	/* 親のウィンドウに重ねて出す */
 	if (hWndParent) {
 		RECT rc;
 		GetWindowRect (hWndParent, &rc);
 		SetWindowPos (s_hWndDlg, NULL, rc.left + 24, rc.top + 24, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
 	}
-	/* 閉じるまで管理者ウィンドウは触れない（親のダイアログの OK で編集内容が消えないように） */
-	if (hWndParent) {
+	/* 管理者用：閉じるまで管理者ウィンドウは触れない（親のダイアログの OK で編集内容が消えないように）。
+	   プレイヤー用：親はゲーム画面なので止めない（試し打ちの間も、ゲームの側は動き続ける） */
+	if (hWndParent && !s_bPlayer) {
 		EnableWindow (hWndParent, FALSE);
 	}
 	ShowWindow (s_hWndDlg, SW_SHOW);
+	return TRUE;
 }
 
 /* ========================================================================= */
 /* 関数名：CloseDlgEtcSubGameEditPinballBoard								 */
-/* 内容：ダイアログ終了(盤の配置の編集。編集内容は捨てる)					 */
+/* 内容：ダイアログ終了(管理者用の盤の配置の編集。編集内容は捨てる)			 */
+/*       プレイヤー用の盤工房が開いている時は閉じない（管理者の親ダイアログから呼ばれても影響しない）	 */
 /* 日付：2026/12/01															 */
 /* ========================================================================= */
 void CloseDlgEtcSubGameEditPinballBoard(void)
+{
+	if (s_bPlayer) {
+		return;
+	}
+	CloseBoardDlg ();
+}
+
+/* ========================================================================= */
+/* 関数名：ClosePinballPlayerEditor											 */
+/* 内容：ダイアログ終了(プレイヤー用の盤工房。作りかけは残してから閉じる)	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+void ClosePinballPlayerEditor(void)
+{
+	if (!s_bPlayer) {
+		return;
+	}
+	DraftFlush ();
+	CloseBoardDlg ();
+}
+
+/* ========================================================================= */
+/* 関数名：CloseBoardDlg													 */
+/* 内容：盤の編集ダイアログを閉じる（管理者用・プレイヤー用の共通）			 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void CloseBoardDlg(void)
 {
 	if (s_hWndDlg == NULL) {
 		return;
@@ -321,7 +436,10 @@ void CloseDlgEtcSubGameEditPinballBoard(void)
 		KillTimer (s_hWndDlg, PBB_TRIAL_TIMER);
 		s_bTrial = FALSE;
 	}
-	if (s_hWndParent) {
+	if (s_bPlayer) {
+		KillTimer (s_hWndDlg, PBB_SAVE_TIMER);
+	}
+	if (s_hWndParent && !s_bPlayer) {
 		EnableWindow (s_hWndParent, TRUE);
 	}
 	DestroyWindow (s_hWndDlg);
@@ -329,6 +447,7 @@ void CloseDlgEtcSubGameEditPinballBoard(void)
 	s_hWndParent = NULL;
 	s_hWndBoard = NULL;
 	s_nDrag = PBB_DRAG_NONE;
+	s_bPlayer = FALSE;
 }
 
 /* ========================================================================= */
@@ -346,6 +465,8 @@ static LRESULT CALLBACK DlgProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 	case WM_TIMER:			/* 試し打ち */
 		if (wParam == PBB_TRIAL_TIMER) {
 			TrialTick ();
+		} else if (wParam == PBB_SAVE_TIMER) {
+			DraftFlush ();			/* プレイヤー用：変わっていれば作りかけを残す */
 		}
 		break;
 
@@ -420,11 +541,18 @@ static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 	/* 部品の一覧 */
 	RefreshList ();
 
-	SetDlgItemText (hWnd, IDC_PBB_HELP, s_szHelp);
+	SetDlgItemText (hWnd, IDC_PBB_HELP, HelpText ());
 	EnableWindow (GetDlgItem (hWnd, IDC_PBB_TRIRESET), FALSE);		/* 試し打ちの間だけ使える */
 	EnableWindow (GetDlgItem (hWnd, IDC_PBB_TRILAUNCH), FALSE);
 
+	if (s_bPlayer) {
+		/* プレイヤー用：名前・作者・ひとことを欄へ。案内を出し、作りかけを残すタイマーを始める */
+		MetaLoadEdits ();
+		SetDlgItemText (hWnd, IDC_PBB_PHWARN, s_strOpenMsg.c_str ());
+		SetTimer (hWnd, PBB_SAVE_TIMER, PBB_SAVE_MS, NULL);
+	}
 	Renew (TRUE);
+	s_bDirty = FALSE;				/* 開いただけでは「変わった」ことにしない（Renew が印を立てるので戻す） */
 	return FALSE;
 }
 
@@ -476,17 +604,52 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 			if (ApplyPhys ()) {
 				break;
 			}
+			if (s_bPlayer) {
+				/* プレイヤー用：作りかけを残して閉じる（サブゲーム情報・サーバーには何もしない） */
+				ClosePinballPlayerEditor ();
+				break;
+			}
 			/* 親のサブゲーム情報が今も同じピンボールなら、配置・物理を書き戻す */
 			if (g_pSubGameInfo && g_pSubGameInfo->pInfo && g_pSubGameInfo->byType == SUBGAMEID_PINBALL) {
 				WriteBack ((PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo);
 				ReloadPhysDlgEtcSubGameEditPinball ();		/* 親の入力欄（フリッパーの強さ・反発）を書き戻した値に */
 			}
-			CloseDlgEtcSubGameEditPinballBoard ();
+			CloseBoardDlg ();
 		}
 		break;
 
 	case IDCANCEL:
-		CloseDlgEtcSubGameEditPinballBoard ();
+		if (s_bPlayer) {
+			ClosePinballPlayerEditor ();		/* 閉じるボタン：自動保存しているので、残してから閉じる */
+		} else {
+			CloseBoardDlg ();
+		}
+		break;
+
+	case IDC_PBB_META_NAME:
+	case IDC_PBB_META_AUTHOR:
+	case IDC_PBB_META_DESC:
+		if (s_bPlayer && nCodeNotify == EN_CHANGE && !s_bLoading) {
+			MetaReadEdits ();
+			if (!s_bTrial) {
+				RenewTexts ();
+			}
+		}
+		break;
+
+	case IDC_PBB_PHVAL0:
+	case IDC_PBB_PHVAL1:
+	case IDC_PBB_PHVAL2:
+	case IDC_PBB_PHVAL3:
+	case IDC_PBB_PHVAL4:
+	case IDC_PBB_PHVAL5:
+	case IDC_PBB_PHVAL6:
+	case IDC_PBB_PHVAL7:
+	case IDC_PBB_PHVAL8:
+	case IDC_PBB_PHVAL9:
+		if (s_bPlayer && nCodeNotify == EN_CHANGE && !s_bLoading) {
+			s_bDirty = TRUE;		/* 打ちかけの物理の値も作りかけに残す（残す時に範囲に丸めて読む） */
+		}
 		break;
 
 	case IDC_PBB_LIST:
@@ -1507,6 +1670,7 @@ static void SelectPart(int nPart, BOOL bScroll)
 /* ========================================================================= */
 static void Renew(BOOL bEdits)
 {
+	s_bDirty = TRUE;		/* プレイヤー用：作りかけに残していない変更（管理者用では使わない） */
 	s_Shape.Clamp ();
 	PinballGapCheck (s_Shape, &s_Gap);
 	if (bEdits) {
@@ -1545,6 +1709,18 @@ static void RenewTexts(void)
 		SetDlgItemText (s_hWndDlg, IDC_PBB_STATUS, szTmp);
 	}
 	SetDlgItemText (s_hWndDlg, IDC_PBB_WARN, s_Gap.nBad ? "すき間が狭い部品があります（赤い部品。保存はできます）" : "");
+	if (s_bPlayer) {
+		/* プレイヤー用の注意（下の 1 か所）：名前・作者・ひとことが使えない理由と、球がレーンを出られない盤 */
+		std::string strMsg = s_strMetaErr;
+
+		if (!s_bTrial && !LaunchOut (s_Shape)) {
+			if (!strMsg.empty ()) {
+				strMsg += "\n";
+			}
+			strMsg += "警告：打ち出した球がレーンを出られません（球が出ず、遊べない盤です）。打ち出しの強さ%を上げてください。";
+		}
+		SetDlgItemText (s_hWndDlg, IDC_PBB_META_MSG, strMsg.c_str ());
+	}
 }
 
 /* ========================================================================= */
@@ -1851,19 +2027,279 @@ static BOOL ApplyPhys(void)
 			strcat (szTmp, szOne);
 		}
 	}
+	if (s_bPlayer) {
+		s_bDirty = TRUE;
+		if (!s_bTrial) {
+			RenewTexts ();		/* 物理を変えたので、球がレーンを出られるかの警告を見直す（試し打ちの表示は触らない） */
+		}
+	}
 	if (nBad == 0) {
 		SetDlgItemText (s_hWndDlg, IDC_PBB_PHWARN, "");
 		return FALSE;
 	}
 	LoadPhys ();
 	if (strlen (szTmp) + 40 < sizeof (szTmp)) {
-		strcat (szTmp, "範囲に丸めました。\n（OK でもう一度確定）");
+		strcat (szTmp, s_bPlayer ? "範囲に丸めました。\n（もう一度「保存して閉じる」で確定）" : "範囲に丸めました。\n（OK でもう一度確定）");
 	}
 	SetDlgItemText (s_hWndDlg, IDC_PBB_PHWARN, szTmp);
 	return TRUE;
 }
 
 /* Copyright(C)URARA-works 2026 */
+
+/* ========================================================================= */
+/* プレイヤー用：作りかけの保存・読み込みと、入力欄の補助					 */
+/* ========================================================================= */
+
+/* ========================================================================= */
+/* 関数名：HelpText															 */
+/* 内容：編集中に出す使い方（プレイヤー用は自動保存の案内つき）				 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static const char *HelpText(void)
+{
+	return s_bPlayer ? s_szPlayerHelp : s_szHelp;
+}
+
+/* ========================================================================= */
+/* 関数名：DraftIniName														 */
+/* 内容：作りかけを残す ini のファイル名（ほかの設定と同じ SboCli.ini。ブラウザ版は IndexedDB に残る）	 */
+/*       pszName は MAX_PATH + 1 バイト以上										 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void DraftIniName(char *pszName)
+{
+	ZeroMemory (pszName, MAX_PATH + 1);
+	GetModuleFileName (NULL, pszName, MAX_PATH);
+	if (strlen (pszName) >= 3) {
+		pszName[strlen (pszName) - 3] = 0;
+		strcat (pszName, "ini");
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：JsonOneLine														 */
+/* 内容：盤 JSON（PinballBoardToJson の出力）を 1 行にする。ini の値は 1 行しか持てないため	 */
+/*       改行と、そのあとの字下げの空白を取る。文字列の中に改行は無い（制御文字は使えない）ので、中身は変わらない	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void JsonOneLine(const std::string &strIn, std::string *pstrOut)
+{
+	std::string strOut;
+	size_t i = 0, n = strIn.size ();
+
+	while (i < n) {
+		if (strIn[i] == '\r' || strIn[i] == '\n') {
+			i ++;
+			while (i < n && strIn[i] == ' ') {		/* 行頭の字下げ */
+				i ++;
+			}
+			continue;
+		}
+		strOut += strIn[i];
+		i ++;
+	}
+	*pstrOut = strOut;
+}
+
+/* ========================================================================= */
+/* 関数名：MetaFixText														 */
+/* 内容：名前・作者・ひとことを、作りかけに残せる形にする（制御文字を除き、nMaxBytes を超える分は UTF-8 の境目で切る）	 */
+/*       書き出し（JSON書き出し）は切らずに理由を出す。ここは自動保存で値を落とさず残すための処理	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void MetaFixText(std::string *pstr, int nMaxBytes)
+{
+	std::string strOut;
+	size_t i;
+
+	for (i = 0; i < pstr->size (); i ++) {
+		unsigned char c = (unsigned char)(*pstr)[i];
+		if (c < 0x20 || c == 0x7F) {
+			continue;
+		}
+		strOut += (char)c;
+	}
+	if ((int)strOut.size () > nMaxBytes) {
+		size_t n = (size_t)nMaxBytes;
+
+		while (n > 0 && (((unsigned char)strOut[n]) & 0xC0) == 0x80) {		/* 切る位置が文字の途中なら、その文字ごと落とす */
+			n --;
+		}
+		strOut.resize (n);
+	}
+	*pstr = strOut;
+}
+
+/* ========================================================================= */
+/* 関数名：MetaLoadEdits・MetaReadEdits										 */
+/* 内容：名前・作者・ひとこと（s_Meta）と入力欄の受け渡し					 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void MetaLoadEdits(void)
+{
+	s_bLoading = TRUE;
+	SetDlgItemText (s_hWndDlg, IDC_PBB_META_NAME, s_Meta.strName.c_str ());
+	SetDlgItemText (s_hWndDlg, IDC_PBB_META_AUTHOR, s_Meta.strAuthor.c_str ());
+	SetDlgItemText (s_hWndDlg, IDC_PBB_META_DESC, s_Meta.strDesc.c_str ());
+	s_bLoading = FALSE;
+	s_strMetaErr = "";
+	s_bDirty = TRUE;
+}
+
+static void MetaReadEdits(void)
+{
+	static const int s_anID[3] = { IDC_PBB_META_NAME, IDC_PBB_META_AUTHOR, IDC_PBB_META_DESC };
+	std::string *apStr[3];
+	std::string strJson, strErr;
+	int i;
+
+	apStr[0] = &s_Meta.strName;
+	apStr[1] = &s_Meta.strAuthor;
+	apStr[2] = &s_Meta.strDesc;
+	for (i = 0; i < 3; i ++) {
+		int nLen = GetWindowTextLength (GetDlgItem (s_hWndDlg, s_anID[i]));
+		std::vector<char> aText;
+
+		if (nLen < 0 || nLen > 4096) {		/* 長すぎる貼り付けは中身を見ずに切る（後で長さの注意が出る） */
+			nLen = 4096;
+		}
+		aText.assign (nLen + 1, 0);
+		GetWindowText (GetDlgItem (s_hWndDlg, s_anID[i]), &aText[0], nLen + 1);
+		*apStr[i] = &aText[0];
+	}
+	/* 使えない時（長すぎる・制御文字）の理由。残す時は MetaFixText で切るので値は落ちないが、JSON書き出しは断る */
+	s_strMetaErr = "";
+	if (!PinballBoardToJson (s_Shape, s_Meta, &strJson, &strErr)) {
+		s_strMetaErr = "注意：" + strErr;
+	}
+	s_bDirty = TRUE;
+}
+
+/* ========================================================================= */
+/* 関数名：PhysReadSilent													 */
+/* 内容：入力欄の物理の値を pShape へ（範囲に丸める。数でない欄は今の値のまま）	 */
+/*       ApplyPhys と違って欄・警告は触らない（自動保存のタイマーから呼べる）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void PhysReadSilent(PinballShape *pShape)
+{
+	int i, nNum;
+
+	for (i = 0; i < PBB_PHYS_NUM; i ++) {
+		if (GetNum (IDC_PBB_PHVAL0 + i, &nNum)) {
+			*PhysOf (pShape, i) = PbClampI (nNum, s_aPhys[i].nMin, s_aPhys[i].nMax);
+		}
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：LaunchOut														 */
+/* 内容：最大の強さで打ち出した球が、打ち出しレーンを出られるか（頭の中で動かして確かめる）	 */
+/*       レーンの上まで届かない盤（打ち出しの強さ%が低すぎる・重力が強すぎるなど）は、球が出ず遊べない	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static BOOL LaunchOut(const PinballShape &S)
+{
+	PinballConfig Cfg;
+	PinballShape T = S;
+	int i;
+
+	T.Clamp ();
+	Cfg.SetDefault ();
+	s_GameChk.Start (&Cfg, &T);
+	if (!s_GameChk.Launch (PB_CHARGE_MS)) {
+		return TRUE;				/* 打ち出せない（想定外）時は、警告を出さない */
+	}
+	for (i = 0; i < 1200; i ++) {		/* 1/120 秒 × 1200 ＝ 10 秒 */
+		s_GameChk.Step ();
+		if (s_GameChk.nX < s_GameChk.Tbl.nLaneL - PB_BALL_R) {
+			return TRUE;			/* レーンの仕切りより左（盤の中）へ出た */
+		}
+	}
+	return FALSE;
+}
+
+/* ========================================================================= */
+/* 関数名：DraftLoad														 */
+/* 内容：作りかけを読む（s_Shape・s_Meta・s_strOpenMsg を決める）			 */
+/*       無ければ既定の盤。読めなければ（壊れている・新しい形式）既定の盤にして理由を案内する。	 */
+/*       範囲外の値は範囲に丸めて読む（PBJ_CLAMP）。サブゲーム情報・サーバーは見ない		 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void DraftLoad(void)
+{
+	char szIni[MAX_PATH + 1];
+	std::vector<char> aBuf (PBB_DRAFT_BUF, 0);
+	PinballShape S;
+	PinballBoardMeta M;
+	std::string strErr;
+	std::vector<std::string> aWarn;
+
+	s_Shape.SetDefault ();
+	s_Shape.Clamp ();
+	s_Meta = PinballBoardMeta ();
+	s_strOpenMsg = "既定の盤から\n始めました。\n編集内容は自動で\n保存されます。";
+
+	DraftIniName (szIni);
+	GetPrivateProfileString (PBB_INI_SECTION, PBB_INI_KEY, "", &aBuf[0], PBB_DRAFT_BUF - 1, szIni);
+	if (aBuf[0] == 0) {
+		return;
+	}
+	if (!PinballBoardFromJson (&aBuf[0], strlen (&aBuf[0]), PBJ_CLAMP | PBJ_GAP_WARN, &S, &M, &strErr, &aWarn)) {
+		s_strOpenMsg = "前の作りかけを\n読めなかったので、\n既定の盤から\n始めました。";
+		return;
+	}
+	s_Shape = S;
+	s_Meta = M;
+	s_strOpenMsg = "前の続きから\n始めました。\n";
+	if (!M.strName.empty ()) {
+		s_strOpenMsg += "「" + M.strName + "」\n";
+	}
+	s_strOpenMsg += "編集内容は自動で\n保存されます。";
+}
+
+/* ========================================================================= */
+/* 関数名：DraftSave														 */
+/* 内容：作りかけを残す（盤 JSON を 1 行にして ini へ。1 件だけ。上書き）		 */
+/*       打ちかけの物理の欄は範囲に丸めて含める。名前などは MetaFixText で残せる形に	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static BOOL DraftSave(void)
+{
+	char szIni[MAX_PATH + 1];
+	PinballShape S = s_Shape;
+	PinballBoardMeta M = s_Meta;
+	std::string strJson, strLine, strErr;
+
+	PhysReadSilent (&S);
+	S.Clamp ();
+	MetaFixText (&M.strName, PBJ_NAME_MAX);
+	MetaFixText (&M.strAuthor, PBJ_NAME_MAX);
+	MetaFixText (&M.strDesc, PBJ_DESC_MAX);
+	if (!PinballBoardToJson (S, M, &strJson, &strErr)) {
+		return FALSE;			/* 想定外（名前の見えない文字など）。印は残すので、次の機会にもう一度試す */
+	}
+	JsonOneLine (strJson, &strLine);
+	DraftIniName (szIni);
+	if (!WritePrivateProfileString (PBB_INI_SECTION, PBB_INI_KEY, strLine.c_str (), szIni)) {
+		return FALSE;
+	}
+	s_bDirty = FALSE;
+	return TRUE;
+}
+
+/* ========================================================================= */
+/* 関数名：DraftFlush														 */
+/* 内容：プレイヤー用で、残していない変更があれば作りかけを残す（タイマー・閉じる時）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void DraftFlush(void)
+{
+	if (s_bPlayer && s_bDirty && s_hWndDlg) {
+		DraftSave ();
+	}
+}
 
 /* ========================================================================= */
 /* 関数名：TrialToggle														 */
@@ -1931,7 +2367,7 @@ static void TrialStop(void)
 	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_TRIRESET), FALSE);
 	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_TRILAUNCH), FALSE);
 	SetDlgItemText (s_hWndDlg, IDC_PBB_TRIAL, "試し打ち");
-	SetDlgItemText (s_hWndDlg, IDC_PBB_HELP, s_szHelp);
+	SetDlgItemText (s_hWndDlg, IDC_PBB_HELP, HelpText ());
 	Renew (TRUE);						/* 選択・座標欄・足す／消すボタン・警告を編集の状態に戻して再描画 */
 }
 
@@ -1947,8 +2383,8 @@ static void TrialRestart(void)
 	ApplyPhys ();						/* 物理の欄を範囲に丸めて取り込む（警告は欄の横に出る） */
 	s_Shape.Clamp ();
 	Cfg.SetDefault ();
-	if (g_pSubGameInfo && g_pSubGameInfo->pInfo && g_pSubGameInfo->byType == SUBGAMEID_PINBALL) {
-		PinballInfoToConfig ((PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo, &Cfg);		/* 得点・ボールセーブは開いているサブゲーム情報のもの */
+	if (!s_bPlayer && g_pSubGameInfo && g_pSubGameInfo->pInfo && g_pSubGameInfo->byType == SUBGAMEID_PINBALL) {
+		PinballInfoToConfig ((PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo, &Cfg);		/* 得点・ボールセーブは開いているサブゲーム情報のもの（プレイヤー用はサブゲーム情報を見ない＝既定） */
 	}
 	s_Game.Start (&Cfg, &s_Shape);
 	TrialReleaseKeys ();
@@ -2257,7 +2693,11 @@ static BOOL OnJsonInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 		std::string strJson, strErr;
 
 		SetWindowText (hWnd, "盤の JSON（書き出し）");
-		SetDlgItemText (hWnd, IDC_PBJ_HELP, "今編集している盤を JSON にしました。枠の中をクリックして Ctrl+A（全選択）→ Ctrl+C でコピーしてください（ブラウザ版にはクリップボードへ直接書く機能が無いため）。名前・作者・説明は読み込んだ値のままです（直す時は JSON の name・author・description を書き換えて、読み込み直してください）。");
+		if (s_bPlayer) {
+			SetDlgItemText (hWnd, IDC_PBJ_HELP, "今編集している盤を JSON にしました。枠の中をクリックして Ctrl+A（全選択）→ Ctrl+C でコピーしてください（ブラウザ版にはクリップボードへ直接書く機能が無いため）。名前・作者・ひとことは、盤工房の下の欄の値です。");
+		} else {
+			SetDlgItemText (hWnd, IDC_PBJ_HELP, "今編集している盤を JSON にしました。枠の中をクリックして Ctrl+A（全選択）→ Ctrl+C でコピーしてください（ブラウザ版にはクリップボードへ直接書く機能が無いため）。名前・作者・説明は読み込んだ値のままです（直す時は JSON の name・author・description を書き換えて、読み込み直してください）。");
+		}
 		ShowWindow (GetDlgItem (hWnd, IDC_PBJ_LOAD), SW_HIDE);
 		if (PinballBoardToJson (s_Shape, s_Meta, &strJson, &strErr)) {
 #ifdef _WIN32
@@ -2277,7 +2717,11 @@ static BOOL OnJsonInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 		}
 	} else {
 		SetWindowText (hWnd, "盤の JSON（読み込み）");
-		SetDlgItemText (hWnd, IDC_PBJ_HELP, "盤の JSON を枠の中に貼り付けて（Ctrl+V）「読み込む」を押してください。範囲外・個数超過・形式の違いは理由を出して何も変えません。すき間が狭い所は読み込んだあと赤く出ます。読み込んだ内容は、OK を押すまでサブゲーム情報には書かれません。");
+		if (s_bPlayer) {
+			SetDlgItemText (hWnd, IDC_PBJ_HELP, "盤の JSON を枠の中に貼り付けて（Ctrl+V）「読み込む」を押してください。範囲外・個数超過・形式の違いは理由を出して何も変えません。すき間が狭い所は読み込んだあと赤く出ます。読み込むと、今編集している盤は置き換わります（その盤からの続きになります）。");
+		} else {
+			SetDlgItemText (hWnd, IDC_PBJ_HELP, "盤の JSON を枠の中に貼り付けて（Ctrl+V）「読み込む」を押してください。範囲外・個数超過・形式の違いは理由を出して何も変えません。すき間が狭い所は読み込んだあと赤く出ます。読み込んだ内容は、OK を押すまでサブゲーム情報には書かれません。");
+		}
 		SetDlgItemText (hWnd, IDC_PBJ_MSG, "");
 	}
 	return TRUE;
@@ -2342,10 +2786,13 @@ static void JsonLoad(void)
 	s_nDrag = PBB_DRAG_NONE;
 	BuildParts ();
 	LoadPhys ();
+	if (s_bPlayer) {
+		MetaLoadEdits ();			/* 名前・作者・ひとことの欄も読んだ値に */
+	}
 	CloseJsonDlg ();
 	RefreshList ();
 	Renew (TRUE);
-	strMsg = "盤の JSON を読み込みました（OK を押すまでサブゲーム情報には書かれません）";
+	strMsg = s_bPlayer ? "盤の JSON を読み込みました（編集中の盤を置き換えました。この盤からの続きを自動で保存します）" : "盤の JSON を読み込みました（OK を押すまでサブゲーム情報には書かれません）";
 	if (!M.strName.empty ()) {
 		strMsg += "\n名前：" + M.strName;
 	}
