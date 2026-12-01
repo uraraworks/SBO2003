@@ -10370,6 +10370,9 @@ void RecvDataProcSUBGAMEINFO(PBYTE pData, DWORD dwDataSize)
 
 			if (s_dwRecvSize >= sizeof (CMDPARA_DATA1) + sizeof (SUBGAME_JANJANINFOSAVE)) {
 				CopyMemory (pJanjan, pRecv + 1, sizeof (SUBGAME_JANJANINFO));
+			} else if (s_dwRecvSize >= sizeof (CMDPARA_DATA1) + offsetof (SUBGAME_JANJANINFOSAVE, byRoleCount)) {
+				/* 役表より前の管理者ウィンドウ：役表を知らないので、前の項目だけ写し、役表は今のまま残す */
+				CopyMemory (pJanjan, pRecv + 1, offsetof (SUBGAME_JANJANINFOSAVE, byRoleCount));
 			} else {
 				JanjanInfoSetDefault (pJanjan);
 			}

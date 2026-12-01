@@ -69,12 +69,15 @@ typedef struct _JANPARAM {
 	int		nCoinCount;						/* 必要な枚数（0=無料） */
 	int		nStrength;						/* CPU の強さ（1〜3） */
 	int		nWaitSec;						/* 参加募集の待ち時間（秒） */
+	BYTE		byRoleCount;				/* 役表の行の数（サブゲーム情報の byRoleCount。丸めた後の値。旧形式の台詞は 0） */
+	JANJANROLE	aRole[JANJAN_ROLE_MAX];		/* 役表（局を始める時に Janjan.h の役表にして局に入れる。クライアントへは JANSTATE_ROLES で送る） */
 } JANPARAM;
 
 /* 状態を送ってある人 */
 typedef struct _JANWATCH {
 	DWORD				dwChar;				/* キャラのテーブルID */
 	DWORD				dwPID;				/* プレイヤーID */
+	DWORD				dwRoleSent;			/* 最後に送った役表の印（RoleHash。0=役表なし・送っていない。変わった時だけ JANSTATE_ROLES を送る） */
 	BOOL				bSent;				/* 最後に送った内容を持っているか */
 	CMDPARA_JANSTATE	Last;				/* 最後に送った内容（dwLimitMs は 0 にして持つ。同じ内容を送り直さないための比べ用） */
 } JANWATCH;
@@ -142,8 +145,12 @@ static void ParseParam(LPCSTR pszSpeech, JANPARAM *pParam)
 		pParam->nCoinCount	= Info.byTicketNum;
 		pParam->nStrength	= Info.byCpuLevel;
 		pParam->nWaitSec	= Info.wWaitSec;
+		pParam->byRoleCount	= Info.byRoleCount;
+		memcpy (pParam->aRole, Info.aRole, sizeof (pParam->aRole));
 		return;
 	}
+	pParam->byRoleCount	= 0;
+	memset (pParam->aRole, 0, sizeof (pParam->aRole));
 	JanjanParseSpeech (pszSpeech, anVal);
 	pParam->wCoinItem	= ((anVal[0] < 0) || (anVal[0] > 65535)) ? 0 : (WORD)anVal[0];
 	pParam->nCoinCount	= (anVal[1] < 0) ? 0 : (anVal[1] > 99) ? 99 : anVal[1];
@@ -371,6 +378,23 @@ static int HostSeat(const JANTABLE &Table)
 	return nBest;
 }
 
+/* 役表の印（役表が空なら 0。中身が変わると変わる。FNV-1a）。受取人ごとに「送った役表」を覚えて、変わった時だけ送る */
+static DWORD RoleHash(const JANPARAM &Param)
+{
+	DWORD dw = 2166136261u;
+	const BYTE *p = (const BYTE *)Param.aRole;
+	size_t i, n = (size_t)Param.byRoleCount * sizeof (JANJANROLE);
+
+	if (Param.byRoleCount == 0) {
+		return 0;
+	}
+	dw = (dw ^ Param.byRoleCount) * 16777619u;
+	for (i = 0; i < n; i ++) {
+		dw = (dw ^ p[i]) * 16777619u;
+	}
+	return dw ? dw : 1;
+}
+
 /* 席 s の人間が今、できる操作（JAN_CAN_*）と、組そろいの選び方（aGumi。最大 JAN_GUMI_WIRE）を調べる */
 static BYTE CanAct(const JANTABLE &Table, int s, int *pnGumi, BYTE aGumi[JAN_GUMI_WIRE][2])
 {
@@ -390,7 +414,7 @@ static BYTE CanAct(const JANTABLE &Table, int s, int *pnGumi, BYTE aGumi[JAN_GUM
 			by |= JAN_CAN_TSUMO;
 		}
 	} else if ((Table.nStep == JANSTEP_CLAIM) && Table.abClaimAsk[s] && !Table.abClaimDone[s]) {
-		int aOut[JANJAN_GROUP_SIZE * JANJAN_GROUP_SIZE][2];
+		int aOut[JANJAN_OPTION_MAX][2];
 
 		if (JanjanCanRon (g, s)) {
 			by |= JAN_CAN_RON;
@@ -398,7 +422,7 @@ static BYTE CanAct(const JANTABLE &Table, int s, int *pnGumi, BYTE aGumi[JAN_GUM
 		if (JanjanCanSoroi (g, s)) {
 			by |= JAN_CAN_SOROI;
 		}
-		n = JanjanGumiOptions (g, s, aOut, JANJAN_GROUP_SIZE * JANJAN_GROUP_SIZE);
+		n = JanjanGumiOptions (g, s, aOut, JANJAN_OPTION_MAX);
 		if (n > 0) {
 			by |= JAN_CAN_GUMI;
 			*pnGumi = (n > JAN_GUMI_WIRE) ? JAN_GUMI_WIRE : n;
@@ -536,6 +560,12 @@ static void BuildState(const JANTABLE &Table, PCHARINFO pRecv, BOOL bNone, CMDPA
 	pOut->byResult = (BYTE)g.nResult;
 	pOut->byWinner = (BYTE)((g.nWinner < 0) ? 0 : g.nWinner);
 	pOut->byWinHow = (BYTE)g.nWinHow;
+	if (g.nResult == JANJAN_RESULT_WIN) {
+		pOut->wWinPoint = (WORD)g.nWinPoint;
+		for (s = 0; s < 3; s ++) {
+			pOut->abyWinRole[s] = (BYTE)((g.anWinRole[s] >= 0) ? g.anWinRole[s] + 1 : 0);
+		}
+	}
 	pOut->byLastSeat = (BYTE)g.nLastSeat;
 	if (g.bLastLive || ((g.nResult == JANJAN_RESULT_WIN) && (g.nWinHow == JANJAN_HOW_RON))) {
 		pOut->byLastTile = (BYTE)g.nLastTile;			/* 続行中は鳴き・ロンの対象の牌。ロンで終わった時は上がり牌 */
@@ -557,6 +587,27 @@ static void BuildState(const JANTABLE &Table, PCHARINFO pRecv, BOOL bNone, CMDPA
 	}
 }
 
+/* 役表を、変わった時だけ送る（状態を送った後に呼ぶ。クライアントは状態があって初めて役表を覚える）。消す時は印を戻す */
+static void SendRolesTo(const JANTABLE &Table, PCHARINFO pChar, JANWATCH &w, BOOL bNone)
+{
+	CMDPARA_JANROLES Roles;
+	DWORD dwHash = bNone ? 0 : RoleHash (Table.Param);
+
+	if (dwHash == w.dwRoleSent) {
+		return;
+	}
+	w.dwRoleSent = dwHash;
+	if (bNone) {
+		return;						/* NONE でクライアントが卓ごと捨てる */
+	}
+	memset (&Roles, 0, sizeof (Roles));
+	Roles.dwNpc = Table.dwNpc;
+	Roles.byKind = JANSTATE_ROLES;
+	Roles.byRoleNum = Table.Param.byRoleCount;
+	memcpy (Roles.aRole, Table.Param.aRole, sizeof (Roles.aRole));
+	SendCmdJANSTATE (pChar->pID, (PBYTE)&Roles, sizeof (Roles));
+}
+
 /* 1 人に送る。前に送った内容と同じ（待ち残りの違いだけ）なら送らない */
 static void SendStateTo(const JANTABLE &Table, PCHARINFO pChar, JANWATCH &w, BOOL bNone)
 {
@@ -566,11 +617,13 @@ static void SendStateTo(const JANTABLE &Table, PCHARINFO pChar, JANWATCH &w, BOO
 	Cmp = St;
 	Cmp.dwLimitMs = 0;
 	if (w.bSent && (memcmp (&w.Last, &Cmp, sizeof (Cmp)) == 0)) {
+		SendRolesTo (Table, pChar, w, bNone);
 		return;
 	}
 	w.Last = Cmp;
 	w.bSent = TRUE;
 	SendCmdJANSTATE (pChar->pID, (PBYTE)&St, sizeof (St));
+	SendRolesTo (Table, pChar, w, bNone);
 }
 
 /* 卓の状態を、送ってある全員に送る（受取人ごとに作る）。pSkip には送らない */
@@ -746,12 +799,29 @@ static void EndRound(int nTable)
 {
 	JANTABLE &Table = s_aTable[nTable];
 	const JanjanGame &g = Table.Game;
-	char szMsg[96];
+	char szMsg[256];
 
 	Table.nMode = JANMODE_OVER;
 	Table.dwNext = g_dwTime + JAN_OVER_MS;
 	if ((g.nResult == JANJAN_RESULT_WIN) && (g.nWinner >= 0) && (g.nWinner < JANJAN_SEATS)) {
 		sprintf (szMsg, "%sの上がり！", Table.aszName[g.nWinner]);
+		if (g.anWinRole[0] >= 0) {
+			/* 役表の組で上がった時は、役の名前と点数を添える（役表が無い・役の組が無い上がりは今まで通りの文） */
+			char szRole[160];
+			int i, nName = 0;
+
+			szRole[0] = '\0';
+			for (i = 0; i < JANJAN_WINSETS; i ++) {
+				int r = g.anWinRole[i];
+				if ((r < 0) || (r >= (int)Table.Param.byRoleCount) || (nName >= 3)) {
+					continue;
+				}
+				strcat (szRole, (nName > 0) ? "＋" : "");
+				strncat (szRole, Table.Param.aRole[r].szName[0] ? Table.Param.aRole[r].szName : "特別な組", sizeof (Table.Param.aRole[r].szName));
+				nName ++;
+			}
+			sprintf (szMsg + strlen (szMsg), "（%s %d点）", szRole, g.nWinPoint);
+		}
 	} else {
 		strcpy (szMsg, "流局");
 	}
@@ -1033,6 +1103,12 @@ static void StartGame(int nTable)
 	SetNames (Table);
 	ZeroMemory (&Table.Game, sizeof (Table.Game));
 	JanjanStart (Table.Game, dwSeed);
+	{
+		JanjanRoles Roles;
+
+		JanjanRolesFromInfo (&Table.Param, &Roles);
+		JanjanSetRoles (Table.Game, &Roles);		/* この局の役表（募集を始めた時の設定。局の間は変わらない） */
+	}
 	Table.nMode = JANMODE_PLAY;
 	Table.nStep = JANSTEP_DEAL;						/* 配牌の演出（裏→表）。終わるまで手番を進めない */
 	Table.dwNext = g_dwTime + JAN_DEAL_MS;
@@ -1274,8 +1350,8 @@ void JanKey(PCHARINFO pChar, BYTE byAct, BYTE byParam)
 			break;
 		case JAN_ACT_GUMI:
 			{
-				int aOut[JANJAN_GROUP_SIZE * JANJAN_GROUP_SIZE][2];
-				int n = JanjanGumiOptions (g, s, aOut, JANJAN_GROUP_SIZE * JANJAN_GROUP_SIZE);
+				int aOut[JANJAN_OPTION_MAX][2];
+				int n = JanjanGumiOptions (g, s, aOut, JANJAN_OPTION_MAX);
 
 				if ((int)byParam >= n || (int)byParam >= JAN_GUMI_WIRE) {
 					return;
