@@ -30,6 +30,7 @@
 #include "../common/FallingPuzzle.h"
 #include "../common/PinballInfo.h"
 #include "../common/PinballGap.h"
+#include "../common/PinballBoardJson.h"
 #include "../common/Janjan.h"
 #include "SboSvrMarket.h"
 #include "SboSvrMapSwapEdit.h"
@@ -2458,10 +2459,10 @@ static const DATAFIELD s_aFieldSgPinball[] = {
 	FLDP(awTargetX2,	"ターゲットの右端x",	PBP_TX2, "個数ぶんの配列（awTargetX1 と同じ長さ）。横線の右端の x。8〜139。左端より小さければ入れ替わる。既定 [44,82,120,44,82,120]"),
 	FLDP(awTargetY,	"ターゲットのy",		PBP_TY, "個数ぶんの配列（awTargetX1 と同じ長さ）。盤の上端からのドット。20〜388。既定 [354,354,354,150,150,150]。壁・ほかの的との狭いすき間は、配列を指定した時に断られる"),
 	FLDA(SUBGAME_PINBALLINFO, awAimX1,		"狙い的の左端x",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。狙い的（フリッパーから狙って、バンパーを通らずに当てられる中段の的。当てると倒れ、フリッパーで打ち返すたびに起き上がる）の横線の左端の x。8〜139。0=左・1=右。既定 [30,90]（ランプの出口の真上）。盤が低い設定（PB_H）の時は使わない"),
-	FLDA(SUBGAME_PINBALLINFO, awAimX2,		"狙い的の右端x",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。横線の右端の x。8〜139。左端より小さければ入れ替わる。既定 [70,130]"),
+	FLDA(SUBGAME_PINBALLINFO, awAimX2,		"狙い的の右端x",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。横線の右端の x。8〜139。左端より小さければ入れ替わる。既定 [70,127]"),
 	FLDA(SUBGAME_PINBALLINFO, awAimY,		"狙い的のy",			FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。盤の上端からのドット。20〜388。既定 [224,224]。得点はターゲットの得点（wScoreTarget）の 2 倍（既定 600）。ターゲット全部のボーナスには数えない"),
-	FLDA(SUBGAME_PINBALLINFO, awRampX1,		"ランプの入口の左端x",	FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。ランプ（壁ぎわの入口に球の中心が入ると、決まった時間のあと盤の中ほどの出口から決まった速さで球が飛び出す仕掛け。入っている間は球が止まって見えず、重力・衝突・フリッパーも止まる）の入口（横線）の左端の x。8〜139。0=左・1=右。既定 [8,124]。球の中心が横線から縦に球の半径（5 ドット）以内で、横が両端の間にあると入る。入ると得点（ターゲットの得点 wScoreTarget の 5/3 倍。既定 500）が入る。盤が低い設定（PB_H）の時は使わない。物理の版 5"),
-	FLDA(SUBGAME_PINBALLINFO, awRampX2,		"ランプの入口の右端x",	FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。入口の右端の x。8〜139（打ち出しレーンの仕切りの手前まで）。左端より小さければ入れ替わる。既定 [36,139]"),
+	FLDA(SUBGAME_PINBALLINFO, awRampX1,		"ランプの入口の左端x",	FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。ランプ（壁ぎわの入口に球の中心が入ると、決まった時間のあと盤の中ほどの出口から決まった速さで球が飛び出す仕掛け。入っている間は球が止まって見えず、重力・衝突・フリッパーも止まる）の入口（横線）の左端の x。8〜139。0=左・1=右。既定 [8,94]。球の中心が横線から縦に球の半径（5 ドット）以内で、横が両端の間にあると入る。入ると得点（ターゲットの得点 wScoreTarget の 5/3 倍。既定 500）が入る。盤が低い設定（PB_H）の時は使わない。物理の版 5"),
+	FLDA(SUBGAME_PINBALLINFO, awRampX2,		"ランプの入口の右端x",	FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。入口の右端の x。8〜139（打ち出しレーンの仕切りの手前まで）。左端より小さければ入れ替わる。既定 [53,139]"),
 	FLDA(SUBGAME_PINBALLINFO, awRampY,		"ランプの入口のy",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。入口の盤の上端からのドット。20〜388。既定 [330,330]"),
 	FLDA(SUBGAME_PINBALLINFO, awRampOx,		"ランプの出口のx",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。出口（球が出る点）の x。15〜132。既定 [50,110]。入ってから 40 ステップ（約 0.33 秒）後に、入口の位置から出口へ球が移って出口の速さで動き出す"),
 	FLDA(SUBGAME_PINBALLINFO, awRampOy,		"ランプの出口のy",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。出口の盤の上端からのドット。20〜388。既定 [250,250]。狙い的（既定 y=224）の少し下"),
@@ -2811,7 +2812,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 				const DATAFIELD *paField = SubGameFields(t, &nCount);
 				if (paField == NULL) continue;		/* 空き番号は出さない */
 				if (t > SUBGAMEID_BOMB) out += ",";
-				out += "\"" + JsonNum(t) + "\":" + FieldSchemaJson(paField, nCount);
+				std::string strFields = FieldSchemaJson(paField, nCount);
+				if (t == SUBGAMEID_PINBALL) {
+					strFields.insert(strFields.size() - 1, ",{\"name\":\"boardJson\",\"label\":\"盤の JSON（書くだけ）\",\"type\":\"string\",\"multiline\":true,\"note\":\"盤の配置と物理を盤 JSON（形式は docs/pinball-board-json.md。{\\\"format\\\":\\\"sbo-pinball-board\\\",\\\"version\\\":1,...}）の文字列で丸ごと指定する（書くだけ。読む時は /api/data/pinball/board）。物理・バンパー・ターゲット・狙い的・ランプ・使わない部品（dwPartsOff）を決め、JSON で省いた項目は既定値（今のままではない）。同じ項目（wGravity〜wVMax・dwPartsOff・awBumperX など）と同時には指定できない。球数・得点・盤の位置・絵などは含まれず、別の項目で指定するか今のまま。名前・作者・説明は検査だけで保存しない。範囲外・個数超過・形式違い・すき間・重なりは断る\"}");
+				}
+				out += "\"" + JsonNum(t) + "\":" + strFields;
 			}
 			/* サッカー（9）は入れ子の設定なので項目表ではなく説明で返す（詳しくは docs/soccer.md・docs/ai-data.md） */
 			out += ",\"9\":[{\"name\":\"court\",\"type\":\"object\",\"label\":\"コート\",\"note\":\"mapId・x1,y1,x2,y2（床の範囲）・goalY1,goalY2・ballX,ballY・gateX,gateY（入口）・spawnY,spawnX0,spawnX1（登場場所）・scoreY（得点板NPCの行）。変えたい項目だけでよい\"}"
@@ -3165,6 +3170,30 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataPuzzleRecords()
  * ピンボールのハイスコアと連勝記録（docs/pinball.md）。読むだけ。形は落ち物パズルの SboWebDataPuzzleRecords と同じ
  *   scores … ハイスコア（ひとり練習のゲームオーバー時の得点）、streaks … 連勝記録（対戦の連勝数）、max … 残す件数
  */
+/* ピンボールの台（subGame の byType 6）の盤の配置・物理を、盤 JSON（docs/pinball-board-json.md）で返す（読むだけ）。
+   {"ok":true,"id":N,"boardJson":"…盤 JSON の文字列…"}。名前・作者・説明は空（サブゲーム情報に欄が無い。選べる盤の名前は台の szBoardName1〜8）。
+   書く時は subGame の detail.boardJson */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataPinballBoard(int nID)
+{
+	if (nID < 0 || nID >= g_aSubaGameInfo.GetSize() || g_aSubaGameInfo[nID] == NULL) {
+		s_strResult = "{\"ok\":false,\"error\":\"その番号の subGame はありません\"}";
+	} else if (g_aSubaGameInfo[nID]->byType != SUBGAMEID_PINBALL || g_aSubaGameInfo[nID]->pInfo == NULL) {
+		s_strResult = "{\"ok\":false,\"error\":\"その subGame はピンボール（byType 6）ではありません\"}";
+	} else {
+		PinballShape S;
+		PinballBoardMeta M;
+		std::string strJson, strErr;
+
+		PinballInfoToShape((const SUBGAME_PINBALLINFO *)g_aSubaGameInfo[nID]->pInfo, &S);
+		if (PinballBoardToJson(S, M, &strJson, &strErr)) {
+			s_strResult = "{\"ok\":true,\"id\":" + JsonNum(nID) + ",\"boardJson\":" + JsonStr(strJson.c_str()) + "}";
+		} else {
+			s_strResult = "{\"ok\":false,\"error\":" + JsonStr(strErr.c_str()) + "}";
+		}
+	}
+	return s_strResult.c_str();
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataPinballRecords()
 {
 	s_strResult = "{\"scores\":" + PuzzleRecordJson(g_PinballScoreRec, "score") + ",\"streaks\":" + PuzzleRecordJson(g_PinballStreakRec, "streak") +
@@ -5217,6 +5246,42 @@ static bool ApplyPinballParts(BYTE *pBase, const JVal &chg, std::string &strErr)
 	return true;
 }
 
+/* ピンボールの detail.boardJson（盤 JSON の文字列。形式は docs/pinball-board-json.md）を、作業用のサブゲーム情報の盤の形に展開する。
+   物理・バンパー・ターゲット・狙い的・ランプ・使わない部品（dwPartsOff）は盤 JSON が丸ごと決める（JSON で省いた項目は既定値。「省くと今のまま」ではない）ので、
+   同じ項目を detail に別に書いたら断る。球数・得点などの運用の項目・絵（byArt）は盤 JSON に無いので、ほかの detail の項目か今のまま。
+   名前・作者・説明はサブゲーム情報に欄が無いので読んで検査するだけ（捨てる）。厳密に検査する（範囲外・個数・型・すき間・重なりを断る） */
+static bool ApplyPinballBoardJson(BYTE *pBase, const JVal &chg, std::string &strErr)
+{
+	static const char *s_apszShapeKeys[] = {
+		"wGravity", "wEWall", "wEArch", "wETarget", "wEBumper", "wEFlipper", "wBumperKick", "wFlipPower", "wLaunchPct", "wVMax", "dwPartsOff",
+		"awBumperX", "awBumperY", "awTargetX1", "awTargetX2", "awTargetY", "awAimX1", "awAimX2", "awAimY",
+		"awRampX1", "awRampX2", "awRampY", "awRampOx", "awRampOy", "asRampVx", "asRampVy", NULL };
+	const JVal *p = chg.Get("boardJson");
+	PinballShape S;
+	PinballBoardMeta M;
+	std::string strE;
+
+	if (p == NULL) {
+		return true;
+	}
+	if (p->t != JVal::STR) {
+		strErr = "detail.boardJson は盤 JSON の文字列で指定してください（{\"format\":\"sbo-pinball-board\",\"version\":1,...} を文字列にしたもの）";
+		return false;
+	}
+	for (int i = 0; s_apszShapeKeys[i]; i ++) {
+		if (chg.Get(s_apszShapeKeys[i])) {
+			strErr = std::string("detail.boardJson と detail.") + s_apszShapeKeys[i] + " は同時に指定できません（盤の形・物理は boardJson が丸ごと決めます）";
+			return false;
+		}
+	}
+	if (!PinballBoardFromJson(p->s.data(), p->s.size(), 0, &S, &M, &strE)) {
+		strErr = "detail.boardJson: " + strE;
+		return false;
+	}
+	PinballInfoFromShape((SUBGAME_PINBALLINFO *)pBase, S);
+	return true;
+}
+
 /* 配置のすき間・重なり・壁へのめり込み（管理者ウィンドウの盤の編集の赤い警告と同じ基準：common/PinballGap.h）。バンパー・ターゲットの配列を指定した時だけ呼ぶ */
 static bool CheckPinballGap(const SUBGAME_PINBALLINFO *p, std::string &strErr)
 {
@@ -5538,7 +5603,8 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 			return false;
 		}
 		static const char *apszSgExtra[] = { "events", "parts", NULL };
-		if (nTypeNew != SUBGAMEID_SOCCER && !CheckKnownKeys(*pDetail, paField, nCount, (nTypeNew == SUBGAMEID_SUGOROKU) ? apszSgExtra : NULL, strErr)) {
+		static const char *apszPbExtra[] = { "boardJson", NULL };
+		if (nTypeNew != SUBGAMEID_SOCCER && !CheckKnownKeys(*pDetail, paField, nCount, (nTypeNew == SUBGAMEID_SUGOROKU) ? apszSgExtra : (nTypeNew == SUBGAMEID_PINBALL) ? apszPbExtra : NULL, strErr)) {
 			return false;
 		}
 		/* events・parts は土地取り（byRule=2）の時だけ（events は START 1 件。判定は更新後の byRule で下で行う） */
@@ -5579,6 +5645,9 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 		}
 	} else if (pDetail && !ApplyFields(&aWork[0], paField, nCount, *pDetail, strErr, "detail.")) {
 		return false;
+	}
+	if (nTypeNew == SUBGAMEID_PINBALL && pDetail && !ApplyPinballBoardJson(&aWork[0], *pDetail, strErr)) {
+		return false;		/* 盤 JSON（detail.boardJson）の展開。ほかの項目（球数・得点など）を当てた後に、盤の形・物理を丸ごと書く */
 	}
 	std::vector<SUGOROKUEVENTINFO> aLandEv;
 	bool bLandEv = false;		/* 土地取りの events を書く */
