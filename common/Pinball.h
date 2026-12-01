@@ -66,10 +66,13 @@
 #define PB_SCORE_TARGET		(300)		/* 既定：ターゲットの得点 */
 #define PB_SCORE_BONUS		(1000)		/* 既定：ターゲットを全部倒した時のボーナス */
 #define PB_BALLS_MAX		(9)			/* 球数の上限（帯に並べて描ける数） */
-#define PB_PHYSICS_VER		(6)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
+#define PB_PHYSICS_VER		(7)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
 #define PB_CFG_MS_MAX		(60000)		/* ボールセーブ・コンボの時間の上限(ミリ秒) */
 #define PB_CFG_SCORE_MAX	(60000)		/* 得点の設定の上限 */
-#define PB_STALL_MS			(5000)		/* 球がほとんど動かないままこの時間たつと、軽く弾いて救う */
+#define PB_STALL_MS			(5000)		/* 球がほとんど動かないままこの時間たつと、軽く弾いて救う（フリッパーを押している間の、盤の下側の球は数えない。版 7） */
+#define PB_STALL_VX			(160)		/* 止まった球を救う弾きの横の速さ（盤の真ん中へ向かう向き。上向きは -320 固定。版 7 で dwStep の偶奇をやめた） */
+#define PB_FLIP_FRIC		(1)			/* フリッパーの面の摩擦：当たるたびに、面に沿った相対速度をこの値/256（約 2.3 ％）だけ減らす。版 7。Reflect は面に沿った速度を一切減らさないので、これが無いと球が氷のように滑る */
+#define PB_FLIP_FRIC_MAXS	(64)		/* 摩擦は、面そのものの速さがこれ未満（休んでいる・上げて止まっているフリッパー）の時だけ。振っている最中の打ち返し（ランプ・狙い的を狙う打ち方）の物理は変えない */
 #define PB_TRAP_MS			(8000)		/* 球の動いた範囲の縦か横のどちらかが PB_TRAP_BOX 未満のまま、フリッパーで打ち返されもせずこの時間たつと「はまり」とみて、決まった向きに弾いて抜けさせる */
 #define PB_TRAP_BOX			(40 * PB_FP)	/* はまりとみる範囲（球が通った外接四角の縦か横がこれ未満。横に長く往復していても、高さがこれ未満なら止まり扱い。縦も同じ） */
 #define PB_TRAP_VX			(240)		/* はまりを抜けさせる弾きの横の速さ（盤の真ん中へ向かう向き。1 ステップあたり） */
@@ -1017,9 +1020,24 @@ inline int PinballGame::CollideFlipper(const PinballTable &T, int bRight, int nP
 	nX = qx + (int)((long long)nNx * rr / PB_NORM);
 	nY = qy + (int)((long long)nNy * rr / PB_NORM);
 	{
-		int nVxBefore = nVx, nVyBefore = nVy;
+		/* 面に対する相対法線速度（負＝面に向かっている）。付け根で静止している球は重力ぶんしか無く PB_REST_V 未満なので、
+		   「打ち返した」とは数えない（版 7。以前は速度が変わったかどうかで決めていたので、静止ホールド中に毎ステップ返っていた）。
+		   フリッパーを振って球を押した・勢いよく落ちてきた時は、相対法線速度が大きいので返る */
+		long long vn = (((long long)nVx - sx) * nNx + ((long long)nVy - sy) * nNy) / PB_NORM;
+		long long rvx, rvy, vt;
+
 		Reflect (nNx, nNy, T.Shape.nEFlipper, sx, sy);
-		return (nVx != nVxBefore) || (nVy != nVyBefore);
+		/* 面の摩擦：面に沿った相対速度を少し減らす（版 7）。面に垂直な成分は Reflect が決めたまま */
+		if ((long long)sx * sx + (long long)sy * sy < (long long)PB_FLIP_FRIC_MAXS * PB_FLIP_FRIC_MAXS) {
+			rvx = (long long)nVx - sx;
+			rvy = (long long)nVy - sy;
+			vt = (rvx * nNx + rvy * nNy) / PB_NORM;		/* 法線成分 */
+			rvx -= vt * nNx / PB_NORM;						/* 残りが面に沿った成分 */
+			rvy -= vt * nNy / PB_NORM;
+			nVx -= (int)(rvx * PB_FLIP_FRIC / 256);
+			nVy -= (int)(rvy * PB_FLIP_FRIC / 256);
+		}
+		return (-vn >= PB_REST_V);
 	}
 }
 
@@ -1173,15 +1191,18 @@ inline int PinballGame::Step(void)
 		bRampOk = 1;		/* 打ち返した球は、反射するまでランプの入口に入れる */
 		nTargetMask &= T.TargetBits ();		/* 狙い的は、フリッパーで打ち返すたびに起き上がる（打ち直すたびにまた狙える） */
 	}
-	/* ほとんど動かない状態が続いたら救う（レーン以外） */
+	/* ほとんど動かない状態が続いたら救う（レーン以外）。
+	   フリッパーを押している間に、盤の下側（PB_DIAG_TOP より下）で止まっている球は、付け根で受けて止めている正当な状態なので数えない（数え直す。版 7）。
+	   押していない置き去りの球は、今までどおり救う。弾く向きは、球が盤の左半分なら右へ・右半分なら左へ（盤の真ん中へ向かう。はまりの救済と同じ） */
 	{
 		long long v2 = (long long)nVx * nVx + (long long)nVy * nVy;
-		if ((v2 < 24 * 24) && (nX < T.nLaneL)) {
+		int bHeld = (bHoldL || bHoldR) && (nY >= PbY (PB_DIAG_TOP));
+		if ((v2 < 24 * 24) && (nX < T.nLaneL) && !bHeld) {
 			nStall ++;
 			if (nStall >= PB_STALL_MS * PB_STEP_HZ / 1000) {
 				nStall = 0;
 				nVy = -320;
-				nVx = (dwStep & 1) ? 160 : -160;
+				nVx = (nX < PbX (PB_W) / 2) ? PB_STALL_VX : -PB_STALL_VX;
 				nEv |= PB_EV_STALL;
 			}
 		} else {
