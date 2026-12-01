@@ -490,7 +490,7 @@ BOOL DrawMenuBar(HWND hWnd)
 /* 小窓の操作（JavaScript から呼ばれる）										 */
 /* ------------------------------------------------------------------------- */
 /* マウス（座標はそのウィンドウのクライアント座標）
-   nType 0:移動 1:押した 2:離した 3:ダブルクリック  nButton 0:左 2:右 */
+   nType 0:移動 1:押した 2:離した 3:ダブルクリック  nButton 0:左 2:右  nButtons 1:左 2:右 4:Shift 8:Ctrl（押している間） */
 extern "C" EMSCRIPTEN_KEEPALIVE void W32JsOnWndMouse(int nHtmlID, int nType, int nButton, int nButtons, int x, int y)
 {
 	W32Wnd *p = W32FindWndByHtmlID(nHtmlID);
@@ -500,6 +500,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void W32JsOnWndMouse(int nHtmlID, int nType, int
 	WPARAM wKey = 0;
 	if (nButtons & 1)	wKey |= MK_LBUTTON;
 	if (nButtons & 2)	wKey |= MK_RBUTTON;
+	if (nButtons & 4)	wKey |= MK_SHIFT;
+	if (nButtons & 8)	wKey |= MK_CONTROL;
 	UINT uMsg = WM_MOUSEMOVE;
 	if (nType == 1) {
 		uMsg = (nButton == 2) ? WM_RBUTTONDOWN : WM_LBUTTONDOWN;

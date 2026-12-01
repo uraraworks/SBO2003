@@ -2336,6 +2336,9 @@ void SendCmdSUBGAMEINFO(int nNo)
 		}
 		break;
 
+	case SUBGAMEID_PINBALL:		/* ピンボール（盤の配置も含めて、そのまま送る。サーバーが範囲に丸める） */
+		CopyMemory (pData + sizeof (CMDPARA_DATA1), g_pSubGameInfo->pInfo, sizeof (SUBGAME_PINBALLINFOSAVE));
+		break;
 	case SUBGAMEID_JANJAN:		/* SBOじゃん */
 		CopyMemory (pData + sizeof (CMDPARA_DATA1), g_pSubGameInfo->pInfo, sizeof (SUBGAME_JANJANINFOSAVE));
 		break;
