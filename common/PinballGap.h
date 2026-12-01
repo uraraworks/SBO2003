@@ -13,6 +13,7 @@
  *   ・ランプの出口：球が出てくる点なので、球（半径 PB_BALL_R）が壁・的・バンパーに重ならないこと
  *   ・ランプの入口は壁でも的でもない（通り抜ける入口）ので、検査しない
  *   ・使わない部品（PinballShape::dwOff）は盤に無いものとして、検査の対象からも、ほかの部品の相手からも外す（警告も出ない）
+ *   ・個数を減らして使わなくなった枠（バンパー nBumpers 個・ターゲット nTargets 個の外）も、盤に無いものとして外す。足した分（バンパー 9〜・ターゲット 6〜）も同じ基準で見る
  * 位置は設計座標（ドット）。中では固定小数点（PB_FP）で計算する。
  */
 
@@ -24,8 +25,8 @@
 #define PBGAP_WIDE			(2 * PB_BALL_R + PB_FP)	/* 球が詰まらない広さ（これより広い） */
 
 struct PinballGapResult {
-	int		abBumper[PB_SHAPE_BUMPERS];		/* 1=すき間が狭い（赤く描く） */
-	int		abTarget[PB_SHAPE_TARGETS];
+	int		abBumper[PB_SHAPE_BUMPERS_MAX];	/* 1=すき間が狭い（赤く描く）。配列の番号は PinballShape::aBumperX と同じ（枠） */
+	int		abTarget[PB_SHAPE_TARGETS_MAX];
 	int		abAim[PB_SHAPE_AIMS];
 	int		abRampOut[PB_SHAPE_RAMPS];		/* ランプの出口（入口は検査しない） */
 	int		nBad;							/* 狭い部品の数 */
@@ -69,21 +70,22 @@ static inline void PinballGapCheck(const PinballShape &S, PinballGapResult *pR)
 {
 	/* 部品を並べた表：種類 0=バンパー 1=的（ターゲット・狙い的） 2=ランプの出口 */
 	struct Item { int nKind; int *pFlag; int x1, y1, x2, y2; };
-	/* 形の番号（バンパー 0〜8・ターゲット 0〜5・狙い的 0〜1・ランプ 0〜1）の部品が使わない指定か */
+	/* 形の番号（狙い的 0〜1・ランプ 0〜1）の部品が使わない指定か。バンパー・ターゲットは PinballTable::BumperOff・TargetOff で見る */
 	#define PBG_OFF(nBase, i)	(((S.dwOff >> ((nBase) + (i))) & 1u) != 0)
-	Item aItem[PB_SHAPE_BUMPERS + PB_SHAPE_TARGETS + PB_SHAPE_AIMS + PB_SHAPE_RAMPS];
+	Item aItem[PB_SHAPE_BUMPERS_MAX + PB_SHAPE_TARGETS_MAX + PB_SHAPE_AIMS + PB_SHAPE_RAMPS];
 	int nItem = 0, i, j;
 	PinballTable T (&S);
 
 	memset (pR, 0, sizeof (*pR));
-	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
-		if (PBG_OFF (PB_OFF_BUMPER0, i)) continue;
+	for (i = 0; i < T.Shape.nBumpers; i ++) {		/* 並びの i 番目（配列の番号は枠） */
+		int nSlot = PbBumperSlot (i);
+		if (T.BumperOff (i)) continue;
 		Item &a = aItem[nItem ++];
-		a.nKind = 0; a.pFlag = &pR->abBumper[i];
-		a.x1 = a.x2 = PbX (S.aBumperX[i]); a.y1 = a.y2 = PbY (S.aBumperY[i]);
+		a.nKind = 0; a.pFlag = &pR->abBumper[nSlot];
+		a.x1 = a.x2 = PbX (S.aBumperX[nSlot]); a.y1 = a.y2 = PbY (S.aBumperY[nSlot]);
 	}
-	for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
-		if (PBG_OFF (PB_OFF_TARGET0, i)) continue;
+	for (i = 0; i < T.Shape.nTargets; i ++) {
+		if (T.TargetOff (i)) continue;
 		Item &a = aItem[nItem ++];
 		a.nKind = 1; a.pFlag = &pR->abTarget[i];
 		a.x1 = PbX (S.aTargetX1[i]); a.x2 = PbX (S.aTargetX2[i]); a.y1 = a.y2 = PbY (S.aTargetY[i]);
@@ -178,4 +180,81 @@ static inline void PinballGapCheck(const PinballShape &S, PinballGapResult *pR)
 		}
 	}
 	#undef PBG_OFF
+}
+
+/* 候補の部品（バンパー: 中心 (x,y)・ターゲット: 横線 (x1,y)-(x2,y)）から、ほかの部品・壁・アーチまでの一番近いすき間（固定小数点。縁と縁の間）。広いほど余裕がある */
+static inline long long PbgClearance(const PinballShape &S, int nKind, int nSelf, int x1, int x2, int y)
+{
+	PinballTable T (&S);
+	const int aA[4] = { PbX (x1), PbY (y), PbX (x2), PbY (y) };
+	const int nRad = (nKind == 0) ? PB_BUMPER_R : PB_TARGET_R;
+	long long nMin = 1LL << 40, nGap;
+	int j;
+
+	for (j = 0; j < T.nSeg; j ++) {			/* 壁・ターゲット・狙い的 */
+		const PBSEG &W = T.aSeg[j];
+		const int aW[4] = { W.x1, W.y1, W.x2, W.y2 };
+
+		if (T.SegOff (W.nTarget)) continue;
+		if (nKind == 1 && W.nTarget == PbTargetSlot (nSelf)) continue;		/* 自分自身 */
+		nGap = PbgSegSeg (aA, aW) - nRad - ((W.nTarget >= 0) ? PB_TARGET_R : 0);
+		if (nGap < nMin) nMin = nGap;
+	}
+	for (j = 0; j < T.Shape.nBumpers; j ++) {	/* バンパー */
+		if (T.BumperOff (j)) continue;
+		if (nKind == 0 && PbBumperSlot (j) == nSelf) continue;
+		nGap = PbgSegPoint (aA[0], aA[1], aA[2], aA[3], T.aBumper[j].x, T.aBumper[j].y) - nRad - PB_BUMPER_R;
+		if (nGap < nMin) nMin = nGap;
+	}
+	{	/* アーチ（中心より上の部分） */
+		int k;
+		for (k = 0; k < 2; k ++) {
+			long long dx = aA[k * 2] - T.nArchCx, dy = aA[k * 2 + 1] - T.nArchCy;
+			if (aA[k * 2 + 1] - nRad >= T.nArchCy) continue;
+			nGap = (long long)T.nArchR - (long long)PbIsqrt ((unsigned long long)(dx * dx + dy * dy)) - nRad;
+			if (nGap < nMin) nMin = nGap;
+		}
+	}
+	return nMin;
+}
+
+/* 部品（nKind: 0=バンパー・1=ターゲット）を 1 つ足せる場所を探して *pnX・*pnY（設計座標。ターゲットは左端 x。横線の長さは PBGAP_TARGET_LEN）に返す。
+   4 ドット刻みの候補のうち、足してもほかの部品の警告が増えず、足した部品自身も警告されない場所で、ほかの部品・壁から一番離れた（余裕のある）所を選ぶ
+   （上から順・左から順の最初の場所だと、上の隅に寄せ集まって球が出てこなくなるため）。個数が上限・場所が無ければ 0。
+   管理者ウィンドウの「バンパーを足す」「ターゲットを足す」とテストが使う */
+#define PBGAP_TARGET_LEN	(16)		/* 足すターゲットの横線の長さ（既定のターゲットと同じ 16 ドット） */
+static inline int PinballGapFindFree(const PinballShape &S, int nKind, int *pnX, int *pnY)
+{
+	PinballShape Base = S;
+	PinballGapResult R0, R;
+	int x, y, nXMin, nXMax, bFound = 0;
+	long long nBest = -(1LL << 40);
+
+	Base.Clamp ();
+	PinballGapCheck (Base, &R0);
+	nXMin = (nKind == 0) ? PB_SH_BX_MIN : PB_SH_TX_MIN;
+	nXMax = (nKind == 0) ? PB_SH_BX_MAX : PB_SH_TX_MAX - PBGAP_TARGET_LEN;
+	for (y = PB_SH_Y_MIN; y <= PB_SH_Y_MAX; y += 4) {
+		for (x = nXMin; x <= nXMax; x += 4) {
+			PinballShape T = Base;
+			int nNew, bOwn;
+
+			nNew = (nKind == 0) ? T.AddBumper (x, y) : T.AddTarget (x, x + PBGAP_TARGET_LEN, y);
+			if (nNew < 0) {
+				return 0;		/* 個数が上限 */
+			}
+			PinballGapCheck (T, &R);
+			bOwn = (nKind == 0) ? R.abBumper[nNew] : R.abTarget[nNew];
+			if (!bOwn && R.nBad <= R0.nBad) {
+				long long nClear = PbgClearance (Base, nKind, -1, x, (nKind == 0) ? x : x + PBGAP_TARGET_LEN, y);
+				if (!bFound || nClear > nBest) {
+					nBest = nClear;
+					*pnX = x;
+					*pnY = y;
+					bFound = 1;
+				}
+			}
+		}
+	}
+	return bFound;
 }

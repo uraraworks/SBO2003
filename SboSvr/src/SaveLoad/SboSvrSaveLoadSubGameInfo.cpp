@@ -2639,6 +2639,13 @@ static const PINBALLFIELD s_aPinballField[] = {
 	PBFIELD (asRampVx),
 	PBFIELD (asRampVy),
 	PBFIELD (dwPartsOff),		/* 使わない部品（版 7） */
+	PBFIELD (byBumperCount),	/* 部品の個数（版 8） */
+	PBFIELD (byTargetCount),
+	PBFIELD (awBumperXEx),		/* 足したバンパー・ターゲットの配置（版 8） */
+	PBFIELD (awBumperYEx),
+	PBFIELD (awTargetX1Ex),
+	PBFIELD (awTargetX2Ex),
+	PBFIELD (awTargetYEx),
 	PBFIELD (byBoardCount),		/* 選べる盤（版 4） */
 	PBFIELD (awBoardInfo),
 	PBFIELD (aszBoardName),

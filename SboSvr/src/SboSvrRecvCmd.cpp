@@ -10352,6 +10352,9 @@ void RecvDataProcSUBGAMEINFO(PBYTE pData, DWORD dwDataSize)
 
 			if (s_dwRecvSize >= sizeof (CMDPARA_DATA1) + sizeof (SUBGAME_PINBALLINFOSAVE)) {
 				CopyMemory (pPinball, pPinballRecv, sizeof (SUBGAME_PINBALLINFOSAVE));
+			} else if (s_dwRecvSize >= sizeof (CMDPARA_DATA1) + offsetof (SUBGAME_PINBALLINFOSAVE, byBumperCount)) {
+				/* 版 8 より前の管理者ウィンドウ：部品の個数・足した部品を知らないので、前の項目（使わない部品まで）を写し、個数・足した部品は今のまま残す */
+				CopyMemory (pPinball, pPinballRecv, offsetof (SUBGAME_PINBALLINFOSAVE, byBumperCount));
 			} else if (s_dwRecvSize >= sizeof (CMDPARA_DATA1) + offsetof (SUBGAME_PINBALLINFOSAVE, dwPartsOff)) {
 				/* 版 7 より前の管理者ウィンドウ：使わない部品を知らないので、前の項目（ランプまで）を写し、使わない部品は今のまま残す */
 				CopyMemory (pPinball, pPinballRecv, offsetof (SUBGAME_PINBALLINFOSAVE, dwPartsOff));

@@ -307,6 +307,7 @@ typedef struct _PINBALLREPFILE {
 	DWORD		adwAim[PBR_AIM_INTS];									/* 狙い的の配置（物理の版 3 から。古いファイルには列が無く 0） */
 	DWORD		adwRamp[PBR_RAMP_INTS];									/* ランプの配置（物理の版 5 から。古いファイルには列が無く 0。出口の速さは負もあるので DWORD に入れた int のビットのまま） */
 	DWORD		adwOff[PBR_OFF_INTS];									/* 使わない部品のビット（古いファイルには列が無く 0＝全部使う） */
+	DWORD		adwParts[PBR_PARTS_INTS];								/* 部品の個数と足した部品（古いファイルには列が無く 0＝既定の個数。個数は +1 して入れてある） */
 	DWORD		dwKeyCount;												/* 入力の数 */
 	BYTE		abyKey[PBR_KEY_MAX * PBREPFILE_KEYBYTES];				/* 入力の記録 */
 } PINBALLREPFILE;
@@ -325,6 +326,7 @@ static const COLINFO s_aPinballRepCol[] = {
 	COLS(PINBALLREPFILE, adwAim,		COL_U32ARR, PBR_AIM_INTS),
 	COLS(PINBALLREPFILE, adwRamp,		COL_U32ARR, PBR_RAMP_INTS),
 	COLS(PINBALLREPFILE, adwOff,		COL_U32ARR, PBR_OFF_INTS),
+	COLS(PINBALLREPFILE, adwParts,	COL_U32ARR, PBR_PARTS_INTS),
 	COL (PINBALLREPFILE, dwKeyCount,	COL_U32),
 	COLS(PINBALLREPFILE, abyKey,		COL_U8ARR, PBR_KEY_MAX * PBREPFILE_KEYBYTES),
 };
@@ -359,7 +361,7 @@ BOOL SavePinballReplay(void)
 	for (i = 0; i < nCount; i ++) {
 		const PinballReplayData &D = g_aPinballReplay[i];
 		PINBALLREPFILE *p = &aData[i];
-		int anCfg[PBR_CFG_INTS], anShape[PBR_SHAPE_INTS], anAim[PBR_AIM_INTS], anRamp[PBR_RAMP_INTS], anOff[PBR_OFF_INTS];
+		int anCfg[PBR_CFG_INTS], anShape[PBR_SHAPE_INTS], anAim[PBR_AIM_INTS], anRamp[PBR_RAMP_INTS], anOff[PBR_OFF_INTS], anParts[PBR_PARTS_INTS];
 
 		p->dwPhysVer = (DWORD)D.nPhysVer;
 		p->byGame = (BYTE)D.nGame;
@@ -390,6 +392,10 @@ BOOL SavePinballReplay(void)
 		D.OffToInts (anOff);
 		for (j = 0; j < PBR_OFF_INTS; j ++) {
 			p->adwOff[j] = (DWORD)anOff[j];
+		}
+		D.PartsToInts (anParts);
+		for (j = 0; j < PBR_PARTS_INTS; j ++) {
+			p->adwParts[j] = (DWORD)anParts[j];
 		}
 		p->dwKeyCount = (DWORD)D.aKey.size ();
 		if (p->dwKeyCount > PBR_KEY_MAX) {
@@ -429,7 +435,7 @@ BOOL LoadPinballReplay(void)
 	for (i = 0; i < nCount; i ++) {
 		const PINBALLREPFILE *p = (const PINBALLREPFILE *)&aData[sizeof (PINBALLREPFILE) * i];
 		PinballReplayData D;
-		int anCfg[PBR_CFG_INTS], anShape[PBR_SHAPE_INTS], anAim[PBR_AIM_INTS], anRamp[PBR_RAMP_INTS], anOff[PBR_OFF_INTS];
+		int anCfg[PBR_CFG_INTS], anShape[PBR_SHAPE_INTS], anAim[PBR_AIM_INTS], anRamp[PBR_RAMP_INTS], anOff[PBR_OFF_INTS], anParts[PBR_PARTS_INTS];
 		DWORD dwKeys = p->dwKeyCount, dwPrev = 0;
 		BOOL bOK = TRUE;
 
@@ -466,6 +472,10 @@ BOOL LoadPinballReplay(void)
 			anOff[j] = (int)p->adwOff[j];
 		}
 		D.OffFromInts (anOff);
+		for (j = 0; j < PBR_PARTS_INTS; j ++) {
+			anParts[j] = (int)p->adwParts[j];
+		}
+		D.PartsFromInts (anParts);		/* 個数・足した部品（使わない部品のビットは、この個数で丸め直す） */
 		for (j = 0; j < (int)dwKeys; j ++) {
 			const BYTE *pb = &p->abyKey[j * PBREPFILE_KEYBYTES];
 			PinballReplayKey k;
