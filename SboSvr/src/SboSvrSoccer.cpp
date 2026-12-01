@@ -2777,17 +2777,19 @@ static std::string PracticeReply(void)
 }
 
 /* ---- 受付に話しかけた時のメニュー ----
-   話しかけると、説明（texts.talkExplain。@n でページごとに入力待ち）→ 選択メニューを出す。選択肢は「はい・いいえ」しか無いので、
-   試合開始 → 指示書の登録を開く → もう一度聞く、の順に聞き、最後も「いいえ」ならやめる（何もしない）。
-   （落ち物パズルのリプレイのメニューと同じ作り。クライアントは変えない。答えは SoccerReceptionAnswer） */
+   話しかけると、問い（texts.talkMenuAsk）と一緒に項目メニュー（試合を始める・指示書の登録・発言コマンドの説明・やめる）を出す。
+   台詞の末尾に「@m」を置き、その後ろに項目名を改行（\n）区切りで並べる（クライアントが項目の窓にする）。
+   答え（CMD_TALKANSWER の byData）は選んだ番号（0 始まり）。「やめる」と B キャンセルはクライアントが何も送らず閉じる。
+   答えは SoccerReceptionAnswer（受付から 2 マス以内・同じ空間・60 秒以内のものだけ）。 */
 enum {
-	TALKSTEP_START = 0,											/* 試合を始めますか */
-	TALKSTEP_SHEET,												/* 指示書の登録ページを開きますか */
-	TALKSTEP_AGAIN												/* もう一度説明を聞きますか（いいえ＝やめる） */
+	TALKMENU_START = 0,											/* 試合を始める */
+	TALKMENU_SHEET,												/* 指示書の登録（登録ページを開かせる） */
+	TALKMENU_EXPLAIN,											/* 発言コマンドの説明（texts.talkExplain をページ送りで出す） */
+	TALKMENU_QUIT,												/* やめる（クライアントは送らない。来ても何もしない） */
+	TALKMENU_COUNT
 };
 struct TalkAsk {
 	DWORD	dwNpc;												/* 話しかけた受付のテーブルID */
-	int		nStep;												/* 今聞いていること（TALKSTEP_*） */
 	DWORD	dwTime;												/* 問いを出した時刻 */
 };
 static std::map<DWORD, TalkAsk> s_mapTalkAsk;					/* 話しかけた人のテーブルID → 問い */
@@ -2804,29 +2806,33 @@ static void SendReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc, const std::string
 	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, strMsg.c_str ());
 }
 
-/* 説明のあとに選択メニューの問い（nStep 番目）を付けて送る。bExplain=FALSE なら問いだけ */
-static void SendTalkMenu(PCHARINFO pChar, PCHARINFO pNpc, int nStep, BOOL bExplain)
+/* 問いと項目メニュー（「問い@m項目1\n項目2\n項目3\n項目4」）を送る。答えを待つ記録も付ける */
+static void SendTalkMenu(PCHARINFO pChar, PCHARINFO pNpc)
 {
-	static const char *const apszKey[] = { "talkMenuStart", "talkMenuSheet", "talkMenuAgain" };
-	std::string strExplain, strMsg;
+	static const char *const apszKey[TALKMENU_COUNT] = { "talkMenuItemStart", "talkMenuItemSheet", "talkMenuItemExplain", "talkMenuItemQuit" };
+	std::string strMsg = SoccerConfigTextF ("talkMenuAsk", TextVars ()) + "@m";
 	TalkAsk Ask;
+	int i;
 
-	if (bExplain) {
-		strExplain = SoccerConfigTextF ("talkExplain", TextVars ());
-		while ((strExplain.size () >= 2) && (strExplain[strExplain.size () - 2] == '@') &&
-			   ((strExplain[strExplain.size () - 1] == '0') || (strExplain[strExplain.size () - 1] == '2') || (strExplain[strExplain.size () - 1] == 'n'))) {
-			strExplain.resize (strExplain.size () - 2);			/* 末尾の入力待ち・改ページの印は、問いが続くのでここで付け直す */
-		}
-		if (!strExplain.empty ()) {
-			strMsg = strExplain + "@n";							/* 説明の最後のページも、キーを押してから問いへ */
-		}
+	for (i = 0; i < TALKMENU_COUNT; i ++) {
+		strMsg += std::string (i ? "\n" : "") + SoccerConfigText (apszKey[i]);
 	}
-	strMsg += SoccerConfigTextF (apszKey[nStep], TextVars ()) + "@y";
 	Ask.dwNpc = pNpc->dwTblID;
-	Ask.nStep = nStep;
 	Ask.dwTime = timeGetTime ();
 	s_mapTalkAsk[pChar->dwTblID] = Ask;
 	SendReceptionTalk (pChar, pNpc, strMsg);
+}
+
+/* 「発言コマンドの説明」：texts.talkExplain をページ送り（@n）で出し、最後のページもキーを押してから閉じる */
+static void SendTalkExplain(PCHARINFO pChar, PCHARINFO pNpc)
+{
+	std::string strExplain = SoccerConfigTextF ("talkExplain", TextVars ());
+
+	while ((strExplain.size () >= 2) && (strExplain[strExplain.size () - 2] == '@') &&
+		   ((strExplain[strExplain.size () - 1] == '0') || (strExplain[strExplain.size () - 1] == '2') || (strExplain[strExplain.size () - 1] == 'n'))) {
+		strExplain.resize (strExplain.size () - 2);				/* 末尾の入力待ち・改ページの印は付け直す */
+	}
+	SendReceptionTalk (pChar, pNpc, strExplain + "@2");
 }
 
 /* 試合を始めて、結果の台詞を返す（従来の「話しかけると始まる」処理。始められなければ理由） */
@@ -2874,14 +2880,14 @@ void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
 	}
 	s_mapTalkAsk.erase (pChar->dwTblID);
 	if (g_Match.nState == SOCCERSTATE_IDLE) {
-		SendTalkMenu (pChar, pNpc, TALKSTEP_START, TRUE);			/* 試合が無い：説明 → メニュー（ここでは始めない） */
+		SendTalkMenu (pChar, pNpc);									/* 試合が無い：問いと項目メニュー（ここでは始めない） */
 		return;
 	}
 	/* 試合中：従来どおり（NPC だけの試合は片付け・人のいる試合は中断の案内） */
 	SendReceptionTalk (pChar, pNpc, StartAndReply (pNpc) + "@2");
 }
 
-BOOL SoccerReceptionAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
+BOOL SoccerReceptionAnswer(PCHARINFO pChar, DWORD dwNpcTblID, int nNo)
 {
 	std::map<DWORD, TalkAsk>::iterator it;
 	TalkAsk Ask;
@@ -2896,7 +2902,7 @@ BOOL SoccerReceptionAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
 	}
 	Ask = it->second;
 	s_mapTalkAsk.erase (it);
-	/* 時間切れ・離れた・受付でなくなった答えは、黙って捨てる */
+	/* 時間切れ・離れた・受付でなくなった答え、範囲外の番号は、黙って捨てる */
 	if (((DWORD)(timeGetTime () - Ask.dwTime) > (DWORD)TALK_ASK_TIMEOUT) || (dwNpcTblID >= (DWORD)g_aCharInfo.GetSize ())) {
 		return TRUE;
 	}
@@ -2905,27 +2911,19 @@ BOOL SoccerReceptionAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
 		(!s_bTalkNoRange && ((abs ((int)pChar->dwX - (int)pNpc->dwX) > TALK_ASK_RANGE) || (abs ((int)pChar->dwY - (int)pNpc->dwY) > TALK_ASK_RANGE)))) {
 		return TRUE;
 	}
-	switch (Ask.nStep) {
-	case TALKSTEP_START:
-		if (bYes) {
-			SendReceptionTalk (pChar, pNpc, StartAndReply (pNpc) + "@2");	/* 問いのあとで試合が始まっていたら、従来の案内が返る */
-		} else {
-			SendTalkMenu (pChar, pNpc, TALKSTEP_SHEET, FALSE);
-		}
+	switch (nNo) {
+	case TALKMENU_START:
+		SendReceptionTalk (pChar, pNpc, StartAndReply (pNpc) + "@2");	/* 問いのあとで試合が始まっていたら、従来の案内が返る */
 		break;
-	case TALKSTEP_SHEET:
-		if (bYes) {
-			OpenSheetPage (pChar);
-			SendReceptionTalk (pChar, pNpc, SoccerConfigTextF ("replyRegister", TextVars ()) + "@2");
-		} else {
-			SendTalkMenu (pChar, pNpc, TALKSTEP_AGAIN, FALSE);
-		}
+	case TALKMENU_SHEET:
+		OpenSheetPage (pChar);
+		SendReceptionTalk (pChar, pNpc, SoccerConfigTextF ("replyRegister", TextVars ()) + "@2");
+		break;
+	case TALKMENU_EXPLAIN:
+		SendTalkExplain (pChar, pNpc);
 		break;
 	default:
-		if (bYes) {
-			SendTalkMenu (pChar, pNpc, TALKSTEP_START, TRUE);		/* 説明を最初のページから */
-		}
-		break;														/* いいえ＝やめる（何もしない） */
+		break;														/* やめる・範囲外の番号：何もしない */
 	}
 	return TRUE;
 }

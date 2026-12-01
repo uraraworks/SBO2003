@@ -389,7 +389,7 @@ enum {
 /* 以下、管理者用（CMD_MAPPARTSADD 以上は自動で管理者専用になる。CMD_MARKETGOLDGET より後ろに足す） */
 	CMD_ADMINSTORY,													/* 管理者ウィンドウの思い出の本の編集（一覧・書き込み。結果はサーバー→クライアント） */
 /* 以下、プレイヤー用（クライアント→サーバーも受ける。管理者用の判定から外すこと） */
-	CMD_TALKANSWER,													/* 会話データの「はい・いいえ」の答え（クライアント→サーバー。CMDPARA_DATA1 の byData=1 がはい・0 がいいえ、dwTblID=話しかけた NPC。返事はサーバー→本人の CMD_TALKMSG） */
+	CMD_TALKANSWER,													/* 会話データの「はい・いいえ」の答え（クライアント→サーバー。CMDPARA_DATA1 の byData=1 がはい・0 がいいえ、dwTblID=話しかけた NPC。サッカー受付の項目メニュー（台詞末尾の @m）への答えだけ、byData は選んだ番号（0 始まり）。返事はサーバー→本人の CMD_TALKMSG） */
 /* 以下、管理者用（CMD_MAPPARTSADD 以上は自動で管理者専用になる。CMD_TALKANSWER より後ろに足す） */
 	CMD_ADMINVIEWALL,												/* 管理者ウィンドウの「印で隠れたNPCも表示」の切り替え（クライアント→サーバー。CMDPARA_DATA1 の byData=1 がオン・0 がオフ。保存しない） */
 	CMD_ADMINFLAGGROUP,												/* 管理者ウィンドウのフラグのグループの編集（一覧・書き込み。結果はサーバー→クライアント） */

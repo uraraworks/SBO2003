@@ -6346,6 +6346,55 @@ void KeyProcCONF(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		}
 	}
 
+	/* 会話データの項目メニュー：A で選んだ番号（0 始まり）をサーバーへ送る。最後の項目（やめる）と B は何も送らず閉じるだけ。
+	   上下は項目の端で止まる（キーボード・スマホの仮想パッドとも同じ A/B/上/下） */
+	if (pWnd->nType2 == IDCONFIRMTYPE_TALKMENU) {
+		if ((byEvent == KEY_UP) && ((byCode == 'A') || (byCode == 'B'))) {
+			PWNDINFO pWndMsg = (PWNDINFO)pWnd->pParent;
+			DWORD dwNpcTblID = pWnd->dwData;
+			int nNo = pWnd->nData1;
+			BOOL bSelect = (byCode == 'A') && (nNo < pWnd->nData2 - 1);	/* 最後の項目は「やめる」 */
+
+			/* セリフを読み進める決定ボタンの連打で選ばれないよう、出た直後は受け付けない */
+			if (pWndMsg && (timeGetTime () < pWndMsg->dwTime + 400)) {
+				return;
+			}
+			if (bSelect) {
+				SendCmdTALKANSWERNo (dwNpcTblID, (BYTE)nNo);
+			}
+			DXAudio.PlaySecoundary (&aSoundTbl[bSelect ? SOUND_OK : SOUND_PUSH51_C]);
+			EraseWindow (pWnd);
+			if (pWndMsg) {
+				/* 会話の窓は台詞の最後まで出ているので、待ちを解いて閉じさせる */
+				pWndMsg->nData2 = 0;
+				pWndMsg->dwTime = 0;
+				pWndMsg->dwTimeDrawStart = 0;
+			}
+			g_bDraw = TRUE;
+			return;
+		}
+		if ((byEvent == KEY_DOWN) && ((byCode == VK_UP) || (byCode == VK_DOWN)) && (timeGetTime () > pWnd->dwTimeKey + dwTime)) {
+			int nNew = pWnd->nData1 + ((byCode == VK_DOWN) ? 1 : -1);
+
+			if ((nNew >= 0) && (nNew < pWnd->nData2)) {
+				pWnd->nData1 = nNew;
+				pWnd->dwTime = timeGetTime ();
+				pWnd->byAnime = 1;
+				pWnd->byRepeate ++;
+				pWnd->dwTimeKey = timeGetTime ();
+				pWnd->dwTimeDrawStart = 0;
+				g_bDraw = TRUE;
+			}
+			return;
+		}
+		if (byEvent == KEY_UP) {
+			pWnd->dwTimeKey = timeGetTime () - 250;
+			pWnd->byRepeate = 0;
+			g_bDraw = TRUE;
+		}
+		return;
+	}
+
 	/* ギルドの依頼の確認：はいならサーバーに頼む。質問の文は依頼の窓の詳細欄に出している */
 	if ((pWnd->nType2 >= IDCONFIRMTYPE_QUESTACCEPT) && (pWnd->nType2 <= IDCONFIRMTYPE_STORYRESET)) {
 		if ((byEvent == KEY_UP) && ((byCode == 'A') || (byCode == 'B'))) {

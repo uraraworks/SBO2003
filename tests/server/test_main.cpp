@@ -800,7 +800,7 @@ static void TestSoccerTick(int nMs)
 	SoccerMatchProc();
 }
 
-/* 受付に話しかけて、メニューの「試合開始」（最初の問いに「はい」）を選ぶ。人の位置は動かさない（コートの中から話しかけた練習試合も試すため、距離の確認だけ外す。ID は答えの受付に要るので一時的に付ける） */
+/* 受付に話しかけて、項目メニューの「試合を始める」（番号 0）を選ぶ。人の位置は動かさない（コートの中から話しかけた練習試合も試すため、距離の確認だけ外す。ID は答えの受付に要るので一時的に付ける） */
 static BOOL TestSoccerTalkStart(PCHARINFO pHuman, PCHARINFO pNpc)
 {
 	DWORD dwID = pHuman->pID;
@@ -809,7 +809,7 @@ static BOOL TestSoccerTalkStart(PCHARINFO pHuman, PCHARINFO pNpc)
 	SoccerReceptionTalk(pHuman, pNpc);
 	if (pHuman->pID == 0) pHuman->pID = 7000 + pHuman->dwTblID;
 	SoccerReceptionTestNoRange(TRUE);
-	bRet = SoccerReceptionAnswer(pHuman, pNpc->dwTblID, TRUE);
+	bRet = SoccerReceptionAnswer(pHuman, pNpc->dwTblID, 0);
 	SoccerReceptionTestNoRange(FALSE);
 	pHuman->pID = dwID;
 	return bRet;
@@ -1631,7 +1631,7 @@ static void TestSoccerReception(TestSoccerEnv &E)
 		printf("soccerhear default count=%d same=%d empty=%d cmd=%s/%s/%s/%s toss=%s greet=%s/%s reply=%s unknown-key=[%s]\n", nCount, nSame, nEmpty,
 			SoccerConfigText("cmdTactic").c_str(), SoccerConfigText("cmdStart").c_str(), SoccerConfigText("cmdEnd").c_str(), SoccerConfigText("cmdReset").c_str(), strToss.c_str(),
 			SoccerConfigText("greetPlayer").c_str(), SoccerConfigText("greetEnd").c_str(), SoccerConfigTextF("replyTactic", mapRep).c_str(), SoccerConfigText("nothing").c_str());
-		if (nCount != 42 || !nSame || nEmpty || strToss != "コイントス 裏 あおが先攻です") abort();
+		if (nCount != 47 || !nSame || nEmpty || strToss != "コイントス 裏 あおが先攻です") abort();
 		/* 説明文の既定は、コマンドの出し方（コマンド語・距離・チームと作戦の一覧）を含む */
 		std::string strEx = SoccerConfigTextF("talkExplain", std::map<std::string, std::string>());
 		printf("soccerhear explain-raw-vars-removed=%d\n", strEx.find('{') == std::string::npos);
@@ -1882,85 +1882,97 @@ static void TestSoccerReception(TestSoccerEnv &E)
 		SoccerMatchAbort();
 	}
 	{
-		/* 受付に直接話しかける（@s）：説明（ページごとに入力待ち @n）→ 選択メニュー。話しかけただけでは始まらない */
+		/* 受付に直接話しかける（@s）：問い＋項目メニュー（台詞末尾の @m ＋項目名の \n 区切り）。話しかけただけでは始まらない */
 		FlagGroupApi("subGame", nSub, "{\"detail\":{\"rules\":{\"resetAfterSec\":180},\"texts\":[]}}");
 		DWORD dwSX = E.pHuman->dwX, dwSY = E.pHuman->dwY, dwSID = E.pHuman->pID;
 		SoccerReceptionTalk(E.pHuman, pNpc);
 		std::string strCap = SoccerReceptionGetLastTalk();
-		size_t nExplain = strCap.find("（チーム名）作戦（作戦名）");
-		size_t nCmds = strCap.find("「試合」…試合を始める");
-		size_t nSheetCmd = strCap.find("「指示書登録」…指示書の登録ページを開く");
-		size_t nPage = strCap.find("@n");
-		size_t nPages = 0;
-		for (size_t k = strCap.find("@n"); k != std::string::npos; k = strCap.find("@n", k + 2)) nPages ++;
-		size_t nAsk = strCap.find("試合を始めますか？");
-		int nEndY = strCap.size() >= 2 && strCap.compare(strCap.size() - 2, 2, "@y") == 0;
+		const std::string strMenuWant = "こちらサッカーの受付です。どうしますか？@m試合を始める\n指示書の登録\n発言コマンドの説明\nやめる";
 		int nNoStart = (SoccerMatchGetState() == SOCCERSTATE_IDLE);
-		printf("soccerhear talk explain=%d cmds=%d sheet=%d pages=%d ask=%d endY=%d range=%d teams=%d tactics=%d idle=%d\n", nExplain != std::string::npos, nCmds != std::string::npos, nSheetCmd != std::string::npos, (int)nPages,
-			nAsk != std::string::npos, nEndY, strCap.find("8マス以内") != std::string::npos, strCap.find("あか・あお") != std::string::npos, strCap.find("押し継ぎ型・守り重視型") != std::string::npos, nNoStart);
-		if (nExplain == std::string::npos || nCmds == std::string::npos || nSheetCmd == std::string::npos || nPage == std::string::npos || nPages < 4 || nAsk == std::string::npos || !nEndY || !nNoStart) abort();
-		/* メニュー：離れた人・別の受付への答えは捨てる。いいえ→指示書→いいえ→もう一度→はい（説明をもう一度）→いいえ→指示書→いいえ→もう一度→いいえ（やめる＝何も送らず始まらない） */
+		printf("soccerhear talk menu=[%s] idle=%d\n", strCap.c_str(), nNoStart);
+		if (strCap != strMenuWant || !nNoStart) abort();
+		/* 項目メニューの答え：離れた人・別の受付への答えは捨てる。範囲外の番号・「やめる」（3）は何も起こさず保留を消す */
 		E.pHuman->dwX = pNpc->dwX; E.pHuman->dwY = pNpc->dwY + 1;
 		if (E.pHuman->pID == 0) E.pHuman->pID = 7000 + E.pHuman->dwTblID;
-		BOOL bOther = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID + 1, TRUE);					/* 問いの相手ではない */
-		BOOL bNo1 = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, FALSE);
-		std::string strSheetQ = SoccerReceptionGetLastTalk();
+		BOOL bOther = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID + 1, 0);					/* 問いの相手ではない */
+		BOOL bOut = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 4);							/* 範囲外の番号（項目は 0〜3） */
+		BOOL bOutLate = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 0);						/* 範囲外で保留は消えている */
 		int nOpen0 = SoccerSheetOpenCount(NULL);
-		BOOL bNo2 = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, FALSE);
-		std::string strAgainQ = SoccerReceptionGetLastTalk();
-		BOOL bYes3 = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, TRUE);
-		std::string strAgain = SoccerReceptionGetLastTalk();
-		int nOpen1 = SoccerSheetOpenCount(NULL);
-		printf("soccerhear menu other=%d no1=%d sheetQ=%d no2=%d againQ=%d again-explain=%d again-ask=%d open-before=%d open-after-no=%d idle=%d\n", bOther, bNo1, strSheetQ.find("指示書の登録ページを開きますか？") != std::string::npos && strSheetQ.find("@n") == std::string::npos,
-			bNo2, strAgainQ.find("もう一度、説明を聞きますか？") != std::string::npos && strAgainQ.size() >= 2 && strAgainQ.compare(strAgainQ.size() - 2, 2, "@y") == 0, strAgain.find("（チーム名）作戦（作戦名）") != std::string::npos,
-			strAgain.find("試合を始めますか？") != std::string::npos, nOpen0, nOpen1, SoccerMatchGetState() == SOCCERSTATE_IDLE);
-		if (bOther || !bNo1 || strSheetQ.find("指示書の登録ページを開きますか？") == std::string::npos || strSheetQ.find("@n") != std::string::npos || !bNo2 || strAgainQ.find("もう一度、説明を聞きますか？") == std::string::npos || !bYes3 ||
-			strAgain.find("（チーム名）作戦（作戦名）") == std::string::npos || strAgain.find("試合を始めますか？") == std::string::npos || nOpen1 != nOpen0 || SoccerMatchGetState() != SOCCERSTATE_IDLE) abort();
-		/* 指示書を開く：登録ページを開かせて返事。始まらない */
-		SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, FALSE);
-		BOOL bSheetYes = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, TRUE);
-		DWORD dwOpenID = 0;
-		int nOpen2 = SoccerSheetOpenCount(&dwOpenID);
-		std::string strOpenTalk = SoccerReceptionGetLastTalk();
-		printf("soccerhear menu sheet yes=%d open+%d last=%d reply=%d idle=%d\n", bSheetYes, nOpen2 - nOpen1, dwOpenID == E.pHuman->pID, strOpenTalk.find("指示書の登録ページを開きます。") != std::string::npos, SoccerMatchGetState() == SOCCERSTATE_IDLE);
-		if (!bSheetYes || nOpen2 != nOpen1 + 1 || dwOpenID != E.pHuman->pID || strOpenTalk.find("指示書の登録ページを開きます。") == std::string::npos || SoccerMatchGetState() != SOCCERSTATE_IDLE) abort();
-		/* やめる：最後の「いいえ」。あとの答えは相手にされない */
+		printf("soccerhear menu other=%d out-of-range=%d after-out=%d idle=%d keep=%d\n", bOther, bOut, bOutLate, SoccerMatchGetState() == SOCCERSTATE_IDLE, SoccerReceptionGetLastTalk() == strCap);
+		if (bOther || !bOut || bOutLate || SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerReceptionGetLastTalk() != strCap) abort();
 		SoccerReceptionTalk(E.pHuman, pNpc);
-		SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, FALSE);
-		SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, FALSE);
+		BOOL bBig = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 255);
+		SoccerReceptionTalk(E.pHuman, pNpc);
+		BOOL bNeg = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, -1);
+		if (!bBig || !bNeg || SoccerMatchGetState() != SOCCERSTATE_IDLE || SoccerSheetOpenCount(NULL) != nOpen0) abort();
+		/* 指示書の登録（1）：登録ページを開かせて返事。始まらない */
+		SoccerReceptionTalk(E.pHuman, pNpc);
+		BOOL bSheet = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 1);
+		DWORD dwOpenID = 0;
+		int nOpen1 = SoccerSheetOpenCount(&dwOpenID);
+		std::string strOpenTalk = SoccerReceptionGetLastTalk();
+		printf("soccerhear menu sheet handled=%d open+%d last=%d reply=%d idle=%d\n", bSheet, nOpen1 - nOpen0, dwOpenID == E.pHuman->pID, strOpenTalk.find("指示書の登録ページを開きます。") != std::string::npos, SoccerMatchGetState() == SOCCERSTATE_IDLE);
+		if (!bSheet || nOpen1 != nOpen0 + 1 || dwOpenID != E.pHuman->pID || strOpenTalk != "指示書の登録ページを開きます。@2" || SoccerMatchGetState() != SOCCERSTATE_IDLE) abort();
+		/* 答えは 1 回きり：同じ保留への 2 回目は相手にされない */
+		BOOL bTwice = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 1);
+		if (bTwice || SoccerSheetOpenCount(NULL) != nOpen1) abort();
+		/* 発言コマンドの説明（2）：talkExplain をページ送り（@n）で出し、最後は入力待ち（@2）。始まらない */
+		SoccerReceptionTalk(E.pHuman, pNpc);
+		BOOL bExp = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 2);
+		std::string strExp = SoccerReceptionGetLastTalk();
+		size_t nPages = 0;
+		for (size_t k = strExp.find("@n"); k != std::string::npos; k = strExp.find("@n", k + 2)) nPages ++;
+		printf("soccerhear menu explain handled=%d pages=%d cmds=%d sheet=%d range=%d teams=%d tactics=%d end2=%d no-menu=%d idle=%d\n", bExp, (int)nPages,
+			strExp.find("「試合」…試合を始める") != std::string::npos, strExp.find("「指示書登録」…指示書の登録ページを開く") != std::string::npos, strExp.find("8マス以内") != std::string::npos,
+			strExp.find("あか・あお") != std::string::npos, strExp.find("押し継ぎ型・守り重視型") != std::string::npos,
+			strExp.size() >= 2 && strExp.compare(strExp.size() - 2, 2, "@2") == 0, strExp.find("@m") == std::string::npos && strExp.find("@y") == std::string::npos, SoccerMatchGetState() == SOCCERSTATE_IDLE);
+		if (!bExp || nPages < 3 || strExp.find("（チーム名）作戦（作戦名）") == std::string::npos || strExp.find("「試合」…試合を始める") == std::string::npos || strExp.find("「指示書登録」…指示書の登録ページを開く") == std::string::npos ||
+			strExp.find("8マス以内") == std::string::npos || strExp.find("あか・あお") == std::string::npos || strExp.find("押し継ぎ型・守り重視型") == std::string::npos ||
+			strExp.compare(strExp.size() - 2, 2, "@2") != 0 || strExp.find("@m") != std::string::npos || strExp.find("@y") != std::string::npos || SoccerMatchGetState() != SOCCERSTATE_IDLE) abort();
+		/* やめる（3）：何も送らず始まらない。あとの答えは相手にされない（クライアントは「やめる」・B では送らないが、来ても何も起きない） */
+		SoccerReceptionTalk(E.pHuman, pNpc);
 		std::string strBeforeQuit = SoccerReceptionGetLastTalk();
-		BOOL bQuit = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, FALSE);
-		BOOL bLate = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, TRUE);
+		BOOL bQuit = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 3);
+		BOOL bLate = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 0);
 		int nQuitKeep = (SoccerReceptionGetLastTalk() == strBeforeQuit);
 		printf("soccerhear menu quit=%d late=%d nothing-sent=%d idle=%d\n", bQuit, bLate, nQuitKeep, SoccerMatchGetState() == SOCCERSTATE_IDLE);
 		if (!bQuit || bLate || !nQuitKeep || SoccerMatchGetState() != SOCCERSTATE_IDLE) abort();
 		/* 離れてから答えると捨てられる（始まらない） */
 		SoccerReceptionTalk(E.pHuman, pNpc);
 		E.pHuman->dwX = pNpc->dwX + 6;
-		BOOL bFarAns = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, TRUE);
+		BOOL bFarAns = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 0);
 		printf("soccerhear menu far-answer handled=%d idle=%d\n", bFarAns, SoccerMatchGetState() == SOCCERSTATE_IDLE);
 		if (!bFarAns || SoccerMatchGetState() != SOCCERSTATE_IDLE) abort();
 		E.pHuman->dwX = pNpc->dwX; E.pHuman->dwY = pNpc->dwY + 1;
-		/* 試合開始：最初の問いに「はい」で始まる（結果の台詞は replyStart） */
+		/* 時間切れ（60 秒より後）の答えも捨てられる */
 		SoccerReceptionTalk(E.pHuman, pNpc);
-		BOOL bStartYes = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, TRUE);
+		s_dwFakeNow += 61000; g_dwTime = s_dwFakeNow;
+		BOOL bOld = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 0);
+		printf("soccerhear menu timeout handled=%d idle=%d\n", bOld, SoccerMatchGetState() == SOCCERSTATE_IDLE);
+		if (!bOld || SoccerMatchGetState() != SOCCERSTATE_IDLE) abort();
+		/* 試合を始める（0）：始まる（結果の台詞は replyStart） */
+		SoccerReceptionTalk(E.pHuman, pNpc);
+		BOOL bStartYes = SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 0);
 		std::string strStart = SoccerReceptionGetLastTalk();
-		printf("soccerhear menu start yes=%d state=%d reply=%d end2=%d\n", bStartYes, SoccerMatchGetState(), strStart.find("試合を始めます。コートから離れて見ていてください。") != std::string::npos, strStart.size() >= 2 && strStart.compare(strStart.size() - 2, 2, "@2") == 0);
+		printf("soccerhear menu start handled=%d state=%d reply=%d end2=%d\n", bStartYes, SoccerMatchGetState(), strStart.find("試合を始めます。コートから離れて見ていてください。") != std::string::npos, strStart.size() >= 2 && strStart.compare(strStart.size() - 2, 2, "@2") == 0);
 		if (!bStartYes || SoccerMatchGetState() != SOCCERSTATE_ENTER || strStart.find("試合を始めます。") == std::string::npos) abort();
-		/* 試合中に話しかけると、メニューは出さず従来の案内（NPC だけの試合は片付く）。始まっていると「はい」は何も始めない */
+		/* 試合中に話しかけると、メニューは出さず従来の案内（NPC だけの試合は片付く） */
 		SoccerReceptionTalk(E.pHuman, pNpc);
 		std::string strBusy = SoccerReceptionGetLastTalk();
-		printf("soccerhear menu busy-talk idle=%d reply=%d no-menu=%d\n", SoccerMatchGetState() == SOCCERSTATE_IDLE, strBusy.find("試合を片付けました") != std::string::npos, strBusy.find("@y") == std::string::npos);
-		if (SoccerMatchGetState() != SOCCERSTATE_IDLE || strBusy.find("試合を片付けました") == std::string::npos || strBusy.find("@y") != std::string::npos) abort();
-		/* 説明の文は texts で変えられる（再起動不要）：ページの区切りと問いの文 */
-		FlagGroupApi("subGame", nSub, "{\"detail\":{\"texts\":{\"talkExplain\":\"一ページ目@n二ページ目@2\",\"talkMenuStart\":\"始める？\"}}}");
+		printf("soccerhear menu busy-talk idle=%d reply=%d no-menu=%d\n", SoccerMatchGetState() == SOCCERSTATE_IDLE, strBusy.find("試合を片付けました") != std::string::npos, strBusy.find("@m") == std::string::npos);
+		if (SoccerMatchGetState() != SOCCERSTATE_IDLE || strBusy.find("試合を片付けました") == std::string::npos || strBusy.find("@m") != std::string::npos) abort();
+		/* 問い・項目名は texts で変えられる（再起動不要）。旧メニューの問い（talkMenuStart など）は受け付けるが効果なし */
+		FlagGroupApi("subGame", nSub, "{\"detail\":{\"texts\":{\"talkMenuAsk\":\"どうする？\",\"talkMenuItemStart\":\"開始\",\"talkMenuItemSheet\":\"登録\",\"talkMenuItemExplain\":\"説明\",\"talkMenuItemQuit\":\"閉じる\",\"talkMenuStart\":\"始める？\"}}}");
 		SoccerReceptionTalk(E.pHuman, pNpc);
 		std::string strCustom = SoccerReceptionGetLastTalk();
 		printf("soccerhear menu custom [%s]\n", strCustom.c_str());
-		if (strCustom != "一ページ目@n二ページ目@n始める？@y") abort();
-		SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, FALSE);
-		SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, FALSE);
-		SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, FALSE);
+		if (strCustom != "どうする？@m開始\n登録\n説明\n閉じる") abort();
+		SoccerReceptionAnswer(E.pHuman, pNpc->dwTblID, 3);
+		/* 項目名に { } や制御文字は使えない（下見で断る） */
+		{
+			std::string strBad = FlagGroupApi("subGame", nSub, "{\"detail\":{\"texts\":{\"talkMenuItemStart\":\"試合{team}\"}}}");
+			printf("soccerhear menu bad-item [%s]\n", strBad.find("{ }") != std::string::npos ? "refused" : "accepted");
+		}
 		E.pHuman->dwX = dwSX; E.pHuman->dwY = dwSY; E.pHuman->pID = dwSID;
 		FlagGroupApi("subGame", nSub, "{\"detail\":{\"texts\":[]}}");
 		SoccerMatchAbort();

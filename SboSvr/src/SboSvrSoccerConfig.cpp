@@ -98,9 +98,15 @@ const TextDef s_aTextDef[] = {
 	{"replyStartFail",	"いまは試合を始められません。コートに人がいないか確かめてください。", SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyEnd",		"試合を中断しました。",										SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyEndNg",		"いまは中断できません。試合に出ている人（コートにいる人）が「{cmdEnd}」と話すと中断できます。", SOCCERCFG_TEXT_SENT_MAX, false},
-	/* 受付に話しかけた時の説明（ページごとに入力待ち。ページの区切りは @n、改行は @1。最後のページの後ろにメニューの問いが続く） */
+	/* 受付に話しかけた時の説明（ページごとに入力待ち。ページの区切りは @n、改行は @1。「発言コマンドの説明」を選ぶと出る。最後のページもキーを押してから閉じる） */
 	{"talkExplain",		"近く（{range}マス以内）で話すと、私が聞き取ります。@1聞き取れる言葉を、順に教えます。@n「（チーム名）{cmdTactic}（作戦名）」@1…その作戦に変える@1「（チーム名）{cmdSheet}（指示書名）」@1…自分や公開された指示書に変える@n「{cmdStart}」…試合を始める@1「{cmdEnd}」「{cmdReset}」…試合を中断する@1「{cmdRegister}」…指示書の登録ページを開く@nチーム：{teams}@1作戦：{tactics}", SOCCERCFG_TEXT_LONG_MAX, false},
-	/* 説明のあとの選択メニュー（「はい・いいえ」を順に聞く。問いの後ろの @y はプログラムが付ける） */
+	/* 受付に話しかけた時の項目メニュー（問い・項目名。台詞末尾の @m ＋項目名の改行区切りはプログラムが組む。項目名は短い語（{} 不可）） */
+	{"talkMenuAsk",		"こちらサッカーの受付です。どうしますか？",					SOCCERCFG_TEXT_SENT_MAX, false},
+	{"talkMenuItemStart",	"試合を始める",											SOCCERCFG_TEXT_WORD_MAX, true},
+	{"talkMenuItemSheet",	"指示書の登録",											SOCCERCFG_TEXT_WORD_MAX, true},
+	{"talkMenuItemExplain",	"発言コマンドの説明",									SOCCERCFG_TEXT_WORD_MAX, true},
+	{"talkMenuItemQuit",	"やめる",												SOCCERCFG_TEXT_WORD_MAX, true},
+	/* 互換キー（旧「はい・いいえ」メニューの問い。受け付けて保存するが、いまは使わない＝効果なし） */
 	{"talkMenuStart",	"試合を始めますか？（「いいえ」で次の選択肢）",				SOCCERCFG_TEXT_SENT_MAX, false},
 	{"talkMenuSheet",	"指示書の登録ページを開きますか？（「いいえ」で次の選択肢）",	SOCCERCFG_TEXT_SENT_MAX, false},
 	{"talkMenuAgain",	"もう一度、説明を聞きますか？（「いいえ」でやめます）",		SOCCERCFG_TEXT_SENT_MAX, false},
