@@ -9,6 +9,7 @@
 #include "../Glbldata.h"
 #include "../SboCliSendCmd.h"
 #include "../../../common/PinballInfo.h"
+#include "AdminDlgEtcSubGameEditPinball.h"
 #include "AdminDlgEtcSubGameEditPinballBoard.h"
 
 /* ========================================================================= */
@@ -23,6 +24,7 @@ static HWND s_hWndParent = NULL;								/* 親ウィンドウ */
 void ShowDlgEtcSubGameEditPinball(HWND hWndParent);								/* ダイアログ表示(サブゲーム情報(ピンボール)) */
 void CloseDlgEtcSubGameEditPinball(void);										/* ダイアログ終了(サブゲーム情報(ピンボール)) */
 void GetDataDlgEtcSubGameEditPinball(void);										/* 入力データを取得(サブゲーム情報(ピンボール)) */
+void ReloadPhysDlgEtcSubGameEditPinball(void);									/* 物理の入力欄を入れ直す */
 static LRESULT CALLBACK DlgProc(HWND, UINT, WPARAM, LPARAM);					/* ダイアログ処理 */
 static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam);				/* メッセージハンドラ(WM_INITDIALOG) */
 static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify);		/* メッセージハンドラ(WM_COMMAND) */
@@ -88,8 +90,29 @@ void GetDataDlgEtcSubGameEditPinball(void)
 	pInfo->byBandSide		= (BYTE)GetNum (IDC_PB_BANDSIDE);
 	pInfo->byPair			= (BYTE)PbiClampInt (GetNum (IDC_PB_PAIR), 0, 255);
 	pInfo->wVsSec			= (WORD)PbiClampInt (GetNum (IDC_PB_VSSEC), 0, 65535);	/* 範囲外は PinballInfoClamp で丸める（0=既定） */
+	/* 物理のうちフリッパーの強さ・反発はここで直接編集する（ほかの物理は盤の編集の窓）。値の持ち主はこの pInfo の 1 か所 */
+	pInfo->wFlipPower		= (WORD)PbiClampInt (GetNum (IDC_PB_FLIPPOW), 0, 65535);
+	pInfo->wEFlipper		= (WORD)PbiClampInt (GetNum (IDC_PB_EFLIPPER), 0, 65535);
 	PinballInfoClamp (pInfo);
 	/* 保存の版と予約領域は、サーバーから受け取った値のまま */
+}
+
+/* ========================================================================= */
+/* 関数名：ReloadPhysDlgEtcSubGameEditPinball								 */
+/* 内容：物理の入力欄（フリッパーの強さ・反発）を pInfo の値で入れ直す		 */
+/*       盤の配置の編集の OK（物理を pInfo へ書き戻した後）から呼ぶ			 */
+/* 日付：2026/12/01														 */
+/* ========================================================================= */
+void ReloadPhysDlgEtcSubGameEditPinball(void)
+{
+	PSUBGAME_PINBALLINFOSAVE pInfo;
+
+	if (s_hWndDlg == NULL || g_pSubGameInfo == NULL || g_pSubGameInfo->pInfo == NULL) {
+		return;
+	}
+	pInfo = (PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo;
+	SetNum (s_hWndDlg, IDC_PB_FLIPPOW, pInfo->wFlipPower);
+	SetNum (s_hWndDlg, IDC_PB_EFLIPPER, pInfo->wEFlipper);
 }
 
 /* ========================================================================= */
@@ -146,6 +169,10 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 {
 	switch (nID) {
 	case IDC_PB_BOARDEDIT:
+		/* 開く前に今の入力欄を pInfo へ取り込み（範囲に丸めた値を欄へ戻す）、盤の編集の窓は pInfo の値から始める。
+		   物理の値の持ち主は pInfo の 1 か所で、窓の OK で pInfo へ書き戻した後に欄を入れ直す */
+		GetDataDlgEtcSubGameEditPinball ();
+		ReloadPhysDlgEtcSubGameEditPinball ();
 		ShowDlgEtcSubGameEditPinballBoard (g_hWndAdmin);
 		break;
 	}
@@ -181,6 +208,8 @@ static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 	SetNum (hWnd, IDC_PB_BANDSIDE, pInfo->byBandSide);
 	SetNum (hWnd, IDC_PB_PAIR, pInfo->byPair);
 	SetNum (hWnd, IDC_PB_VSSEC, pInfo->wVsSec);
+	SetNum (hWnd, IDC_PB_FLIPPOW, pInfo->wFlipPower);
+	SetNum (hWnd, IDC_PB_EFLIPPER, pInfo->wEFlipper);
 
 	return FALSE;
 }
