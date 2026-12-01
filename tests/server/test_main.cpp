@@ -3628,6 +3628,133 @@ static TestSoccerGoalTrace TestSoccerGoalRun(int nSide, int nBlock)
 	return G;
 }
 
+/* A2. 試合が終わってから：終了（FINISH）〜退場（LEAVE）〜片付けの間の、ボールと選手の時系列。
+   nKind 0=右の口で先取点（チーム 0 の勝ち）・1=左の口で先取点（チーム 1 の勝ち）・2=時間切れ（0 対 0 の引き分け。時間切れの 0.1 秒前にボールを (nBX,nBY) へ置く）・
+   3=終了の表示（FINISH）の最中に強制終了（SoccerMatchAbort）・4=終了後の押し戻しの最中（始まって 1 秒後）に強制終了。3・4 のボールは先取点の口。
+   nBlock 1=ボールの口のすぐ内側のマス（口は先取点の口。2 は nBX の列）を NPC でふさぐ（選手が立てない・ボールも入れない形。退避のワープになる）。
+   bTrace=true ならボールと選手の動きを 1 行ずつ出す（原因調べ用。通常は出さない） */
+struct TestSoccerEndTrace {
+	int nFinishMs, nEndRetMs, nLeaveMs, nIdleMs, nHomeMs;	/* 終了の表示・終了後の押し戻し・退場の始まり・片付け（IDLE）・ボールが中央に着いた時刻（ミリ秒。終了の表示の始まりから。無ければ -1） */
+	int nBallXAtFinish, nBallYAtFinish;						/* 終了の表示が始まった時のボールの位置 */
+	int nBallMoves, nUnpushed, nJump;						/* 終了の表示から片付けまでに、ボールが動いた回数・そのうち近くに選手がいなかった回数（サーバーが動かした分）・1 マスより飛んだ回数（ワープ） */
+	int nWarpWithPlayers;									/* 選手が 1 人でもコートにいる間に、ボールが 1 マスより飛んだ回数（退場の途中のワープ。直したいもの） */
+	int nPlayersAtHome;										/* ボールが中央に着いた時、まだコートにいた選手の数 */
+	int nLeaveBeforeHome;									/* 退場（LEAVE）が始まった時、ボールが中央になかった（=退場が先に始まった）回数 */
+	int nPushed, nWarp, nRoll;								/* SoccerMatchGetReturnCount の 0・1・2（終了の表示が始まってからの増えた分） */
+	int nPlayerJump;										/* 選手が 1 マスより飛んだ回数 */
+	int nBallHomeAtIdle, nPlayersAtIdle, nForced;			/* 片付けのあとのボールが中央・選手数・SoccerMatchGetLastForcedEnd */
+	int nIdle;												/* 最後まで片付いた */
+};
+
+static TestSoccerEndTrace TestSoccerEndRun(int nKind, int nBX, int nBY, const char *pszRules, int nBlock, bool bTrace)
+{
+	TestSoccerEndTrace G;
+	ZeroMemory(&G, sizeof(G));
+	G.nFinishMs = G.nEndRetMs = G.nLeaveMs = G.nIdleMs = G.nHomeMs = -1;
+	const SOCCERCOURT &Court = SoccerGetCourt();
+	std::string strRules = (nKind == 2) ? "\"timeSec\":30,\"byWinScore\":99" : "\"byWinScore\":1";
+	if (pszRules) strRules += std::string(",") + pszRules;
+	TestSoccerTuneSet(strRules.c_str(), NULL);
+	SoccerTeam T0 = SoccerTeamDefault(0), T1 = SoccerTeamDefault(1);
+	TestSoccerRealEnv R;
+	TestSoccerRealBegin(R, 34, 61);
+	TestSoccerAddHuman(R.E, 46, 70);
+	TestSoccerRealToPlay(T0, T1);
+	std::vector<PCHARINFO> aBlock;
+	int nMouthX = (nKind == 1) ? Court.nX1 : (nKind == 2) ? nBX : Court.nX2, nMouthY = Court.nBallY;
+	if (nBlock == 1) {
+		int nIX = (nMouthX == Court.nX1) ? nMouthX + 1 : nMouthX - 1;
+		aBlock.push_back(TestSoccerNewChar(NPCTYPE_NOMOVE, GAMESTATE_NPC, nIX, nMouthY));
+	}
+	if (nKind <= 1) {
+		R.E.pBall->dwXBack = R.E.pBall->dwX = (DWORD)nMouthX;
+		R.E.pBall->dwYBack = R.E.pBall->dwY = (DWORD)nMouthY;
+		R.E.pBall->dwLastDotMove = 0;
+	}
+	DWORD dwStart = s_dwFakeNow;
+	DWORD adwX[7], adwY[7];
+	int nPrevState = SoccerMatchGetState(), nSeenFinish = 0, nAbortDone = 0, nPlaced = 0, anCount0[3] = {0, 0, 0};
+	for (int p = 0; p < 6; p ++) { PCHARINFO q = SoccerMatchGetPlayer(p / 3, p % 3); adwX[p] = q->dwX; adwY[p] = q->dwY; }
+	adwX[6] = R.E.pBall->dwX; adwY[6] = R.E.pBall->dwY;
+	for (int k = 0; k < 15000; k ++) {
+		/* 時間切れの種別：時間切れの 0.1 秒前に、ボールを指定の位置へ置く（選手が押す前に終わる） */
+		if ((nKind == 2) && !nSeenFinish && !nPlaced && SoccerMatchGetState() == SOCCERSTATE_PLAY && SoccerMatchGetElapsed() >= 29900) {
+			nPlaced = 1;
+			R.E.pBall->dwXBack = R.E.pBall->dwX = (DWORD)nBX;
+			R.E.pBall->dwYBack = R.E.pBall->dwY = (DWORD)nBY;
+			R.E.pBall->dwLastDotMove = 0;
+			adwX[6] = R.E.pBall->dwX; adwY[6] = R.E.pBall->dwY;
+		}
+		TestSoccerTick(10);
+		int nNow = (int)(s_dwFakeNow - dwStart), nState = SoccerMatchGetState();
+		if (nState == SOCCERSTATE_FINISH && !nSeenFinish) {
+			nSeenFinish = 1;
+			G.nFinishMs = nNow;
+			for (int c = 0; c < 3; c ++) anCount0[c] = SoccerMatchGetReturnCount(c);		/* 試合の途中のゴールの押し戻しの分は引く */
+			G.nBallXAtFinish = (int)R.E.pBall->dwX;
+			G.nBallYAtFinish = (int)R.E.pBall->dwY;
+			if (bTrace) printf("  trace t=%d FINISH ball=(%d,%d) score=%d-%d\n", nNow, G.nBallXAtFinish, G.nBallYAtFinish, SoccerMatchGetScore(0), SoccerMatchGetScore(1));
+		}
+		if (nState != nPrevState && nSeenFinish) {
+			if (bTrace) printf("  trace t=%d state %d->%d ball=(%d,%d) players=%d\n", nNow, nPrevState, nState, (int)R.E.pBall->dwX, (int)R.E.pBall->dwY, SoccerMatchGetPlayerCount());
+			if (nState == SOCCERSTATE_ENDRETURN && G.nEndRetMs < 0) G.nEndRetMs = nNow;
+			if (nState == SOCCERSTATE_LEAVE && G.nLeaveMs < 0) {
+				G.nLeaveMs = nNow;
+				if ((int)R.E.pBall->dwX != Court.nBallX || (int)R.E.pBall->dwY != Court.nBallY) G.nLeaveBeforeHome ++;
+			}
+		}
+		nPrevState = nState;
+		if (nState == SOCCERSTATE_IDLE) { G.nIdle = nSeenFinish; G.nIdleMs = nNow; break; }
+		if (!nSeenFinish) {
+			adwX[6] = R.E.pBall->dwX; adwY[6] = R.E.pBall->dwY;
+			for (int p = 0; p < 6; p ++) { PCHARINFO q = SoccerMatchGetPlayer(p / 3, p % 3); if (q) { adwX[p] = q->dwX; adwY[p] = q->dwY; } }
+			continue;
+		}
+		int nPlayers = SoccerMatchGetPlayerCount();
+		for (int p = 0; p < 6; p ++) {
+			PCHARINFO q = SoccerMatchGetPlayer(p / 3, p % 3);
+			if (!q) continue;
+			if (TestSoccerJump(adwX[p], adwY[p], q->dwX, q->dwY)) G.nPlayerJump ++;
+			if (bTrace && (q->dwX != adwX[p] || q->dwY != adwY[p])) printf("  trace t=%d state=%d player %d,%d -> (%d,%d)\n", nNow, nState, p / 3, p % 3, (int)q->dwX, (int)q->dwY);
+			adwX[p] = q->dwX; adwY[p] = q->dwY;
+		}
+		if (R.E.pBall->dwX != adwX[6] || R.E.pBall->dwY != adwY[6]) {
+			int nPushedBy = 0;
+			for (int p = 0; p < 6; p ++) {
+				PCHARINFO q = SoccerMatchGetPlayer(p / 3, p % 3);
+				if (q && abs((int)q->dwX - (int)adwX[6]) + abs((int)q->dwY - (int)adwY[6]) <= 1) nPushedBy = 1;
+			}
+			if (!nPushedBy) G.nUnpushed ++;
+			G.nBallMoves ++;
+			int nJump = TestSoccerJump(adwX[6], adwY[6], R.E.pBall->dwX, R.E.pBall->dwY);
+			if (nJump) { G.nJump ++; if (nPlayers > 0) G.nWarpWithPlayers ++; }
+			if (bTrace) printf("  trace t=%d state=%d ball (%d,%d) -> (%d,%d)%s players=%d\n", nNow, nState, (int)adwX[6], (int)adwY[6], (int)R.E.pBall->dwX, (int)R.E.pBall->dwY, nJump ? " [WARP]" : "", nPlayers);
+			adwX[6] = R.E.pBall->dwX; adwY[6] = R.E.pBall->dwY;
+			if (G.nHomeMs < 0 && (int)R.E.pBall->dwX == Court.nBallX && (int)R.E.pBall->dwY == Court.nBallY) { G.nHomeMs = nNow; G.nPlayersAtHome = nPlayers; }
+		}
+		/* 強制終了の種別：終了の表示（3）・押し戻しが始まってから 1 秒後（4）に SoccerMatchAbort */
+		if (!nAbortDone && ((nKind == 3 && nState == SOCCERSTATE_FINISH) || (nKind == 4 && nState == SOCCERSTATE_ENDRETURN && nNow - G.nEndRetMs >= 1000))) {
+			nAbortDone = 1;
+			SoccerMatchAbort();
+			nState = SoccerMatchGetState();
+			G.nIdle = (nState == SOCCERSTATE_IDLE);
+			G.nIdleMs = nNow;
+			break;
+		}
+	}
+	G.nPushed = SoccerMatchGetReturnCount(0) - anCount0[0];
+	G.nWarp = SoccerMatchGetReturnCount(1) - anCount0[1];
+	G.nRoll = SoccerMatchGetReturnCount(2) - anCount0[2];
+	G.nBallHomeAtIdle = (int)R.E.pBall->dwX == Court.nBallX && (int)R.E.pBall->dwY == Court.nBallY;
+	G.nPlayersAtIdle = SoccerMatchGetPlayerCount();
+	G.nForced = SoccerMatchGetLastForcedEnd();
+	if (SoccerMatchGetState() != SOCCERSTATE_IDLE) SoccerMatchAbort();
+	for (size_t i = 0; i < aBlock.size(); i ++) TestSoccerKillHuman(aBlock[i]);
+	TestSoccerRealEnd(R);
+	TestSoccerTuneClear(NULL);
+	return G;
+}
+
 /* B・C. 試合の時系列：10ms ごとに、選手の位置が変わった時刻・ボールの位置を取る。nSec 秒（偽の時計）の間、または終わるまで */
 struct TestSoccerStepStat {
 	int nTotal, nStraight;									/* 続けて歩いた回数（前の 1 歩から 1 秒以内）・そのうち同じ向きに 1 マスずつまっすぐだった回数 */
@@ -3782,6 +3909,80 @@ static void TestSoccerRoleRun(TestSoccerRoleStat &S, int nTactic0, int nTactic1,
 	for (int t = 0; t < 2; t ++) S.anPair10[t] = S.anSamples ? anPairSum[t] * 10 / (3 * S.anSamples) : 0;
 }
 
+
+/* 試合が終わってから：ボールを勝手に動かさず、選手が押して中央へ戻してから退場する（endReturnBall）。時系列で確かめる */
+static void TestSoccerEndFlow(void)
+{
+	printf("== SOCCER END (ball is pushed back to the center before the players leave) ==\n");
+	const SOCCERCOURT &Court = SoccerGetCourt();
+	DWORD dwNowBack = s_dwFakeNow, dwTimeBack = g_dwTime;			/* 偽の時計を進めるので、終わったら戻す（あとのテストの時刻の合い方を変えない） */
+	int nProcCharBack = g_nProcChar;
+	/* ① 先取点のゴール（右の口・左の口）：終了の表示のあと、失点した側の 1 人が押して中央へ戻し、そのあと全員が退場。ワープは 0 回・退場の始まりのとき、ボールはもう中央 */
+	for (int nKind = 0; nKind < 2; nKind ++) {
+		TestSoccerEndTrace E = TestSoccerEndRun(nKind, 0, 0, NULL, 0, false);
+		printf("end goal kind=%d ball-at-finish=%d,%d finish-ms=%d endreturn-ms=%d home-ms=%d leave-ms=%d idle-ms=%d ball-moves=%d unpushed=%d jump=%d warp-with-players=%d players-at-home=%d leave-before-home=%d pushed=%d warp=%d roll=%d player-jump=%d idle=%d ball-home=%d players-left=%d\n",
+			nKind, E.nBallXAtFinish, E.nBallYAtFinish, E.nFinishMs, E.nEndRetMs, E.nHomeMs, E.nLeaveMs, E.nIdleMs, E.nBallMoves, E.nUnpushed, E.nJump, E.nWarpWithPlayers, E.nPlayersAtHome, E.nLeaveBeforeHome, E.nPushed, E.nWarp, E.nRoll, E.nPlayerJump, E.nIdle, E.nBallHomeAtIdle, E.nPlayersAtIdle);
+		/* 口 (42,65)・(32,65) にあるボールを、選手が押して中央へ（ボールは 5 回動く）。サーバーが動かした分・ワープ・転がしは 0。ボールが中央に着いた時は 6 人ともコートにいて、
+		   退場はそのあと（退場の始まり＝中央に着いた時）。終了の表示（3 秒）のあとに押し戻しが始まり、8 秒以内に中央へ着く */
+		if (E.nBallXAtFinish != (nKind ? Court.nX1 : Court.nX2) || E.nEndRetMs < 0 || E.nHomeMs < 0 || E.nHomeMs < E.nEndRetMs || E.nHomeMs - E.nEndRetMs > 8000 || E.nLeaveMs < E.nHomeMs ||
+			E.nBallMoves < 5 || E.nUnpushed != 0 || E.nJump != 0 || E.nWarpWithPlayers != 0 || E.nPlayersAtHome != 6 || E.nLeaveBeforeHome != 0 ||
+			E.nPushed != 1 || E.nWarp != 0 || E.nRoll != 0 || E.nPlayerJump != 0 || !E.nIdle || !E.nBallHomeAtIdle || E.nPlayersAtIdle != 0) abort();
+	}
+	/* ② 時間切れ（引き分け）で、ボールが中央の外（コートの真ん中より手前・隅）：同じく押し戻してから退場 */
+	{
+		static const int aBall[3][2] = {{35, 64}, {33, 66}, {40, 63}};
+		for (int k = 0; k < 3; k ++) {
+			TestSoccerEndTrace E = TestSoccerEndRun(2, aBall[k][0], aBall[k][1], NULL, 0, false);
+			printf("end timeup ball=%d,%d at-finish=%d,%d endreturn-ms=%d home-ms=%d leave-ms=%d idle-ms=%d ball-moves=%d unpushed=%d jump=%d warp-with-players=%d players-at-home=%d leave-before-home=%d pushed=%d warp=%d roll=%d player-jump=%d idle=%d ball-home=%d players-left=%d\n",
+				aBall[k][0], aBall[k][1], E.nBallXAtFinish, E.nBallYAtFinish, E.nEndRetMs, E.nHomeMs, E.nLeaveMs, E.nIdleMs, E.nBallMoves, E.nUnpushed, E.nJump, E.nWarpWithPlayers, E.nPlayersAtHome, E.nLeaveBeforeHome, E.nPushed, E.nWarp, E.nRoll, E.nPlayerJump, E.nIdle, E.nBallHomeAtIdle, E.nPlayersAtIdle);
+			if (E.nBallXAtFinish != aBall[k][0] || E.nBallYAtFinish != aBall[k][1] || E.nEndRetMs < 0 || E.nHomeMs < E.nEndRetMs || E.nLeaveMs < E.nHomeMs || E.nUnpushed != 0 || E.nJump != 0 || E.nWarpWithPlayers != 0 ||
+				E.nPlayersAtHome != 6 || E.nLeaveBeforeHome != 0 || E.nPushed != 1 || E.nWarp != 0 || E.nPlayerJump != 0 || !E.nIdle || !E.nBallHomeAtIdle || E.nPlayersAtIdle != 0) abort();
+		}
+		/* ボールがもう中央にある時は押し戻しの状態に入らず、そのまま退場 */
+		TestSoccerEndTrace E = TestSoccerEndRun(2, Court.nBallX, Court.nBallY, NULL, 0, false);
+		printf("end timeup center endreturn-ms=%d leave-ms=%d ball-moves=%d jump=%d pushed=%d warp=%d idle=%d ball-home=%d\n", E.nEndRetMs, E.nLeaveMs, E.nBallMoves, E.nJump, E.nPushed, E.nWarp, E.nIdle, E.nBallHomeAtIdle);
+		if (E.nEndRetMs >= 0 || E.nLeaveMs < 0 || E.nBallMoves != 0 || E.nJump != 0 || E.nPushed != 0 || E.nWarp != 0 || !E.nIdle || !E.nBallHomeAtIdle) abort();
+	}
+	/* ③ 退避：押す人が立てない（口のすぐ内側をふさがれた）・上限秒数（ballReturnSec）を超えた時だけ、今までのワープ。回数 1・そのあと退場 */
+	{
+		TestSoccerEndTrace B = TestSoccerEndRun(0, 0, 0, NULL, 1, false);
+		TestSoccerEndTrace L = TestSoccerEndRun(0, 0, 0, "\"ballReturnSec\":1", 0, false);
+		printf("end fallback blocked: endreturn-ms=%d leave-ms=%d jump=%d ball-home-at-leave=%d pushed=%d warp=%d idle=%d ball-home=%d / short-limit: endreturn-ms=%d leave-ms=%d jump=%d pushed=%d warp=%d idle=%d ball-home=%d\n",
+			B.nEndRetMs, B.nLeaveMs, B.nJump, B.nLeaveBeforeHome == 0, B.nPushed, B.nWarp, B.nIdle, B.nBallHomeAtIdle, L.nEndRetMs, L.nLeaveMs, L.nJump, L.nPushed, L.nWarp, L.nIdle, L.nBallHomeAtIdle);
+		/* ふさがれた：ballReturnSec（12 秒）まで押し戻しを試みて、超えたらワープ（1 回）。そのあと退場。上限の 1 秒でも同じ（1 回） */
+		if (B.nEndRetMs < 0 || B.nLeaveMs - B.nEndRetMs < 11500 || B.nLeaveMs - B.nEndRetMs > 13000 || B.nJump != 1 || B.nPushed != 0 || B.nWarp != 1 || !B.nIdle || !B.nBallHomeAtIdle) abort();
+		if (L.nEndRetMs < 0 || L.nLeaveMs - L.nEndRetMs < 900 || L.nLeaveMs - L.nEndRetMs > 1500 || L.nJump != 1 || L.nPushed != 0 || L.nWarp != 1 || !L.nIdle || !L.nBallHomeAtIdle) abort();
+	}
+	/* ④ 押し戻しの間も、試合全体の時間の上限は有効：上限（試合時間 30 秒＋matchExtraSec 70 秒＝試合の始まりから 100 秒）が先に来たら強制終了して片付く（ballReturnSec 60 でもそこで終わる） */
+	{
+		TestSoccerEndTrace T = TestSoccerEndRun(2, Court.nX2, Court.nBallY, "\"ballReturnSec\":60,\"matchExtraSec\":70", 1, false);
+		printf("end totaltime endreturn-ms=%d leave-ms=%d idle-ms=%d forced=%d idle=%d ball-home=%d players-left=%d\n", T.nEndRetMs, T.nLeaveMs, T.nIdleMs, T.nForced, T.nIdle, T.nBallHomeAtIdle, T.nPlayersAtIdle);
+		if (T.nEndRetMs < 0 || T.nLeaveMs >= 0 || T.nForced != SOCCER_FORCED_TOTALTIME || !T.nIdle || !T.nBallHomeAtIdle || T.nPlayersAtIdle != 0 || T.nIdleMs - T.nEndRetMs < 20000 || T.nIdleMs - T.nEndRetMs > 59000) abort();
+	}
+	/* ⑤ endReturnBall=0・ballReturnSec=0：従来どおり、退場の始まりでボールがワープ（選手がまだコートにいる）。押し戻しの状態には入らない */
+	{
+		static const char *const apszOff[2] = {"\"endReturnBall\":0", "\"ballReturnSec\":0"};
+		for (int k = 0; k < 2; k ++) {
+			TestSoccerEndTrace O = TestSoccerEndRun(0, 0, 0, apszOff[k], 0, false);
+			printf("end legacy %s endreturn-ms=%d leave-ms=%d jump=%d warp-with-players=%d pushed=%d warp=%d idle=%d ball-home=%d\n", apszOff[k], O.nEndRetMs, O.nLeaveMs, O.nJump, O.nWarpWithPlayers, O.nPushed, O.nWarp, O.nIdle, O.nBallHomeAtIdle);
+			if (O.nEndRetMs >= 0 || O.nLeaveMs - O.nFinishMs < 2900 || O.nLeaveMs - O.nFinishMs > 3100 || O.nJump != 1 || O.nWarpWithPlayers != 1 || O.nPushed != 0 || O.nWarp != 0 || !O.nIdle || !O.nBallHomeAtIdle) abort();
+		}
+		/* 時間切れでボールが中央の外でも同じ（従来はここで 1 回ワープ） */
+		TestSoccerEndTrace O = TestSoccerEndRun(2, 35, 64, "\"endReturnBall\":0", 0, false);
+		printf("end legacy timeup endreturn-ms=%d leave-ms=%d at-finish=%d,%d jump=%d warp-with-players=%d pushed=%d warp=%d idle=%d ball-home=%d\n", O.nEndRetMs, O.nLeaveMs, O.nBallXAtFinish, O.nBallYAtFinish, O.nJump, O.nWarpWithPlayers, O.nPushed, O.nWarp, O.nIdle, O.nBallHomeAtIdle);
+		if (O.nEndRetMs >= 0 || O.nBallXAtFinish != 35 || O.nJump != 1 || O.nWarpWithPlayers != 1 || O.nPushed != 0 || O.nWarp != 0 || !O.nIdle || !O.nBallHomeAtIdle) abort();
+	}
+	/* ⑥ 強制終了（終了の表示の最中・押し戻しの最中の SoccerMatchAbort）は従来どおりすぐ片付く（ボールを中央へ・選手を消す） */
+	for (int nKind = 3; nKind <= 4; nKind ++) {
+		TestSoccerEndTrace F = TestSoccerEndRun(nKind, 0, 0, NULL, 0, false);
+		printf("end abort kind=%d idle=%d ball-home=%d players-left=%d\n", nKind, F.nIdle, F.nBallHomeAtIdle, F.nPlayersAtIdle);
+		if (!F.nIdle || !F.nBallHomeAtIdle || F.nPlayersAtIdle != 0) abort();
+	}
+	s_dwFakeNow = dwNowBack;
+	g_dwTime = dwTimeBack;
+	g_nProcChar = nProcCharBack;
+}
+
 static void TestSoccerFlow(void)
 {
 	printf("== SOCCER FLOW (time series: goal push-back / step interval / three players) ==\n");
@@ -3883,7 +4084,8 @@ static void TestSoccerNew(void)
 		"\"rules\":{\"whistleWaitMs\":5001}", "\"rules\":{\"whistleWaitMs\":-1}", "\"rules\":{\"whistleWaitMs\":\"a\"}", "\"rules\":{\"whistleWaitMs\":true}",
 		"\"texts\":{\"whistleBalloon\":100}", "\"texts\":{\"whistleBalloon\":-1}", "\"texts\":{\"whistleBalloon\":\"a\"}", "\"texts\":{\"whistleBalloon\":1.5}",
 		"\"rules\":{\"kickoffWaitMs\":10001}", "\"rules\":{\"kickoffWaitMs\":-1}", "\"rules\":{\"kickoffWaitMs\":\"a\"}", "\"rules\":{\"kickoffWaitMs\":true}",
-		"\"texts\":{\"kickoffBalloon\":100}", "\"texts\":{\"kickoffBalloon\":-1}", "\"texts\":{\"kickoffBalloon\":\"a\"}", "\"texts\":{\"kickoffBalloon\":1.5}"
+		"\"texts\":{\"kickoffBalloon\":100}", "\"texts\":{\"kickoffBalloon\":-1}", "\"texts\":{\"kickoffBalloon\":\"a\"}", "\"texts\":{\"kickoffBalloon\":1.5}",
+		"\"rules\":{\"endReturnBall\":2}", "\"rules\":{\"endReturnBall\":-1}", "\"rules\":{\"endReturnBall\":\"a\"}", "\"rules\":{\"endReturnBall\":1.5}"
 	};
 	/* 設定の検証：範囲外・型違いは断る（今の設定は変わらない）。通れば再起動なしで今の値になる */
 	TestSoccerTuneSet("\"ballReturnSec\":20", NULL);
@@ -3905,6 +4107,19 @@ static void TestSoccerNew(void)
 		int nDef = (int)SoccerConfigTune(SOCCERTUNE_BALL_RETURN_SEC) == 12 && (int)SoccerConfigTune(SOCCERTUNE_GREET_JITTER_MS) == 1500 && (int)SoccerConfigTune(SOCCERTUNE_JUDGE_MS) == 320 && (int)SoccerConfigTune(SOCCERTUNE_LINEUP_SEC) == 5;
 		printf("new rules min-ok=%d default-ok=%d\n", nLow, nDef);
 		if (!nLow || !nDef) abort();
+		/* endReturnBall：既定 1（終了後に押し戻す）。0 が通り、省けば（消せば）既定 1 に戻る */
+		{
+			int nEnDef = (int)SoccerConfigTune(SOCCERTUNE_END_RETURN_BALL) == 1;
+			TestSoccerTuneSet("\"endReturnBall\":0", NULL);
+			int nEnOff = (int)SoccerConfigTune(SOCCERTUNE_END_RETURN_BALL) == 0;
+			TestSoccerTuneSet("\"endReturnBall\":1", NULL);
+			int nEnOn = (int)SoccerConfigTune(SOCCERTUNE_END_RETURN_BALL) == 1;
+			TestSoccerTuneSet("\"endReturnBall\":0", NULL);
+			TestSoccerTuneClear(NULL);
+			int nEnReset = (int)SoccerConfigTune(SOCCERTUNE_END_RETURN_BALL) == 1;
+			printf("new endReturnBall default=%d off=%d on=%d reset=%d\n", nEnDef, nEnOff, nEnOn, nEnReset);
+			if (!nEnDef || !nEnOff || !nEnOn || !nEnReset) abort();
+		}
 		/* 笛：既定は待ち 700ms・吹き出し 19（笛の絵）。0〜5000・0〜99 が通り、空文字で既定に戻る */
 		int nWhDef = (int)SoccerConfigTune(SOCCERTUNE_WHISTLE_WAIT_MS) == 700 && SoccerConfigTextNum("whistleBalloon") == 19;
 		TestSoccerTuneSet("\"whistleWaitMs\":5000", NULL);
@@ -5085,6 +5300,7 @@ static void TestWorld(void)
 	TestSoccer();
 	TestSoccerMatch();
 	TestSoccerReal();
+	TestSoccerEndFlow();
 	sgenrand(4357);
 
 	int nChars = g_aCharInfo.GetSize();
