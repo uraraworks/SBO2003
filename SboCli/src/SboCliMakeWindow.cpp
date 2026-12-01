@@ -1214,6 +1214,17 @@ PWNDINFO MakeWindowCOMMANDEQU2(void)
 	pWnd->nY = 16 * 4;
 	pWnd->nCx = 16 * 17;
 	pWnd->nCy = 16 * 11;
+	{
+		/* 付与で名前が伸びた装備も切れないよう、一番長い名前に合わせて広げる（左の絵と種類名で 112px、右の余白 16px） */
+		PCHARINFO pCharEqu = g_aCharInfo[g_nMyCharID];
+		int nWidth = 0;
+		for (int i = 0; i < 9; i ++) {
+			if (pCharEqu->waEqu[i] != 0xFFFF) {
+				nWidth = max (nWidth, SboTextWidth (ItemNameOf (pCharEqu->waItem[pCharEqu->waEqu[i]])));
+			}
+		}
+		pWnd->nCx = min (max (pWnd->nCx, 112 + nWidth * 8 + 16), 16 * 24);
+	}
 	pWnd->nType = WNDTYPE_COMMANDEQU;
 	pWnd->pDib = new CImg32;
 	pWnd->pDib->Create (pWnd->nCx, pWnd->nCy);
@@ -1277,10 +1288,12 @@ PWNDINFO MakeWindowCOMMANDEQUSelect(BYTE byType)
 	g_dwNewID ++;
 
 	pWnd->byData1 = byType;
-	pWnd->nData2 = 1 + GetItemCountTypeEqu (g_nMyCharID, byType);
+	int nWidth = 0;
+	pWnd->nData2 = 1 + GetItemCountTypeEqu (g_nMyCharID, byType, &nWidth);
 	pWnd->nX = 32 + 16 * 13;
 	pWnd->nY = 16 * 6;
-	pWnd->nCx = 16 * 13;
+	/* 付与で名前が伸びた装備も切れないよう、一番長い名前に合わせて広げる（文字の左 32px・右の余白 16px） */
+	pWnd->nCx = min (max (16 * 13, 32 + nWidth * 8 + 16), 16 * 24);
 	pWnd->nCy = 16 * (2 + pWnd->nData2);
 	pWnd->nType = WNDTYPE_COMMANDEQUSELECT;
 	pWnd->pDib = new CImg32;
