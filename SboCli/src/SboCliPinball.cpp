@@ -54,6 +54,8 @@ typedef struct _PBVIEW {
 	CMDPARA_PINBALLREPLAY	Rep;			/* リプレイの順位・名前・日時 */
 	BOOL					bSelect;		/* 盤の選択モード（byIdle に PINBALLIDLE_SELECT が付いていた。St.byIdle は 0 にして遊んでいる台と同じ盤を描くが、先読み・帯は出さない） */
 	CMDPARA_PINBALLSELECT	Sel;			/* 選んでいる盤の番号・件数・名前 */
+	BOOL					bRepSel;		/* リプレイの流し方の選択モード（byIdle に PINBALLIDLE_REPSEL が付いていた。座らない。盤は待機中の台のまま描き、画面の下に選択の表示を出す） */
+	CMDPARA_PINBALLREPSEL	RepSel;			/* 選んでいるリプレイの流し方 */
 	PinballShape			Shape;			/* この台の盤の形（状態に付いてきた設定。付いていなければ既定。先読みと描画に使う） */
 	PinballTable			Tbl;			/* Shape から作った盤（描画が使う。先読みの Sim は自分の分を持つ） */
 	int						nArt;			/* 絵のセット番号（0〜PBI_ART_MAX） */
@@ -333,6 +335,19 @@ void RecvDataProcPINBALLSTATE(PBYTE pData, DWORD dwDataSize)
 				dwDataSize -= sizeof (CMDPARA_PINBALLSELECT);
 			}
 		}
+		/* リプレイの流し方の選択モード：リプレイの情報を外した後の末尾から選択の情報を読む。印が無い（古いサーバー・選び終わった・やめた）状態では選択モードを抜ける */
+		pView->bRepSel = FALSE;
+		if ((pPara->byKind == PINBALLSTATE_FULL) && (pPara->byIdle & PINBALLIDLE_REPSEL) &&
+			(dwDataSize >= sizeof (CMDPARA_PINBALLSTATE) + sizeof (CMDPARA_PINBALLREPSEL))) {
+			memcpy (&pView->RepSel, pData + dwDataSize - sizeof (CMDPARA_PINBALLREPSEL), sizeof (CMDPARA_PINBALLREPSEL));
+			pView->RepSel.szName[PINBALLREPLAY_NAME - 1] = 0;
+			pView->RepSel.szDate[PINBALLREPLAY_DATE - 1] = 0;
+			if ((pView->RepSel.byVersion == PINBALLREPSEL_VERSION) && !pView->St.byMine) {
+				pView->bRepSel = TRUE;
+				dwDataSize -= sizeof (CMDPARA_PINBALLREPSEL);
+			}
+		}
+		pView->St.byIdle = (BYTE)(pView->St.byIdle & ~PINBALLIDLE_REPSEL);
 		ViewSetShape (pView, pData, dwDataSize);
 		/* 当たった印（光らせる） */
 		for (i = 0; i < PB_FLASH_BITS_ALL; i ++) {
@@ -406,7 +421,7 @@ int PinballSeatNpcHere(PCHARINFO pChar)
 	return -1;
 }
 
-/* 盤の選択モード中か（本人の台） */
+/* 盤の選択モード中か（本人の台）。リプレイの流し方の選択モードも同じ操作（左右で選ぶ・X で決める）なので含む */
 BOOL IsPinballSelecting(void)
 {
 	PBVIEW *pView;
@@ -416,14 +431,15 @@ BOOL IsPinballSelecting(void)
 	}
 	pView = NULL;
 	for (int i = 0; i < PINBALL_VIEW_MAX; i ++) {
-		if (s_aView[i].bUse && s_aView[i].St.byMine && s_aView[i].bSelect) {
+		if (s_aView[i].bUse && ((s_aView[i].St.byMine && s_aView[i].bSelect) || (s_aView[i].bRepSel && !s_aView[i].St.byMine))) {
 			pView = &s_aView[i];
 		}
 	}
 	return pView != NULL;
 }
 
-/* 席に座って遊んでいるか。ゲームオーバーの直後も PINBALL_OVER_LOCK_MS の間は座っているのと同じ扱い */
+/* 席に座って遊んでいるか。ゲームオーバーの直後も PINBALL_OVER_LOCK_MS の間は座っているのと同じ扱い。
+   リプレイの流し方の選択モード（座らずに選んでいる間）も同じ扱い（歩かず、キーはここへ送る） */
 BOOL IsPinballSeated(void)
 {
 	int i;
@@ -432,6 +448,9 @@ BOOL IsPinballSeated(void)
 		return FALSE;
 	}
 	for (i = 0; i < PINBALL_VIEW_MAX; i ++) {
+		if (s_aView[i].bUse && s_aView[i].bRepSel && !s_aView[i].St.byMine) {
+			return TRUE;
+		}
 		if (s_aView[i].bUse && s_aView[i].St.byMine &&
 			((s_aView[i].dwOverTime == 0) || ((int)(timeGetTime () - s_aView[i].dwOverTime) < PINBALL_OVER_LOCK_MS))) {
 			return TRUE;
@@ -440,13 +459,18 @@ BOOL IsPinballSeated(void)
 	return FALSE;
 }
 
-/* 本人の台 */
+/* 本人の台（座っている台。なければ、リプレイの流し方を選んでいる台） */
 static PBVIEW *MyView(void)
 {
 	int i;
 
 	for (i = 0; i < PINBALL_VIEW_MAX; i ++) {
 		if (s_aView[i].bUse && s_aView[i].St.byMine) {
+			return &s_aView[i];
+		}
+	}
+	for (i = 0; i < PINBALL_VIEW_MAX; i ++) {
+		if (s_aView[i].bUse && s_aView[i].bRepSel) {
 			return &s_aView[i];
 		}
 	}
@@ -508,21 +532,23 @@ void PinballKeyPoll(const BYTE *abyKeyState)
 		s_bL = s_bR = s_bD = s_bEsc = s_bX = s_bSelPrev = FALSE;
 		return;
 	}
-	/* 盤の選択モード：押した瞬間だけ盤の切り替え・開始を送る。モードが変わった時は、押しっぱなしのキーを新しい押下にしない
+	/* 盤の選択モード・リプレイの流し方の選択モード（どちらも同じ操作）：押した瞬間だけ切り替え・決定を送る。モードが変わった時は、押しっぱなしのキーを新しい押下にしない
 	   （X で始めた直後に押したままの X が左フリッパーを上げない・選択モードに入る時に押していた左右で盤が動かない） */
-	if ((pView->bSelect ? TRUE : FALSE) != s_bSelPrev) {
-		s_bSelPrev = pView->bSelect ? TRUE : FALSE;
+	BOOL bSelecting = (pView->bSelect || pView->bRepSel) ? TRUE : FALSE;
+
+	if (bSelecting != s_bSelPrev) {
+		s_bSelPrev = bSelecting;
 		s_bL = ((abyKeyState[VK_LEFT] & 0x80) || (abyKeyState['X'] & 0x80)) ? TRUE : FALSE;
 		s_bR = (abyKeyState[VK_RIGHT] & 0x80) ? TRUE : FALSE;
 		s_bD = (abyKeyState[VK_DOWN] & 0x80) ? TRUE : FALSE;
 		s_bEsc = (abyKeyState[VK_ESCAPE] & 0x80) ? TRUE : FALSE;
 		s_bX = (abyKeyState['X'] & 0x80) ? TRUE : FALSE;
-		if (pView->bSelect) {
+		if (bSelecting) {
 			s_bL = (abyKeyState[VK_LEFT] & 0x80) ? TRUE : FALSE;
 		}
 		return;
 	}
-	if (pView->bSelect) {
+	if (bSelecting) {
 		BOOL bSelL = (abyKeyState[VK_LEFT] & 0x80) ? TRUE : FALSE;
 		BOOL bSelR = (abyKeyState[VK_RIGHT] & 0x80) ? TRUE : FALSE;
 		BOOL bSelX = (abyKeyState['X'] & 0x80) ? TRUE : FALSE;
@@ -800,6 +826,10 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 		pOut->nSelCount = pView->Sel.byCount;
 		pOut->bSelMark = (pView->Sel.byFlag & PINBALLSELECT_MARK) ? TRUE : FALSE;
 		memcpy (pOut->szSelName, pView->Sel.szName, sizeof (pOut->szSelName));
+	}
+	if (pView->bRepSel && !pView->St.byMine) {
+		pOut->bRepSel = TRUE;
+		pOut->RepSel = pView->RepSel;
 	}
 	if (pView->bReplay) {
 		/* リプレイ：最後の盤面を残す。座る場所に立っている人には GAME OVER の代わりに INSERT COIN の案内を出す */
