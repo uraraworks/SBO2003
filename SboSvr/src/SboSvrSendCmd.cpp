@@ -3189,6 +3189,7 @@ void SendCmdSUBGAMEINFO(DWORD pIDSend, int nNo)
 
 	case SUBGAMEID_PINBALL:		/* ピンボール（INFO と INFOSAVE は同じ並び） */
 		CopyMemory (pData + sizeof (CMDPARA_DATA1), pInfo->pInfo, sizeof (SUBGAME_PINBALLINFOSAVE));
+		break;
 	case SUBGAMEID_JANJAN:		/* SBOじゃん（INFO と INFOSAVE は同じ並び） */
 		CopyMemory (pData + sizeof (CMDPARA_DATA1), pInfo->pInfo, sizeof (SUBGAME_JANJANINFOSAVE));
 		break;

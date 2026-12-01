@@ -239,7 +239,7 @@ EM_JS(void, W32JsPopInit, (void), {
 				return;
 			}
 			var r = el.getBoundingClientRect();
-			var b = ((ev.buttons & 1) ? 1 : 0) | ((ev.buttons & 2) ? 2 : 0);
+			var b = ((ev.buttons & 1) ? 1 : 0) | ((ev.buttons & 2) ? 2 : 0) | (ev.shiftKey ? 4 : 0) | (ev.ctrlKey ? 8 : 0);		/* 4=MK_SHIFT 8=MK_CONTROL */
 			_W32JsOnWndMouse(el.w32Id, type, ev.button || 0, b, Math.floor(ev.clientX - r.left), Math.floor(ev.clientY - r.top));
 		};
 		el.addEventListener('mousedown', function (ev) {
@@ -746,6 +746,18 @@ EM_JS(void, W32JsPopCreate, (int nID, int nParentID, int nType, int nStyle, int 
 		el = document.createElement('div');
 		el.className = 'w32c w32-wnd' + (bDialog ? ' w32-dlg' : '');
 		P.attachMouse(el);
+		/* 自前のウィンドウ（子）で WS_TABSTOP が付いているものは、フォーカスを受けてキーを WM_KEYDOWN で受け取る
+		   （ゲームには渡さない。カーソルキーでページが動かないようにもする） */
+		if (!bDialog && (nStyle & 0x00010000)) {
+			el.tabIndex = 0;
+			el.style.outline = 'none';
+			P.attachKeys(el, nID);
+			el.addEventListener('keydown', function (ev) {
+				if (ev.keyCode >= 33 && ev.keyCode <= 40) {
+					ev.preventDefault();
+				}
+			});
+		}
 	} else if (nType === 1) {
 		var multi = (nStyle & 0x0004) !== 0;		/* ES_MULTILINE */
 		el = document.createElement(multi ? 'textarea' : 'input');

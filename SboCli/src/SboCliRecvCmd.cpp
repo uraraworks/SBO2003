@@ -7947,6 +7947,7 @@ void RecvDataProcSUBGAMEINFO(BYTE *pData, DWORD dwDataSize)
 
 		case SUBGAMEID_PINBALL:		/* ピンボール */
 			CopyMemory (g_pSubGameInfo->pInfo, pRecv + 1, sizeof (SUBGAME_PINBALLINFOSAVE));
+			break;
 		case SUBGAMEID_JANJAN:		/* SBOじゃん */
 			CopyMemory (g_pSubGameInfo->pInfo, pRecv + 1, sizeof (SUBGAME_JANJANINFOSAVE));
 			break;
