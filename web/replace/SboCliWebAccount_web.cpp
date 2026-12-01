@@ -14,6 +14,7 @@
  *  - SboWebLoginState   … ログイン画面の入力を受け付けているか（ボタンの出し入れ用）
  *  - WebAccSaveToken    … サーバーから届いたトークンをページへ渡す
  *  - WebAccOnTokenNG    … トークンが無効だった時にページへ知らせる
+ *  - WebAccOpenSheet    … サーバーに頼まれて、指示書の登録ページ（ゲーム内のポップアップ）を開く
  */
 #include "StdAfx.h"
 #include "Glbldata.h"
@@ -43,6 +44,22 @@ EM_JS(void, SboJsDeviceTokenNG, (void), {
 void WebAccSaveToken(LPCSTR pszToken)
 {
 	SboJsSaveDeviceToken(pszToken);
+}
+
+EM_JS(void, SboJsOpenSoccerSheet, (void), {
+	if (typeof window !== 'undefined' && typeof window['sboOpenSoccerSheet'] === 'function') {
+		window['sboOpenSoccerSheet']();
+	}
+});
+
+/* ========================================================================= */
+/* 関数名：WebAccOpenSheet													 */
+/* 内容：サッカーの指示書の登録ページ（ゲーム内のポップアップ）を開く		 */
+/*       シェル HTML の sboOpenSoccerSheet が、ゲーム画面の上に iframe で開く	 */
+/* ========================================================================= */
+void WebAccOpenSheet(void)
+{
+	SboJsOpenSoccerSheet();
 }
 
 /* ========================================================================= */

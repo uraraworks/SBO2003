@@ -2592,6 +2592,7 @@ static std::map<std::string, std::string> TextVars(void)
 	mapVar["range"] = szNum;
 	mapVar["cmdTactic"] = SoccerConfigText ("cmdTactic");
 	mapVar["cmdSheet"] = SoccerConfigText ("cmdSheet");
+	mapVar["cmdRegister"] = SoccerConfigText ("cmdRegister");
 	mapVar["cmdStart"] = SoccerConfigText ("cmdStart");
 	mapVar["cmdEnd"] = SoccerConfigText ("cmdEnd");
 	mapVar["cmdReset"] = SoccerConfigText ("cmdReset");
@@ -2709,7 +2710,7 @@ static std::string TrimSpeech(const char *pszSpeech)
 int SoccerReceptionParseCommand(const char *pszSpeech, const std::vector<std::string> &aTeam, SoccerCommand &Cmd)
 {
 	std::string str = TrimSpeech (pszSpeech);
-	std::string strTactic = SoccerConfigText ("cmdTactic"), strStart = SoccerConfigText ("cmdStart"), strSheet = SoccerConfigText ("cmdSheet");
+	std::string strTactic = SoccerConfigText ("cmdTactic"), strStart = SoccerConfigText ("cmdStart"), strSheet = SoccerConfigText ("cmdSheet"), strRegister = SoccerConfigText ("cmdRegister");
 	std::string strEnd = SoccerConfigText ("cmdEnd"), strReset = SoccerConfigText ("cmdReset");
 	std::vector<size_t> aOrder;
 	size_t i, j;
@@ -2724,6 +2725,10 @@ int SoccerReceptionParseCommand(const char *pszSpeech, const std::vector<std::st
 	}
 	if (str == strStart) {
 		Cmd.nKind = SOCCERCMD_START;
+		return Cmd.nKind;
+	}
+	if (str == strRegister) {
+		Cmd.nKind = SOCCERCMD_REGISTER;							/* チーム名なしの語だけ。「<チーム名>指示書<名前>」とは重ならない */
 		return Cmd.nKind;
 	}
 	/* チーム名の長いものから順に（短い名前が長い名前の前半でも取り違えない） */
@@ -2804,6 +2809,16 @@ static PCHARINFO FindHearingReception(PCHARINFO pChar)
 		}
 	}
 	return pBest;
+}
+
+static int s_nSheetOpenCount = 0;								/* 指示書の登録ページを開かせた回数（テスト用） */
+static DWORD s_dwSheetOpenLast = 0;								/* 最後に開かせた相手のプレイヤー ID（テスト用） */
+int SoccerSheetOpenCount(DWORD *pdwLastID)
+{
+	if (pdwLastID) {
+		*pdwLastID = s_dwSheetOpenLast;
+	}
+	return s_nSheetOpenCount;
 }
 
 BOOL SoccerReceptionHear(PCHARINFO pChar, const char *pszSpeech)
@@ -2898,6 +2913,13 @@ BOOL SoccerReceptionHear(PCHARINFO pChar, const char *pszSpeech)
 				strReply = SoccerConfigTextF ("replySheetNone", mapVar);
 			}
 		}
+		break;
+	case SOCCERCMD_REGISTER:
+		/* 話した人のクライアントに、指示書の登録ページ（ゲーム内のポップアップ）を開かせる。開くのはブラウザ版だけ（ほかは無視する）。試合の状態は見ない */
+		SendCmdWEBACCOUNT (pChar->pID, WEBACC_OPENSHEET);
+		s_nSheetOpenCount ++;
+		s_dwSheetOpenLast = pChar->pID;
+		strReply = SoccerConfigTextF ("replyRegister", mapVar);
 		break;
 	case SOCCERCMD_START:
 		/* 試合中は作戦の切り替えだけ（開始は受け付けない） */

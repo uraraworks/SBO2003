@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>指示書の登録｜スクラップブックオンライン</title>
+<!--
+	サッカーの指示書の登録ページ（/soccer-sheet）。
+	・ゲームの中では、受付に「指示書登録」と話すと、ゲーム画面の上のポップアップ（iframe。?popup=1。web/shell/sbocli.html の sboOpenSoccerSheet）で開く。
+	  別のタブに移るとスマホではゲームが切れてしまうので、ゲームを開いたまま使えるようにしている。単独のタブでも開ける（確認用）
+	・本人確認は、ゲームにログインした時にこの端末へ覚えた端末トークン（localStorage の sbo_device_token。ご意見箱と同じ）
+	・API は server/node/sbosvr_soccer_sheet.js の /api/soccer/sheets/*。作戦表の検証はサーバー（C 側）がして、だめな理由を返す
+	・画面の動きは soccer-sheet.js、「基本の作戦」の元データは soccer-sheet-base.js（tools/soccer/make-sheet-bases.py で作る）
+-->
+<style>
+	:root {
+		--bg: #1d1f24;
+		--fg: #e8e8e8;
+		--sub: #9aa0a6;
+		--panel: #272b33;
+		--field: #0f1217;
+		--border: #3a404a;
+		--accent: #f0b84a;
+		--accent-ink: #1d1f24;
+		--ok: #8fe07a;
+		--ng: #ff9b8a;
+		--ng-bg: #3a2420;
+	}
+	* {
+		box-sizing: border-box;
+	}
+	html, body {
+		margin: 0;
+		padding: 0;
+		background: var(--bg);
+		color: var(--fg);
+		font: 14px/1.6 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;
+		-webkit-text-size-adjust: 100%;
+	}
+	body {
+		min-height: 100vh;
+	}
+	header {
+		position: sticky;
+		top: 0;
+		z-index: 5;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 8px 16px;
+		background: #14161a;
+		border-bottom: 1px solid var(--border);
+	}
+	header h1 {
+		margin: 0;
+		font-size: 16px;
+	}
+	#close {
+		display: none;
+		background: none;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		color: var(--fg);
+		font: inherit;
+		padding: 4px 12px;
+		cursor: pointer;
+	}
+	body.popup #close {
+		display: inline-block;
+	}
+	main {
+		max-width: 760px;
+		margin: 0 auto;
+		padding: 12px 16px 40px;
+	}
+	.tabs {
+		display: flex;
+		gap: 6px;
+		margin-bottom: 12px;
+	}
+	.tabs button {
+		flex: 1;
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		color: var(--sub);
+		font: inherit;
+		padding: 8px 6px;
+		cursor: pointer;
+	}
+	.tabs button.on {
+		color: var(--accent-ink);
+		background: var(--accent);
+		border-color: var(--accent);
+		font-weight: bold;
+	}
+	.lead {
+		margin: 0 0 12px;
+		color: var(--sub);
+		font-size: 13px;
+	}
+	.card {
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 10px;
+		padding: 10px 12px;
+		margin-bottom: 10px;
+	}
+	.card h3 {
+		margin: 0;
+		font-size: 15px;
+		word-break: break-all;
+	}
+	.card .desc {
+		margin: 2px 0 0;
+		color: var(--sub);
+		font-size: 13px;
+		word-break: break-all;
+	}
+	.card .meta {
+		margin: 4px 0 0;
+		color: var(--sub);
+		font-size: 12px;
+	}
+	.badge {
+		display: inline-block;
+		margin-left: 6px;
+		padding: 0 8px;
+		border-radius: 10px;
+		font-size: 12px;
+		font-weight: normal;
+		vertical-align: middle;
+		border: 1px solid var(--border);
+		color: var(--sub);
+	}
+	.badge.pub {
+		color: var(--ok);
+		border-color: var(--ok);
+	}
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-top: 8px;
+	}
+	button.b, a.b {
+		background: var(--field);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		color: var(--fg);
+		font: inherit;
+		padding: 6px 12px;
+		cursor: pointer;
+		text-decoration: none;
+	}
+	button.b.main {
+		background: var(--accent);
+		border-color: var(--accent);
+		color: var(--accent-ink);
+		font-weight: bold;
+	}
+	button.b.danger {
+		color: var(--ng);
+		border-color: #6a3a32;
+	}
+	button.b.small {
+		padding: 2px 8px;
+		font-size: 13px;
+	}
+	button.b:disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+	.msg {
+		margin: 0 0 12px;
+		padding: 8px 12px;
+		border-radius: 8px;
+		font-size: 13px;
+		white-space: pre-wrap;
+		word-break: break-all;
+	}
+	.msg.ok {
+		background: #1f3320;
+		color: var(--ok);
+	}
+	.msg.ng {
+		background: var(--ng-bg);
+		color: var(--ng);
+	}
+	.msg.info {
+		background: var(--field);
+		color: var(--sub);
+	}
+	label.f {
+		display: block;
+		margin: 12px 0 4px;
+		font-weight: bold;
+	}
+	label.f small {
+		font-weight: normal;
+		color: var(--sub);
+	}
+	input[type=text], input[type=number], textarea, select {
+		width: 100%;
+		background: var(--field);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		color: var(--fg);
+		font: 16px/1.4 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;	/* 16px 未満だと iPhone で拡大される */
+		padding: 7px 9px;
+	}
+	textarea {
+		resize: vertical;
+	}
+	textarea.json {
+		min-height: 320px;
+		font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace;
+		white-space: pre;
+		overflow: auto;
+	}
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 12px;
+	}
+	.check input {
+		width: 20px;
+		height: 20px;
+	}
+	.count {
+		text-align: right;
+		color: var(--sub);
+		font-size: 12px;
+	}
+	.count.over {
+		color: var(--ng);
+	}
+	.hint {
+		color: var(--sub);
+		font-size: 12px;
+		margin: 2px 0 0;
+	}
+	.sec {
+		margin-top: 18px;
+		padding-top: 10px;
+		border-top: 1px solid var(--border);
+	}
+	.sec h2 {
+		margin: 0 0 6px;
+		font-size: 15px;
+	}
+	.chips span {
+		display: inline-block;
+		margin: 0 6px 6px 0;
+		padding: 1px 10px;
+		border: 1px solid var(--border);
+		border-radius: 12px;
+		background: var(--field);
+		font-size: 13px;
+	}
+	.rule {
+		border: 1px solid var(--border);
+		border-radius: 10px;
+		padding: 8px 10px;
+		margin-bottom: 10px;
+		background: #20242b;
+	}
+	.rule-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.rule-head .no {
+		flex: none;
+		color: var(--accent);
+		font-weight: bold;
+	}
+	.rule-head input {
+		flex: 1;
+		min-width: 0;
+	}
+	.line {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin-top: 6px;
+	}
+	.line select, .line input[type=text], .line input[type=number] {
+		width: auto;
+		flex: 1 1 120px;
+		min-width: 0;
+	}
+	.line input.num {
+		flex: 0 1 90px;
+	}
+	.line .tag {
+		flex: none;
+		width: 4.2em;
+		color: var(--sub);
+		font-size: 12px;
+	}
+	.line label.not {
+		flex: none;
+		font-size: 13px;
+		color: var(--sub);
+	}
+	.paramrow {
+		display: flex;
+		gap: 6px;
+		margin-bottom: 6px;
+	}
+	.paramrow input[type=text] {
+		flex: 2;
+	}
+	.paramrow input[type=number] {
+		flex: 1;
+	}
+	.modes {
+		display: flex;
+		gap: 6px;
+		margin: 14px 0 8px;
+	}
+	.modes button {
+		flex: 1;
+		background: var(--field);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		color: var(--sub);
+		font: inherit;
+		padding: 6px;
+		cursor: pointer;
+	}
+	.modes button.on {
+		color: var(--accent);
+		border-color: var(--accent);
+		font-weight: bold;
+	}
+	.savebar {
+		position: sticky;
+		bottom: 0;
+		display: flex;
+		gap: 8px;
+		margin-top: 18px;
+		padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+		background: linear-gradient(to top, var(--bg) 70%, transparent);
+	}
+	.savebar button {
+		flex: 1;
+	}
+	#modal {
+		position: fixed;
+		inset: 0;
+		z-index: 20;
+		display: none;
+		align-items: center;
+		justify-content: center;
+		padding: 16px;
+		background: rgba(0, 0, 0, 0.6);
+	}
+	#modal.on {
+		display: flex;
+	}
+	#modal .box {
+		width: 100%;
+		max-width: 420px;
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 12px;
+		padding: 16px;
+	}
+	#modal p {
+		margin: 0 0 6px;
+		word-break: break-all;
+	}
+	.empty {
+		color: var(--sub);
+		padding: 16px 4px;
+	}
+	@media (max-width: 520px) {
+		main {
+			padding: 10px 12px 40px;
+		}
+		.line .tag {
+			width: 100%;
+		}
+	}
+</style>
+</head>
+<body>
+<header>
+	<h1>指示書の登録</h1>
+	<button id="close" type="button">閉じる</button>
+</header>
+<main id="app"><p class="empty">読み込んでいます...</p></main>
+<div id="modal"><div class="box"><p id="modal-text"></p><div class="row" id="modal-btns"></div></div></div>
+<script src="soccer-sheet-base.js"></script>
+<script src="soccer-sheet.js"></script>
+</body>
+</html>

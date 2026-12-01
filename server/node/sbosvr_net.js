@@ -644,6 +644,10 @@ Module['sboNet'] = (function () {
 		if (url === '/feedback') {
 			url = '/feedback.html';
 		}
+		/* サッカーの指示書の登録ページ（ゲーム内のポップアップでも開く。API は下の sboSoccerSheet） */
+		if (url === '/soccer-sheet') {
+			url = '/soccer-sheet.html';
+		}
 		if (Module['sboFeedback'] && Module['sboFeedback'].handleHttp(req, res, url)) {
 			return;
 		}

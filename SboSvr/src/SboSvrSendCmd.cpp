@@ -30,6 +30,7 @@ void CheckCharPosSend			(PCHARINFO);								/* 画面内にキャラが見えた
 void SendCmdInsideMap			(DWORD, LPBYTE, DWORD, BYTE);				/* 指定マップ内のプレイヤーにコマンド送信 */
 void SendCmdAdmin				(PBYTE, DWORD);								/* 管理人プレイヤーにコマンド送信 */
 void SendCmdCONNECT				(DWORD, BYTE);								/* コマンド送信(接続応答) */
+void SendCmdWEBACCOUNT			(DWORD, BYTE);								/* コマンド送信(ブラウザ版のアカウント関係) */
 void SendCmdLOGINRES			(DWORD, DWORD, BYTE);						/* コマンド送信(ログイン応答) */
 void SendCmdCHGSTATE			(DWORD, DWORD, BYTE);						/* コマンド送信(状態遷移) */
 void SendCmdMAPINFO				(DWORD, DWORD);								/* コマンド送信(マップ情報通知) */
@@ -379,6 +380,22 @@ void SendCmdCONNECT(DWORD pIDSend, BYTE byData)
 
 	svrSock.SendTo (pIDSend, (LPBYTE)pSendData, sizeof (CMDPARA_DATA1), SENDTIMEOUT);
 	delete pSendData;
+}
+
+/* ========================================================================= */
+/* 関数名：SendCmdWEBACCOUNT												 */
+/* 内容：コマンド送信(ブラウザ版のアカウント関係。サブコマンドだけの通知)	 */
+/*       WEBACC_OPENSHEET … サッカーの指示書の登録ページを開かせる			 */
+/* ========================================================================= */
+void SendCmdWEBACCOUNT(DWORD pIDSend, BYTE byCmdSub)
+{
+	CMDPARA_WEBACCOUNT SendData;
+
+	ZeroMemory (&SendData, sizeof (SendData));
+	SendData.byCmd = CMD_WEBACCOUNT;
+	SendData.byCmdSub = byCmdSub;
+	SendData.pID = pIDSend;
+	svrSock.SendTo (pIDSend, (LPBYTE)&SendData, sizeof (SendData), SENDTIMEOUT);
 }
 
 /* ========================================================================= */

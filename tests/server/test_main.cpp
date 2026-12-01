@@ -1572,7 +1572,7 @@ static const char *TestSoccerParseKind(const char *pszSpeech, const std::vector<
 {
 	SoccerCommand Cmd;
 	int nKind = SoccerReceptionParseCommand(pszSpeech, aTeam, Cmd);
-	static const char *const apszKind[] = { "none", "tactic", "start", "end" };
+	static const char *const apszKind[] = { "none", "tactic", "start", "end", "sheet", "register" };
 	char sz[128];
 	snprintf(sz, sizeof(sz), "%s team=%s tactic=%s id=%d", apszKind[nKind], Cmd.strTeam.c_str(), Cmd.strTactic.c_str(), Cmd.nTacticID);
 	strOut = sz;
@@ -1612,7 +1612,7 @@ static void TestSoccerReception(TestSoccerEnv &E)
 		printf("soccerhear default count=%d same=%d empty=%d cmd=%s/%s/%s/%s toss=%s greet=%s/%s reply=%s unknown-key=[%s]\n", nCount, nSame, nEmpty,
 			SoccerConfigText("cmdTactic").c_str(), SoccerConfigText("cmdStart").c_str(), SoccerConfigText("cmdEnd").c_str(), SoccerConfigText("cmdReset").c_str(), strToss.c_str(),
 			SoccerConfigText("greetPlayer").c_str(), SoccerConfigText("greetEnd").c_str(), SoccerConfigTextF("replyTactic", mapRep).c_str(), SoccerConfigText("nothing").c_str());
-		if (nCount != 32 || !nSame || nEmpty || strToss != "コイントス 裏 あおが先攻です") abort();
+		if (nCount != 34 || !nSame || nEmpty || strToss != "コイントス 裏 あおが先攻です") abort();
 		/* 説明文の既定は、コマンドの出し方（コマンド語・距離・チームと作戦の一覧）を含む */
 		std::string strEx = SoccerConfigTextF("talkExplain", std::map<std::string, std::string>());
 		printf("soccerhear explain-raw-vars-removed=%d\n", strEx.find('{') == std::string::npos);
@@ -1638,6 +1638,19 @@ static void TestSoccerReception(TestSoccerEnv &E)
 		if (C0.strTeam != "あかね" || C0.nTacticID != 1) abort();
 	}
 
+	/* 指示書の登録ページを開く語（cmdRegister）：チーム名なしの全体一致だけ。「<チーム名>指示書<名前>」とは別 */
+	{
+		const char *apszSay[] = { "指示書登録", " 指示書登録。", "あか指示書登録", "指示書", "指示書登録して", "あか指示書ほし" };
+		std::string strAll;
+		for (size_t i = 0; i < sizeof(apszSay) / sizeof(apszSay[0]); i ++) {
+			const char *pszKind = TestSoccerParseKind(apszSay[i], aTeam, strOut);
+			printf("soccerhear parse-register [%s] -> %s\n", apszSay[i], strOut.c_str());
+			strAll += pszKind;
+			strAll += ",";
+		}
+		if (strAll != "register,register,sheet,none,none,sheet,") abort();
+	}
+
 	/* 設定（texts）：不正は断る・通ると即時に変わる・空文字でその項目が既定に戻る・[] で全部戻る */
 	std::string strLong(40, 'x');
 	struct { const char *pszLabel; std::string strJson; const char *pszWant; } aBad[] = {
@@ -1648,6 +1661,7 @@ static void TestSoccerReception(TestSoccerEnv &E)
 		{ "word-long", "{\"byType\":9,\"detail\":{\"texts\":{\"cmdTactic\":\"" + strLong + "\"}}}", "31 バイト" },
 		{ "not-string", "{\"byType\":9,\"detail\":{\"texts\":{\"cmdTactic\":5}}}", "文字列" },
 		{ "same-word", "{\"byType\":9,\"detail\":{\"texts\":{\"cmdStart\":\"終了\"}}}", "別の語" },
+		{ "same-register", "{\"byType\":9,\"detail\":{\"texts\":{\"cmdRegister\":\"終了\"}}}", "cmdRegister" },
 		{ "not-object", "{\"byType\":9,\"detail\":{\"texts\":\"a\"}}", "オブジェクト" },
 		{ "array-nonempty", "{\"byType\":9,\"detail\":{\"texts\":[\"a\"]}}", "オブジェクト" },
 		{ "hear-range", "{\"byType\":9,\"detail\":{\"rules\":{\"hearRange\":0}}}", "hearRange" },
@@ -1750,11 +1764,39 @@ static void TestSoccerReception(TestSoccerEnv &E)
 		if (!bNear || bFar || !TestSoccerSpeech(pNpc).empty()) abort();
 	}
 	{
+		/* 指示書の登録ページ：試合が無くても開かせる（話した人だけに通知。返事は設定の文）。遠い人・チーム名つきには反応しない */
+		DWORD dwLast = 0, dwPIDBack = E.pHuman->pID;
+		E.pHuman->pID = URARASOCK_IDBASE + 7;											/* 通知の宛先が話した人かを見分けるため、仮の接続番号を付ける */
+		int nBefore = SoccerSheetOpenCount(&dwLast);
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		BOOL bHeard = SoccerReceptionHear(E.pHuman, "指示書登録");
+		int nAfter = SoccerSheetOpenCount(&dwLast);
+		std::string strReply = TestSoccerSpeech(pNpc);
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		E.pHuman->dwY = 62;
+		BOOL bFar = SoccerReceptionHear(E.pHuman, "指示書登録");
+		E.pHuman->dwY = 66;
+		int nFar = SoccerSheetOpenCount(NULL);
+		DWORD dwSpeaker = E.pHuman->pID;
+		E.pHuman->pID = dwPIDBack;
+		printf("soccerhear register heard=%d count=%d->%d to-speaker=%d reply=%s far=%d far-count=%d far-silent=%d state=%d\n", bHeard, nBefore, nAfter, dwLast == dwSpeaker, strReply.c_str(),
+			bFar, nFar, TestSoccerSpeech(pNpc).empty(), SoccerMatchGetState());
+		if (!bHeard || nAfter != nBefore + 1 || dwLast != dwSpeaker || strReply != "指示書の登録ページを開きます。" || bFar || nFar != nAfter || !TestSoccerSpeech(pNpc).empty() ||
+			SoccerMatchGetState() != SOCCERSTATE_IDLE) abort();
+	}
+	{
 		/* 開始：「キックオフ」で始まり、受付が返事する。コイントスは裏（先攻はチーム 1）で、あいさつ（GREET に入る時）に受付と選手が発言する */
 		BOOL bHeard = SoccerReceptionHear(E.pHuman, "キックオフ");
 		printf("soccerhear start heard=%d state=%d reply=%s coin=%d kickoff=%d teams=%s/%s\n", bHeard, SoccerMatchGetState(), TestSoccerSpeech(pNpc).c_str(), SoccerMatchGetCoin(), SoccerMatchGetKickoff(),
 			SoccerMatchGetTeamName(0).c_str(), SoccerMatchGetTeamName(1).c_str());
 		if (!bHeard || SoccerMatchGetState() != SOCCERSTATE_ENTER || TestSoccerSpeech(pNpc) != "キックオフしますよ！" || SoccerMatchGetCoin() != 1 || SoccerMatchGetKickoff() != 1) abort();
+		/* 試合中でも登録ページは開かせる（試合は進んだまま） */
+		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		int nOpenBefore = SoccerSheetOpenCount(NULL);
+		BOOL bRegister = SoccerReceptionHear(E.pHuman, "指示書登録");
+		int nOpenAfter = SoccerSheetOpenCount(NULL);
+		printf("soccerhear register-in-match heard=%d count=%d->%d state=%d reply=%s\n", bRegister, nOpenBefore, nOpenAfter, SoccerMatchGetState(), TestSoccerSpeech(pNpc).c_str());
+		if (!bRegister || nOpenAfter != nOpenBefore + 1 || SoccerMatchGetState() != SOCCERSTATE_ENTER || TestSoccerSpeech(pNpc) != "指示書の登録ページを開きます。") abort();
 		/* 試合中：開始は受け付けない。作戦は切り替わる。違うチーム名・知らない作戦名 */
 		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
 		BOOL bBusy = SoccerReceptionHear(E.pHuman, "あおキックオフ");

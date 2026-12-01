@@ -80,6 +80,7 @@ struct TextDef {
 const TextDef s_aTextDef[] = {
 	{"cmdTactic",		"作戦",			SOCCERCFG_TEXT_WORD_MAX, true},
 	{"cmdSheet",		"指示書",		SOCCERCFG_TEXT_WORD_MAX, true},
+	{"cmdRegister",		"指示書登録",	SOCCERCFG_TEXT_WORD_MAX, true},
 	{"cmdStart",		"試合",			SOCCERCFG_TEXT_WORD_MAX, true},
 	{"cmdEnd",			"終了",			SOCCERCFG_TEXT_WORD_MAX, true},
 	{"cmdReset",		"リセット",		SOCCERCFG_TEXT_WORD_MAX, true},
@@ -88,6 +89,7 @@ const TextDef s_aTextDef[] = {
 	{"replySheet",		"{team}の作戦を指示書「{tactic}」に変えました。",			SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replySheetNone",	"{team}には「{tactic}」という指示書はありません。（基本：{tactics}）",	SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replySheetPrivate","「{tactic}」は他の人の非公開の指示書なので使えません。",	SOCCERCFG_TEXT_SENT_MAX, false},
+	{"replyRegister",	"指示書の登録ページを開きます。",							SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyIdle",		"いまは試合中ではありません。",								SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyStart",		"試合を始めます。コートから離れて見ていてください。",		SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyBusy",		"いまは試合中です。",										SOCCERCFG_TEXT_SENT_MAX, false},
@@ -117,7 +119,7 @@ const TextDef s_aTextDef[] = {
 };
 const int s_nTextDef = (int)(sizeof (s_aTextDef) / sizeof (s_aTextDef[0]));
 /* 文の中で使える {名前} */
-const char *const s_apszTextVar[] = { "team", "tactic", "tactics", "teams", "coin", "first", "range", "cmdTactic", "cmdSheet", "cmdStart", "cmdEnd", "cmdReset",
+const char *const s_apszTextVar[] = { "team", "tactic", "tactics", "teams", "coin", "first", "range", "cmdTactic", "cmdSheet", "cmdRegister", "cmdStart", "cmdEnd", "cmdReset",
 	"left", "right", "leftHumans", "rightHumans", "leftNpc", "rightNpc", "helperNote", "helperMark", NULL };
 std::map<std::string, std::string>	s_mapText;						/* 設定で変えた文（項目名→文。無い項目は既定） */
 
@@ -1155,7 +1157,7 @@ BOOL ApplyTexts(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 	}
 	/* 試合のコマンド語（開始・終了・リセット）は互いに別の語にする（同じだと、どちらの意味か決まらない） */
 	{
-		std::string strStart, strEnd, strReset, strTactic, strSheet;
+		std::string strStart, strEnd, strReset, strTactic, strSheet, strRegister;
 
 		for (k = 0; k < s_nTextDef; k ++) {
 			std::string strNow = s_aTextDef[k].pszDef;
@@ -1168,9 +1170,14 @@ BOOL ApplyTexts(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 			if (strcmp (s_aTextDef[k].pszKey, "cmdReset") == 0) strReset = strNow;
 			if (strcmp (s_aTextDef[k].pszKey, "cmdTactic") == 0) strTactic = strNow;
 			if (strcmp (s_aTextDef[k].pszKey, "cmdSheet") == 0) strSheet = strNow;
+			if (strcmp (s_aTextDef[k].pszKey, "cmdRegister") == 0) strRegister = strNow;
 		}
 		if (strTactic == strSheet) {
 			strErr = "texts の cmdTactic（作戦を変える語）は、cmdSheet（指示書に変える語）と別の語にしてください";
+			return FALSE;
+		}
+		if ((strRegister == strStart) || (strRegister == strEnd) || (strRegister == strReset)) {
+			strErr = "texts の cmdRegister（指示書の登録ページを開く語）は、cmdStart・cmdEnd・cmdReset と別の語にしてください";
 			return FALSE;
 		}
 		if ((strStart == strEnd) || (strStart == strReset)) {

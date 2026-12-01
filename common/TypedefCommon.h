@@ -3191,6 +3191,7 @@ enum {
 	WEBACC_TOKEN,												/* 端末トークン通知（サーバー→クライアント） */
 	WEBACC_OPTBGM,												/* 音楽ON/OFFのアカウント設定（両方向。byData に OPTBGM_*） */
 	WEBACC_OPTMAGICBAR,											/* 特技ショートカットの帯の表示設定（両方向。byData に OPTMAGICBAR_*） */
+	WEBACC_OPENSHEET,											/* サッカーの指示書の登録ページ（ゲーム内のポップアップ）を開かせる（サーバー→クライアント。受付に「指示書登録」と話した人へ。ブラウザ版だけが開く） */
 };
 
 /* 音楽ON/OFFのアカウント設定（CHARINFO の byOptBgm） */
