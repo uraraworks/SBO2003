@@ -649,6 +649,17 @@
 #define IDC_MT_TICKETNUM                   1621
 #define IDC_TE_GIVEGOLD                    1622
 #define IDC_TE_GIVEEXP                     1623
+#define IDC_JJ_ROLEINFO                    1624
+#define IDC_JJ_ROLELIST                    1625
+#define IDC_JJ_ROLEADD                     1626
+#define IDC_JJ_ROLEDEL                     1627
+#define IDC_JJ_ROLESET                     1628
+#define IDC_JJ_ROLENAME                    1629
+#define IDC_JJ_ROLEPT                      1630
+#define IDC_JJ_ROLET1                      1631
+#define IDC_JJ_ROLET2                      1632
+#define IDC_JJ_ROLET3                      1633
+#define IDC_JJ_ROLEMELD                    1634
 
 // Next default values for new objects
 // 
@@ -656,7 +667,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        261
 #define _APS_NEXT_COMMAND_VALUE         40038
-#define _APS_NEXT_CONTROL_VALUE         1624
+#define _APS_NEXT_CONTROL_VALUE         1635
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif
