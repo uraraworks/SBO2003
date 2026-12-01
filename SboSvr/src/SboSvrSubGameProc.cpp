@@ -1061,8 +1061,7 @@ static void SubGameProc_SUGOROKU(PSUBGAMEINFO pInfo)
 				break;
 			}
 #endif
-			SubSugoroku_Msg (pSugoroku, "参加者募集終了しました。");
-			SubSugoroku_Msg (pSugoroku, "ゲーム開始します。");
+			SubSugoroku_Msg (pSugoroku, "参加者募集終了。ゲーム開始します。");
 			SubSugoroku_BeginGame (pSugoroku);
 
 		} else {

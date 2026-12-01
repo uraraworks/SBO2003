@@ -26618,10 +26618,11 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	DWORD nID = g_aSubaGameInfo.Add(pInfo);
 	DWORD dwOriginX = Ev.byX, dwOriginY = Ev.byY;
 	sgenrand(4357);
+	pSg->byLandLaps = 7;										/* 台ごとの周回数（0=既定 6。範囲外も既定）。待機中の盤の帯・始まる時に使われる */
 
 	/* 参加（A・B）と、始まる前の観戦（C は途中から入る確認のため、あとで） */
 	PCHARINFO apPC[2] = { pA, pB };
-	int nJoinA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nJoinB0 = MockCmdCount(nConnB, CMD_LANDSTATE);
+	int nFade0 = MockCmdCount(nConnA, CMD_FADEINOUT), nJoinA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nJoinB0 = MockCmdCount(nConnB, CMD_LANDSTATE);
 	for (int i = 0; i < 2; i ++) {
 		PSUBSTATUS_SUGOROKU pSub = (PSUBSTATUS_SUGOROKU)apPC[i]->abySubStatus;
 		ZeroMemory(pSub, sizeof(SUBSTATUS_SUGOROKU));
@@ -26630,7 +26631,7 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 		pSub->byState = SUBGAME_SUGOROKU_STATE_JOINMODE;
 		LandSend(apPC[i], CMDSUBSUGOROKU_JOINMODE, 0);
 	}
-	printf("land join players=%d state=%d\n", pSg->adwPlayerTblID.GetSize(), pSg->byState);
+	printf("land join players=%d state=%d fade+%d\n", pSg->adwPlayerTblID.GetSize(), pSg->byState, MockCmdCount(nConnA, CMD_FADEINOUT) - nFade0);		/* 暗転しない（盤の絵が消えない） */
 	/* 参加した直後に、参加者へ待機中の盤（募集の状況つき）が届く（A は A の参加と B の参加で 2 通・B は自分の参加で 1 通）。盤の絵と帯がすぐ出る */
 	{
 		CMDPARA_LANDSTATE StA, StB;
@@ -26687,6 +26688,7 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	int nStateA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nStateC0 = MockCmdCount(nConnC, CMD_LANDSTATE);
 	LandAdvance(nID, 20000, 2);
 	LandGame *pG = SubLand_GetGame(pSg);
+	CMDPARA_LANDSTATE StLaps;
 	printf("land start land=%d state=%d turn=%d phase=%d players=%d gold=%d,%d\n", pG ? 1 : 0, pSg->byState, pG ? pG->nTurn : -1, pG ? pG->nPhase : -1,
 		pG ? pG->nPlayers : -1, pG ? pG->aPlayer[0].nGold : -1, pG ? pG->aPlayer[1].nGold : -1);
 	if (pG == NULL) {
@@ -26694,6 +26696,7 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 		return;
 	}
 	/* 開始：全員がスタートのコマ（盤の左上の 3×3 マス）に立つ。同じコマなので四隅に分かれる */
+	printf("land start laps=%d state laps=%d fade+%d\n", pG->nMaxLaps, (int)(LandLastState(nConnA, &StLaps) ? StLaps.wMaxLaps : 0), MockCmdCount(nConnA, CMD_FADEINOUT) - nFade0);
 	printf("land start corners A=%d,%d B=%d,%d\n", (int)(pA->dwX - dwOriginX), (int)(pA->dwY - dwOriginY), (int)(pB->dwX - dwOriginX), (int)(pB->dwY - dwOriginY));
 	printf("land start msg=%d turnmsg=%d stateA=%d\n", MockHasText(nConnA, CMD_SYSMSG, "土地取りすごろく"), MockHasText(nConnA, CMD_SYSMSG, "の番です"),
 		MockCmdCount(nConnA, CMD_LANDSTATE) - nStateA0);
@@ -26999,7 +27002,7 @@ static void TestLandCpu(const std::vector<int> &aLogin)
 	Join(pA, 3);
 	/* CPU を選んだら、募集の時間切れを待たずに決定ですぐ始まる（時間を進めていないのに開始・CPU の席が足される） */
 	printf("cpu join players=%d wanted=%d state=%d msg=%d\n", pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg), pSg->byState,
-		MockHasText(nConnA, CMD_SYSMSG, "CPU2人が加わるので、募集を待たずにすぐ開始します。"));
+		MockHasText(nConnA, CMD_SYSMSG, "CPU2人が加わるので、すぐ開始します。"));
 	LandAdvance(nID, 100, 1);
 	LandGame *pG = SubLand_GetGame(pSg);
 	printf("cpu start land=%d players=%d cpu=%d,%d,%d human=%d wanted=%d state=%d\n", pG ? 1 : 0, pG ? pG->nPlayers : -1,
@@ -27012,6 +27015,7 @@ static void TestLandCpu(const std::vector<int> &aLogin)
 	{
 		CMDPARA_LANDSTATE St;
 		BOOL bGot = LandLastState(nConnA, &St);
+		printf("cpu grp=%d,%d,%d laps=%d\n", (int)St.aPlayer[0].wCpuGrpID, (int)St.aPlayer[1].wCpuGrpID, (int)St.aPlayer[2].wCpuGrpID, pG->nMaxLaps);
 		printf("cpu state got=%d players=%d me=%d byCpu=%d%d%d name1=%s name2=%s\n", (int)bGot, (int)St.byPlayers, (int)St.byMe,
 			(int)St.aPlayer[0].byCpu, (int)St.aPlayer[1].byCpu, (int)St.aPlayer[2].byCpu, St.aPlayer[1].szName, St.aPlayer[2].szName);
 	}
@@ -27115,7 +27119,7 @@ static void TestLandCpu(const std::vector<int> &aLogin)
 	Join(pB, 0);
 	pG = SubLand_GetGame(pSg);
 	printf("cpu human full start state=%d land=%d players=%d cpu=%d msg=%d\n", pSg->byState, pG ? 1 : 0, pG ? pG->nPlayers : -1, pG ? pG->IsCpu(0) + pG->IsCpu(1) : -1,
-		MockHasText(nConnA, CMD_SYSMSG, "2人そろったので、募集を打ち切ってすぐ開始します。"));
+		MockHasText(nConnA, CMD_SYSMSG, "2人そろったので、すぐ開始します。"));
 	pSg->byMaxCount = 4;
 	SubSugoroku_RemoveAndMove(pSg, pA->dwTblID);
 	SubSugoroku_RemoveAndMove(pSg, pB->dwTblID);

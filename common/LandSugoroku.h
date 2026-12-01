@@ -27,7 +27,13 @@
 #define LAND_MAX_PLAYERS	(4)			/* 遊べる人数の上限（段階 1 は 2 人で確かめる。ロジックは 4 人まで） */
 #define LAND_START_GOLD		(1500)		/* 初めの所持金(G) */
 #define LAND_LAP_BONUS		(200)		/* スタートを通る（止まる）たびの周回ボーナス(G) */
-#define LAND_LAPS			(12)		/* この周回数に誰かが届くと、その周の全員の手番が終わった所で終了 */
+#define LAND_LAPS			(6)			/* 既定の周回数。この周回数に誰かが届くと、その周の全員の手番が終わった所で終了（台ごとに SUBGAME_SUGOROKUINFO::byLandLaps で変えられる。0=この既定） */
+/* CPU の駒に使うキャラ画像（通常のキャラ画像 char01.png〜の番号＝NPC の wGrpID と同じ意味。16 番ごとに 1 ファイル、ファイル内は上から 1 キャラ）。
+   char01.png の 町の住人らしい絵: 5=赤毛の少女（ピンクの服）・4=緑の帽子のおじさん・2=白髪の老人（赤い服）・1=金髪の子（青い服）。
+   CPU1・CPU2・CPU3 の順に使う。差し替える時はここだけ変える（client は番号をそのまま描く。範囲外・0 は色付きの丸に戻る） */
+#define LAND_CPU_GRP_IDS	{ 5, 4, 2, 1 }
+#define LAND_LAPS_MIN		(2)			/* 台で決められる周回数の下限 */
+#define LAND_LAPS_MAX		(30)		/* 台で決められる周回数の上限 */
 #define LAND_TURN_SEC		(30)		/* 手番（サイコロ・購入の返事）の制限時間(秒)。過ぎると自動で進める */
 #define LAND_BACK_STEPS		(3)			/* 迷いの森で戻るマス数 */
 #define LAND_WALK_MS		(300)		/* 駒が地図の 1 マスを歩く間隔(ms)。クライアントの歩き（1 マス約 280ms）より少し長く、止まらず続けて歩いて見える */
