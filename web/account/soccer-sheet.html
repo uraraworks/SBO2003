@@ -59,6 +59,14 @@
 		margin: 0;
 		font-size: 16px;
 	}
+	.hbtn {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+	#newtab,
 	#close {
 		display: none;
 		background: none;
@@ -69,6 +77,7 @@
 		padding: 4px 12px;
 		cursor: pointer;
 	}
+	body.popup #newtab,
 	body.popup #close {
 		display: inline-block;
 	}
@@ -441,7 +450,10 @@
 <body>
 <header>
 	<h1>指示書の登録</h1>
-	<button id="close" type="button">閉じる</button>
+	<div class="hbtn">
+		<button id="newtab" type="button" title="このページを別のタブで開きます">別タブで開く</button>
+		<button id="close" type="button">閉じる</button>
+	</div>
 </header>
 <main id="app"><p class="empty">読み込んでいます...</p></main>
 <div id="modal"><div class="box"><p id="modal-text"></p><div class="row" id="modal-btns"></div></div></div>
