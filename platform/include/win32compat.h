@@ -1485,6 +1485,9 @@ int			W32TakeYieldRequest(void);
    サーバーはキャラ 1 体の処理の中で何度も時刻を取るので、その間は 1 回で済ませて CPU を節約する */
 void		W32BeginTimeCache(void);
 void		W32EndTimeCache(void);
+/* 偽の時計：入れている間、timeGetTime・GetTickCount が dwNow を返す（実時間を使わず試合を進める用。切り忘れない・非同期にまたがない）。W32GetTimeOverride は入っているか（入っていれば *pdwNow に値） */
+void		W32SetTimeOverride(BOOL bOn, DWORD dwNow);
+BOOL		W32GetTimeOverride(DWORD *pdwNow);
 #ifdef W32_BROWSER
 /* 処理時間の計測（web/w32_perf.cpp）。URL に ?perf=1 を付けた時だけ測って画面の左上に出す */
 enum {

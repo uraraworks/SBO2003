@@ -104,6 +104,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | `helperLeaveSec` | 10 | 1〜600 | 練習試合で、コートの床から人間が全員いなくなって、試合を終えるまでの秒数 |
 | `ballReturnSec` | 12 | 0〜60 | ゴールのあと、選手がボールを押して中央へ戻す動きの上限（秒）。超えたらワープで戻す。0＝押し戻さずワープ（試合が終わったあとの押し戻し `endReturnBall` の上限も、この値） |
 | `endReturnBall` | 1 | 0〜1 | 試合が終わったあと、ボールが中央になければ、選手が押して中央へ戻してから退場するか（1＝押し戻す・0＝従来どおり退場の始まりでワープ）。保存してすぐ効く（再起動不要。次の判断から） |
+| `simMaxSec` | 600 | 60〜1800 | 試せるページ（シミュレーション。下の節）で進める試合時間の上限（秒）。試合時間（`timeSec`）がこれより長いと、この秒数で終える。サーバーを長く止めない上限 |
 | `kickoffWaitMs` | 3000 | 0〜10000 | キックオフの「...」の吹き出しを出してから笛を吹くまでの待ち（ミリ秒）。0＝続けて笛 |
 | `whistleWaitMs` | 700 | 0〜5000 | 笛の吹き出しを出してから選手が動き出すまでの待ち（ミリ秒）。0＝待たずに動き出す |
 | `scoreboardMode` | 1 | 0〜1 | 得点板の書き換え方（0＝従来どおり自動で書き換え・1＝チームの選手が板まで歩いていって操作する） |
@@ -483,6 +484,68 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 - **保存 API**（`server/node/sbosvr_soccer_sheet.js`）：`create`・`update` が `script`（テキスト）を受け取れる（作戦表 JSON を直接渡す従来の経路も同じ）。スクリプトで保存すると元の文章を `script` に残し（`get` で返る＝編集で戻る）、`tactic` は変換結果。作戦表で更新すると `script` は消える。`/api/soccer/sheets/check`（変換して確かめるだけ）・`/api/soccer/sheets/export`（作戦表 → スクリプト）も追加。
 - **テスト**：`tests/server/test_main.cpp` の `TestSoccerScript`（`script` の行。往復・書式・エラーの行番号・上限・不正語・文書の例）、`node tests/server/test_soccer_sheet.js`（script 保存の経路）、`node tests/server/test_soccer_sheet_ui.js`（スクリプトの画面）。
 
+## 試せるページ（シミュレーション）（段階3-d の 4 段目）
+
+自分の指示書（や基本の作戦・公開された指示書・保存前のスクリプト）で **試合を最後まで素早く進めた記録** をサーバーに作らせ、ブラウザで **再生して見られる** ページです。ページは `web/account/soccer-sim.html`・`soccer-sim.js`（`/soccer-sim`。ゲーム内のポップアップでも開く）、API は `/api/soccer/sim/*`、試合を進める本体は C 側の `SoccerSimRun`（`SboSvrSoccer.cpp` の末尾）です。**本番の試合・選手・ボール・マップには何も触りません**（下の「本番に触れない仕組み」）。
+
+**API**（すべて POST・JSON。端末トークン `token` が要る。失敗の形は上の指示書 API と同じ `{error, message}`）
+
+| URL | 中身 |
+| --- | --- |
+| `/api/soccer/sim/options` | `{token}` → `{bases:[{id,name,desc}], mine:[{id,name,desc,updatedAt}], public:[…], rate:{count:5, sec:60}}`。試せる作戦の一覧（基本の作戦・自分の指示書・ほかの人の公開された指示書。持ち主の名前は出ない） |
+| `/api/soccer/sim/run` | `{token, left:{kind,…}, right:{kind,…}, seed?}` → 試合の記録（下）。`left`・`right` の代わりに `leftScript`・`rightScript`（スクリプトの文字列）でも書ける |
+
+`kind` は片側ごとに次のどれか：`base`（基本の作戦。`id` か `name`）・`mine`（自分の指示書の `id`）・`public`（ほかの人の公開された指示書の `id`）・`script`（`script` にスクリプト、`name` は省ける＝保存前のスクリプトをそのまま試す）。同じ指示書を左右に置いてもよい（同じ作戦同士の試合）。他人の非公開の指示書・自分のものを `public` に指定した時は 404 `not_found`。
+
+**失敗**：スクリプトや作戦表の書き間違いは **400 `invalid`**（`message`＝「左チームのスクリプト 3行目 5文字目：理由（ヒント）」、`line`・`col`（0＝特定できない）・`reason`・`hint`・`side`（`left`／`right`）が付く。指示書の `check` と同じ形。試合は始めない）。ほかは `invalid_token`(401)・`not_found`(404)・`too_many_requests`(429。`retryAfterSec` が付く)・`busy`(503)・`not_ready`(503)・`json`(400)・`method`(405)。
+
+**制限**
+
+- **1 アカウント 1 分に 5 回まで**（受け付けた試合の数。書き間違いで返った分も 1 回。`options` は数えない）。超えると 429。サーバー内（Node）の数えなので、再起動で 0 に戻ります。
+- **同時に進める試合は 1 つ**。ほかの人の試合は順番待ち（走っている 1 つのほかに 3 つまで）で、あふれたら 503 `busy`。1 試合ごとに間を空けるので、ほかの通信も間に挟まります。
+- **時間の上限**：試合時間は `min(rules.timeSec, rules.simMaxSec)` 秒（`simMaxSec` の既定 600・範囲 60〜1800。保存・再起動なしの反映は他の調整値と同じ）。上限で打ち切った時は記録の `result.capped` が `true`。本番と同じ安全装置（仕切り直しが続いたら打ち切る・`matchExtraSec`）で強制的に終わった時は `result.forced` が 0 でない値（出来事 `forced` も残る）。それでも終わらない時の保険として「試合時間＋`matchExtraSec`＋120 秒」・記録の最大のコマ数で打ち切り、`result.truncated` が `true`。
+- **記録の大きさの上限**：記録は 250ms ごと・最大 9000 コマ（約 37 分）。実際の大きさは 1 試合分（約 1 分）で 25KB ほど、10 分で 250KB ほど。要求の大きさは Node で 64KB・C 側で 256KB まで。
+- `seed`（0〜4294967295）が同じで作戦も同じなら **記録は完全に同じ**（乱数は seed から。省くと 1）。コイントスもボールを押す時の乱数も seed で決まります。
+
+**本番に触れない仕組み**（試合の中身は本番と同じコードで動かすので、試合の動きは本番と同じ決まりのまま）
+
+- 作り物のコート：本番のマップ（今のコートのマップ。マップ 7）の **床・壁・ゴール・得点板の位置を写した別のマップ** を表の末尾へ足し、ボールと得点板 2 つと選手 6 人もその上の **別のキャラ**（表の末尾。空き番号は使わない）として作ります。終わったら全部消して表を元の数に戻します。本番の選手・ボール・マップは読むだけです。入口のマスは床にして、選手が通れるようにします。
+- 本番の試合の状態（`g_Match` と、押し戻し・得点板の回数・乱数・コイン決め打ちなどの記録）は **丸ごと取り分けて、終わったら戻します**。試合の最中に走らせても、本番の試合は 1 コマも進まず、乱数の列もずれません。
+- Node と C は同じスレッドで、1 回の呼び出しは途中で割り込まれません（本番の周期処理と混ざらない）。だから **鍵をかけたり本番の試合を待ったりしません**。
+- 時計は **偽の時計**（プラットフォームの `W32SetTimeOverride`。`timeGetTime`・`GetTickCount` がそれを返す）を 20ms ずつ進めて動かします。実時間は使いません。
+- 通信は **一切送りません**（位置・向き・吹き出し・システムメッセージ・得点板の表示）。吹き出し・システムメッセージ・笛などは、記録の `events` に残るだけです。
+- 本番との違い：人間のいない試合として進める（練習試合の助っ人 NPC はなし・コートに人がいるかの判定は「いる」扱い）。設定の保留中の変更（試合が終わったら反映）は、作り物の試合では反映しません。判断の細かさは 20ms（本番は主ループの周期）で、終わりの数秒の動きなどが本番と少し違うことがあります。
+
+**記録の形**（`/api/soccer/sim/run` の 200 の本体）
+
+```json
+{ "ok": true, "seed": 7, "frameMs": 250,
+  "court": { "x1":32, "y1":63, "x2":42, "y2":67, "goalY1":64, "goalY2":66, "ballX":37, "ballY":65, "gateX":37, "gateY":62,
+             "boards":[{"x":35,"y":62},{"x":39,"y":62}],
+             "map": { "x0":27, "y0":60, "rows":["#####…", "###..…", …] } },
+  "teams":   [ {"name":"あか","label":"押し継ぎ型","kind":"base","roles":["chaser","relay","keeper"]}, {…} ],
+  "players": ["あかA","あかB","あかC","あおA","あおB","あおC"],
+  "frames":  [ [state, score0, score1, board0, board1, ballX, ballY, p0x,p0y,p0dir, … p5x,p5y,p5dir], … ],
+  "events":  [ {"t":7300, "kind":"msg", "team":-1, "idx":-1, "text":"サッカーの試合を始めます！ …"}, … ],
+  "result":  { "score":[1,5], "winner":1, "finished":true, "truncated":false, "forced":0, "capped":false,
+               "playStartMs":14000, "finishMs":62180, "durationMs":48180, "limitSec":600, "configLimitSec":600 },
+  "stats":   { "push":[9,29], "possessionMs":[2440,7300], "stalemate":0, "restarts":0, "ballMoves":68,
+               "ballReturn":[6,0,0], "board":[5,5,0], "steps":[[77,82,72],[77,60,46]],
+               "acts":[ {"act":"pushAround","counts":[71,122]}, … ] } }
+```
+
+- `frames[i]` は記録の `i * frameMs` ミリ秒（最初の記録＝呼び出しの開始）の様子。`state` は試合の状態の番号（`SOCCERSTATE_*`。0 待機・1 入場・2 あいさつ・3 プレイ・4 ゴール・5 整列・6 再開待ち・7 終了・8 退場・9 ボール戻し・10 笛・11 合図待ち・12 終了後のボール戻し）、`score0/1` は得点、`board0/1` は **得点板に出ている数**（歩いて書き換える途中は得点と違う）、選手は `players` の順（チーム 0 の A・B・C、チーム 1 の A・B・C）に `x, y, dir`（`dir` は 0＝上・1＝下・2＝左・3＝右。座標はマップの絶対のマス）。
+- `court.map.rows` は作り物のマップの地形：`#` 壁・`.` 床（選手もボールも通れる）・`g` ゴールの列（ボールだけ通れる）。左上が `(x0, y0)`。
+- `events[].kind`：`goal`・`finish`・`restart`（仕切り直し）・`forced`（強制終了）・`msg`（そのほかのシステムメッセージ）・`speech`（選手の発言）・`whistle`・`dots`（「...」）・`cheer`・`sad`・`emote`（吹き出しの絵）。`t` は記録の時刻（ミリ秒）、`team`・`idx` は発言した選手（なければ -1）。
+- `result`：`score`・`winner`（0・1・引き分けは -1）・`finished`（終了の表示まで進んだか。強制終了では `false`）・`forced`（強制終了の種類。0＝普通に終わった。`SoccerMatchGetLastForcedEnd` の `SOCCER_FORCED_*` と同じ数）・`capped`（`simMaxSec` で試合時間を短くしたか）・`truncated`（記録の上限で切り捨てたか）・`playStartMs`（プレイが始まった記録の時刻）・`finishMs`・`durationMs`（プレイ時間）・`limitSec`（実際に使った試合時間）・`configLimitSec`（設定の試合時間）。
+- `stats`：`push` はボールを押せた回数、`possessionMs` はボールを押している側だった時間（プレイ中。直前にボールを押したチーム）、`steps` は選手ごとの歩数（＝移動距離のマス数）、`acts` は判断のたびに数えた行動の使用回数（行動の名前は上の「行動の部品名」）。`stalemate`・`restarts`・`ballMoves`・`ballReturn`・`board` は試合の回数の記録です。
+
+**画面**（`soccer-sim.html`）：左右の作戦の選び方（基本・自分・公開・スクリプトを貼る）と乱数の種・「右を左と同じにする」・「左右を入れ替える」・「試合を始める」。始めると記録を再生します（Canvas に床・壁・ゴール・得点板・色分けして名前をつけた選手 6 人・ボール。選手の間は 250ms ごとの記録を直線でつなぐ）。再生／一時停止・1x/2x/4x/8x・シークバー・得点と経過時間・出来事の一覧（押すとそこへ飛ぶ）・試合のあとの数字（移動距離・ボールを持っていた時間・押した回数・膠着・行動の使用回数）。スマホ幅でも使えます。
+
+**指示書の画面との行き来**：指示書の登録ページ（`soccer-sheet.html`）の一覧に「試合で試す」と各指示書の「試す」、編集画面に **「この指示書で試す」**（保存しなくても、いまの中身で試せる。スクリプトの欄ならその文章、フォーム・JSON なら作戦表をスクリプトに書き出して渡す）。試せるページの **「編集にもどる」**（`?from=edit` で来た時）で、編集の続きに戻ります（編集の途中の中身は `sessionStorage` に控える）。受付の「指示書登録」のポップアップ（`?popup=1`）の中でも同じ枠の中で行き来できます。
+
+**テスト**：`tests/server/test_main.cpp` の `TestSoccerSim`（`sim` の行。同じ seed で同じ記録・違う seed で違う記録・実行の前後で本番の状態が変わらない（本番の試合の最中でも）・時間の上限（`simMaxSec`）・同じ作戦を左右に置く・スクリプトの書き間違い・存在しない作戦・seed の不正）、`node tests/server/test_soccer_sheet.js`（API・1 分 5 回・同時 1 つ・順番待ちのあふれ）、`node tests/server/test_soccer_sim_ui.js`（Playwright。開始・再生・一時停止・倍速・シーク・出来事・行つきエラー・同じ作戦・指示書の画面との行き来）。
+
 ## ステージングで試す手順
 
 1. ステージングのコート（マップ 7）の受付 NPC（`@s`）の前に立てる状態にする（コートの外に人がいること）。
@@ -507,3 +570,4 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 - 指示書の登録ページ（段階3-d の 2 段目）：ページは `web/account/soccer-sheet.{html,js}`（`/soccer-sheet`。`sbosvr_net.js` が `/soccer-sheet.html` へ回す。`tools/web/build.sh` が配信フォルダへ写す）。ゲーム内のポップアップは `web/shell/sbocli.html` の `#sbo-sheet-pop`・`sboOpenSoccerSheet`。通知は `WEBACC_OPENSHEET`（`common/TypedefCommon.h`）・サーバー側 `SendCmdWEBACCOUNT`（`SboSvrSendCmd.cpp`）・`SoccerReceptionHear` の `SOCCERCMD_REGISTER`・クライアント側 `WebAccOpenSheet`。
 - 指示書のスクリプト（段階3-d の 3 段目）：汎用層は `SboSvrScript.{h,cpp}`、語彙表と変換・書き出しは `SboSvrSoccerScript.{h,cpp}`、検証つきの入口は `SboSvrSoccerConfig.cpp` の `SoccerScriptCompile`・`SoccerScriptToTacticJson`・`SoccerScriptFromTacticJson`（Node への入口は `web_data_svr.cpp` の `SboWebSoccerScriptCompile`・`SboWebSoccerScriptExport`）。詳細は上の「指示書のスクリプト」と [soccer-script.md](soccer-script.md)。
 - プレイヤーの指示書（段階3-d）：保存と API は `server/node/sbosvr_soccer_sheet.js`（`/api/soccer/sheets/*`）。検証・登録の写し・探し方は `SboSvrSoccerConfig.cpp` の `SoccerSheetCheck`・`SoccerSheetLoad`・`SoccerSheetFindMine`・`SoccerSheetFindPublic`・`SoccerSheetIsOthersPrivate`（`web_data_svr.cpp` の `SboWebSoccerSheetCheck`・`SboWebSoccerSheetsLoad` が Node から呼ばれる入口）。試合側は `SboSvrSoccer.cpp` の `Match::abSheet`・`aSheet`（作戦表の写し）・`TeamTactic`（チームの今の作戦表）・`SoccerReceptionHear` の `SOCCERCMD_SHEET`。テスト：`tests/server/test_main.cpp` の `TestSoccerSheet`（`sheet` の行。検証・登録の読み込み・解析・権限・再読み込み・同じ指示書同士の対戦）と、API の `node tests/server/test_soccer_sheet.js`。
+- 試せるページ（`SoccerSimRun`）：`SboSvrSoccer.cpp` 末尾の `SimScope`（本番の状態の取り分けと作り物のキャラ・マップの後始末）・`SoccerSimRun`（偽の時計で 20ms ずつ `SoccerMatchProc` を回す）。通信の抑止は `g_pSim` が立っている間の `!g_pSim` の分岐、要求の読み取り（`SoccerSimRunJson`）は `SboSvrSoccerConfig.cpp`。Node の API は `sbosvr_soccer_sheet.js`（`/api/soccer/sim/*`）。

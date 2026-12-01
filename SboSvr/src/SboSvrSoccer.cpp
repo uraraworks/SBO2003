@@ -202,6 +202,21 @@ BOOL SoccerTryStep(PCHARINFO pChar, int nDirection, BOOL bCourtOnly)
 	return TRUE;
 }
 
+namespace {
+/* 試せるページ（シミュレーション。下の「試せるページ」）の記録先。最中だけ NULL でなく、その間は
+   通信（システムメッセージ・吹き出し・位置の通知など）を一切送らず、ここへ記録するだけにする（本番のプレイヤーに何も届かない） */
+struct SimEvent {
+	DWORD		dwAt;											/* 起きた時刻（偽の時計。ミリ秒） */
+	std::string	strKind;										/* goal / finish / restart / forced / msg / whistle / dots / cheer / sad / speech */
+	int			nTeam, nIdx;									/* チームと選手の番号（-1=なし） */
+	std::string	strText;
+};
+struct SimRec {
+	std::vector<SimEvent>	aEvent;
+};
+SimRec *g_pSim = NULL;
+} /* namespace */
+
 BOOL SoccerResetBall(PCHARINFO pBall, BOOL bCheckBlock)
 {
 	const SOCCERCOURT &Court = SoccerGetCourt ();
@@ -212,7 +227,9 @@ BOOL SoccerResetBall(PCHARINFO pBall, BOOL bCheckBlock)
 	pBall->dwXBack = pBall->dwX = (DWORD)Court.nBallX;
 	pBall->dwYBack = pBall->dwY = (DWORD)Court.nBallY;
 	pBall->dwLastDotMove = g_dwTime;
-	SendCmdCHARPOS (pBall->pID, pBall->dwTblID, 1, 2);
+	if (!g_pSim) {
+		SendCmdCHARPOS (pBall->pID, pBall->dwTblID, 1, 2);
+	}
 	return TRUE;
 }
 
@@ -221,6 +238,7 @@ BOOL SoccerResetBall(PCHARINFO pBall, BOOL bCheckBlock)
 /* ========================================================================= */
 
 namespace {
+
 
 class CourtField : public SoccerField
 {
@@ -315,6 +333,7 @@ struct Match {
 	int			nStalemateCount;								/* 膠着とみなした回数（試合の間の合計） */
 	int			nStalemateBase;									/* 膠着で最初に押し手を引くチーム */
 	int			anActCount[2][SACT_MAX];						/* 作戦で採用した行動の延べ回数（チームごと。テスト用） */
+	int			anPushCount[2];									/* ボールを押せた回数（プレイ中の判断での押し。チームごと。試せるページの統計用） */
 	int			nRestartRun;									/* ゴール無しで仕切り直した連続回数 */
 	DWORD		dwReception;									/* 試合を始めた受付 NPC のキャラ番号（-1=受付からではない）。コイントスの発言などをここから出す */
 	int			nCoin;											/* コイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
@@ -357,6 +376,7 @@ struct Match {
 		bStalemate = false;
 		nStalemateCount = nStalemateBase = nRestartRun = 0;
 		ZeroMemory (anActCount, sizeof (anActCount));
+		anPushCount[0] = anPushCount[1] = 0;
 		dwReception = (DWORD)-1;
 		nCoin = 0;
 		bPractice = false;
@@ -404,6 +424,7 @@ int g_anReturnCount[3] = {0, 0, 0};								/* ゴールのあとのボールの�
 int g_anBoardCount[3] = {0, 0, 0};								/* 得点板の書き換えの回数（0=歩いて書き換え終えた板・1=押した回数・2=歩けず自動書き換えに退避した回数。試合を始めると 0。テスト用） */
 int g_nCoinFix = -1;											/* コイントスの結果を決め打つ（-1=ほんとうに投げる・0=表・1=裏。テスト用） */
 
+
 } /* namespace */
 
 SoccerTeam SoccerTeamDefault(int nTeam)
@@ -437,6 +458,9 @@ static int CountHuman(PMAPINFO pMap, int *pnInCourt = NULL)
 
 	if (pnInCourt) {
 		*pnInCourt = 0;
+	}
+	if (g_pSim) {
+		return 1;													/* 試せるページ：作り物のコートに人間はいないが、いるものとして進める（人間の判断・通信は無い） */
 	}
 	if ((pMap == NULL) || (pMap->paTblNoPC == NULL)) {
 		return 0;
@@ -584,24 +608,61 @@ static void ShowScore(void)
 
 		if (apBoard[i]->byEfect != (BYTE)nScore) {
 			apBoard[i]->byEfect = (BYTE)nScore;
-			SendCmdEFECTCHG (apBoard[i]->pID, apBoard[i]->dwTblID, apBoard[i]->byEfect);
+			if (!g_pSim) {
+				SendCmdEFECTCHG (apBoard[i]->pID, apBoard[i]->dwTblID, apBoard[i]->byEfect);
+			}
 		}
 	}
 }
 
-/* 全員へのお知らせ */
-static void Say(const char *pszText)
+/* 試せるページの記録に 1 件足す（偽の時計の今の時刻で） */
+static void SimNote(const char *pszKind, int nTeam, int nIdx, const char *pszText)
+{
+	SimEvent E;
+
+	E.dwAt = timeGetTime ();
+	E.strKind = pszKind;
+	E.nTeam = nTeam;
+	E.nIdx = nIdx;
+	E.strText = pszText ? pszText : "";
+	g_pSim->aEvent.push_back (E);
+}
+
+/* 全員へのお知らせ。試せるページの最中は誰にも送らず、種類（goal・finish・restart・forced・msg）つきで記録だけする */
+static void SayKind(const char *pszKind, int nTeam, const char *pszText)
 {
 	char szTmp[512];
 
+	if (g_pSim) {
+		SimNote (pszKind, nTeam, -1, pszText);
+		return;
+	}
 	snprintf (szTmp, sizeof (szTmp), "SYSTEM:%s", pszText);
 	SendCmdSYSMSG (URARASOCK_SENDALL, szTmp);
+}
+
+static void Say(const char *pszText)
+{
+	SayKind ("msg", -1, pszText);
 }
 
 /* キャラの発言（吹き出し）。画面内の人に届く。受付の返事・選手のあいさつ・コイントスに使う */
 static void Speak(PCHARINFO pChar, const std::string &strText)
 {
 	if ((pChar == NULL) || strText.empty ()) {
+		return;
+	}
+	if (g_pSim) {
+		int t, i;
+
+		for (t = 0; t < 2; t ++) {
+			for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+				if (g_Match.adwTblID[t][i] == pChar->dwTblID) {
+					SimNote ("speech", t, i, strText.c_str ());		/* あいさつなどの吹き出し（選手の発言） */
+					return;
+				}
+			}
+		}
 		return;
 	}
 	SAFE_DELETE_ARRAY (pChar->pszSpeech);
@@ -623,6 +684,33 @@ static PCHARINFO GetReception(void)
 /* 吹き出し（COMEFC。喜び・悲しみなど）を出す。番号は吹き出し情報の番号（1〜99。0=出さない）。その番号の絵（アニメ）が無ければ出さない */
 static bool Emote(PCHARINFO pChar, int nBalloon)
 {
+	if (g_pSim) {
+		/* 試せるページ：吹き出しの絵が無くても、出したものとして記録する（笛・「...」・喜び・悲しみは設定の番号で見分ける） */
+		const char *pszKind = "emote";
+		int t, i;
+
+		if ((pChar == NULL) || (nBalloon <= 0) || (nBalloon > MAX_COMEFC)) {
+			return false;
+		}
+		if (nBalloon == SoccerConfigTextNum ("whistleBalloon")) {
+			pszKind = "whistle";
+		} else if (nBalloon == SoccerConfigTextNum ("kickoffBalloon")) {
+			pszKind = "dots";
+		} else if (nBalloon == SoccerConfigTextNum ("cheerBalloon")) {
+			pszKind = "cheer";
+		} else if (nBalloon == SoccerConfigTextNum ("sadBalloon")) {
+			pszKind = "sad";
+		}
+		for (t = 0; t < 2; t ++) {
+			for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+				if (g_Match.adwTblID[t][i] == pChar->dwTblID) {
+					SimNote (pszKind, t, i, "");
+					return true;
+				}
+			}
+		}
+		return false;
+	}
 	if ((pChar == NULL) || (nBalloon <= 0) || (nBalloon > MAX_COMEFC) || (g_pComEfcInfo == NULL) || (g_pComEfcInfo[nBalloon - 1].byAnimeCount == 0)) {
 		return false;
 	}
@@ -746,15 +834,17 @@ static PCHARINFO CreatePlayer(int nTeam, int nIndex, int x, int y, bool bHelper)
 	szName[sizeof (szName) - 1] = 0;
 	strcpy (pChar->szName, szName);
 
-	pChar = AddChar (pChar);									/* 空き番号があれば使い、無ければ末尾へ（その時に処理クラスも作る） */
-	pChar->pID = pChar->dwTblID + 1;
+	pChar = AddChar (pChar, g_pSim ? FALSE : TRUE);				/* 空き番号があれば使い、無ければ末尾へ（その時に処理クラスも作る）。試せるページは本番の空き番号に入らず、必ず末尾へ */
+	pChar->pID = g_pSim ? 0 : pChar->dwTblID + 1;
 	if (pChar->pProc == NULL) {
 		CCharProcBase CharProcBase;
 		CharProcBase.SetProc (pChar);
 	}
 	pChar->dwParentTblID = pChar->dwTblID;
 	RenewATDF (pChar->dwTblID);
-	SendCmdCHARINFO3 (pChar->dwTblID);
+	if (!g_pSim) {
+		SendCmdCHARINFO3 (pChar->dwTblID);
+	}
 
 	return pChar;
 }
@@ -779,7 +869,9 @@ static void PlaceChar(PCHARINFO pChar, int x, int y)
 	pChar->dwY = (DWORD)y;
 	pChar->byFlg |= CHARINFOFLG_MOVE;
 	pChar->dwLastDotMove = g_dwTime;
-	SendCmdCHARPOS (pChar->pID, pChar->dwTblID, 1, 2);
+	if (!g_pSim) {
+		SendCmdCHARPOS (pChar->pID, pChar->dwTblID, 1, 2);
+	}
 }
 
 /* 向きを変える */
@@ -1204,7 +1296,9 @@ static void BoardPress(PCHARINFO pBoard)
 	if (pBoard->byEfect >= 6) {
 		pBoard->byEfect = 0;
 	}
-	SendCmdEFECTCHG (pBoard->pID, pBoard->dwTblID, pBoard->byEfect);
+	if (!g_pSim) {
+		SendCmdEFECTCHG (pBoard->pID, pBoard->dwTblID, pBoard->byEfect);
+	}
 }
 
 /* 歩いている人（受付なら受付。いなければ NULL） */
@@ -1504,14 +1598,16 @@ static void Cleanup(void)
 	g_Match.anScore[0] = g_Match.anScore[1] = 0;
 	ShowScore ();
 	g_Match.Clear ();
-	SoccerConfigCommitPending ();								/* 試合の間に設定が変わっていれば、ここ（試合の後）からコート・登場場所を切り替える */
+	if (!g_pSim) {
+		SoccerConfigCommitPending ();							/* 試合の間に設定が変わっていれば、ここ（試合の後）からコート・登場場所を切り替える（試せるページは本番の試合の切り替えを早めない） */
+	}
 }
 
 /* 試合を強制終了して片付ける（選手を消し、ボール・得点板・試合の状態を元に戻す）。理由は SOCCER_FORCED_* */
 static void ForceEnd(int nReason, const char *pszMessage)
 {
 	if (pszMessage) {
-		Say (pszMessage);
+		SayKind ("forced", -1, pszMessage);
 	}
 	Cleanup ();
 	g_nLastForcedEnd = nReason;
@@ -1559,7 +1655,9 @@ static int MatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1, BOOL bPr
 	if (g_Match.nState != SOCCERSTATE_IDLE) {
 		return SOCCER_START_BUSY;
 	}
-	SoccerConfigCommitPending ();									/* 設定が変わっていれば、この試合からコート・登場場所を切り替える */
+	if (!g_pSim) {
+		SoccerConfigCommitPending ();								/* 設定が変わっていれば、この試合からコート・登場場所を切り替える（試せるページは本番の試合の切り替えを早めない） */
+	}
 	pMap = GetCourtMap ();
 	if (pMap == NULL) {
 		return SOCCER_START_NOMAP;
@@ -1740,6 +1838,7 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 			break;
 		case SMOVE_PUSH:
 			if (bDue && CharPushByChar (pChar, pBall)) {
+				g_Match.anPushCount[nTeam] ++;
 				g_Match.nPusher = nTeam;
 				g_Match.dwPusherTime = dwNow;
 				if (aMove[i].nAct == SACT_TAP) {
@@ -2064,7 +2163,7 @@ static void BeginFinish(DWORD dwNow)
 	} else {
 		snprintf (szTmp, sizeof (szTmp), "試合終了！ %s（%s）　引き分け！", ScoreText ().c_str (), ElapsedText (dwNow).c_str ());
 	}
-	Say (szTmp);
+	SayKind ("finish", g_Match.nWinner, szTmp);
 	PlayersGreet ("greetEnd", dwNow);
 	SetState (SOCCERSTATE_FINISH, dwNow);
 }
@@ -2154,7 +2253,7 @@ static void RestartPlay(PCHARINFO pBall, DWORD dwNow, const char *pszMessage)
 		return;
 	}
 	g_Match.nKickoff = 1 - g_Match.nKickoff;
-	Say (pszMessage);
+	SayKind ("restart", -1, pszMessage);
 	BeginLineup (pBall, dwNow);
 }
 
@@ -2228,7 +2327,7 @@ static void ProcPlay(PCHARINFO pBall, DWORD dwNow)
 		g_Match.nKickoff = 1 - nTeam;							/* 再開は失点した側から */
 		g_Match.nRestartRun = 0;								/* ゴールが入ったので、連続の仕切り直しは数え直し */
 		snprintf (szTmp, sizeof (szTmp), "ゴール！ %s（%s）　%s %d点目", ScoreText ().c_str (), ElapsedText (dwNow).c_str (), g_Match.aTeam[nTeam].strName.c_str (), g_Match.anScore[nTeam]);
-		Say (szTmp);
+		SayKind ("goal", nTeam, szTmp);
 		BoardOnScore (nTeam);									/* 得点板：選手が歩いて書き換える（scoreboardMode=0 や歩けない時は自動で） */
 		/* 得点した側は喜び、失点した側は悲しむ吹き出し（番号は texts の cheerBalloon・sadBalloon。0=出さない） */
 		for (nPlayer = 0; nPlayer < SOCCER_TEAM_MAX; nPlayer ++) {
@@ -3136,4 +3235,643 @@ int SoccerMatchGetBoardBusy(void)
 int SoccerMatchGetNoticeFlags(void)
 {
 	return (g_Match.bNotice1 ? 1 : 0) | (g_Match.bNotice2 ? 2 : 0);
+}
+
+/* ========================================================================= */
+/* 試せるページ（シミュレーション。docs/soccer.md「試せるページ」）			 */
+/*   作り物のコートで、指定した 2 つの作戦の試合を最後まで、実時間を使わず（偽の時計を進めて）速く進め、動きの記録を JSON で返す。	 */
+/*   本番の試合・選手・ボール・マップには触らない：																 */
+/*   ・コートは、本物のマップの地形（壁・ゴール・通路）を写した別のマップを足して使う（本番のマップとは別の番号。終わったら外す）。	 */
+/*     選手・ボール・得点板もその別のマップの上に作り、本番のキャラの表の末尾へ足して、終わったら取り除く（空き番号には入らない）。	 */
+/*   ・試合の状態（g_Match）と試合の周りの変数は、いったん取り分けて新しいものにし、終わったら元へ戻す。本番の試合が進行中でも壊れない。	 */
+/*   ・時計（timeGetTime・g_dwTime）は偽の時計に差し替え、乱数もこの試合の seed の列にして、終わったら元へ戻す（同じ seed なら同じ記録）。	 */
+/*   ・通信は一切送らない（g_pSim が立っている間は、システムメッセージ・吹き出し・位置・得点板の通知を記録するだけ）。			 */
+/*   ・処理は 1 回の同期呼び出しで済ませる（途中でメインループへ戻らない）。そのため呼び出し側（Node）は同時に 1 つしか走らせない。	 */
+/* ========================================================================= */
+
+extern void sgenrand(unsigned long);
+extern void genrand_get_state(unsigned long *pMt, int *pnMti);
+extern void genrand_set_state(const unsigned long *pMt, int nMti);
+
+#define SOCCERSIM_TICK_MS		(20)							/* 偽の時計を進める 1 回の長さ。選手の 1 歩（280ms）・ボールを押す間隔（300ms）がちょうど割り切れる */
+#define SOCCERSIM_FRAME_MS		(250)							/* 記録の間隔 */
+#define SOCCERSIM_FRAME_MAX		(9000)							/* 記録の数の上限（250ms × 9000 ＝ 37 分半。simMaxSec の最大 30 分に余裕を足した値）。超えたら打ち切る */
+#define SOCCERSIM_TAIL_SEC		(120)							/* 試合時間のあとの余裕（終了の表示・ボールの押し戻し・退場の分）。これを超えて終わらなければ打ち切る */
+
+namespace {
+
+/* 試せるページの間の取り分けと後始末（作った時に取り分け、壊れる時に必ず元へ戻す） */
+struct SimScope {
+	bool			bOn;
+	Match			*pSavedMatch;
+	int				nLastForcedEnd;
+	DWORD			dwStartReception;
+	std::string		strLastTalk;
+	int				anReturnCount[3], anBoardCount[3];
+	int				nCoinFix;
+	BOOL			bMouthWalk;
+	DWORD			dwTime;
+	unsigned long	aMt[624];
+	int				nMti;
+	int				nChar0;										/* 作り物のキャラの先頭の番号（これ以降は全部作り物） */
+	int				nMap;										/* 作り物のマップの番号（-1=まだ作っていない） */
+	PMAPINFO		pMap;
+	WORD			*pwMap;
+	SimRec			Rec;
+	SimScope() : bOn (false), pSavedMatch (NULL), nLastForcedEnd (0), dwStartReception ((DWORD)-1), nCoinFix (-1), bMouthWalk (FALSE), dwTime (0), nMti (0), nChar0 (0), nMap (-1), pMap (NULL), pwMap (NULL) {
+		anReturnCount[0] = anReturnCount[1] = anReturnCount[2] = 0;
+		anBoardCount[0] = anBoardCount[1] = anBoardCount[2] = 0;
+		ZeroMemory (aMt, sizeof (aMt));
+	}
+	/* 本番の状態を取り分けて、試合まわりを新しくする */
+	void Begin(void) {
+		pSavedMatch = new Match ();
+		std::swap (*pSavedMatch, g_Match);						/* g_Match は新しい（待機）状態。本番の試合は pSavedMatch に残る */
+		nLastForcedEnd = g_nLastForcedEnd;		g_nLastForcedEnd = 0;
+		dwStartReception = g_dwStartReception;	g_dwStartReception = (DWORD)-1;
+		strLastTalk = g_strLastTalk;
+		CopyMemory (anReturnCount, g_anReturnCount, sizeof (anReturnCount));
+		CopyMemory (anBoardCount, g_anBoardCount, sizeof (anBoardCount));
+		nCoinFix = g_nCoinFix;
+		bMouthWalk = s_bMouthWalk;		s_bMouthWalk = FALSE;
+		dwTime = g_dwTime;
+		genrand_get_state (aMt, &nMti);
+		nChar0 = g_aCharInfo.GetSize ();
+		bOn = true;
+		g_pSim = &Rec;
+	}
+	/* 作り物のキャラ（作り物のマップの上。表の末尾へ足す）。種別 byType の NPC */
+	PCHARINFO NewChar(BYTE byType, int x, int y) {
+		PCHARINFO p = new CHARINFO;
+
+		ZeroMemory ((PBYTE)p, sizeof (CHARINFO));
+		SetInitCharData (p);
+		p->byNpcType = byType;
+		p->byGameState = GAMESTATE_NPC;
+		p->dwSpaceID = SPACE_NORMAL;
+		p->dwMapID = (DWORD)nMap;
+		p->dwStartMapID = (DWORD)nMap;
+		p->dwXBack = p->dwX = p->dwStartX = (DWORD)x;
+		p->dwYBack = p->dwY = p->dwStartY = (DWORD)y;
+		p = AddChar (p, FALSE);									/* 空き番号に入らず末尾へ */
+		p->pID = 0;
+		return p;
+	}
+	~SimScope() {
+		int i, nSize;
+
+		if (!bOn) {
+			return;
+		}
+		W32SetTimeOverride (FALSE, 0);
+		if (g_Match.nState != SOCCERSTATE_IDLE) {
+			Cleanup ();											/* 選手を消して作り物の試合を片付ける（通信は送られない） */
+		}
+		nSize = g_aCharInfo.GetSize ();
+		for (i = nChar0; i < nSize; i ++) {
+			if ((nMap >= 0) && (g_aCharInfo[i]->dwMapID == (DWORD)nMap)) {
+				DeleteChar ((DWORD)i);							/* ボール・得点板（選手は片付けで消えている） */
+			}
+		}
+		for (i = nChar0; i < nSize; i ++) {
+			delete g_aCharInfo[i];
+		}
+		if (nSize > nChar0) {
+			g_aCharInfo.RemoveAt (nChar0, nSize - nChar0);
+		}
+		SoccerConfigSimMap (FALSE, 0);
+		if (pMap) {
+			if ((nMap >= 0) && (nMap == g_aMapInfo.GetSize () - 1)) {
+				g_aMapInfo.RemoveAt (nMap);
+			}
+			delete [] pMap->paTblNoPC;
+			delete [] pMap->paTblNoNPC;
+			delete [] pMap->pwMap;
+			delete pMap;
+		}
+		std::swap (*pSavedMatch, g_Match);						/* 本番の試合へ戻す */
+		delete pSavedMatch;
+		g_nLastForcedEnd = nLastForcedEnd;
+		g_dwStartReception = dwStartReception;
+		g_strLastTalk = strLastTalk;
+		CopyMemory (g_anReturnCount, anReturnCount, sizeof (anReturnCount));
+		CopyMemory (g_anBoardCount, anBoardCount, sizeof (anBoardCount));
+		g_nCoinFix = nCoinFix;
+		s_bMouthWalk = bMouthWalk;
+		g_dwTime = dwTime;
+		genrand_set_state (aMt, nMti);
+		g_pSim = NULL;
+	}
+};
+
+/* 記録の文字列の部品 */
+std::string SimQ(const std::string &str)
+{
+	std::string out = "\"";
+	size_t i;
+
+	for (i = 0; i < str.size (); i ++) {
+		unsigned char c = (unsigned char)str[i];
+
+		if ((c == '"') || (c == '\\')) {
+			out += '\\';
+			out += (char)c;
+		} else if (c < 0x20) {
+			char sz[8];
+
+			snprintf (sz, sizeof (sz), "\\u%04x", c);
+			out += sz;
+		} else {
+			out += (char)c;
+		}
+	}
+	return out + "\"";
+}
+
+void SimInt(std::string &str, long n)
+{
+	char sz[24];
+
+	snprintf (sz, sizeof (sz), "%ld", n);
+	str += sz;
+}
+
+/* 1 ティックごとに見る統計（選手が歩いた数・ボール・押している側の時間） */
+struct SimStats {
+	int			anStep[2][SOCCER_TEAM_MAX];						/* 選手ごとの歩いた数（1 マスずつ動いた数。ワープは数えない） */
+	int			nBallMove;										/* ボールが動いたマスの数 */
+	DWORD		adwPossess[2];									/* ボールを押している側だった時間（ミリ秒。プレイ中） */
+	int			anPos[2][SOCCER_TEAM_MAX][2];					/* 前のティックの位置（-1=いなかった） */
+	int			nBallX, nBallY;
+	/* 試合が片付く前の最後の値（片付けられると g_Match が空になるので、毎ティック写す） */
+	int			anScore[2], nStall, nStalemate;
+	int			anPush[2];
+	int			anAct[2][SACT_MAX];
+	int			anReturn[3], anBoard[3];
+	DWORD		dwPlayStart;
+	SimStats() {
+		ZeroMemory (this, sizeof (SimStats));
+		nBallX = nBallY = -1;
+		FillPos ();
+	}
+	void FillPos(void) {
+		int t, i;
+
+		for (t = 0; t < 2; t ++) {
+			for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+				anPos[t][i][0] = anPos[t][i][1] = -1;
+			}
+		}
+	}
+};
+
+/* 記録の 1 コマ：[状態, 得点0, 得点1, 得点板0, 得点板1, ボールX, ボールY, （選手 6 人の X, Y, 向き）] */
+void SimFrame(std::string &strFrames, int nFrame, DWORD dwBoard0, DWORD dwBoard1)
+{
+	PCHARINFO pBall = FindBall ();
+	int t, i;
+
+	if (nFrame > 0) {
+		strFrames += ",";
+	}
+	strFrames += "[";
+	SimInt (strFrames, g_Match.nState);
+	strFrames += ",";
+	SimInt (strFrames, g_Match.anScore[0]);
+	strFrames += ",";
+	SimInt (strFrames, g_Match.anScore[1]);
+	{
+		PCHARINFO apBoard[2];
+
+		FindScoreboards (apBoard);
+		(void)dwBoard0;
+		(void)dwBoard1;
+		strFrames += ",";
+		SimInt (strFrames, apBoard[0] ? apBoard[0]->byEfect : 0);
+		strFrames += ",";
+		SimInt (strFrames, apBoard[1] ? apBoard[1]->byEfect : 0);
+	}
+	strFrames += ",";
+	SimInt (strFrames, pBall ? (long)pBall->dwX : -1);
+	strFrames += ",";
+	SimInt (strFrames, pBall ? (long)pBall->dwY : -1);
+	for (t = 0; t < 2; t ++) {
+		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+			PCHARINFO pChar = GetPlayer (t, i);
+
+			strFrames += ",";
+			SimInt (strFrames, pChar ? (long)pChar->dwX : -1);
+			strFrames += ",";
+			SimInt (strFrames, pChar ? (long)pChar->dwY : -1);
+			strFrames += ",";
+			SimInt (strFrames, pChar ? (long)pChar->byDirection : 0);
+		}
+	}
+	strFrames += "]";
+}
+
+} /* namespace */
+
+BOOL SoccerSimRun(const SoccerSimSide &SideL, const SoccerSimSide &SideR, DWORD dwSeed, std::string &strOut, std::string &strErr)
+{
+	SimScope Scope;
+	const SoccerSimSide *apSide[2] = { &SideL, &SideR };
+	const SOCCERCOURT RealCourt = SoccerGetCourt ();			/* 本番のコート（写す元。写している間は Court() が作り物のマップを指す） */
+	PMAPINFO pReal;
+	SoccerTeam aTeam[2];
+	std::string strFrames, strEvents, strTerrain;
+	SimStats St;
+	int t, i, k, x, y, nRet, nTick, nMaxTick, nFrame = 0, nRealMap = (int)RealCourt.dwMapID;
+	int anBoardX[2], anBoardY[2];
+	DWORD dwBase, dwNow, dwRel, dwLimitMs, dwCfgLimitMs, dwSimMax, dwFinishAt = 0, dwPlayStartAt = 0;
+	bool bFinished = false, bTruncated = false, bCapped = false, bSeenLeave = false;
+	int nForced = 0;
+	char szTmp[256];
+	PCHARINFO pBall;
+
+	strOut.clear ();
+	strErr.clear ();
+	if (g_pSim) {
+		strErr = "試合の計算が重なりました。もう一度やり直してください";
+		return FALSE;
+	}
+	if ((nRealMap < 0) || (nRealMap >= g_aMapInfo.GetSize ()) || ((pReal = g_aMapInfo[nRealMap]) == NULL) || (pReal->pwMap == NULL) || (pReal->nCX <= 0) || (pReal->nCY <= 0) ||
+		(RealCourt.nBallX < 0) || (RealCourt.nBallY < 0) || (RealCourt.nBallX >= pReal->nCX) || (RealCourt.nBallY >= pReal->nCY) ||
+		(RealCourt.nGateX < 0) || (RealCourt.nGateY < 0) || (RealCourt.nGateX >= pReal->nCX) || (RealCourt.nGateY >= pReal->nCY) ||
+		(RealCourt.nX1 < 0) || (RealCourt.nY1 < 0) || (RealCourt.nX2 >= pReal->nCX) || (RealCourt.nY2 >= pReal->nCY)) {
+		strErr = "コートのマップが用意されていないため、試合を計算できません";
+		return FALSE;
+	}
+	/* 本番のコートの地形の写し元：得点板の位置（本番のマップにある得点板。無ければコートの上の行の中央寄り） */
+	anBoardX[0] = (RealCourt.nX1 + RealCourt.nX2) / 2 - 2;	anBoardY[0] = RealCourt.nScoreY;
+	anBoardX[1] = (RealCourt.nX1 + RealCourt.nX2) / 2 + 2;	anBoardY[1] = RealCourt.nScoreY;
+	if (pReal->paTblNoNPC != NULL) {
+		PCHARINFO apFound[2] = { NULL, NULL };
+
+		for (i = 0; i < (int)pReal->dwCountTblNoNPC; i ++) {
+			PCHARINFO p;
+
+			if (pReal->paTblNoNPC[i] == (DWORD)-1) {
+				break;
+			}
+			p = g_aCharInfo[pReal->paTblNoNPC[i]];
+			if ((p->byNpcType != NPCTYPE_SCORE) || (p->dwSpaceID != SPACE_NORMAL) || ((int)p->dwX < RealCourt.nX1) || ((int)p->dwX > RealCourt.nX2) ||
+				(abs ((int)p->dwY - RealCourt.nScoreY) > SOCCER_SCORE_ROWSPAN)) {
+				continue;
+			}
+			if ((apFound[0] == NULL) || (p->dwX < apFound[0]->dwX)) {
+				apFound[0] = p;
+			}
+			if ((apFound[1] == NULL) || (p->dwX > apFound[1]->dwX)) {
+				apFound[1] = p;
+			}
+		}
+		if (apFound[0] && apFound[1] && (apFound[0] != apFound[1])) {
+			for (k = 0; k < 2; k ++) {
+				anBoardX[k] = (int)apFound[k]->dwX;
+				anBoardY[k] = (int)apFound[k]->dwY;
+			}
+		}
+	}
+
+	/* ここから本番を取り分ける。以後どこで戻っても Scope の後始末が元へ戻す */
+	Scope.Begin ();
+	{
+		int nSize = pReal->nCX * pReal->nCY;
+
+		Scope.pMap = new MAPINFO;
+		ZeroMemory ((PBYTE)Scope.pMap, sizeof (MAPINFO));
+		Scope.pwMap = new WORD[nSize];
+		CopyMemory (Scope.pwMap, pReal->pwMap, sizeof (WORD) * nSize);
+		Scope.nMap = g_aMapInfo.GetSize ();
+		Scope.pMap->dwID = (DWORD)Scope.nMap;
+		Scope.pMap->nCX = pReal->nCX;
+		Scope.pMap->nCY = pReal->nCY;
+		Scope.pMap->pwMap = Scope.pwMap;						/* 後始末で delete [] pMap->pwMap する */
+		/* 入口は本番では扉のイベント。作り物では、コートの床と同じ地形の通れるマスにする（扉を開ける手間だけ省く） */
+		Scope.pwMap[RealCourt.nGateX + RealCourt.nGateY * pReal->nCX] = Scope.pwMap[RealCourt.nBallX + RealCourt.nBallY * pReal->nCX];
+		g_aMapInfo.Add (Scope.pMap);
+	}
+	SoccerConfigSimMap (TRUE, (DWORD)Scope.nMap);
+	if (!SoccerCellTerrain ((DWORD)Scope.nMap, RealCourt.nBallX, RealCourt.nBallY) || !SoccerCellTerrain ((DWORD)Scope.nMap, RealCourt.nGateX, RealCourt.nGateY) ||
+		!SoccerCellTerrain ((DWORD)Scope.nMap, SoccerGetEntry ().anSpawnX[0], SoccerGetEntry ().nSpawnY) || !SoccerCellTerrain ((DWORD)Scope.nMap, SoccerGetEntry ().anSpawnX[1], SoccerGetEntry ().nSpawnY)) {
+		strErr = "コートの床・入口・登場場所がマップの地形と合っていないため、試合を計算できません";
+		return FALSE;
+	}
+	pBall = Scope.NewChar (NPCTYPE_BLOCK2, RealCourt.nBallX, RealCourt.nBallY);
+	Scope.NewChar (NPCTYPE_SCORE, anBoardX[0], anBoardY[0]);
+	Scope.NewChar (NPCTYPE_SCORE, anBoardX[1], anBoardY[1]);
+
+	/* 乱数・時計・コイントス：seed から決める（同じ seed なら同じ記録） */
+	sgenrand (dwSeed ^ 0x5eed5eedUL);
+	dwBase = 100000u + (dwSeed % 1000000u) * 1000u;
+	g_nCoinFix = (int)(((dwSeed * 2654435761u) >> 20) & 1);
+	W32SetTimeOverride (TRUE, dwBase);
+	g_dwTime = dwBase;
+
+	aTeam[0] = SoccerTeamDefault (0);
+	aTeam[1] = SoccerTeamDefault (1);
+	for (t = 0; t < 2; t ++) {
+		if (apSide[t]->nKind == 0) {
+			aTeam[t].nTacticID = apSide[t]->nTacticID;
+		}
+	}
+	nRet = MatchStart (aTeam[0], aTeam[1], FALSE);
+	if (nRet != SOCCER_START_OK) {
+		snprintf (szTmp, sizeof (szTmp), "試合を始められませんでした（理由 %d。登場場所がふさがっているなど）", nRet);
+		strErr = szTmp;
+		return FALSE;
+	}
+	/* 作戦表を持たせる（受付の「指示書」と同じく写しを持つ。基本の作戦は番号で引く） */
+	for (t = 0; t < 2; t ++) {
+		if (apSide[t]->nKind == 1) {
+			g_Match.aSheet[t] = apSide[t]->Tactic;
+			g_Match.astrSheetName[t] = apSide[t]->strLabel;
+			g_Match.abSheet[t] = true;
+		}
+	}
+	MakeLineup ();												/* 整列の位置は作戦の持ち場で決まる。作戦表を持たせたので作り直す（まだ誰も歩いていない） */
+	dwCfgLimitMs = g_Match.dwTimeLimitMs;
+	dwSimMax = SoccerConfigTune (SOCCERTUNE_SIM_MAX_SEC) * 1000;
+	dwLimitMs = (dwCfgLimitMs > dwSimMax) ? dwSimMax : dwCfgLimitMs;
+	bCapped = (dwCfgLimitMs > dwSimMax);
+	g_Match.dwTimeLimitMs = dwLimitMs;
+	nMaxTick = (int)(((dwLimitMs / 1000) + SoccerConfigTune (SOCCERTUNE_MATCH_EXTRA_SEC) + SOCCERSIM_TAIL_SEC) * 1000 / SOCCERSIM_TICK_MS);
+
+	/* 地形（描くための）：本番のコートのまわり */
+	{
+		int nX0 = RealCourt.nX1 - 5, nX1 = RealCourt.nX2 + 5, nY0 = RealCourt.nY1 - 3, nY1 = RealCourt.nY2 + 4;
+
+		if (nX0 < 0) { nX0 = 0; }
+		if (nY0 < 0) { nY0 = 0; }
+		if (nX1 >= Scope.pMap->nCX) { nX1 = Scope.pMap->nCX - 1; }
+		if (nY1 >= Scope.pMap->nCY) { nY1 = Scope.pMap->nCY - 1; }
+		strTerrain = "{\"x0\":";
+		SimInt (strTerrain, nX0);
+		strTerrain += ",\"y0\":";
+		SimInt (strTerrain, nY0);
+		strTerrain += ",\"rows\":[";
+		for (y = nY0; y <= nY1; y ++) {
+			std::string strRow;
+
+			for (x = nX0; x <= nX1; x ++) {
+				strRow += SoccerCellTerrain ((DWORD)Scope.nMap, x, y) ? '.' : (SoccerBallTerrain ((DWORD)Scope.nMap, x, y) ? 'g' : '#');
+			}
+			if (y > nY0) {
+				strTerrain += ",";
+			}
+			strTerrain += SimQ (strRow);
+		}
+		strTerrain += "]}";
+	}
+
+	/* 試合を進める */
+	SimFrame (strFrames, nFrame ++, 0, 0);
+	for (nTick = 1; nTick <= nMaxTick; nTick ++) {
+		dwRel = (DWORD)nTick * SOCCERSIM_TICK_MS;
+		dwNow = dwBase + dwRel;
+		W32SetTimeOverride (TRUE, dwNow);
+		g_dwTime = dwNow;
+		SoccerMatchProc ();
+		if (g_Match.nState == SOCCERSTATE_IDLE) {
+			nForced = g_nLastForcedEnd;							/* 強制終了などで片付いた */
+			break;
+		}
+		/* 統計と、片付く前の最後の値 */
+		for (t = 0; t < 2; t ++) {
+			for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+				PCHARINFO pChar = GetPlayer (t, i);
+
+				if (pChar) {
+					int dx = St.anPos[t][i][0] < 0 ? 99 : abs ((int)pChar->dwX - St.anPos[t][i][0]), dy = St.anPos[t][i][1] < 0 ? 99 : abs ((int)pChar->dwY - St.anPos[t][i][1]);
+
+					if (dx + dy == 1) {
+						St.anStep[t][i] ++;
+					}
+					St.anPos[t][i][0] = (int)pChar->dwX;
+					St.anPos[t][i][1] = (int)pChar->dwY;
+				} else {
+					St.anPos[t][i][0] = St.anPos[t][i][1] = -1;
+				}
+			}
+		}
+		pBall = FindBall ();
+		if (pBall) {
+			if ((St.nBallX >= 0) && ((int)pBall->dwX != St.nBallX || (int)pBall->dwY != St.nBallY)) {
+				St.nBallMove ++;
+			}
+			St.nBallX = (int)pBall->dwX;
+			St.nBallY = (int)pBall->dwY;
+		}
+		if ((g_Match.nState == SOCCERSTATE_PLAY) && (g_Match.nPusher >= 0)) {
+			St.adwPossess[g_Match.nPusher] += SOCCERSIM_TICK_MS;
+		}
+		St.anScore[0] = g_Match.anScore[0];		St.anScore[1] = g_Match.anScore[1];
+		St.nStall = g_Match.nStall;
+		St.nStalemate = g_Match.nStalemateCount;
+		St.anPush[0] = g_Match.anPushCount[0];	St.anPush[1] = g_Match.anPushCount[1];
+		CopyMemory (St.anAct, g_Match.anActCount, sizeof (St.anAct));
+		CopyMemory (St.anReturn, g_anReturnCount, sizeof (St.anReturn));
+		CopyMemory (St.anBoard, g_anBoardCount, sizeof (St.anBoard));
+		St.dwPlayStart = g_Match.dwPlayStart;
+		if (g_Match.dwPlayStart && !dwPlayStartAt) {
+			dwPlayStartAt = g_Match.dwPlayStart - dwBase;
+		}
+		if ((g_Match.nState == SOCCERSTATE_FINISH) && !bFinished) {
+			bFinished = true;
+			dwFinishAt = dwRel;
+		}
+		while ((int)(dwRel / SOCCERSIM_FRAME_MS) >= nFrame) {
+			SimFrame (strFrames, nFrame ++, 0, 0);
+		}
+		if (g_Match.nState == SOCCERSTATE_LEAVE) {
+			bSeenLeave = true;									/* 退場は記録しない（終わりまでの動きで十分） */
+			break;
+		}
+		if (nFrame >= SOCCERSIM_FRAME_MAX) {
+			bTruncated = true;
+			break;
+		}
+	}
+	if ((nTick > nMaxTick) && !bFinished) {
+		bTruncated = true;										/* 時間内に終わらなかった（通常は matchExtraSec の強制終了が先に働く） */
+	}
+	(void)bSeenLeave;
+
+	/* 結果の JSON を組み立てる */
+	{
+		std::string &o = strOut;
+		DWORD dwEndRel = (DWORD)(nFrame > 0 ? (nFrame - 1) * SOCCERSIM_FRAME_MS : 0);
+		int nWinner = (St.anScore[0] > St.anScore[1]) ? 0 : ((St.anScore[1] > St.anScore[0]) ? 1 : -1);
+		DWORD dwDuration = 0;
+
+		if (dwPlayStartAt) {
+			DWORD dwUntil = bFinished ? dwFinishAt : dwEndRel;
+
+			dwDuration = (dwUntil > dwPlayStartAt) ? dwUntil - dwPlayStartAt : 0;
+		}
+		o = "{\"ok\":true,\"seed\":";
+		SimInt (o, (long)dwSeed);
+		o += ",\"frameMs\":";
+		SimInt (o, SOCCERSIM_FRAME_MS);
+		o += ",\"court\":{\"x1\":";
+		SimInt (o, RealCourt.nX1);
+		o += ",\"y1\":";
+		SimInt (o, RealCourt.nY1);
+		o += ",\"x2\":";
+		SimInt (o, RealCourt.nX2);
+		o += ",\"y2\":";
+		SimInt (o, RealCourt.nY2);
+		o += ",\"goalY1\":";
+		SimInt (o, RealCourt.nGoalY1);
+		o += ",\"goalY2\":";
+		SimInt (o, RealCourt.nGoalY2);
+		o += ",\"ballX\":";
+		SimInt (o, RealCourt.nBallX);
+		o += ",\"ballY\":";
+		SimInt (o, RealCourt.nBallY);
+		o += ",\"gateX\":";
+		SimInt (o, RealCourt.nGateX);
+		o += ",\"gateY\":";
+		SimInt (o, RealCourt.nGateY);
+		o += ",\"boards\":[{\"x\":";
+		SimInt (o, anBoardX[0]);
+		o += ",\"y\":";
+		SimInt (o, anBoardY[0]);
+		o += "},{\"x\":";
+		SimInt (o, anBoardX[1]);
+		o += ",\"y\":";
+		SimInt (o, anBoardY[1]);
+		o += "}],\"map\":";
+		o += strTerrain;
+		o += "},\"teams\":[";
+		for (t = 0; t < 2; t ++) {
+			const SOCCERTACTIC *pT = (apSide[t]->nKind == 1) ? &apSide[t]->Tactic : SoccerTacticGet (apSide[t]->nTacticID);
+
+			if (t) {
+				o += ",";
+			}
+			o += "{\"name\":" + SimQ (aTeam[t].strName) + ",\"label\":" + SimQ (apSide[t]->strLabel) + ",\"kind\":" + SimQ (apSide[t]->nKind == 1 ? "tactic" : "base") + ",\"roles\":[";
+			for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+				if (i) {
+					o += ",";
+				}
+				o += SimQ ((pT && !pT->aRole.empty ()) ? pT->aRole[((size_t)i < pT->aRole.size ()) ? (size_t)i : pT->aRole.size () - 1] : std::string ());
+			}
+			o += "]}";
+		}
+		o += "],\"players\":[";
+		for (t = 0; t < 2; t ++) {
+			for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+				snprintf (szTmp, sizeof (szTmp), "%s%c", aTeam[t].strName.c_str (), (char)('A' + i));
+				if (t || i) {
+					o += ",";
+				}
+				o += SimQ (szTmp);
+			}
+		}
+		o += "],\"frames\":[";
+		o += strFrames;
+		o += "],\"events\":[";
+		for (k = 0; k < (int)Scope.Rec.aEvent.size (); k ++) {
+			const SimEvent &E = Scope.Rec.aEvent[k];
+			long nAt = (long)(E.dwAt - dwBase);
+
+			if (nAt < 0) {
+				nAt = 0;
+			}
+			if (k) {
+				o += ",";
+			}
+			o += "{\"t\":";
+			SimInt (o, nAt);
+			o += ",\"kind\":" + SimQ (E.strKind) + ",\"team\":";
+			SimInt (o, E.nTeam);
+			o += ",\"idx\":";
+			SimInt (o, E.nIdx);
+			o += ",\"text\":" + SimQ (E.strText) + "}";
+		}
+		o += "],\"result\":{\"score\":[";
+		SimInt (o, St.anScore[0]);
+		o += ",";
+		SimInt (o, St.anScore[1]);
+		o += "],\"winner\":";
+		SimInt (o, nWinner);
+		o += ",\"finished\":";
+		o += bFinished ? "true" : "false";
+		o += ",\"truncated\":";
+		o += bTruncated ? "true" : "false";
+		o += ",\"forced\":";
+		SimInt (o, nForced);
+		o += ",\"capped\":";
+		o += bCapped ? "true" : "false";
+		o += ",\"playStartMs\":";
+		SimInt (o, (long)dwPlayStartAt);
+		o += ",\"finishMs\":";
+		SimInt (o, (long)(bFinished ? dwFinishAt : dwEndRel));
+		o += ",\"durationMs\":";
+		SimInt (o, (long)dwDuration);
+		o += ",\"limitSec\":";
+		SimInt (o, (long)(dwLimitMs / 1000));
+		o += ",\"configLimitSec\":";
+		SimInt (o, (long)(dwCfgLimitMs / 1000));
+		o += "},\"stats\":{\"push\":[";
+		SimInt (o, St.anPush[0]);
+		o += ",";
+		SimInt (o, St.anPush[1]);
+		o += "],\"possessionMs\":[";
+		SimInt (o, (long)St.adwPossess[0]);
+		o += ",";
+		SimInt (o, (long)St.adwPossess[1]);
+		o += "],\"stalemate\":";
+		SimInt (o, St.nStalemate);
+		o += ",\"restarts\":";
+		SimInt (o, St.nStall);
+		o += ",\"ballMoves\":";
+		SimInt (o, St.nBallMove);
+		o += ",\"ballReturn\":[";
+		SimInt (o, St.anReturn[0]);
+		o += ",";
+		SimInt (o, St.anReturn[1]);
+		o += ",";
+		SimInt (o, St.anReturn[2]);
+		o += "],\"board\":[";
+		SimInt (o, St.anBoard[0]);
+		o += ",";
+		SimInt (o, St.anBoard[1]);
+		o += ",";
+		SimInt (o, St.anBoard[2]);
+		o += "],\"steps\":[";
+		for (t = 0; t < 2; t ++) {
+			o += (t ? ",[" : "[");
+			for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+				if (i) {
+					o += ",";
+				}
+				SimInt (o, St.anStep[t][i]);
+			}
+			o += "]";
+		}
+		o += "],\"acts\":[";
+		{
+			bool bFirst = true;
+			int nAct;
+
+			for (nAct = 0; nAct < SACT_MAX; nAct ++) {
+				if (St.anAct[0][nAct] || St.anAct[1][nAct]) {
+					if (!bFirst) {
+						o += ",";
+					}
+					bFirst = false;
+					o += "{\"act\":" + SimQ (SoccerActName (nAct)) + ",\"counts\":[";
+					SimInt (o, St.anAct[0][nAct]);
+					o += ",";
+					SimInt (o, St.anAct[1][nAct]);
+					o += "]}";
+				}
+			}
+		}
+		o += "]}}";
+	}
+	return TRUE;
 }

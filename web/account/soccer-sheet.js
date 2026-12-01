@@ -9,10 +9,13 @@
  *   ・編集…名前・説明・公開・作戦表の中身。作戦表は「かんたん」（ルールを 1 行ずつのフォームで足す・並べ替える・消す）と
  *     「JSON で直接編集」（上級者）と「スクリプトで書く」（日本語に近い簡易テキスト。docs/soccer-script.md）の 3 つの編集方法を行き来できる。
  *     新しく作る時は、基本の作戦（既定の 2 種＋サンプル）からコピーして始める
+ *     基本の作戦は作戦表とコメントつきスクリプトの両方を持つ（web/account/soccer-sheet-base.js。tools/soccer/make-sheet-bases.py が docs の JSON と docs/soccer-default-scripts.md から作る）
  *   ・「スクリプトで書く」…外の AI で書いたスクリプトを貼り付けて保存できる。保存・「変換して確かめる」で、書き間違いは
  *     行番号・文字・理由・ヒントを行ごとに出す。「作戦表から書き出す」で、いまのフォーム／JSON の中身をスクリプトにする。
  *     スクリプトで保存したものは元の文章を残し（直す時に戻る）、フォーム／JSON で保存し直すとスクリプトは書き出し直しになる。
  *     変換・書き出しは API（check・export・create/update の script）がサーバー（C 側）でする
+ *   ・「この指示書で試す」（編集画面）・「試す」（一覧）・「試合で試すページ」…試せるページ（soccer-sim.html。docs/soccer.md「試せるページ」）へ移る。
+ *     編集の途中の中身は sessionStorage に控えて渡し（保存前でも試せる）、試せるページの「編集にもどる」（?resume=1）で編集の続きに戻る
  * 保存時は API（/api/soccer/sheets/*）の検証結果（400 の message）をそのまま出す。
  * 本人確認は localStorage の sbo_device_token（ゲームにログインした時にサーバーが渡す端末トークン）。
  * ゲームの中のポップアップ（?popup=1。iframe）では、閉じるボタン・Esc で親（sbocli.html）に閉じてもらう。
@@ -212,6 +215,88 @@
 	}
 
 	/* ====================================================================== */
+	/* 試せるページ（soccer-sim.html）へ											 */
+	/* ====================================================================== */
+	var DRAFT_KEY = 'sbo_soccer_sheet_draft';			/* 試しに行く間の編集の控え（sessionStorage。戻ってきたら編集の続きから） */
+	var PREFILL_KEY = 'sbo_soccer_sim_prefill';			/* 試せるページへ渡す作戦（{side, kind:'mine'|'script', id|script,name}） */
+	function ssSet(k, v) {
+		try { window.sessionStorage.setItem(k, v); } catch (e) { /* 使えなくても、試せるページで選び直せる */ }
+	}
+	function ssGet(k) {
+		try { return window.sessionStorage.getItem(k); } catch (e) { return null; }
+	}
+	function ssDel(k) {
+		try { window.sessionStorage.removeItem(k); } catch (e) { /* なし */ }
+	}
+	/* 試せるページへ移る（ゲームの中のポップアップなら、同じ枠の中で切り替える）。prefill は左チームに入れる作戦（省くと何も入れない） */
+	function openSim(prefill, bFromEdit) {
+		if (prefill) {
+			ssSet(PREFILL_KEY, JSON.stringify(prefill));
+		} else {
+			ssDel(PREFILL_KEY);
+		}
+		var q = [];
+		if (bPopup) {
+			q.push('popup=1');
+		}
+		if (bFromEdit) {
+			q.push('from=edit');
+		}
+		location.href = 'soccer-sim.html' + (q.length ? '?' + q.join('&') : '');
+	}
+	/* 編集中の指示書を試す：スクリプトの欄ならその文章、保存済みで変えていなければその指示書、それ以外（フォーム・JSON の途中）は作戦表をスクリプトに書き出して渡す */
+	function tryInSim() {
+		var ed = S.ed;
+		if (!ed || S.busy) {
+			return;
+		}
+		var go = function (prefill) {
+			ssSet(DRAFT_KEY, JSON.stringify({ ed: ed }));
+			openSim(prefill, true);
+		};
+		if (ed.mode === 'script') {
+			go({ side: 'left', kind: 'script', script: ed.script || '', name: ed.name || '' });
+			return;
+		}
+		if (ed.mode === 'json' && !syncFromJson(false, true)) {
+			render();
+			return;
+		}
+		if (ed.id != null && !ed.dirty) {
+			go({ side: 'left', kind: 'mine', id: ed.id });
+			return;
+		}
+		S.busy = true;
+		api('export', { tactic: ed.tactic, meta: false }).then(function (r) {
+			S.busy = false;
+			if (r.status === 200 && r.data.ok && typeof r.data.script === 'string') {
+				go({ side: 'left', kind: 'script', script: r.data.script, name: ed.name || '' });
+			} else {
+				setMsg('ng', errText(r, '試せませんでした'));
+				render();
+				window.scrollTo(0, 0);
+			}
+		});
+	}
+	/* 試せるページから「編集にもどる」で来た時：控えた編集の続きを開く */
+	function resumeDraft() {
+		var raw = ssGet(DRAFT_KEY);
+		ssDel(DRAFT_KEY);
+		if (!raw) {
+			return false;
+		}
+		try {
+			var d = JSON.parse(raw);
+			if (d && d.ed && typeof d.ed === 'object' && d.ed.tactic) {
+				S.ed = d.ed;
+				S.view = 'edit';
+				return true;
+			}
+		} catch (e) { /* 読めなければ一覧のまま */ }
+		return false;
+	}
+
+	/* ====================================================================== */
 	/* 読み込み																 */
 	/* ====================================================================== */
 	function loadMine() {
@@ -292,7 +377,8 @@
 		elApp.appendChild(h('p', { class: 'lead', text: '作った指示書は、試合中に受付の近くで「（チーム名）指示書（名前）」と話すと、そのチームの作戦になります。' }));
 		elApp.appendChild(h('div', { class: 'row', style: 'margin:0 0 12px' }, [
 			h('button', { type: 'button', class: 'b main', id: 'new', text: '新しく作る', disabled: list.length >= nMax, onclick: startNew }),
-			h('button', { type: 'button', class: 'b', id: 'script-new', text: 'スクリプトで書く', disabled: list.length >= nMax, onclick: startNewScript })
+			h('button', { type: 'button', class: 'b', id: 'script-new', text: 'スクリプトで書く', disabled: list.length >= nMax, onclick: startNewScript }),
+			h('button', { type: 'button', class: 'b', id: 'sim-open', text: '試合で試す', onclick: function () { openSim(null, false); } })
 		]));
 		if (list.length >= nMax) {
 			elApp.appendChild(h('p', { class: 'hint', text: '指示書は ' + nMax + ' 件までです。新しく作るには、いらないものを削除してください。' }));
@@ -307,6 +393,7 @@
 				h('p', { class: 'meta', text: '更新 ' + dateText(s.updatedAt) }),
 				h('div', { class: 'row' }, [
 					h('button', { type: 'button', class: 'b', text: '編集', onclick: function () { startEdit(s.id); } }),
+					h('button', { type: 'button', class: 'b', text: '試す', title: '試合で試すページを、この指示書を入れて開く', onclick: function () { openSim({ side: 'left', kind: 'mine', id: s.id }, false); } }),
 					h('button', { type: 'button', class: 'b danger', text: '削除', onclick: function () { confirmDelete(s); } })
 				])
 			]));
@@ -420,13 +507,13 @@
 		S.view = 'edit';
 		render();
 	}
-	/* スクリプトで書く：基本の作戦をスクリプトに書き出した文章から始める（貼り付けで全部置き換えられる） */
+	/* スクリプトで書く：基本の作戦のコメントつきスクリプトから始める（貼り付けで全部置き換えられる） */
 	function startNewScript() {
 		setMsg();
 		S.ed = { id: null, name: '', desc: '', public: false, tactic: null, mode: 'simple', json: '', script: null, scriptKey: '', scriptErr: null, from: -1 };
 		pickBase(0);
 		S.view = 'edit';
-		exportToScript(function () { render(); });
+		enterScript(function () { render(); });		/* 基本の作戦のコメントつきスクリプトが入る（無ければ作戦表から書き出す） */
 	}
 	/* 基本の作戦 i をコピーして始める（名前が空なら作戦の名前を入れる） */
 	function pickBase(i) {
@@ -446,6 +533,15 @@
 			S.ed.descFromBase = true;
 		}
 		S.ed.json = JSON.stringify(S.ed.tactic, null, 2);
+		/* スクリプトも、コメントつきの元の文章をそのまま入れる（作戦表を直すまでは、これが「スクリプトで書く」の初期テキスト） */
+		if (typeof b.script === 'string') {
+			S.ed.script = b.script;
+			S.ed.scriptKey = tacticKey(S.ed.tactic);
+			S.ed.scriptDirty = false;
+			S.ed.scriptErr = null;
+		} else {
+			S.ed.script = null;
+		}
 	}
 	function startEdit(id) {
 		api('get', { id: id }).then(function (r) {
@@ -497,7 +593,6 @@
 				var go = function () {
 					pickBase(Number(sel.value));
 					if (ed.mode === 'script') {
-						ed.script = null;
 						enterScript(function () { render(); });
 					} else {
 						render();
@@ -561,6 +656,7 @@
 
 		elApp.appendChild(h('div', { class: 'savebar' }, [
 			h('button', { type: 'button', class: 'b main', id: 'save', text: '保存する', onclick: save }),
+			h('button', { type: 'button', class: 'b', id: 'try', text: 'この指示書で試す', title: '保存しなくても、いまの中身で試合を試せます', onclick: tryInSim }),
 			h('button', { type: 'button', class: 'b', text: 'やめる', onclick: backToList })
 		]));
 	}
@@ -1133,6 +1229,11 @@
 	/* テスト・確認用の入口 */
 	window.sboSoccerSheetUi = { state: S };
 
+	if (/[?&]resume=1(&|$)/.test(location.search)) {
+		resumeDraft();
+	} else {
+		ssDel(DRAFT_KEY);
+	}
 	render();
 	if (token()) {
 		loadMine().then(render);

@@ -12,6 +12,7 @@
 	・本人確認は、ゲームにログインした時にこの端末へ覚えた端末トークン（localStorage の sbo_device_token。ご意見箱と同じ）
 	・API は server/node/sbosvr_soccer_sheet.js の /api/soccer/sheets/*。作戦表の検証はサーバー（C 側）がして、だめな理由を返す
 	・作戦表の編集方法は「かんたん（フォーム）」「JSON」「スクリプト」の 3 つ。スクリプトの書式は docs/soccer-script.md（変換・書き出しは API の check・export・script 保存。サーバーの C 側がする）
+	・「試合で試す」「試す」「この指示書で試す」で、試せるページ（soccer-sim.html。/soccer-sim）へ移る。そこの「編集にもどる」（?resume=1）で編集の続きに戻る
 	・画面の動きは soccer-sheet.js、「基本の作戦」の元データは soccer-sheet-base.js（tools/soccer/make-sheet-bases.py で作る）
 -->
 <style>

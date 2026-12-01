@@ -4,6 +4,8 @@
  *   1 人 10 件の上限・同じ名前・検証に通らない中身を断るか・試合側（C）へ全部を渡すか・保存して読み直せるか・回数の制限。
  *   スクリプト（日本語に近い簡易テキスト）で保存する経路：script の保存・元の文章が戻る（get）・作戦表の直接更新で script が消える・
  *   名前と説明の優先順位・変換エラーの行番号つきの返し方・確かめるだけの /check・書き出しの /export・C 側が使えない時の 503。
+ *   試せるページ（/api/soccer/sim/*）：選べる作戦の一覧・base/mine/public/script の指定・他人の非公開を断る・seed と書き間違い・
+ *   1 分 5 回の制限（人ごと）・同時に 1 試合と順番待ちのあふれ（busy）・C 側が無い時の 503。試合そのものは C 側（test_main.cpp の "sim" の行）。
  *   作戦表の検証そのものは C 側（SboWebSoccerSheetCheck）の仕事で、tests/server/test_main.cpp の "sheet check" が確かめる。
  *   スクリプトの変換そのもの（書式・エラーの行・往復）も C 側（SboWebSoccerScriptCompile・Export）の仕事で、同じ test_main.cpp の "script" の行が確かめる。
  *   ここの C 側は、名前と役割・ルールの形だけを見る代わりの部品（API が検証を必ず通すこと・理由を返すことを確かめるため）。
@@ -51,6 +53,8 @@ var nLoadCalls = 0;
 var aChecked = [];
 var aScriptCalls = [];
 var aExported = [];
+var aSimCalls = [];
+var nSimIn = 0, nSimMax = 0;
 function install() {
 	global._SboWebSoccerSheetCheck = function (pName, pDesc, pTactic) {
 		var name = aMem[pName], desc = aMem[pDesc], t;
@@ -86,6 +90,24 @@ function install() {
 		var nm = name || (mName ? mName[1] : ''), ds = desc || (mDesc ? mDesc[1] : '');
 		if (!nm) { return ng(0, 0, '名前が決まっていません', '名前の欄に書くか、スクリプトの先頭に「作戦 名前」の行を書いてください'); }
 		return ret({ ok: true, name: nm, desc: ds, tactic: { id: 0, name: nm, desc: ds, roles: mRoles[1].split(' '), params: {}, rules: [{ name: '通常', when: [], do: [{ act: 'wait' }] }] } });
+	};
+	/* 試せるページの代わり：受け取った JSON を記録して、決まった形の記録を返す（本物の試合は C 側。tests/server/test_main.cpp の "sim" の行が確かめる）。
+	   同時に 2 つ走らないことを確かめるため、入った数を数える（C は同期なので 1 を超えない）。「ここがだめ」を含むスクリプトは行・桁・理由つきで失敗 */
+	global._SboWebSoccerSimRun = function (pJson) {
+		var req = JSON.parse(aMem[pJson]);
+		aSimCalls.push(req);
+		nSimIn++;
+		nSimMax = Math.max(nSimMax, nSimIn);
+		try {
+			var bad = [req.left, req.right].filter(function (x) { return x.kind === 'script' && x.script.indexOf('ここがだめ') >= 0; })[0];
+			if (bad) { return ret({ ok: false, error: '左チームのスクリプト 3行目 5文字目：テストの理由（テストのヒント）', side: 'left', line: 3, col: 5, reason: 'テストの理由', hint: 'テストのヒント' }); }
+			return ret({ ok: true, seed: req.seed == null ? 1 : req.seed, frameMs: 250, frames: [[1, 0, 0, 0, 0, 37, 65]], events: [], result: { score: [0, 0], finished: true } });
+		} finally {
+			nSimIn--;
+		}
+	};
+	global._SboWebSoccerSimBases = function () {
+		return ret([{ id: 1, name: '押し継ぎ型', desc: 'あ' }, { id: 2, name: '守り重視型', desc: 'い' }]);
 	};
 	global._SboWebSoccerScriptExport = function (pTactic, nMeta) {
 		var t = JSON.parse(aMem[pTactic]);
@@ -371,6 +393,75 @@ var U = '/api/soccer/sheets/';
 	eq((await call(U + 'delete', { token: 'tok-a', id: idS2 })).status, 200);
 	eq((await call(U + 'mine', { token: 'tok-a' })).body.sheets.length, nSheets0, 'スクリプトのテストで作ったものは消した');
 	assert(nLoadCalls > nLoad0); nOk++;
+
+	/* 試せるページ：/api/soccer/sim/options・/run */
+	var V = '/api/soccer/sim/';
+	r = await call(V + 'options', { token: 'nai' });
+	eq(r.status, 401, 'sim/options：ログインが要る');
+	eq((await call(V + 'run', { token: 'nai', left: { kind: 'base', id: 1 }, right: { kind: 'base', id: 2 } })).status, 401, 'sim/run：ログインが要る');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'base', id: 1 } }, 'GET')).status, 405, 'sim/run：GET は断る');
+	r = await call(V + 'run', 'これは JSON ではない');
+	eq([r.status, r.body.error], [400, 'json'], 'sim/run：壊れた JSON');
+	var idSimMine = (await call(U + 'create', { token: 'tok-a', name: 'しむ自分', tactic: tactic({ roles: ['p', 'q', 'r'] }) })).body.sheet.id;
+	var idSimPub = (await call(U + 'create', { token: 'tok-b', name: 'しむ公開', public: true, tactic: tactic({ roles: ['x', 'y', 'z'] }) })).body.sheet.id;
+	var idSimPriv = (await call(U + 'create', { token: 'tok-b', name: 'しむ非公開', public: false, tactic: tactic() })).body.sheet.id;
+	r = await call(V + 'options', { token: 'tok-a' });
+	eq([r.status, r.body.bases.map(function (b) { return b.name; }), r.body.rate], [200, ['押し継ぎ型', '守り重視型'], { count: 5, sec: 60 }], 'options：基本の作戦と回数の制限');
+	eq(r.body.mine.map(function (x) { return x.name; }).indexOf('しむ自分') >= 0, true, 'options：自分の指示書');
+	eq([r.body.public.some(function (x) { return x.name === 'しむ公開'; }), r.body.public.some(function (x) { return x.name === 'しむ非公開'; }), r.body.mine.some(function (x) { return x.name === 'しむ公開'; })], [true, false, false], 'options：公開は他人の公開だけ・非公開は出ない');
+	eq(JSON.stringify(r.body).indexOf('acc-') < 0 && JSON.stringify(r.body).indexOf('char-') < 0, true, 'options：アカウント名・キャラ名は出ない');
+	/* 走らせる：base・mine・public・script と、左右に同じものを置く */
+	r = await call(V + 'run', { token: 'tok-a', left: { kind: 'base', name: '押し継ぎ型' }, right: { kind: 'mine', id: idSimMine }, seed: 42 });
+	eq([r.status, r.body.ok, r.body.seed, r.body.frameMs], [200, true, 42, 250], 'run：基本の作戦 対 自分の指示書');
+	eq([aSimCalls[0].left, aSimCalls[0].right.kind, aSimCalls[0].right.name, aSimCalls[0].right.tactic.roles, aSimCalls[0].seed], [{ kind: 'base', name: '押し継ぎ型' }, 'tactic', 'しむ自分', ['p', 'q', 'r'], 42], 'C 側へは作戦表の中身で渡る（mine）');
+	r = await call(V + 'run', { token: 'tok-a', left: { kind: 'public', id: idSimPub }, right: { kind: 'public', id: idSimPub } });
+	eq([r.status, aSimCalls[1].left.tactic.roles, aSimCalls[1].right.name, aSimCalls[1].seed], [200, ['x', 'y', 'z'], 'しむ公開', undefined], '同じ公開の作戦を両方に置ける（seed を省くと C 側の既定）');
+	r = await call(V + 'run', { token: 'tok-a', leftScript: SCRIPT1, rightScript: SCRIPT1 });
+	eq([r.status, aSimCalls[2].left.kind, aSimCalls[2].left.script === SCRIPT1, aSimCalls[2].right.kind], [200, 'script', true, 'script'], 'leftScript・rightScript で保存前のスクリプトをそのまま試せる');
+	/* 断る：他人の非公開・自分の公開（public は他人のだけ）・他人の mine・指定の抜け・seed・NUL */
+	var nCalls = aSimCalls.length;
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'mine', id: idSimPriv }, right: { kind: 'base', id: 1 } })).status, 404, '他人の非公開は試せない');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'public', id: idSimPriv }, right: { kind: 'base', id: 1 } })).status, 404, 'public でも他人の非公開は試せない');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'public', id: idSimMine }, right: { kind: 'base', id: 1 } })).status, 404, 'public は他人のものだけ');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'mine', id: idSimPub }, right: { kind: 'base', id: 1 } })).status, 404, '他人のものを mine では試せない');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'base', id: 1 } })).body.error, 'invalid', '右の指定が無い');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'nazo' }, right: { kind: 'base', id: 1 } })).body.error, 'invalid', 'kind が違う');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'base' }, right: { kind: 'base', id: 1 } })).body.error, 'invalid', 'base は id か name が要る');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'script', script: 5 }, right: { kind: 'base', id: 1 } })).body.error, 'invalid', 'script は文字列');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'script', script: 'a\u0000b' }, right: { kind: 'base', id: 1 } })).body.error, 'invalid', 'NUL は断る');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'base', id: 1 }, right: { kind: 'base', id: 1 }, seed: -1 })).body.error, 'invalid', 'seed が負');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'base', id: 1 }, right: { kind: 'base', id: 1 }, seed: 1.5 })).body.error, 'invalid', 'seed が小数');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'base', id: 1 }, right: { kind: 'base', id: 1 }, seed: 4294967296 })).body.error, 'invalid', 'seed が大きすぎる');
+	eq(aSimCalls.length, nCalls, '断った時は C 側へ渡さない（回数にも数えない）');
+	/* スクリプトの書き間違い：行・桁・理由・ヒントが付く（既存のエラーの形） */
+	r = await call(V + 'run', { token: 'tok-a', leftScript: SCRIPT1 + 'ここがだめ', right: { kind: 'base', id: 1 } });
+	eq([r.status, r.body.message.indexOf('テストの理由') >= 0, r.body.line, r.body.col, r.body.reason, r.body.hint, r.body.side], [400, true, 3, 5, 'テストの理由', 'テストのヒント', 'left'], 'スクリプトの書き間違いは行・桁・理由・ヒントつきの 400');
+	/* 同時に走るのは 1 試合・順番待ちがいっぱいなら busy（tok-b。busy は回数に数えない）。5 件同時に出すと 4 件が通り、1 件が busy */
+	nSimMax = 0;
+	var aPar = await Promise.all([0, 1, 2, 3, 4].map(function (k) {
+		return call(V + 'run', { token: 'tok-b', left: { kind: 'base', id: 1 }, right: { kind: 'base', id: 2 }, seed: 100 + k });
+	}));
+	var aSt = aPar.map(function (x) { return x.status; }).sort();
+	eq([aSt.filter(function (x) { return x === 200; }).length, aSt.filter(function (x) { return x === 503; }).length], [4, 1], '順番待ちがあふれたら busy（503）');
+	eq(aPar.filter(function (x) { return x.status === 503; })[0].body.error, 'busy');
+	eq(nSimMax, 1, '同時に走る試合は 1 つだけ');
+	/* 1 分に 5 回まで：tok-b はここまでに 4 回使った。5 回目は通り、6 回目は 429（待つ秒数つき）。ほかの人（tok-a）は別に数える */
+	eq((await call(V + 'run', { token: 'tok-b', left: { kind: 'base', id: 1 }, right: { kind: 'base', id: 2 } })).status, 200, '5 回目は通る');
+	r = await call(V + 'run', { token: 'tok-b', left: { kind: 'base', id: 1 }, right: { kind: 'base', id: 2 } });
+	eq([r.status, r.body.error, r.body.retryAfterSec > 0 && r.body.retryAfterSec <= 60], [429, 'too_many_requests', true], '6 回目は 429');
+	eq((await call(V + 'options', { token: 'tok-b' })).status, 200, 'options は回数に数えない');
+	eq((await call(V + 'run', { token: 'tok-a', left: { kind: 'base', id: 1 }, right: { kind: 'base', id: 2 } })).status, 200, 'tok-a はここまでに書き間違いの 1 回を含めて 4 回（人ごとに数える）。5 回目は通る');
+	r = await call(V + 'run', { token: 'tok-a', left: { kind: 'base', id: 1 }, right: { kind: 'base', id: 2 } });
+	eq(r.status, 429, 'tok-a も 6 回目は 429（回数は受け付けた試合の数で数える）');
+	/* C 側が無い間は 503 not_ready */
+	var fnSim = global._SboWebSoccerSimRun;
+	delete global._SboWebSoccerSimRun;
+	eq([(await call(V + 'run', { token: 'tok-a', left: { kind: 'base', id: 1 }, right: { kind: 'base', id: 2 } })).body.error, (await call(V + 'options', { token: 'tok-a' })).body.error], ['not_ready', 'not_ready'], 'C 側が無い間は not_ready');
+	global._SboWebSoccerSimRun = fnSim;
+	/* 後始末 */
+	eq((await call(U + 'delete', { token: 'tok-a', id: idSimMine })).status, 200);
+	eq((await call(U + 'delete', { token: 'tok-b', id: idSimPub })).status, 200);
+	eq((await call(U + 'delete', { token: 'tok-b', id: idSimPriv })).status, 200);
 
 	/* 1 人 10 件まで */
 	r = await call(U + 'mine', { token: 'tok-a' });

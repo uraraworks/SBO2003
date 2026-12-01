@@ -648,6 +648,10 @@ Module['sboNet'] = (function () {
 		if (url === '/soccer-sheet') {
 			url = '/soccer-sheet.html';
 		}
+		/* サッカーの試せるページ（指示書の作戦で試合を進めて見られる。同じくポップアップでも開く） */
+		if (url === '/soccer-sim') {
+			url = '/soccer-sim.html';
+		}
 		if (Module['sboFeedback'] && Module['sboFeedback'].handleHttp(req, res, url)) {
 			return;
 		}

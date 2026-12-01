@@ -1613,8 +1613,30 @@ void W32EndTimeCache(void)
 	s_bTimeCache = FALSE;
 }
 
+/* 偽の時計（W32SetTimeOverride）。サッカーの「試せるページ」が、実時間を使わず試合を速く進めるために使う。
+   同期の処理の中で入れて、終わったら必ず切る（ほかの処理と時計を取り合わない）。入っている間は timeGetTime・GetTickCount がこの値を返す */
+static BOOL		s_bTimeOverride = FALSE;
+static DWORD	s_dwTimeOverride = 0;
+
+void W32SetTimeOverride(BOOL bOn, DWORD dwNow)
+{
+	s_bTimeOverride = bOn;
+	s_dwTimeOverride = dwNow;
+}
+
+BOOL W32GetTimeOverride(DWORD *pdwNow)
+{
+	if (s_bTimeOverride && pdwNow) {
+		*pdwNow = s_dwTimeOverride;
+	}
+	return s_bTimeOverride;
+}
+
 DWORD timeGetTime(void)
 {
+	if (s_bTimeOverride) {
+		return s_dwTimeOverride;
+	}
 	if (s_bTimeCache) {
 		return s_dwTimeCache;
 	}

@@ -427,7 +427,8 @@ server.listen(0, '127.0.0.1', async function () {
 		/* 「スクリプトで書く」：基本の作戦をスクリプトに書き出した文章から始まる。作戦表の編集方法が 3 つ並ぶ */
 		await ps.click('#script-new');
 		await ps.waitForSelector('#script');
-		eq(await ps.inputValue('#script'), CANNED_SCRIPT, '基本の作戦を書き出したスクリプトが入る');
+		eq(await ps.inputValue('#script'), BASES[0].script, '基本の作戦のコメントつきスクリプトが入る（サーバーの書き出しは使わない）');
+		eq(BASES.every(function (b) { return typeof b.script === 'string' && b.script.indexOf('#') >= 0; }), true, '基本の作戦は全部コメントつきスクリプトを持つ');
 		eq(await ps.inputValue('#name'), '押し継ぎ型');
 		eq(await ps.locator('.modes button').allInnerTexts(), ['かんたん（フォーム）', 'JSONで直接編集（上級者）', 'スクリプトで書く'], '3 つの編集方法');
 		eq(await ps.locator('#mode-script').getAttribute('class'), 'on');
@@ -435,21 +436,22 @@ server.listen(0, '127.0.0.1', async function () {
 		eq((await ps.locator('.count').last().innerText()).indexOf('スクリプト ') === 0, true, '大きさの表示');
 		await sshot(ps, '02-pc-script-new', '#script');
 		/* 書き間違い（知らない条件）→ 保存で行番号つきのエラー。欄の中身は残る */
-		var bad = CANNED_SCRIPT.replace('もし 押したのは敵 かつ ボールが自陣 なら', 'もし ボールが近い なら');
+		var bad = BASES[0].script.replace('もし 押したのは敵 かつ ボールが自陣 なら', 'もし ボールが近い なら');
+		var badLine = bad.split('\n').findIndex(function (l) { return l.indexOf('ボールが近い') >= 0; }) + 1;
 		await ps.fill('#name', 'スクリプト型');
 		await ps.fill('#script', bad);
 		await ps.click('#save');
 		await ps.waitForSelector('#script-err');
 		var errText1 = (await ps.locator('#script-err').innerText()).replace(/\s+/g, ' ');
-		eq(errText1.indexOf('21行目 6文字目') === 0, true, '何行目・何文字目: ' + errText1);
+		eq(errText1.indexOf(badLine + '行目 6文字目') === 0, true, '何行目・何文字目: ' + errText1);
 		eq(errText1.indexOf('「ボールが近い」は使えない条件です') >= 0 && errText1.indexOf('直し方：近い書き方：') >= 0, true, '理由とヒント: ' + errText1);
 		eq(await ps.locator('#script-err mark').innerText(), 'ボ', '問題の文字に印');
-		eq((await ps.locator('#script-err pre.src').innerText()).replace(/\s+/g, ' ').indexOf('21 もし ボールが近い なら') === 0, true, 'その行の文を出す');
-		eq((await ps.locator('.msg.ng').innerText()).indexOf('保存できませんでした：21行目 6文字目：') === 0, true, '上のメッセージにも同じ文');
+		eq((await ps.locator('#script-err pre.src').innerText()).replace(/\s+/g, ' ').indexOf(badLine + ' もし ボールが近い なら') === 0, true, 'その行の文を出す');
+		eq((await ps.locator('.msg.ng').innerText()).indexOf('保存できませんでした：' + badLine + '行目 6文字目：') === 0, true, '上のメッセージにも同じ文');
 		eq(await ps.inputValue('#script'), bad, 'エラーでも打った文字は残る');
 		await sshot(ps, '03-pc-script-error', '#script-err');
 		await ps.click('#script-goto');
-		eq(await ps.evaluate(function () { var t = document.getElementById('script'); return t.value.slice(t.selectionStart, t.selectionEnd); }), '  もし ボールが近い なら', '「この行を選ぶ」で欄のその行が選ばれる');
+		eq(await ps.evaluate(function () { var t = document.getElementById('script'); return t.value.slice(t.selectionStart, t.selectionEnd).replace(/  #.*$/, ''); }), '  もし ボールが近い なら', '「この行を選ぶ」で欄のその行が選ばれる');
 		/* 書き間違い（役割の行が無い）：行は出ない（全体）。上のメッセージだけ */
 		await ps.fill('#script', 'ルール 通常\n');
 		await ps.click('#script-check');

@@ -31,9 +31,12 @@
  *   /api/soccer/sheets/delete       {token, id}                                   → {ok}
  *   /api/soccer/sheets/public/list  {token}                                       → {sheets:[{id,name,desc,updatedAt}]}（ほかの人の公開されたもの）
  *   /api/soccer/sheets/public/get   {token, id}                                   → {sheet:{id,name,desc,updatedAt,tactic}}
+ *   /api/soccer/sim/options         {token}                                       → {bases:[{id,name,desc}], mine:[…], public:[…], rate:{count,sec}}（試せるページで選べる作戦。mine・public は {id,name,desc,updatedAt}）
+ *   /api/soccer/sim/run             {token, left:{kind,…}, right:{kind,…}, seed?} → 試合の記録（docs/soccer.md「試せるページ」）。kind は base（id か name）・mine（自分の指示書 id）・public（公開された指示書 id）・script（script と name?＝保存前のスクリプトをそのまま試す）。
+ *                                    left/right の代わりに leftScript / rightScript（文字列）でも書ける。1 アカウント 1 分に 5 回まで・同時に 1 試合（順番待ち 3 つまで。あふれたら busy）
  *   失敗は {error:<コード>, message:<理由>}：invalid_token(401) / not_found(404) / invalid(400。作戦表・スクリプトや名前の検証に通らない。message に理由。
  *     スクリプトの書き間違いは message が「3行目 5文字目：理由（ヒント）」で、line・col（0＝特定できない）・reason・hint も付く) /
- *     too_many_sheets(409。上限) / duplicate_name(409。同じ名前の自分の指示書がある) / too_many_requests(429) / not_ready(503) / method(405) / json(400)
+ *     too_many_sheets(409。上限) / duplicate_name(409。同じ名前の自分の指示書がある) / too_many_requests(429。retryAfterSec が付く) / busy(503。試合の順番待ちがいっぱい) / not_ready(503) / method(405) / json(400)
  */
 Module['sboSoccerSheet'] = (function () {
 	var fs = require('fs');
@@ -45,6 +48,9 @@ Module['sboSoccerSheet'] = (function () {
 	var WRITE_PER_HOUR = 60;			/* 同じアカウントの登録・更新・削除は 1 時間に 60 回まで */
 	var CHECK_PER_HOUR = 600;			/* 同じアカウントのスクリプトの確かめ・書き出しは 1 時間に 600 回まで */
 	var HOUR = 60 * 60 * 1000;
+	var SIM_PER_WINDOW = 5;				/* 試せるページの試合は、同じアカウントは 1 分に 5 回まで */
+	var SIM_WINDOW_MS = 60 * 1000;
+	var SIM_WAIT_MAX = 3;				/* 順番待ちの数（走っている 1 つのほかに。これを超えたら busy） */
 	var SYNC_MS = 2000;					/* 試合側へ渡せていない時に、やり直す間隔 */
 
 	var store = null;
@@ -53,6 +59,9 @@ Module['sboSoccerSheet'] = (function () {
 	var limitWrite = null;
 	var limitCheck = null;
 	var timer = null;
+	var mapSimHit = {};					/* アカウント → 直近 1 分の試合の開始時刻の並び（試せるページの回数の制限。端末トークン単位ではなくアカウント単位） */
+	var aSimQueue = [];					/* 試せるページの順番待ち（走っているものも先頭に残す）。同時に走るのは先頭の 1 つだけ */
+	var bSimRunning = false;
 
 	function acc() {
 		return Module['sboAccount'];
@@ -594,6 +603,174 @@ Module['sboSoccerSheet'] = (function () {
 		reply(res, 200, { sheet: publicView(s, true) });
 	}
 
+	/* ------------------------------------------------------------------ */
+	/* 試せるページ（シミュレーション）											 */
+	/*   C 側（SboWebSoccerSimRun）が、本番とは別の作り物のコートで試合を最後まで進めて、記録を返す。						 */
+	/*   Node と C は同じスレッドで 1 呼び出しは途切れないので、本番の試合の最中でも本番のゲームの 1 周期と混ざらない。			 */
+	/*   長く止めないよう、同時に走るのは 1 試合だけ（順番待ちは setImmediate でつなぎ、ほかの通信も間に挟まる）。				 */
+	/* ------------------------------------------------------------------ */
+	function cSimReady() {
+		return typeof _SboWebSoccerSimRun === 'function' && typeof _SboWebSoccerSimBases === 'function' &&
+			typeof stringToNewUTF8 === 'function' && cScriptReady();
+	}
+
+	/* 1 分に 5 回まで。数えるのは受け付けた時（書き間違いで返った試合も 1 回）。超えたら待つ秒数を返す（0=通る） */
+	function simRateCheck(strAcc, nNow) {
+		var a = (mapSimHit[strAcc] || []).filter(function (t) { return nNow - t < SIM_WINDOW_MS; });
+		var nWait = 0;
+		if (a.length >= SIM_PER_WINDOW) {
+			nWait = Math.max(1, Math.ceil((a[0] + SIM_WINDOW_MS - nNow) / 1000));
+		} else {
+			a.push(nNow);
+		}
+		if (a.length) {
+			mapSimHit[strAcc] = a;
+		} else {
+			delete mapSimHit[strAcc];
+		}
+		return nWait;
+	}
+
+	/* 片側の指定を C へ渡す形（{kind:'base'|'tactic'|'script', …}）にする。だめなら {error:{status,code,message}} */
+	function simSide(v, strAcc, strSide) {
+		var strWord = strSide === 'left' ? '左' : '右';
+		if (typeof v === 'string') {
+			v = { kind: 'script', script: v };
+		}
+		if (!v || typeof v !== 'object' || Array.isArray(v)) {
+			return { error: { status: 400, code: 'invalid', message: strWord + 'チームの作戦が指定されていません' } };
+		}
+		var kind = String(v.kind || '');
+		if (kind === 'base') {
+			var o = { kind: 'base' };
+			if (typeof v.id === 'number' && isFinite(v.id)) {
+				o.id = v.id;
+			} else if (typeof v.name === 'string' && v.name) {
+				o.name = v.name.slice(0, 64);
+			} else {
+				return { error: { status: 400, code: 'invalid', message: strWord + 'チームの基本の作戦は id か name で指定してください' } };
+			}
+			return { side: o };
+		}
+		if (kind === 'mine' || kind === 'public') {
+			load();
+			var i = findIndex(str(v.id, 32));
+			var s = i >= 0 ? store.sheets[i] : null;
+			var bOk = s && (kind === 'mine' ? s.owner === strAcc : (s.public && s.owner !== strAcc));
+			if (!bOk) {
+				return { error: { status: 404, code: 'not_found', message: strWord + 'チームの指示書が見つかりません' } };
+			}
+			return { side: { kind: 'tactic', tactic: s.tactic, name: s.name } };
+		}
+		if (kind === 'script') {
+			if (typeof v.script !== 'string') {
+				return { error: { status: 400, code: 'invalid', message: strWord + 'チームの script（スクリプト）は文字列で指定してください' } };
+			}
+			if (v.script.indexOf('\u0000') >= 0) {
+				return { error: { status: 400, code: 'invalid', message: strWord + 'チームのスクリプトに使えない文字（NUL）があります' } };
+			}
+			return { side: { kind: 'script', script: v.script, name: typeof v.name === 'string' ? v.name.slice(0, 64) : '' } };
+		}
+		return { error: { status: 400, code: 'invalid', message: strWord + 'チームの kind は base・mine・public・script のどれかで指定してください' } };
+	}
+
+	/* 順番待ちを 1 つずつ進める（1 試合ごとに setImmediate を挟む） */
+	function simPump() {
+		if (bSimRunning || !aSimQueue.length) {
+			return;
+		}
+		bSimRunning = true;
+		var job = aSimQueue[0];
+		setImmediate(function () {
+			var r = null, strErr = '';
+			try {
+				r = callC(_SboWebSoccerSimRun, [JSON.stringify(job.req)]);
+			} catch (e) {
+				strErr = (e && e.stack) || String(e);
+			}
+			aSimQueue.shift();
+			bSimRunning = false;
+			job.done(r, strErr);
+			simPump();
+		});
+	}
+
+	function apiSimOptions(body, req, res) {
+		var info = login(body, res);
+		if (!info) {
+			return;
+		}
+		if (!cSimReady()) {
+			fail(res, 503, 'not_ready');
+			return;
+		}
+		load();
+		var bases = callC(_SboWebSoccerSimBases, []);
+		var view = function (s) { return { id: s.id, name: s.name, desc: s.desc || '', updatedAt: s.updatedAt }; };
+		var byNew = function (x, y) { return y.updatedAt - x.updatedAt; };
+		reply(res, 200, {
+			bases: Array.isArray(bases) ? bases : [],
+			mine: mineOf(info.account).sort(byNew).map(view),
+			public: store.sheets.filter(function (s) { return s.public && s.owner !== info.account; }).sort(byNew).map(view),
+			rate: { count: SIM_PER_WINDOW, sec: SIM_WINDOW_MS / 1000 }
+		});
+	}
+
+	function apiSimRun(body, req, res) {
+		var info = login(body, res);
+		if (!info) {
+			return;
+		}
+		if (!cSimReady()) {
+			fail(res, 503, 'not_ready');
+			return;
+		}
+		var left = body.left != null ? body.left : (body.leftScript != null ? { kind: 'script', script: body.leftScript } : null);
+		var right = body.right != null ? body.right : (body.rightScript != null ? { kind: 'script', script: body.rightScript } : null);
+		var sl = simSide(left, info.account, 'left');
+		var sr = sl.error ? null : simSide(right, info.account, 'right');
+		var err = sl.error || (sr && sr.error);
+		if (err) {
+			fail(res, err.status, err.code, err.message);
+			return;
+		}
+		var req2 = { left: sl.side, right: sr.side };
+		if (body.seed != null) {
+			if (typeof body.seed !== 'number' || !(body.seed >= 0) || body.seed > 4294967295 || Math.floor(body.seed) !== body.seed) {
+				fail(res, 400, 'invalid', 'seed は 0〜4294967295 の整数で指定してください');
+				return;
+			}
+			req2.seed = body.seed;
+		}
+		if (aSimQueue.length > SIM_WAIT_MAX) {
+			fail(res, 503, 'busy', 'いま試合を試している人が多いので、少し待ってからもう一度どうぞ');
+			return;
+		}
+		var nWait = simRateCheck(info.account, Date.now());
+		if (nWait > 0) {
+			fail(res, 429, 'too_many_requests', '試せるのは 1 分に ' + SIM_PER_WINDOW + ' 回までです。' + nWait + ' 秒ほど待ってください', { retryAfterSec: nWait });
+			return;
+		}
+		aSimQueue.push({
+			req: req2,
+			done: function (r, strErr) {
+				if (strErr) {
+					console.error('[soccer-sheet] 試せるページで失敗: ' + strErr);
+					fail(res, 500, 'internal');
+					return;
+				}
+				if (!r || !r.ok) {
+					/* 作戦表・スクリプトの書き間違いなど（行・桁・理由・ヒントが付く） */
+					fail(res, 400, 'invalid', (r && r.error) || '試合を始められませんでした',
+						{ line: (r && r.line) | 0, col: (r && r.col) | 0, reason: (r && r.reason) || (r && r.error) || '', hint: (r && r.hint) || '', side: (r && r.side) || '' });
+					return;
+				}
+				reply(res, 200, r);
+			}
+		});
+		simPump();
+	}
+
 	var API = {
 		'/api/soccer/sheets/mine': apiMine,
 		'/api/soccer/sheets/get': apiGet,
@@ -603,7 +780,9 @@ Module['sboSoccerSheet'] = (function () {
 		'/api/soccer/sheets/check': apiCheck,
 		'/api/soccer/sheets/export': apiExport,
 		'/api/soccer/sheets/public/list': apiPublicList,
-		'/api/soccer/sheets/public/get': apiPublicGet
+		'/api/soccer/sheets/public/get': apiPublicGet,
+		'/api/soccer/sim/options': apiSimOptions,
+		'/api/soccer/sim/run': apiSimRun
 	};
 
 	/* sbosvr_net.js の HTTP から呼ばれる。ここの API だけ受け持つ */

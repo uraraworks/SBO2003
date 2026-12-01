@@ -2593,6 +2593,21 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSheetsLoad(const char *p
 	return s_strResult.c_str();
 }
 
+/* サッカーの試せるページ（シミュレーション。docs/soccer.md）。{left:{kind,…}, right:{…}, seed?} の JSON を渡すと、作り物のコートで試合を最後まで進めた記録を返す。
+ * 1 回の同期呼び出しで済む（本番の試合の状態・時計・乱数は取り分けて戻す）ので、Node 側は同時に 1 つしか呼ばない。{ok:true,…} か {ok:false,error,side?,line?,col?,reason?,hint?} */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSimRun(const char *pszRequest)
+{
+	s_strResult = SoccerSimRunJson(pszRequest);
+	return s_strResult.c_str();
+}
+
+/* 基本の作戦の一覧 [{id,name,desc}]（試せるページの作戦の選び口用。今の作戦の表から） */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSimBases(void)
+{
+	s_strResult = SoccerSimBaseListJson();
+	return s_strResult.c_str();
+}
+
 /* 扱えるデータの種類と項目の一覧 */
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 {
