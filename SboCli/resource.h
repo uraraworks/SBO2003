@@ -27,6 +27,7 @@
 #define IDD_ETC_SUBGAME                 217
 #define IDD_ETC_SUBGAME_EDIT_PINBALL    246
 #define IDD_ETC_SUBGAME_EDIT_PINBALL_BOARD 261
+#define IDD_ETC_SUBGAME_PINBALL_BOARD_JSON 262
 #define IDD_ETC_SUBGAME_EDIT_JANJAN     247
 #define IDD_SUGOROKU_PARTS              223
 #define IDD_SUGOROKU_PARTS_EDIT         224
@@ -709,14 +710,20 @@
 #define IDC_PBB_TRIAL                      1680
 #define IDC_PBB_TRIRESET                   1681
 #define IDC_PBB_TRILAUNCH                  1682
+#define IDC_PBB_JSONOUT                    1683
+#define IDC_PBB_JSONIN                     1684
+#define IDC_PBJ_HELP                       1685
+#define IDC_PBJ_TEXT                       1686
+#define IDC_PBJ_MSG                        1687
+#define IDC_PBJ_LOAD                       1688
 
 // Next default values for new objects
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        262
+#define _APS_NEXT_RESOURCE_VALUE        263
 #define _APS_NEXT_COMMAND_VALUE         40038
-#define _APS_NEXT_CONTROL_VALUE         1683
+#define _APS_NEXT_CONTROL_VALUE         1689
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

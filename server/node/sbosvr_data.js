@@ -41,6 +41,7 @@
  *   /api/data/recycle   {}                                   → リサイクルボックス（マップに置く共有の箱。map の swaps の kind 2）の箱ごとの中身と、入れた・もらった記録（新しい順）。読むだけ {boxes, retired, nextNo, log, daily, limits}
  *   /api/data/puzzle/records {}                              → 落ち物パズルのハイスコアと連勝記録（上位 10 件・1 キャラ 1 件）。読むだけ {scores, streaks, max}
  *   /api/data/pinball/records {}                             → ピンボールのハイスコア（ひとり練習の得点）と連勝記録（対戦の連勝数）（上位 10 件・1 キャラ 1 件）。読むだけ {scores, streaks, max}
+ *   /api/data/pinball/board {id}                              → ピンボールの台（subGame の番号 id）の盤の配置・物理を盤 JSON の文字列で返す。読むだけ {ok, id, boardJson}。書く時は subGame の detail.boardJson
  *   /api/data/dungeon/records {id?, versionNo?, theme?}      → 日替わりダンジョンの版と最短記録（版ごと・上位 20 件）。読むだけ {genVersion, today, dungeons:[{id, byRebuildMode, nowVersion, versions:[...]}]}
  *   /api/data/dungeon/rebuild {id}                           → 日替わりダンジョンを今すぐ作り直す（中の組は外へ戻る・新しいランダムなシード）。書き込みキーだけ
  *   /api/data/tiles     {id, x?, y?, w?, h?}                 → マップのマス目（parts・flags・roof、最大 128×128）
@@ -597,6 +598,18 @@ Module['sboData'] = (function () {
 		var r = JSON.parse(UTF8ToString(_SboWebDataPinballRecords()));
 		r.note = 'scores はハイスコア（ひとり練習のゲームオーバー時の得点。高い順・最大 max 件）、streaks は連勝記録（対戦の連勝数の多い順。2 連勝以上）。どちらも 1 キャラ（name＝キャラ名）につき最高 1 件で、同点は先に達成した方が上。date は達成した日（日本時間）。' +
 			'ゲーム内では台詞が @l の NPC（掲示板）に話しかけると見られる。仕様は docs/pinball.md';
+		return r;
+	}
+
+	/* ピンボールの台の盤の配置・物理を盤 JSON で返す（読むだけ。書く時は subGame の detail.boardJson） */
+	function opPinballBoard(a) {
+		var id = checkId(a.id);
+		var r = JSON.parse(UTF8ToString(callC(_SboWebDataPinballBoard, [id])));
+		if (!r.ok) {
+			fail(404, 'not_found', r.error);
+		}
+		r.note = 'boardJson は盤 JSON（形式は docs/pinball-board-json.md）の文字列。name・author・description は空（サブゲーム情報に欄が無い）。球数・得点・盤の位置・絵は含まれない。' +
+			'同じ文字列を subGame の detail.boardJson に書くと、盤の配置と物理が丸ごと置き換わる（厳密に検査して、範囲外・個数超過・すき間・重なりは断る）';
 		return r;
 	}
 
@@ -1843,6 +1856,12 @@ Module['sboData'] = (function () {
 			run: opPinballRecords
 		},
 		{
+			name: 'sbo_pinball_board', write: false,
+			description: 'ピンボールの台（subGame の byType 6）の盤の配置と物理を、盤 JSON（docs/pinball-board-json.md）の文字列 boardJson で返す。id は subGame の番号。同じ文字列を subGame の detail.boardJson に書くと盤を丸ごと置き換えられる。',
+			inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'integer', minimum: 0 } } },
+			run: opPinballBoard
+		},
+		{
 			name: 'sbo_dungeon_records', write: false,
 			description: '日替わりダンジョン（サブゲームの detail.byRebuildMode が 1）の版と最短記録。版ごとに date・rebuild（その日の作り直し番号）・seed・genVer（生成器の版）・themeId・w,h・themeRef（theme:true でテーマの写し）と、records（上位 20 件。names・forms・count・ms・at）。' +
 				'id（サブゲームの番号）・versionNo（版の通し番号 no）で絞れる。nowVersion は今の形の版。',
@@ -2133,6 +2152,7 @@ Module['sboData'] = (function () {
 		'/api/data/recycle': opRecycle,
 		'/api/data/puzzle/records': opPuzzleRecords,
 		'/api/data/pinball/records': opPinballRecords,
+		'/api/data/pinball/board': opPinballBoard,
 		'/api/data/market': opMarket,
 		'/api/data/tiles/set': opTilesSet,
 		'/api/data/update': opUpdate,
@@ -2164,6 +2184,7 @@ Module['sboData'] = (function () {
 		'/api/admin/data/recycle': function (body) { adminWho(body); return opRecycle(body); },
 		'/api/admin/data/puzzle/records': function (body) { adminWho(body); return opPuzzleRecords(body); },
 		'/api/admin/data/pinball/records': function (body) { adminWho(body); return opPinballRecords(body); },
+		'/api/admin/data/pinball/board': function (body) { adminWho(body); return opPinballBoard(body); },
 		'/api/admin/data/market': function (body) { adminWho(body); return opMarket(body); },
 		/* 作り手・レシピの保存（管理ページの「レシピ」）。読む方は /api/admin/data/list */
 		'/api/admin/recipe/save': apiAdminRecipeSave,
