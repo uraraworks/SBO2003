@@ -6687,7 +6687,7 @@ static void TestWorld(void)
 	TestPuzzleRecord(aLogin);
 	/* AV6. ピンボールのランキング（ハイスコア・連勝記録の登録・保存と読み直し・掲示板 @l・API） */
 	TestPinballRecord(aLogin);
-	/* AV7. ピンボールの盤の選択（座る時の盤のメニュー・同じ盤だけ乱入・違う盤はそれぞれひとり用・メニューを断れば座らない・保存とデータ API） */
+	/* AV7. ピンボールの盤の選択（座ると盤の選択モード（左右で切り替え・X で開始）・同じ盤だけ乱入・違う盤はそれぞれひとり用・ESC と放置で選択モードを抜ける・保存とデータ API） */
 	TestPinballBoard(aLogin);
 	/* AW. SBOじゃん（座る場所・コイン・手牌の出し分け・CPU の進行・ロン／鳴き・時間切れ・流局・片付け・観戦） */
 	TestJan(aLogin);
@@ -24830,9 +24830,9 @@ static void TestPinballRecord(const std::vector<int> &aLogin)
 
 /* ------------------------------------------------------------------------- */
 /* AV7. ピンボールの盤の選択（サブゲーム情報の「選べる盤」。docs/pinball.md）							 */
-/*     選べる盤が 2 件以上の台は、座る時に盤のメニュー（「はい・いいえ」を順に聞く）が出る・使えない番号の欄は飛ばす・	 */
+/*     選べる盤が 2 件以上の台は、座ると盤の選択モード（左右で盤を切り替え・X で開始。問いは出ない）になる・使えない番号の欄は飛ばす・	 */
 /*     選んだ盤の形で始まる・同じ盤を選んだ 2 人だけ乱入できる（先客の盤に目印）・違う盤はそれぞれひとり用・	 */
-/*     メニューを全部断れば座らない・選べる盤が空の台は今まで通り・保存して読み直せる・データ API の範囲と参照の確認	 */
+/*     ESC・放置で選択モードを抜けられる・選べる盤が空の台は今まで通り・保存して読み直せる・データ API の範囲と参照の確認	 */
 /* ------------------------------------------------------------------------- */
 static int PinballInfoAddTest(int nGravity, int nArt, int nPair, int nBoards, const WORD *pawBoard, const char *const *papszName)
 {
@@ -24914,29 +24914,39 @@ static void TestPinballBoard(const std::vector<int> &aLogin)
 	int nSeatErr = 0;
 	{
 		PinballGame *pGA, *pGB;
-		int nTalk, nSys;
+		int nTalk, nSys, nState;
 
-		/* 1. A が台 1 に座る：メニュー（1/2「もり」）→ いいえ → 2/2「うみ」→ はい → 乱入されてもよいかの問い → はい → 座る（形は「うみ」＝重力 3） */
+		/* 1. A が台 1 に座る：盤の選択モード（席に座った状態。問いは出ない。1 番目「もり」＝重力 7）→ 右で「うみ」（重力 3）・もう一度右で回って「もり」・左で「うみ」→
+		   X（開始）→ 乱入されてもよいかの問い → はい → 座る（形は「うみ」＝重力 3）。盤を切り替えるたびに状態が送られる */
 		nTalk = MockCmdCount(anConn[0], CMD_TALKMSG);
 		PinballSit(pA, pT1);
-		printf("pinboard A menu1 talk=%d seated=%d one=%d name=%d mark=%d\n", MockCmdCount(anConn[0], CMD_TALKMSG) - nTalk, PinballIsSeated(pA),
-			MockHasText(anConn[0], CMD_TALKMSG, "1/2"), MockHasText(anConn[0], CMD_TALKMSG, "「もり」"), MockHasText(anConn[0], CMD_TALKMSG, "遊んでいる盤"));
+		pGA = PinballGetGame(pA);
+		printf("pinboard A select seated=%d talk=%d gravity=%d seats=%d\n", PinballIsSeated(pA), MockCmdCount(anConn[0], CMD_TALKMSG) - nTalk, pGA ? pGA->Tbl.Shape.nGravity : -1, PinballSeatCount());
+		nState = MockCmdCount(anConn[0], CMD_PINBALLSTATE);
+		PinballKey(pA, PINBALLKEY_SELECT_NEXT, 1);
+		pGA = PinballGetGame(pA);
+		printf("pinboard A next gravity=%d sent=%d seated=%d\n", pGA ? pGA->Tbl.Shape.nGravity : -1, MockCmdCount(anConn[0], CMD_PINBALLSTATE) - nState, PinballIsSeated(pA));
+		PinballKey(pA, PINBALLKEY_SELECT_NEXT, 2);
+		pGA = PinballGetGame(pA);
+		printf("pinboard A wrap gravity=%d\n", pGA ? pGA->Tbl.Shape.nGravity : -1);
+		PinballKey(pA, PINBALLKEY_SELECT_PREV, 3);
+		pGA = PinballGetGame(pA);
+		printf("pinboard A prev gravity=%d\n", pGA ? pGA->Tbl.Shape.nGravity : -1);
+		PinballKey(pA, PINBALLKEY_SELECT_NEXT, 4);		/* 「もり」へ。もう一度左で「うみ」 */
+		PinballKey(pA, PINBALLKEY_SELECT_PREV, 5);
 		nTalk = MockCmdCount(anConn[0], CMD_TALKMSG);
-		PinballAnswer(pA, pT1->dwTblID, FALSE);
-		printf("pinboard A menu2 talk=%d seated=%d two=%d name=%d skipped=%d\n", MockCmdCount(anConn[0], CMD_TALKMSG) - nTalk, PinballIsSeated(pA),
-			MockHasText(anConn[0], CMD_TALKMSG, "2/2"), MockHasText(anConn[0], CMD_TALKMSG, "「うみ」"), MockHasText(anConn[0], CMD_TALKMSG, "ゆうれい"));
-		nTalk = MockCmdCount(anConn[0], CMD_TALKMSG);
-		PinballAnswer(pA, pT1->dwTblID, TRUE);
+		PinballKey(pA, PINBALLKEY_SELECT_START, 6);
 		printf("pinboard A allow-ask talk=%d seated=%d text=%d\n", MockCmdCount(anConn[0], CMD_TALKMSG) - nTalk, PinballIsSeated(pA), MockHasText(anConn[0], CMD_TALKMSG, "乱入されてもよい"));
 		PinballAnswer(pA, pT1->dwTblID, TRUE);
 		pGA = PinballGetGame(pA);
 		printf("pinboard A seated=%d gravity=%d vs=%d seats=%d\n", PinballIsSeated(pA), pGA ? pGA->Tbl.Shape.nGravity : -1, pGA ? pGA->bVs : -1, PinballSeatCount());
 
-		/* 2. B が台 2 に座り、違う盤（「もり」）を選ぶ：乱入の問いは出ず、乱入されてもよいかの問い → はい → それぞれひとり用（A は重力 3・B は重力 7） */
+		/* 2. B が台 2 に座り、違う盤（「もり」）で開始：乱入の問いは出ず、乱入されてもよいかの問い → はい → それぞれひとり用（A は重力 3・B は重力 7）。
+		   選んでいる間の B は、まだ遊んでいる人ではない（席には座っている） */
 		PinballSit(pB, pT2);
-		printf("pinboard B menu1 seated=%d mark=%d\n", PinballIsSeated(pB), MockHasText(anConn[1], CMD_TALKMSG, "遊んでいる盤"));
+		printf("pinboard B select seated=%d seats=%d\n", PinballIsSeated(pB), PinballSeatCount());
 		nTalk = MockCmdCount(anConn[1], CMD_TALKMSG);
-		PinballAnswer(pB, pT2->dwTblID, TRUE);
+		PinballKey(pB, PINBALLKEY_SELECT_START, 1);
 		printf("pinboard B other-board talk=%d join-ask=%d allow-ask=%d seated=%d\n", MockCmdCount(anConn[1], CMD_TALKMSG) - nTalk, MockHasText(anConn[1], CMD_TALKMSG, "乱入して対戦"),
 			MockHasText(anConn[1], CMD_TALKMSG, "乱入されてもよい"), PinballIsSeated(pB));
 		PinballAnswer(pB, pT2->dwTblID, TRUE);
@@ -24946,13 +24956,13 @@ static void TestPinballBoard(const std::vector<int> &aLogin)
 		PinballOnLeave(pB);
 		printf("pinboard B left seated=%d seats=%d\n", PinballIsSeated(pB), PinballSeatCount());
 
-		/* 3. B が台 2 に座り直し、A と同じ盤（「うみ」。先客の盤に目印）を選ぶ：乱入の問い → はい → 対戦（両方とも重力 3） */
+		/* 3. B が台 2 に座り直し、右で A と同じ盤（「うみ」）にして開始：乱入の問い → はい → 対戦（両方とも重力 3） */
 		nTalk = MockCmdCount(anConn[1], CMD_TALKMSG);
 		PinballSit(pB, pT2);
-		PinballAnswer(pB, pT2->dwTblID, FALSE);
-		printf("pinboard B2 menu2 mark=%d seated=%d\n", MockHasText(anConn[1], CMD_TALKMSG, "「うみ」（遊んでいる盤）"), PinballIsSeated(pB));
-		nTalk = MockCmdCount(anConn[1], CMD_TALKMSG);
-		PinballAnswer(pB, pT2->dwTblID, TRUE);
+		PinballKey(pB, PINBALLKEY_SELECT_NEXT, 1);
+		pGB = PinballGetGame(pB);
+		printf("pinboard B2 select gravity=%d seated=%d talk=%d\n", pGB ? pGB->Tbl.Shape.nGravity : -1, PinballIsSeated(pB), MockCmdCount(anConn[1], CMD_TALKMSG) - nTalk);
+		PinballKey(pB, PINBALLKEY_SELECT_START, 2);
 		printf("pinboard B2 join-ask talk=%d text=%d seated=%d\n", MockCmdCount(anConn[1], CMD_TALKMSG) - nTalk, MockHasText(anConn[1], CMD_TALKMSG, "乱入して対戦"), PinballIsSeated(pB));
 		PinballAnswer(pB, pT2->dwTblID, TRUE);
 		pGA = PinballGetGame(pA); pGB = PinballGetGame(pB);
@@ -24962,15 +24972,19 @@ static void TestPinballBoard(const std::vector<int> &aLogin)
 		PinballOnLeave(pA);
 		printf("pinboard all left seats=%d\n", PinballSeatCount());
 
-		/* 4. メニューを全部断れば座らない（座ろうとした人にだけ SYSMSG）。答えが無い・別の台への答えは捨てられる */
+		/* 4. 選択モードを抜ける：ESC で席を立つ（コインは減らない）・放置（30 秒）で席を立つ（SYSMSG）。問いが無い・別の台への答えは捨てられる */
 		nSys = MockCmdCount(anConn[0], CMD_SYSMSG);
 		PinballSit(pA, pT1);
-		PinballAnswer(pA, pT1->dwTblID, FALSE);
+		PinballKey(pA, PINBALLKEY_LEAVE, 1);
 		BOOL bStray = PinballAnswer(pA, pT2->dwTblID, TRUE);
-		PinballAnswer(pA, pT1->dwTblID, FALSE);
 		BOOL bAgain = PinballAnswer(pA, pT1->dwTblID, TRUE);
-		printf("pinboard A cancel seated=%d seats=%d stray=%d msg=%d sys=%d again=%d\n", PinballIsSeated(pA), PinballSeatCount(), bStray, MockHasText(anConn[0], CMD_SYSMSG, "座りませんでした"),
-			MockCmdCount(anConn[0], CMD_SYSMSG) - nSys, bAgain);
+		printf("pinboard A cancel seated=%d seats=%d stray=%d sys=%d again=%d\n", PinballIsSeated(pA), PinballSeatCount(), bStray, MockCmdCount(anConn[0], CMD_SYSMSG) - nSys, bAgain);
+		PinballSit(pA, pT1);
+		g_dwTime += 29000; PinballProc();
+		printf("pinboard A idle29 seated=%d\n", PinballIsSeated(pA));
+		g_dwTime += 2000; PinballProc();
+		printf("pinboard A timeout seated=%d seats=%d msg=%d\n", PinballIsSeated(pA), PinballSeatCount(), MockHasText(anConn[0], CMD_SYSMSG, "席を立ちました"));
+		PinballOnLeave(pA);
 
 		/* 5. 選べる盤が空の 2 台（ペア 9）は今まで通り：メニューなし・台自身の形（重力 4・6）・乱入の問いは盤に関係なく出る */
 		PuzzlePlace(pA, pT3, dwX + 4, dwY + 1);
@@ -24996,7 +25010,7 @@ static void TestPinballBoard(const std::vector<int> &aLogin)
 	/* 6. 最初の盤（「もり」＝重力 7）を選んで、乱入されてもよいかを断る（ひとり用で始まる） */
 	PuzzlePlace(pA, pT1, dwX, dwY + 1);
 	PinballSit(pA, pT1);
-	PinballAnswer(pA, pT1->dwTblID, TRUE);
+	PinballKey(pA, PINBALLKEY_SELECT_START, 1);
 	PinballAnswer(pA, pT1->dwTblID, FALSE);
 	{
 		PinballGame *pG = PinballGetGame(pA);

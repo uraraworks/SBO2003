@@ -174,6 +174,34 @@ static inline int PinballBoardMatch(int nBoardA, int nInfoA, int nBoardB, int nI
 	return (PinballBoardKey (nBoardA, nInfoA) == PinballBoardKey (nBoardB, nInfoB)) ? 1 : 0;
 }
 
+/* 盤の選択モード（座った時に、選べる盤が 2 件以上ならはい・いいえの問いではなく、左右キーで盤を切り替えて X で始める）。
+   選択モードにするか：選べる盤（有効な盤だけ詰めた数）が 2 件以上の時だけ（1 件以下は今まで通り） */
+static inline int PinballSelectMode(int nBoards)
+{
+	return (nBoards >= 2) ? 1 : 0;
+}
+
+/* 左右で切り替えた次の盤の添字（nDir=-1 で左・+1 で右。端は反対の端へ回る。nCount が 1 以下なら 0） */
+static inline int PinballSelectStep(int nIdx, int nCount, int nDir)
+{
+	if (nCount <= 1) {
+		return 0;
+	}
+	nIdx += (nDir < 0) ? -1 : 1;
+	if (nIdx < 0) {
+		nIdx = nCount - 1;
+	} else if (nIdx >= nCount) {
+		nIdx = 0;
+	}
+	return nIdx;
+}
+
+/* 選択モードの放置で席を立たせるか（最後に操作した時刻 dwLast から nTimeoutMs 以上たった。時刻は 32 ビットの回り込みに強い引き算で比べる） */
+static inline int PinballSelectTimedOut(unsigned int dwNow, unsigned int dwLast, unsigned int dwTimeoutMs)
+{
+	return ((unsigned int)(dwNow - dwLast) >= dwTimeoutMs) ? 1 : 0;
+}
+
 /* 範囲に丸める（保存データ・管理者ウィンドウの入力が範囲外でも、遊べる値にする） */
 template<class T> static inline void PinballInfoClamp(T *p)
 {

@@ -1847,7 +1847,7 @@ typedef struct _SUBGAME_PINBALLINFO {
 	WORD		awTargetX2[6];										/* 同 右端 x（左端より小さければ入れ替える） */
 	WORD		awTargetY[6];										/* 同 y（20〜388） */
 	/* ここから版 4 で追加（座る時に選べる盤。0 件なら今まで通り＝メニューなし・この台自身の設定で始まる） */
-	BYTE		byBoardCount;										/* 選べる盤の件数（0〜8。0=メニューなし。1=その盤で始まる。2 以上=座る時に盤のメニューを出す） */
+	BYTE		byBoardCount;										/* 選べる盤の件数（0〜8。0=メニューなし。1=その盤で始まる。2 以上=座る時に盤の選択モード（左右で盤を切り替えて X で始める）） */
 	BYTE		byBoardPad;											/* 将来用（0） */
 	WORD		awBoardInfo[PINBALLINFO_BOARDS];					/* 各盤の設定が入っているサブゲーム情報の番号（byType 6 のもの。盤の形・物理・絵だけを使う。自分自身の番号も可） */
 	char		aszBoardName[PINBALLINFO_BOARDS][PINBALLINFO_BOARDNAME];	/* 各盤の名前（メニューに出す。UTF-8。空なら「盤N」） */
@@ -4863,6 +4863,10 @@ enum {
 	PINBALLKEY_LAUNCH_DOWN,											/* 打ち出しを溜め始める（↓を押した） */
 	PINBALLKEY_LAUNCH_UP,											/* 打ち出す（↓を離した。押していた時間が強さ） */
 	PINBALLKEY_LEAVE,												/* 席を立つ（ESC） */
+	/* ここから盤の選択モード（CMDPARA_PINBALLSELECT の間だけ。古いサーバーは知らない値を無視する。docs/pinball.md の「盤の選択」） */
+	PINBALLKEY_SELECT_PREV,											/* 前の盤へ（←。選択モードの間だけ） */
+	PINBALLKEY_SELECT_NEXT,											/* 次の盤へ（→） */
+	PINBALLKEY_SELECT_START,										/* この盤で始める（X） */
 };
 /* CMD_PINBALLSTATE の byKind */
 enum {
@@ -4875,6 +4879,7 @@ enum {
 #define PINBALLIDLE_SEAT	(0x02)									/* 受け取った本人が座る場所のマスに立っている */
 #define PINBALLIDLE_FREE	(0x04)									/* この台は必要な枚数が 0（SEAT と一緒に付く） */
 #define PINBALLIDLE_REPLAY	(0x08)									/* リプレイ再生中の台（ON と一緒に付く。パケットの末尾に CMDPARA_PINBALLREPLAY が付く。盤は遊んでいる台と同じに描く） */
+#define PINBALLIDLE_SELECT	(0x10)									/* 盤の選択モード（受け取った本人が座って盤を選んでいる間。ON は付かない。パケットの一番末尾に CMDPARA_PINBALLSELECT が付く。本人以外には ON の待機中の台として送る） */
 #pragma pack(push, 1)
 typedef struct _CMDPARA_PINBALLSTATE {
 	BYTE		byCmd;												/* コマンドID */
@@ -4985,6 +4990,25 @@ typedef struct _CMDPARA_PINBALLREPLAY {
 	char		szDate[PINBALLREPLAY_DATE];							/* 記録した日時 */
 } CMDPARA_PINBALLREPLAY, *PCMDPARA_PINBALLREPLAY;
 #pragma pack(pop)
+
+/* 盤の選択モード（byIdle に PINBALLIDLE_SELECT が付いている時だけ）の、パケットの一番末尾に付ける選択の情報。
+   CMDPARA_PINBALLSTATE ［＋ CMDPARA_PINBALLSHAPE（既定と違う盤の時だけ）］ ＋ これ。盤の形・絵は、選んでいる盤のものが SHAPE で付く（左右で切り替えるたびに送り直す）。
+   大きさは PINBALLSHAPE_BASE_SIZE より小さいので、古いクライアントは盤の形が無いパケットとして先頭だけ読み、
+   形が付く時は形の位置が変わらないので今までどおり読む（byIdle が 0 でないので待機中の台として描く。左右で盤が切り替わり、↓を離すと始まる）。
+   新しいクライアントは SELECT の印がある時だけ末尾からこれを読み、残りの大きさで盤の形の有無を決める */
+#define PINBALLSELECT_VERSION	(1)
+#define PINBALLSELECT_NAME		(32)								/* 盤の名前の欄（終端込み。PINBALLINFO_BOARDNAME と同じ） */
+#define PINBALLSELECT_MARK		(0x01)								/* byFlag：ペアの台で、先に遊んでいる人がこの盤で遊んでいる（「遊んでいる盤」の目印） */
+#pragma pack(push, 1)
+typedef struct _CMDPARA_PINBALLSELECT {
+	BYTE		byVersion;											/* PINBALLSELECT_VERSION */
+	BYTE		byIndex;											/* 選んでいる盤（0 から） */
+	BYTE		byCount;											/* 選べる盤の件数（2 以上） */
+	BYTE		byFlag;												/* PINBALLSELECT_MARK */
+	char		szName[PINBALLSELECT_NAME];							/* 選んでいる盤の名前（UTF-8。空なら「盤N」にしてある） */
+} CMDPARA_PINBALLSELECT, *PCMDPARA_PINBALLSELECT;
+#pragma pack(pop)
+static_assert (sizeof (CMDPARA_PINBALLSELECT) == 36 && sizeof (CMDPARA_PINBALLSELECT) < PINBALLSHAPE_BASE_SIZE, "CMDPARA_PINBALLSELECT");
 
 /* CMD_PINBALLKEY の中身（CMDPARA_PUZZLEKEY と同じ並び） */
 typedef struct _CMDPARA_PINBALLKEY {

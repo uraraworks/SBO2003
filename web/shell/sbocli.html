@@ -3637,6 +3637,8 @@
 	var PAD_INPUT_KEY = {90: 27, 88: 13};
 	/* SBOじゃんの席に座っている間（SboWebGetPadState のビット 512）は、キャンセル（Z）を ESC（席を立つ）に変える */
 	var padJanSeated = false;
+	/* ピンボールの盤の選択モード中（SboWebGetPadState のビット 4096） */
+	var padPinSelect = false;
 	function padTarget(vk) {
 		if (padJanSeated && vk === 90) {
 			vk = 27;
@@ -3644,8 +3646,13 @@
 		/* ピンボールの席（SboWebGetPadState のビット 256）の間だけ、決定(X)を → （右フリッパー）に差し替える。
 		   キーボードでは X が左フリッパー・→ が右フリッパーなので、決定ボタンは → を送って右にする（左は十字キーの ←）。
 		   ほかの画面・ゲームでは今まで通り X */
-		if (vk === 88 && sboReady && Module['_SboWebGetPadState'] && (Module['_SboWebGetPadState']() & 256)) {
+		if (vk === 88 && sboReady && Module['_SboWebGetPadState'] && (Module['_SboWebGetPadState']() & 256) && !padPinSelect) {
 			return {vk: 39, id: 0};
+		}
+		/* ピンボールの盤の選択モード（ビット 4096。256 と一緒に付く）の間は、決定(X)は → に差し替えず X のまま送る（← → で盤を選び、X で開始）。
+		   キャンセル(Z)は ESC（席を立つ）に変える */
+		if (padPinSelect && vk === 90) {
+			vk = 27;
 		}
 		/* 迷路対戦の席に座っている間（SboWebGetPadState のビット 1024）は「調べる(S)」ボタンが「やめる」＝ESC（パッドに ESC が無いため） */
 		if (vk === 83 && window.sboPadMaze) {
@@ -5505,6 +5512,7 @@
 			lastState = state;
 			var battle = (state & 16) !== 0;
 			padJanSeated = (state & 512) !== 0;
+			padPinSelect = (state & 4096) !== 0;
 			document.body.classList.toggle('sbo-battle', battle);
 			for (var i = 0; i < needButtons.length; i ++) {
 				var need = parseInt(needButtons[i].dataset.padNeed, 10);
@@ -5522,13 +5530,13 @@
 				sLabel.textContent = (state & 1024) ? 'やめる' : ((state & 512) ? '遊び方' : ((state & 128) ? '回す' : ((state & 8) ? '話す' : '調べる')));
 			}
 			if (xLabel) {
-				xLabel.textContent = (state & 1024) ? ((state & 2048) ? 'おく' : 'かべ') : ((state & 256) ? '右（フリッパー）' : ((state & 128) ? '右回し' : (battle ? '攻撃' : '決定')));
+				xLabel.textContent = (state & 1024) ? ((state & 2048) ? 'おく' : 'かべ') : ((state & 4096) ? '開始' : ((state & 256) ? '右（フリッパー）' : ((state & 128) ? '右回し' : (battle ? '攻撃' : '決定'))));
 			}
 			if (zBtn) {
-				zBtn.classList.toggle('sbo-pad-off', (state & 256) !== 0);
+				zBtn.classList.toggle('sbo-pad-off', (state & 256) !== 0 && (state & 4096) === 0);
 			}
 			if (zLabel) {
-				zLabel.textContent = (state & 1024) ? ((state & 2048) ? '向き' : 'キャンセル') : (battle ? '構え(長押し)' : ((state & 256) ? '左（フリッパー）' : (state & 512) ? '席を立つ' : (state & 128) ? '左回し' : ((state & 32) ? '名前' : 'キャンセル')));
+				zLabel.textContent = (state & 1024) ? ((state & 2048) ? '向き' : 'キャンセル') : (battle ? '構え(長押し)' : ((state & 4096) ? '席を立つ' : (state & 256) ? '左（フリッパー）' : (state & 512) ? '席を立つ' : (state & 128) ? '左回し' : ((state & 32) ? '名前' : 'キャンセル')));
 			}
 		}, 100);
 	})();
