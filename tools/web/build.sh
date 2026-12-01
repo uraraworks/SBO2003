@@ -216,6 +216,8 @@ cp "$ROOT/web/account/admin.html" \
 	"$ROOT/web/account/soccer-sheet.html" \
 	"$ROOT/web/account/soccer-sheet.js" \
 	"$ROOT/web/account/soccer-sheet-base.js" \
+	"$ROOT/web/account/soccer-sheet-ref-data.js" \
+	"$ROOT/web/account/soccer-sheet-ref.js" \
 	"$ROOT/web/account/soccer-sim.html" \
 	"$ROOT/web/account/soccer-sim.js" \
 	"$ROOT/web/account/recover-admin.html" \

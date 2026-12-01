@@ -18,7 +18,7 @@
  *   無ければ組み込みの既定（SoccerGetCourtDefault・SoccerGetEntryDefault・SOCCER_WIN_SCORE・SOCCER_TIME_LIMIT_MS・SoccerTeamDefault・SoccerTacticDefaults）。
  *   作戦の表は設定を変えるとすぐ入れ替わり、そのほかは次の試合開始（試合が終わった時）から切り替わる。
  *
- * きっかけ：台詞が "@s" の NPC（サッカー受付）に話しかけると SoccerReceptionTalk が試合を始める。
+ * きっかけ：台詞が "@s" の NPC（サッカー受付）に話しかけると SoccerReceptionTalk が説明と選択メニュー（試合開始など）を出す。
  *   受付 NPC の配置は管理者ウィンドウ・データ API から（台詞を "@s" にするだけ）。
  *   受付は近く（rules.hearRange マス以内）の人間の通常の発言も聞き取り（SoccerReceptionHear）、コマンド語（作戦切替・開始・中断）に一致したら実行して返事を発言する。語・返事・説明・あいさつ・コイントスの文は設定の texts（SboSvrSoccerConfig.h）。
  *   SoccerMatchStart はコートに人間のプレイヤーがいる間は始めない。受付からの開始（SoccerMatchStartPractice）は、人間がいれば練習試合（下の「練習試合」）。試合中にマップから人がいなくなったら、すぐ片付ける。
@@ -125,7 +125,9 @@ extern BOOL SoccerMatchIsPlayer(PCHARINFO pChar);								/* 試合中の選手�
 
 /* 受付（台詞が "@s" の NPC） */
 extern BOOL SoccerIsReceptionNpc(PCHARINFO pNpc);								/* サッカー受付か */
-extern void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc);				/* 話しかけられた：設定のチームから 2 つ選んで試合を始める（始められなければ理由を伝える）。台詞 "@s<左チーム番号>,<右チーム番号>" で指定、無ければ最初の 2 件（設定が無ければ既定の 2 チーム） */
+extern void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc);				/* 話しかけられた：試合が無ければ、説明（texts.talkExplain をページごとに入力待ち）→ 選択メニュー（試合開始・指示書の登録を開く・もう一度聞く・やめる）を出す（ここでは始めない）。試合中は従来どおり片付け・中断の案内。台詞 "@s<左チーム番号>,<右チーム番号>" で組み合わせを指定、無ければ最初の 2 件（設定が無ければ既定の 2 チーム） */
+extern void SoccerReceptionTestNoRange(BOOL bOn);									/* テスト用：メニューの答えの距離の確認を外す・戻す */
+extern BOOL SoccerReceptionAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes);	/* 受付のメニューの「はい・いいえ」の答え。このメニューへの答えなら TRUE（はい＝その選択肢・いいえ＝次の選択肢、最後の「いいえ」はやめる。時間切れ・離れた答えは黙って捨てる） */
 /* 受付の聞き取り（近くでの発言＝人間の通常の発言から、コマンド語に一致したものを実行して、受付が返事を発言する）。コマンド語・返事・説明は設定の texts */
 enum {
 	SOCCERCMD_NONE = 0,											/* コマンドではない */

@@ -248,6 +248,82 @@ server.listen(0, '127.0.0.1', async function () {
 		eq((await page.locator('#banner').innerText()).length > 0, true, '見出しに出来事が出る');
 		eq(await page.locator('#events li.cur').count(), 1, '今の出来事に印');
 		await shot(page, '03-pc-goal-seek');
+		/* 行動ログ：再生に合わせて流れる・最新へ自動スクロール・行を押すとその時刻へ・絞り込み */
+		var LOGLI = '#actlog li:not(.empty)';
+		await page.evaluate(function () { window.sboSoccerSimUi.seekTo(0); });
+		eq(await page.locator(LOGLI).count(), 0, '行動ログは頭では空（まだ何も起きていない）');
+		eq((await page.locator('#actlog li.empty').innerText()).indexOf('流れます') >= 0, true, '空の案内');
+		await page.evaluate(function () { window.sboSoccerSimUi.seekTo(30000); });
+		var nAt30 = await page.locator(LOGLI).count();
+		eq(nAt30 > 5, true, '30 秒まで進めると行がある（' + nAt30 + '）');
+		var lastT = await page.evaluate(function () { var l = document.querySelectorAll('#actlog li:not(.empty)'); return l[l.length - 1].querySelector('.at').textContent; });
+		eq(/^\d+:\d\d$/.test(lastT), true, '行に時刻がある（' + lastT + '）');
+		var kinds = await page.evaluate(function () { var o = {}; document.querySelectorAll('#actlog li').forEach(function (l) { l.className.split(/\s+/).forEach(function (c) { if (c.indexOf('k-') === 0) { o[c] = (o[c] || 0) + 1; } }); }); return o; });
+		eq(!!(kinds['k-move'] && kinds['k-kick']), true, '移動・キックが出る: ' + JSON.stringify(kinds));
+		/* 再生すると、行が足されて最新へ自動スクロール */
+		await page.evaluate(function () { window.sboSoccerSimUi.seekTo(14000); });
+		var nBefore = await page.locator(LOGLI).count();
+		await page.click('#speed-8');
+		await page.click('#play');
+		await sleep(900);
+		await page.click('#play');
+		await page.click('#speed-1');
+		var sc = await page.evaluate(function () { var u = document.getElementById('actlog'); return { gap: u.scrollHeight - u.clientHeight - u.scrollTop, over: u.scrollHeight > u.clientHeight, n: u.querySelectorAll('li:not(.empty)').length, last: u.lastElementChild.className }; });
+		eq(sc.n > nBefore, true, '再生に合わせて行が増える（' + nBefore + ' → ' + sc.n + '）');
+		eq(sc.over && sc.gap <= 2, true, '最新の行までスクロールしている（あと ' + sc.gap + 'px）');
+		eq(/\blast\b/.test(sc.last), true, '最新の行に印');
+		/* 自動スクロールを切ると、スクロール位置は触らない */
+		await page.evaluate(function () { window.sboSoccerSimUi.seekTo(30000); });
+		await page.uncheck('#log-auto');
+		await page.evaluate(function () { document.getElementById('actlog').scrollTop = 0; window.sboSoccerSimUi.seekTo(32000); });
+		eq(await page.evaluate(function () { return document.getElementById('actlog').scrollTop; }), 0, '自動スクロールを切ると動かさない');
+		await page.check('#log-auto');
+		/* 行を押すとその時刻へ（止まる） */
+		var rowT = await page.evaluate(function () {
+			var l = document.querySelectorAll('#actlog li:not(.empty)'), u = window.sboSoccerSimUi.state.logList, k = Number(l[3].getAttribute('data-k'));
+			l[3].click();
+			return u[k].t;
+		});
+		var sr = await ui(page);
+		eq([sr.t, sr.playing], [rowT, false], '行を押すとその時刻へ（止まったまま）');
+		/* ゴールの行は目立つ・数が出来事と同じ */
+		await page.evaluate(function (t) { window.sboSoccerSimUi.seekTo(t); }, REC.result.finishMs || 1e9);
+		eq(await page.locator('#actlog li.k-goal').count(), nGoal, 'ゴールが行動ログに出る');
+		/* 絞り込み：チーム・種類 */
+		await page.selectOption('#log-who', '1');
+		eq(await page.locator('#actlog li.t0').count(), 0, 'あおだけにすると、あかの行は出ない');
+		eq(await page.locator('#actlog li.t1').count() > 0, true, 'あおの行は出る');
+		await page.selectOption('#log-who', 'all');
+		await page.uncheck('#log-c-move');
+		eq(await page.locator('#actlog li.k-move').count(), 0, '移動を外すと移動の行が消える');
+		await page.check('#log-c-move');
+		eq(await page.locator('#actlog li.k-move').count() > 0, true, '戻すと出る');
+		eq((await page.locator('#actlog-note').innerText()).indexOf('作戦の判断') >= 0, true, '古い記録には作戦の判断が無いと案内');
+		await page.evaluate(function () { window.sboSoccerSimUi.seekTo(32000); });
+		await page.evaluate(function () { document.getElementById('actlog').scrollIntoView(); });
+		await shot(page, '03b-pc-actlog');
+		/* サーバーが足した記録（rule・act）も流れる */
+		await page.evaluate(function (rec) {
+			rec.events = rec.events.concat([
+				{ t: 15000, kind: 'rule', team: 0, idx: -1, text: '通常' },
+				{ t: 15000, kind: 'act', team: 0, idx: 0, text: 'pushAround' },
+				{ t: 15000, kind: 'act', team: 0, idx: 1, text: 'receive' },
+				{ t: 21000, kind: 'act', team: 1, idx: 2, text: 'follow' }
+			]);
+			window.sboSoccerSimUi.loadRecord(rec);
+			window.sboSoccerSimUi.play(false);
+			window.sboSoccerSimUi.seekTo(25000);
+		}, JSON.parse(JSON.stringify(REC)));
+		var actTx = await page.locator('#actlog li.k-act .tx').allInnerTexts();
+		eq(actTx.length, 3, '行動の切り替わりが行になる: ' + actTx.join(' / '));
+		eq(actTx[0].indexOf('あかA') === 0 && actTx[0].indexOf('回り込んで押す') > 0, true, '誰が何をしたか（日本語の行動名）');
+		eq((await page.locator('#actlog li.k-rule .tx').innerText()).indexOf('ルール「通常」') >= 0, true, '採用したルール');
+		eq((await page.locator('#actlog-note').innerText()).indexOf('入っていません') >= 0, false, '作戦の判断が入っていれば案内は出ない');
+		await page.uncheck('#log-c-tactic');
+		eq(await page.locator('#actlog li.k-act').count(), 0, '作戦の判断を外すと消える');
+		await page.check('#log-c-tactic');
+		await page.evaluate(function (rec) { window.sboSoccerSimUi.loadRecord(rec); window.sboSoccerSimUi.play(false); window.sboSoccerSimUi.seekTo(30000); }, JSON.parse(JSON.stringify(REC)));
+		await page.evaluate(function () { window.scrollTo(0, 0); });
 		/* 試合のあとの数字 */
 		var stat = await page.locator('#stats-table').innerText();
 		eq(['移動距離', 'ボールを持っていた時間', 'ボールを押した回数', '得点'].every(function (w) { return stat.indexOf(w) >= 0; }), true, '数字の表: ' + stat.replace(/\s+/g, ' '));

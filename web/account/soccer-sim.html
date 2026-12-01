@@ -9,7 +9,7 @@
 	サッカーの試せるページ（/soccer-sim）。
 	・左右の作戦（基本の作戦・自分の指示書・みんなの公開指示書・貼り付けたスクリプト）を選んで「試合を始める」と、サーバーが本番とは別の
 	  作り物のコートで試合を最後まで素早く進めて、その記録（250ms ごとの位置・向き・得点・出来事）を返す。ここはそれを再生して見るだけ
-	  （再生・一時停止・倍速・シークバー・出来事の一覧・試合後の数字）。本番の試合・選手・ボールには何も触らない
+	  （再生・一時停止・倍速・シークバー・出来事の一覧・行動ログ・試合後の数字）。本番の試合・選手・ボールには何も触らない
 	・ゲームの中では、受付の「指示書登録」のポップアップ（iframe。?popup=1）の中から開く。指示書の編集画面の「この指示書で試す」からも開ける。単独のタブでも開ける
 	・本人確認は、ゲームにログインした時にこの端末へ覚えた端末トークン（localStorage の sbo_device_token。soccer-sheet と同じ）
 	・API は server/node/sbosvr_soccer_sheet.js の /api/soccer/sim/*（1 分に 5 回まで）。記録の形は docs/soccer.md の「試せるページ（シミュレーション）」
@@ -374,6 +374,86 @@
 		color: var(--accent);
 		font-weight: bold;
 	}
+	#actlog-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 12px;
+		margin: 0 0 6px;
+		font-size: 13px;
+		color: var(--sub);
+	}
+	#actlog-bar label {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		cursor: pointer;
+	}
+	#actlog-bar select {
+		background: var(--panel);
+		color: var(--fg);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		font: inherit;
+		padding: 2px 6px;
+	}
+	ul#actlog {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		height: 220px;
+		overflow-y: auto;
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+	}
+	ul#actlog li {
+		display: flex;
+		gap: 8px;
+		padding: 3px 10px;
+		border-bottom: 1px solid var(--border);
+		cursor: pointer;
+		font-size: 13px;
+		border-left: 3px solid transparent;
+	}
+	ul#actlog li.t0 {
+		border-left-color: var(--team0);
+	}
+	ul#actlog li.t1 {
+		border-left-color: var(--team1);
+	}
+	ul#actlog li.empty {
+		cursor: default;
+		color: var(--sub);
+	}
+	ul#actlog li .at {
+		color: var(--sub);
+		font-variant-numeric: tabular-nums;
+		flex: none;
+		min-width: 3.2em;
+	}
+	ul#actlog li .tx {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	ul#actlog li.k-goal .tx {
+		color: var(--accent);
+		font-weight: bold;
+	}
+	ul#actlog li.k-move .tx, ul#actlog li.k-act .tx, ul#actlog li.k-rule .tx {
+		color: var(--sub);
+	}
+	ul#actlog li.k-rule .tx {
+		font-style: italic;
+	}
+	ul#actlog li.last {
+		background: #343a45;
+	}
+	#actlog-note {
+		margin: 4px 0 0;
+		font-size: 12px;
+		color: var(--sub);
+	}
 	table.stats {
 		width: 100%;
 		border-collapse: collapse;
@@ -496,6 +576,18 @@
 		<input type="range" id="seek" min="0" max="0" value="0" step="1" aria-label="再生位置">
 		<h3>出来事</h3>
 		<ul id="events"></ul>
+		<h3>行動ログ</h3>
+		<div id="actlog-bar">
+			<label>だれ <select id="log-who" aria-label="行動ログのチームで絞る"><option value="all">みんな</option><option value="0">あか</option><option value="1">あお</option></select></label>
+			<label><input type="checkbox" id="log-c-move" checked>移動</label>
+			<label><input type="checkbox" id="log-c-ball" checked>キック・パス</label>
+			<label><input type="checkbox" id="log-c-game" checked>ゴール・笛</label>
+			<label><input type="checkbox" id="log-c-tactic" checked>作戦の判断</label>
+			<label><input type="checkbox" id="log-c-talk" checked>発言</label>
+			<label><input type="checkbox" id="log-auto" checked>最新へ自動スクロール</label>
+		</div>
+		<ul id="actlog" aria-label="行動ログ（行を押すとその時刻へ）"></ul>
+		<p id="actlog-note"></p>
 		<h3>試合のあとの数字</h3>
 		<div id="stats"></div>
 	</section>

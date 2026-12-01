@@ -14,6 +14,7 @@
  *     行番号・文字・理由・ヒントを行ごとに出す。「作戦表から書き出す」で、いまのフォーム／JSON の中身をスクリプトにする。
  *     スクリプトで保存したものは元の文章を残し（直す時に戻る）、フォーム／JSON で保存し直すとスクリプトは書き出し直しになる。
  *     変換・書き出しは API（check・export・create/update の script）がサーバー（C 側）でする
+ *   ・スクリプトの編集画面の下に「書き方リファレンス」（折りたたみ・検索・押すと例を入力欄のカーソル位置へ入れる。soccer-sheet-ref.js。中身は docs から tools/soccer/make-sheet-ref.py が作る soccer-sheet-ref-data.js）
  *   ・「この指示書で試す」（編集画面）・「試す」（一覧）・「試合で試すページ」…試せるページ（soccer-sim.html。docs/soccer.md「試せるページ」）へ移る。
  *     編集の途中の中身は sessionStorage に控えて渡し（保存前でも試せる）、試せるページの「編集にもどる」（?resume=1）で編集の続きに戻る
  * 保存時は API（/api/soccer/sheets/*）の検証結果（400 の message）をそのまま出す。
@@ -995,6 +996,10 @@
 		elApp.appendChild(cnt);
 		if (ed.scriptErr) {
 			elApp.appendChild(scriptErrorEl(ed.scriptErr, ed.script || ''));
+		}
+		/* 書き方リファレンス（折りたたみ・検索・押すと入力欄へ例を入れる。soccer-sheet-ref.js） */
+		if (window.sboSoccerRefPanel) {
+			elApp.appendChild(window.sboSoccerRefPanel(ta));
 		}
 	}
 
