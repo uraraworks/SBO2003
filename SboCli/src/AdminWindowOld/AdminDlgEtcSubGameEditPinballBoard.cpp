@@ -29,6 +29,14 @@
  *     この窓の OK のあとで親の欄を入れ直す（ReloadPhysDlgEtcSubGameEditPinball）。親の OK では、この 2 つの欄を pInfo へ取り込む（そのほかの物理・配置は触らない）。
  *     サーバーへ送るのは親ダイアログの OK。「キャンセル」は何も変えずに閉じる。
  *
+ * 試し打ち（「試し打ち」ボタン。ON の間、編集中の形をこの窓の中でその場で遊べる）：
+ *   ・common/Pinball.h の PinballGame を、ダイアログ上の値（部品の配置・個数・使う／使わない dwOff・物理）で手元で進める（サーバー・通信は使わない。物理は変えない）。
+ *     球数の上限は無く、穴に落ちたら次の球が打ち出し位置に来る（得点・何球目・落ちた回数は盤の下の表示に出る）。台の設定（得点・ボールセーブ）は開いているサブゲーム情報の値。
+ *   ・時間は SetTimer（互換層の WM_TIMER）の約 16ms ごとに、経過した実時間ぶん PinballGame::Update で固定ステップ（1/120 秒）を進める。遅れても 1 回で進めるのは PBB_TRIAL_MAX_MS（250ms）まで。
+ *   ・操作は盤の窓（WS_TABSTOP）が受ける：X・← ＝左フリッパー、→ ＝右フリッパー、↓ を押して離す ＝打ち出し（押していた時間が強さ）。「打ち出し」ボタンは固定の強さ。
+ *   ・ON の間は部品の選択・ドラッグ・足す・消す・座標欄・使う／使わない・既定に戻すは使えない（編集内容は s_Shape に残り、OFF に戻すと盤は編集中の形に戻る）。
+ *     物理の欄は「範囲に丸める」を押すと、次の球から反映される。「リセット」は得点・球数・落ちた回数を 0 に戻して最初から始め直す（その時の欄の値で作り直す）。
+ *
  * ブラウザ版（W32 互換層）での注意：
  *   ・SetCapture は使わない（互換層ではゲーム画面のマウスがこの窓へ回ってしまう）。ドラッグは WM_MOUSEMOVE の MK_LBUTTON で続きを見る。
  *   ・小窓の中のキー入力は、WS_TABSTOP の付いた自前ウィンドウにだけ WM_KEYDOWN で届く（web/w32_popup_js.inc）。
@@ -61,6 +69,11 @@
 #define PBB_KEY_STEP		(1)									/* カーソルキーの刻み。Shift で 8 */
 #define PBB_KEY_STEP_BIG	(8)
 #define PBB_PHYS_NUM		(10)								/* 物理の入力欄の数 */
+#define PBB_TRIAL_TIMER		(1)									/* 試し打ちのタイマー ID */
+#define PBB_TRIAL_TICK_MS	(16)								/* 試し打ちのタイマーの間隔(ミリ秒。約 60 回/秒。固定ステップは 1/120 秒なので 1 回に 2 ステップほど進む) */
+#define PBB_TRIAL_MAX_MS	(250)								/* 1 回のタイマーで進める実時間の上限(遅れすぎは捨てる。固定ステップで 30 ステップまで) */
+#define PBB_TRIAL_FLASH_MS	(200)								/* 当たった部品を光らせる時間 */
+#define PBB_TRIAL_LAUNCH_MS	(700)								/* 「打ち出し」ボタンの強さ(↓を押していた時間に直した値) */
 
 enum {
 	PBB_KIND_BUMPER = 0,		/* バンパー（丸） */
@@ -125,6 +138,38 @@ static int s_nOrgX1 = 0, s_nOrgX2 = 0, s_nOrgY = 0;				/* ドラッグを始め�
 static BOOL s_bShift = FALSE, s_bCtrl = FALSE;					/* Shift・Ctrl を押している(キーの通知から覚える) */
 static LPBYTE s_pBits = NULL;									/* 描いている DIB のビット(下から上の 32bit) */
 static int s_nBitsW = 0, s_nBitsH = 0;							/* 描いている DIB の大きさ */
+static BOOL s_bTrial = FALSE;									/* 試し打ち中 */
+static PinballGame s_Game;										/* 試し打ちのゲーム（編集中の形で手元だけで進める） */
+static DWORD s_dwTrialLast = 0;									/* 前のタイマーの時刻 */
+static DWORD s_adwFlashEnd[32];									/* 当たった印（nFlash のビット）ごとの、光らせ終わる時刻(0=光っていない) */
+static DWORD s_dwDrawNow = 0;									/* 描画の時刻（光らせの判定用） */
+static int s_nTrialBall = 0;									/* 何球目（打ち出した回数） */
+static int s_nTrialDrops = 0;									/* 穴に落ちた回数（ボールセーブで戻った分は数えない） */
+static BOOL s_bTrialRebuild = FALSE;							/* 物理の値を変えた：次の球（打ち出し位置に戻った時）から反映する */
+static BOOL s_bKeyLeft = FALSE, s_bKeyX = FALSE, s_bKeyRight = FALSE, s_bKeyDown = FALSE;	/* 押しているキー(← X → ↓) */
+static char s_szTrialLast[160] = "";								/* 前に表示した試し打ちの文字（同じなら書き換えない） */
+static BOOL s_bCharge = FALSE;									/* ↓を打ち出し位置で押し始めた（溜めている） */
+static DWORD s_dwCharge = 0;									/* ↓を押し始めた時刻 */
+static const int s_anTrialLock[] = {							/* 試し打ち中は使えない編集の部品 */
+	IDC_PBB_LIST, IDC_PBB_X1, IDC_PBB_X2, IDC_PBB_Y, IDC_PBB_APPLY, IDC_PBB_USE,
+	IDC_PBB_ADDBUMPER, IDC_PBB_ADDTARGET, IDC_PBB_REMOVE, IDC_PBB_DEFAULT,
+};
+static const char s_szHelp[] =
+	"クリックで選び、ドラッグで動かす\n"
+	"刻みは 2 ドット（Ctrl で 1 ドット）\n"
+	"カーソルキーで 1 ドット（Shift で 8）\n"
+	"横線は選ぶと両端をつかめる（Ctrl+←→ で右端）\n"
+	"赤い部品は、すき間が狭いです\n"
+	"点線の灰色は「使わない」部品です\n"
+	"バンパー最大 16・ターゲット最大 12 まで足せます";
+static const char s_szTrialHelp[] =
+	"試し打ち中（部品は動かせません）\n"
+	"X・← ＝ 左フリッパー\n"
+	"→ ＝ 右フリッパー\n"
+	"↓ を押して離す ＝ 打ち出し（長く押すほど強い）\n"
+	"盤をクリックしてからキーを押してください\n"
+	"物理の欄は「範囲に丸める」で次の球から反映\n"
+	"点線の灰色は、使わない部品・倒れたターゲット";
 
 /* ========================================================================= */
 /* 関数プロトタイプ宣言														 */
@@ -182,6 +227,19 @@ static int *PhysOf(PinballShape *pShape, int nNo);								/* 物理の値(nGravi
 static void LoadPhys(void);														/* 物理の値を入力欄へ */
 static BOOL ApplyPhys(void);													/* 入力欄の物理の値を読んで範囲に丸める(丸めた値があれば TRUE。警告も出す) */
 static void WriteBack(PSUBGAME_PINBALLINFOSAVE pInfo);							/* 配置を書き戻す */
+static void TrialToggle(void);													/* 試し打ちの ON/OFF */
+static void TrialStart(void);													/* 試し打ちを始める（編集の部品を止める） */
+static void TrialStop(void);													/* 試し打ちを終える（盤を編集中の形に戻す） */
+static void TrialRestart(void);													/* 試し打ちのゲームを最初から作り直す（リセット） */
+static void TrialTick(void);													/* タイマー：実時間ぶん進める */
+static void TrialKey(UINT msg, WPARAM wParam);									/* 試し打ちのキー */
+static void TrialLaunch(int nHoldMs);											/* 打ち出す（打ち出せたら球数を数える） */
+static void TrialReleaseKeys(void);												/* 押しているキーを全部離した扱いにする */
+static void TrialStatus(void);													/* 得点・球数・落ちた回数の表示 */
+static void TrialDrawOverlay(void);												/* 動くフリッパーとボールを描く */
+static int PartFlashBit(int nPart);												/* 部品の当たった印のビット(無ければ -1) */
+static BOOL PartFlashing(int nPart);											/* 試し打ち：今当たって光っているか */
+static BOOL PartFallen(int nPart);												/* 試し打ち：倒れたターゲット・狙い的か */
 
 /* ========================================================================= */
 /* 関数名：ShowDlgEtcSubGameEditPinballBoard								 */
@@ -210,6 +268,7 @@ void ShowDlgEtcSubGameEditPinballBoard(HWND hWndParent)
 	s_nDrag			= PBB_DRAG_NONE;
 	s_bShift		= FALSE;
 	s_bCtrl			= FALSE;
+	s_bTrial		= FALSE;
 	s_hWndDlg = CreateDialog (NULL, (LPCTSTR)IDD_ETC_SUBGAME_EDIT_PINBALL_BOARD, hWndParent, (DLGPROC)DlgProc);
 	if (s_hWndDlg == NULL) {
 		return;
@@ -238,6 +297,10 @@ void CloseDlgEtcSubGameEditPinballBoard(void)
 	if (s_hWndDlg == NULL) {
 		return;
 	}
+	if (s_bTrial) {
+		KillTimer (s_hWndDlg, PBB_TRIAL_TIMER);
+		s_bTrial = FALSE;
+	}
 	if (s_hWndParent) {
 		EnableWindow (s_hWndParent, TRUE);
 	}
@@ -259,6 +322,12 @@ static LRESULT CALLBACK DlgProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 	HANDLE_MSG (hWnd, WM_INITDIALOG, OnInitDialog);
 	HANDLE_MSG (hWnd, WM_COMMAND, OnCommand);
 	HANDLE_MSG (hWnd, WM_VSCROLL, OnVScroll);
+
+	case WM_TIMER:			/* 試し打ち */
+		if (wParam == PBB_TRIAL_TIMER) {
+			TrialTick ();
+		}
+		break;
 
 	case WM_MOUSEWHEEL:		/* 盤以外の上でも回せるように（盤の上は盤のウィンドウが受ける） */
 		SetScroll (s_nScroll - (int)(short)HIWORD (wParam) * (PBB_LINE_STEP * 3) / 120);
@@ -331,14 +400,9 @@ static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 	/* 部品の一覧 */
 	RefreshList ();
 
-	SetDlgItemText (hWnd, IDC_PBB_HELP,
-			"クリックで選び、ドラッグで動かす\n"
-			"刻みは 2 ドット（Ctrl で 1 ドット）\n"
-			"カーソルキーで 1 ドット（Shift で 8）\n"
-			"横線は選ぶと両端をつかめる（Ctrl+←→ で右端）\n"
-			"赤い部品は、すき間が狭いです\n"
-			"点線の灰色は「使わない」部品です\n"
-			"バンパー最大 16・ターゲット最大 12 まで足せます");
+	SetDlgItemText (hWnd, IDC_PBB_HELP, s_szHelp);
+	EnableWindow (GetDlgItem (hWnd, IDC_PBB_TRIRESET), FALSE);		/* 試し打ちの間だけ使える */
+	EnableWindow (GetDlgItem (hWnd, IDC_PBB_TRILAUNCH), FALSE);
 
 	Renew (TRUE);
 	return FALSE;
@@ -351,7 +415,41 @@ static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 /* ========================================================================= */
 static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 {
+	/* 試し打ち中は、部品を編集する操作を受けない（ボタンも使えなくしてあるが、キー操作などで届いても無視する） */
+	if (s_bTrial) {
+		int i;
+
+		for (i = 0; i < (int)(sizeof (s_anTrialLock) / sizeof (s_anTrialLock[0])); i ++) {
+			if (nID == s_anTrialLock[i]) {
+				return;
+			}
+		}
+	}
 	switch (nID) {
+	case IDC_PBB_TRIAL:
+		if (nCodeNotify == BN_CLICKED) {
+			TrialToggle ();
+		}
+		break;
+
+	case IDC_PBB_TRIRESET:
+		if (nCodeNotify == BN_CLICKED && s_bTrial) {
+			TrialRestart ();
+			if (s_hWndBoard) {
+				SetFocus (s_hWndBoard);
+			}
+		}
+		break;
+
+	case IDC_PBB_TRILAUNCH:
+		if (nCodeNotify == BN_CLICKED && s_bTrial) {
+			TrialLaunch (PBB_TRIAL_LAUNCH_MS);
+			if (s_hWndBoard) {
+				SetFocus (s_hWndBoard);
+			}
+		}
+		break;
+
 	case IDOK:
 		{
 			/* 物理の欄に範囲外・数でない値があれば、丸めて警告を出して止まる（直した値を見てからもう一度 OK） */
@@ -429,6 +527,9 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 		if (nCodeNotify == BN_CLICKED) {
 			if (!ApplyPhys ()) {
 				SetDlgItemText (hWnd, IDC_PBB_PHWARN, "物理の値は、すべて範囲の中です。");
+			}
+			if (s_bTrial) {
+				s_bTrialRebuild = TRUE;		/* 次の球（打ち出し位置に戻った時）から反映 */
 			}
 		}
 		break;
@@ -509,6 +610,9 @@ static LRESULT CALLBACK BoardProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPa
 		return 0;
 
 	case WM_KILLFOCUS:
+		if (s_bTrial) {
+			TrialReleaseKeys ();		/* キーを離したまま窓を出ても、フリッパーが上がりっぱなしにならない */
+		}
 		s_bShift = FALSE;
 		s_bCtrl = FALSE;
 		s_nDrag = PBB_DRAG_NONE;
@@ -527,6 +631,12 @@ static void OnBoardMouse(UINT msg, WPARAM wParam, LPARAM lParam)
 	int x, y, bx, by, nHit, nHandle, nStep, dx, dy;
 	int *pX1, *pX2, *pY;
 
+	if (s_bTrial) {			/* 試し打ち中は部品を動かさない（クリックでキーの受け先にするだけ） */
+		if (msg == WM_LBUTTONDOWN && s_hWndBoard) {
+			SetFocus (s_hWndBoard);
+		}
+		return;
+	}
 	x = (int)(short)LOWORD (lParam);
 	y = (int)(short)HIWORD (lParam);
 	bx = x - PBB_MARGIN;
@@ -602,6 +712,10 @@ static void OnBoardKey(UINT msg, WPARAM wParam)
 	int *pX1, *pX2, *pY;
 	BOOL bShift, bCtrl;
 
+	if (s_bTrial) {
+		TrialKey (msg, wParam);
+		return;
+	}
 	/* Shift・Ctrl の押し離し（互換層ではゲームのキー状態が更新されないので自分で覚える） */
 	if (wParam == VK_SHIFT) {
 		s_bShift = (msg == WM_KEYDOWN) ? TRUE : FALSE;
@@ -683,6 +797,7 @@ static void DrawBoard(void)
 
 	nOfsX = PBB_MARGIN;
 	nOfsY = -s_nScroll;
+	s_dwDrawNow = timeGetTime ();
 
 	/* 背景（盤の外は暗く） */
 	FillRectBlend (0, 0, s_nBitsW - 1, s_nBitsH - 1, RGB (10, 12, 20), 255);
@@ -720,8 +835,11 @@ static void DrawBoard(void)
 	for (i = 0; i < s_nParts; i ++) {
 		if (s_aPart[i].nKind != PBB_KIND_BUMPER) DrawPart (i, FALSE);
 	}
-	if (s_nSel >= 0) {
+	if (s_nSel >= 0 && !s_bTrial) {
 		DrawPart (s_nSel, TRUE);
+	}
+	if (s_bTrial) {
+		TrialDrawOverlay ();
 	}
 }
 
@@ -736,8 +854,15 @@ static void DrawPart(int nPart, BOOL bSel)
 	int x1 = *PartX1 (nPart), y = *PartY (nPart), x2 = PartX2 (nPart) ? *PartX2 (nPart) : x1;
 	int nBad = 0;
 	BOOL bOff = PartIsOff (nPart);
+	BOOL bFlash = FALSE;
 	COLORREF cl;
 
+	if (s_bTrial) {			/* 試し打ち：倒れたターゲットは「使わない」と同じ薄い点線。選択・すき間の赤は出さない */
+		bSel = FALSE;
+		if (PartFallen (nPart)) {
+			bOff = TRUE;
+		}
+	}
 	switch (nKind) {
 	case PBB_KIND_BUMPER:	nBad = s_Gap.abBumper[nNo];		break;
 	case PBB_KIND_TARGET:	nBad = s_Gap.abTarget[nNo];		break;
@@ -751,6 +876,10 @@ static void DrawPart(int nPart, BOOL bSel)
 		nBad = 0;
 		s_bDash = TRUE;
 		s_nDashCnt = 0;
+	} else if (s_bTrial) {
+		nBad = 0;
+		bFlash = PartFlashing (nPart);
+		cl = bFlash ? RGB (255, 255, 170) : PartColor (nPart);
 	}
 
 	/* 画面の座標へ */
@@ -764,7 +893,7 @@ static void DrawPart(int nPart, BOOL bSel)
 			DrawCircle (x1, y, PB_BUMPER_R / PB_FP + 2, RGB (255, 56, 56), FALSE);
 		}
 		if (!bOff) {
-			FillCircle (x1, y, PB_BUMPER_R / PB_FP, cl, bSel ? 110 : 60);
+			FillCircle (x1, y, PB_BUMPER_R / PB_FP, cl, bFlash ? 200 : bSel ? 110 : 60);
 		}
 		DrawCircle (x1, y, PB_BUMPER_R / PB_FP, cl, FALSE);
 		DrawLine (x1 - 2, y, x1 + 2, y, cl);
@@ -1106,6 +1235,9 @@ static void UpdateButtons(void)
 	BOOL bRemove;
 
 	if (s_hWndDlg == NULL) {
+		return;
+	}
+	if (s_bTrial) {			/* 試し打ち中は編集のボタンを使えなくする */
 		return;
 	}
 	bRemove = (s_nSel >= 0 && (s_aPart[s_nSel].nKind == PBB_KIND_BUMPER || s_aPart[s_nSel].nKind == PBB_KIND_TARGET)) ? TRUE : FALSE;
@@ -1699,3 +1831,320 @@ static BOOL ApplyPhys(void)
 }
 
 /* Copyright(C)URARA-works 2026 */
+
+/* ========================================================================= */
+/* 関数名：TrialToggle														 */
+/* 内容：試し打ちの ON/OFF													 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void TrialToggle(void)
+{
+	if (s_bTrial) {
+		TrialStop ();
+	} else {
+		TrialStart ();
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：TrialStart														 */
+/* 内容：試し打ちを始める（編集の部品を止め、今のダイアログ上の値でゲームを作る）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void TrialStart(void)
+{
+	int i;
+
+	if (s_bTrial || s_hWndDlg == NULL) {
+		return;
+	}
+	s_nDrag = PBB_DRAG_NONE;
+	s_bTrial = TRUE;
+	s_szTrialLast[0] = '\0';			/* 編集の時の文字に戻っているので、必ず書く */
+	TrialRestart ();
+	for (i = 0; i < (int)(sizeof (s_anTrialLock) / sizeof (s_anTrialLock[0])); i ++) {
+		EnableWindow (GetDlgItem (s_hWndDlg, s_anTrialLock[i]), FALSE);
+	}
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_TRIRESET), TRUE);
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_TRILAUNCH), TRUE);
+	SetDlgItemText (s_hWndDlg, IDC_PBB_TRIAL, "試し打ち終了");
+	SetDlgItemText (s_hWndDlg, IDC_PBB_HELP, s_szTrialHelp);
+	SetDlgItemText (s_hWndDlg, IDC_PBB_WARN, "");
+	SetTimer (s_hWndDlg, PBB_TRIAL_TIMER, PBB_TRIAL_TICK_MS, NULL);
+	if (s_hWndBoard) {
+		SetFocus (s_hWndBoard);			/* このあとのキーを受ける */
+	}
+	TrialStatus ();
+}
+
+/* ========================================================================= */
+/* 関数名：TrialStop														 */
+/* 内容：試し打ちを終える（盤は編集中の形のまま。s_Shape は試し打ちで変わらない）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void TrialStop(void)
+{
+	int i;
+
+	if (!s_bTrial || s_hWndDlg == NULL) {
+		return;
+	}
+	KillTimer (s_hWndDlg, PBB_TRIAL_TIMER);
+	s_bTrial = FALSE;
+	TrialReleaseKeys ();
+	for (i = 0; i < (int)(sizeof (s_anTrialLock) / sizeof (s_anTrialLock[0])); i ++) {
+		EnableWindow (GetDlgItem (s_hWndDlg, s_anTrialLock[i]), TRUE);
+	}
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_TRIRESET), FALSE);
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_TRILAUNCH), FALSE);
+	SetDlgItemText (s_hWndDlg, IDC_PBB_TRIAL, "試し打ち");
+	SetDlgItemText (s_hWndDlg, IDC_PBB_HELP, s_szHelp);
+	Renew (TRUE);						/* 選択・座標欄・足す／消すボタン・警告を編集の状態に戻して再描画 */
+}
+
+/* ========================================================================= */
+/* 関数名：TrialRestart														 */
+/* 内容：試し打ちのゲームを、今の形・物理・台の設定で作り直す（得点・球数・落ちた回数は 0）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void TrialRestart(void)
+{
+	PinballConfig Cfg;
+
+	ApplyPhys ();						/* 物理の欄を範囲に丸めて取り込む（警告は欄の横に出る） */
+	s_Shape.Clamp ();
+	Cfg.SetDefault ();
+	if (g_pSubGameInfo && g_pSubGameInfo->pInfo && g_pSubGameInfo->byType == SUBGAMEID_PINBALL) {
+		PinballInfoToConfig ((PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo, &Cfg);		/* 得点・ボールセーブは開いているサブゲーム情報のもの */
+	}
+	s_Game.Start (&Cfg, &s_Shape);
+	TrialReleaseKeys ();
+	ZeroMemory (s_adwFlashEnd, sizeof (s_adwFlashEnd));
+	s_nTrialBall = 0;
+	s_nTrialDrops = 0;
+	s_bTrialRebuild = FALSE;
+	s_dwTrialLast = timeGetTime ();
+	SetScroll (PB_H - s_nViewH);		/* 打ち出し位置（下）へ */
+	TrialStatus ();
+	if (s_hWndBoard) {
+		InvalidateRect (s_hWndBoard, NULL, FALSE);
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：TrialTick														 */
+/* 内容：タイマー：経過した実時間ぶん固定ステップを進める（遅れは PBB_TRIAL_MAX_MS まで）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void TrialTick(void)
+{
+	DWORD dwNow, dwMs;
+	int nEv, i;
+
+	if (!s_bTrial) {
+		return;
+	}
+	dwNow = timeGetTime ();
+	dwMs = dwNow - s_dwTrialLast;
+	s_dwTrialLast = dwNow;
+	if (dwMs > PBB_TRIAL_MAX_MS) {
+		dwMs = PBB_TRIAL_MAX_MS;
+	}
+	nEv = s_Game.Update (dwMs);
+
+	/* 当たった印を、一定時間光らせる印に移す */
+	if (s_Game.nFlash) {
+		for (i = 0; i < 32; i ++) {
+			if (s_Game.nFlash & (1u << i)) {
+				s_adwFlashEnd[i] = dwNow + PBB_TRIAL_FLASH_MS;
+			}
+		}
+		s_Game.nFlash = 0;
+	}
+	if ((nEv & PB_EV_DRAIN) && !(nEv & PB_EV_SAVE)) {
+		s_nTrialDrops ++;
+	}
+	/* 球数の上限は無い：終わりになったら残り球を戻して次の球を出す */
+	if (s_Game.nPhase == PB_PHASE_OVER) {
+		s_Game.nBallsLeft = s_Game.Cfg.nBalls;
+		s_Game.SetReady ();
+	}
+	/* 物理を変えた：打ち出し位置に戻った（次の球の）時に、新しい形で作り直す。倒れたターゲットも戻る */
+	if (s_bTrialRebuild && s_Game.nPhase == PB_PHASE_READY) {
+		s_Game.Tbl = PinballTable (&s_Shape);
+		s_Game.nTargetMask = 0;
+		s_Game.SetReady ();
+		s_bTrialRebuild = FALSE;
+	}
+	/* 窓：飛んでいる間は球を縦の真ん中に、待っている間は下端（打ち出し位置）を映す */
+	if (s_Game.nPhase == PB_PHASE_PLAY) {
+		SetScroll (s_Game.BallPxY () - s_nViewH / 2);
+	} else {
+		SetScroll (PB_H - s_nViewH);
+	}
+	TrialStatus ();
+	if (s_hWndBoard) {
+		InvalidateRect (s_hWndBoard, NULL, FALSE);
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：TrialLaunch														 */
+/* 内容：打ち出す（打ち出せたら球数を数える）								 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void TrialLaunch(int nHoldMs)
+{
+	if (s_bTrial && s_Game.Launch (nHoldMs)) {
+		s_nTrialBall ++;
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：TrialKey															 */
+/* 内容：試し打ちのキー（X・←＝左  →＝右  ↓を押して離す＝打ち出し）			 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void TrialKey(UINT msg, WPARAM wParam)
+{
+	BOOL bDown = (msg == WM_KEYDOWN) ? TRUE : FALSE;
+
+	switch (wParam) {
+	case VK_LEFT:	s_bKeyLeft = bDown;		break;
+	case 'X':		s_bKeyX = bDown;		break;
+	case VK_RIGHT:	s_bKeyRight = bDown;	break;
+	case VK_DOWN:
+		if (bDown) {
+			if (!s_bKeyDown) {			/* 押しっぱなしの繰り返しは無視 */
+				s_bKeyDown = TRUE;
+				s_bCharge = (s_Game.nPhase == PB_PHASE_READY) ? TRUE : FALSE;
+				s_dwCharge = timeGetTime ();
+			}
+		} else if (s_bKeyDown) {
+			s_bKeyDown = FALSE;
+			if (s_bCharge) {
+				TrialLaunch ((int)(timeGetTime () - s_dwCharge));
+			}
+			s_bCharge = FALSE;
+		}
+		break;
+	default:
+		return;
+	}
+	s_Game.SetFlipper (0, (s_bKeyLeft || s_bKeyX) ? 1 : 0);
+	s_Game.SetFlipper (1, s_bKeyRight ? 1 : 0);
+}
+
+/* ========================================================================= */
+/* 関数名：TrialReleaseKeys													 */
+/* 内容：押しているキーを全部離した扱いにする（窓を出た・リセット・終了）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void TrialReleaseKeys(void)
+{
+	s_bKeyLeft = s_bKeyX = s_bKeyRight = s_bKeyDown = FALSE;
+	s_bCharge = FALSE;
+	s_Game.SetFlipper (0, 0);
+	s_Game.SetFlipper (1, 0);
+}
+
+/* ========================================================================= */
+/* 関数名：TrialStatus														 */
+/* 内容：得点・何球目・落ちた回数・溜めの強さを表示（変わった時だけ書き換える）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void TrialStatus(void)
+{
+	char szTmp[160];
+
+	if (s_Game.nPhase == PB_PHASE_READY) {
+		int nCharge = (s_bKeyDown && s_bCharge) ? PinballGame::ChargePercent ((int)(timeGetTime () - s_dwCharge)) : 0;
+
+		wsprintf (szTmp, "試し打ち　得点 %d　%d 球目　落ちた %d 回　待機中（溜め %d%%）",
+				(int)s_Game.dwScore, s_nTrialBall, s_nTrialDrops, nCharge);
+	} else {
+		wsprintf (szTmp, "試し打ち　得点 %d　%d 球目　落ちた %d 回　コンボ %d",
+				(int)s_Game.dwScore, s_nTrialBall, s_nTrialDrops, s_Game.nCombo);
+	}
+	if (strcmp (szTmp, s_szTrialLast) != 0) {
+		strcpy (s_szTrialLast, szTmp);
+		SetDlgItemText (s_hWndDlg, IDC_PBB_STATUS, szTmp);
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：TrialDrawOverlay													 */
+/* 内容：動くフリッパーとボールを描く										 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void TrialDrawOverlay(void)
+{
+	const PinballTable &T = s_Game.Tbl;
+	int i, nAng, nPx, tx, ty, ox, oy, r;
+	COLORREF cl;
+
+	ox = PBB_MARGIN;
+	oy = -s_nScroll;
+	for (i = 0; i < 2; i ++) {
+		nAng = (i == 0) ? s_Game.nAngL : s_Game.nAngR;
+		nPx = (i == 0) ? T.nPivotLx : T.nPivotRx;
+		cl = (nAng > 0) ? RGB (255, 240, 140) : RGB (200, 210, 240);
+		PinballFlipperTip (T, i, nAng, &tx, &ty);
+		/* 太さを出すため 3 本引く */
+		DrawLine (ox + nPx / PB_FP, oy + T.nPivotY / PB_FP - 1, ox + tx / PB_FP, oy + ty / PB_FP - 1, cl);
+		DrawLine (ox + nPx / PB_FP, oy + T.nPivotY / PB_FP, ox + tx / PB_FP, oy + ty / PB_FP, cl);
+		DrawLine (ox + nPx / PB_FP, oy + T.nPivotY / PB_FP + 1, ox + tx / PB_FP, oy + ty / PB_FP + 1, cl);
+		FillCircle (ox + nPx / PB_FP, oy + T.nPivotY / PB_FP, 3, cl, 255);
+	}
+	/* ボール（ランプの中・終わりの間は描かない） */
+	if (s_Game.nRamp == 0 && s_Game.nPhase != PB_PHASE_OVER) {
+		r = PB_BALL_R / PB_FP;
+		FillCircle (ox + s_Game.BallPxX (), oy + s_Game.BallPxY (), r, RGB (235, 240, 255), 255);
+		DrawCircle (ox + s_Game.BallPxX (), oy + s_Game.BallPxY (), r, RGB (255, 255, 255), FALSE);
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：PartFlashBit・PartFlashing・PartFallen							 */
+/* 内容：部品に対応する当たった印のビット・光っているか・倒れているか（試し打ち）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static int PartFlashBit(int nPart)
+{
+	int nNo = s_aPart[nPart].nNo, n;
+
+	switch (s_aPart[nPart].nKind) {
+	case PBB_KIND_BUMPER:
+		n = PbBumperRank (nNo);
+		return (n >= 0) ? PbFlashBumper (n) : -1;
+	case PBB_KIND_TARGET:
+		return PbFlashSlot (PbTargetSlot (nNo));
+	case PBB_KIND_AIM:
+		return PbFlashSlot (PB_TARGETS + nNo);
+	case PBB_KIND_RAMPIN:
+		return PB_FLASH_RAMP0 + nNo;
+	}
+	return -1;
+}
+
+static BOOL PartFlashing(int nPart)
+{
+	int nBit = PartFlashBit (nPart);
+
+	if (nBit < 0 || nBit >= 32 || s_adwFlashEnd[nBit] == 0) {
+		return FALSE;
+	}
+	return ((int)(s_adwFlashEnd[nBit] - s_dwDrawNow) > 0) ? TRUE : FALSE;
+}
+
+static BOOL PartFallen(int nPart)
+{
+	int nSlot;
+
+	switch (s_aPart[nPart].nKind) {
+	case PBB_KIND_TARGET:	nSlot = PbTargetSlot (s_aPart[nPart].nNo);	break;
+	case PBB_KIND_AIM:		nSlot = PB_TARGETS + s_aPart[nPart].nNo;	break;
+	default:				return FALSE;
+	}
+	return (nSlot >= 0 && nSlot < 32 && ((s_Game.nTargetMask >> nSlot) & 1u)) ? TRUE : FALSE;
+}
