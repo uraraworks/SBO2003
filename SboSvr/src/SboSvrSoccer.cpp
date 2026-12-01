@@ -2601,17 +2601,36 @@ BOOL SoccerReceptionParse(const char *pszSpeech, int *pnTeam0, int *pnTeam1)
 	return TRUE;
 }
 
-/* 受付に話した人がリセットできるか：試合中で、コートの床に人間が誰もいなくて、試合が一定時間（resetAfterSec）以上続いている */
-BOOL SoccerMatchCanReset(void)
+/* コートの床に人間が誰もいない（NPC だけの）試合か。試合が無い・コートが無い時は FALSE */
+static BOOL IsMatchNpcOnly(void)
 {
-	int nInCourt = 0;
-	DWORD dwNow = timeGetTime ();
+	int anSide[2];
 
 	if ((g_Match.nState == SOCCERSTATE_IDLE) || (GetCourtMap () == NULL)) {
 		return FALSE;
 	}
-	CountHuman (GetCourtMap (), &nInCourt);
-	return (nInCourt == 0) && ((DWORD)(dwNow - g_Match.dwMatchStart) >= SoccerConfigTune (SOCCERTUNE_RESET_AFTER_SEC) * 1000);
+	return CountHumanSides (GetCourtMap (), anSide) == 0;
+}
+
+/* 受付に話しかけて試合を片付けられるか：試合中で、コートの床に人間が誰もいない（NPC だけの試合）なら、経過時間を待たずにすぐできる。
+   コートに人間がいる間はできない（人間の参加者の意思だけで止める。SoccerMatchCanEnd） */
+BOOL SoccerMatchCanReset(void)
+{
+	return IsMatchNpcOnly ();
+}
+
+/* 受付への「終了」「リセット」の発言で中断できるか：
+   コートに人間がいなければ、誰の発言でもすぐできる。コートに人間がいる間は、コートの床にいる人間（試合に参加している人）の発言だけ有効で、コート外の人の発言は効かない */
+BOOL SoccerMatchCanEnd(PCHARINFO pChar)
+{
+	if ((g_Match.nState == SOCCERSTATE_IDLE) || (GetCourtMap () == NULL)) {
+		return FALSE;
+	}
+	if (IsMatchNpcOnly ()) {
+		return TRUE;
+	}
+	return (pChar != NULL) && (pChar->byNpcType == NPCTYPE_INIT) && (pChar->byGameState >= GAMESTATE_MOVE) && (pChar->dwMapID == Court ().dwMapID) &&
+		SoccerInCourt ((int)pChar->dwX, (int)pChar->dwY);
 }
 
 /* 設定のチーム（2 件以上あればそれ。無ければ既定の 2 チーム） */
@@ -2744,12 +2763,12 @@ void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
 		strText = SoccerConfigText ("replyTooMany");
 		break;
 	case SOCCER_START_BUSY:
-		/* 試合が長く続いていて、コートに人間が誰もいなければ、リセット（強制終了して片付け）を受け付ける */
+		/* コートに人間が誰もいなければ（NPC だけの試合）、待たずにリセット（強制終了して片付け）を受け付ける */
 		if (SoccerMatchCanReset ()) {
 			ForceEnd (SOCCER_FORCED_RESET, NULL);
 			strText = "試合を片付けました。もう一度話しかけると、新しい試合を始められます。";
 		} else if (CountHuman (GetCourtMap (), &nInCourt) > 0 && nInCourt > 0) {
-			strText = "いまは試合中です。コートに人がいなくなって、しばらくすると片付けられます。";
+			strText = "いまは試合中です。コートの人が「" + SoccerConfigText ("cmdEnd") + "」と話すと中断できます。";
 		} else {
 			strText = "いまは試合中です。終わるまで待ってください。";
 		}
@@ -3041,8 +3060,8 @@ BOOL SoccerReceptionHear(PCHARINFO pChar, const char *pszSpeech)
 	case SOCCERCMD_END:
 		if (g_Match.nState == SOCCERSTATE_IDLE) {
 			strReply = SoccerConfigTextF ("replyIdle", mapVar);
-		} else if (SoccerMatchCanReset ()) {
-			ForceEnd (SOCCER_FORCED_RESET, NULL);					/* 受付に話しかけてのリセットと同じ条件（コートに人がいない・一定時間続いている） */
+		} else if (SoccerMatchCanEnd (pChar)) {
+			ForceEnd (SOCCER_FORCED_RESET, NULL);					/* NPC だけの試合は誰の発言でもすぐ・人間がいる試合はコートの上の人間の発言だけ */
 			strReply = SoccerConfigTextF ("replyEnd", mapVar);
 		} else {
 			strReply = SoccerConfigTextF ("replyEndNg", mapVar);

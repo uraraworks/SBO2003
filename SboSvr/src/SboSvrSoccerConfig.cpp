@@ -97,7 +97,7 @@ const TextDef s_aTextDef[] = {
 	{"replyBusy",		"いまは試合中です。",										SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyStartFail",	"いまは試合を始められません。コートに人がいないか確かめてください。", SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyEnd",		"試合を中断しました。",										SOCCERCFG_TEXT_SENT_MAX, false},
-	{"replyEndNg",		"いまは中断できません。コートに人がいなくなって、しばらくすると中断できます。", SOCCERCFG_TEXT_SENT_MAX, false},
+	{"replyEndNg",		"いまは中断できません。試合に出ている人（コートにいる人）が「{cmdEnd}」と話すと中断できます。", SOCCERCFG_TEXT_SENT_MAX, false},
 	{"talkExplain",		"近く（{range}マス以内）で話すと、私が聞き取ります。@1「（チーム名）{cmdTactic}（作戦名）」で作戦を変え、「（チーム名）{cmdSheet}（指示書名）」で自分や公開された指示書に変え、「{cmdStart}」で試合開始、「{cmdEnd}」「{cmdReset}」で中断します。@1チーム：{teams}@1作戦：{tactics}", SOCCERCFG_TEXT_LONG_MAX, false},
 	{"greetPlayer",		"よろしくお願いします",									SOCCERCFG_TEXT_SENT_MAX, false},
 	{"greetEnd",		"ありがとうございました",									SOCCERCFG_TEXT_SENT_MAX, false},

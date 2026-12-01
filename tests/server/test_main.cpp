@@ -850,6 +850,8 @@ static void TestSoccerAddHuman(TestSoccerEnv &E, int x, int y)
 	E.pHuman = TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, x, y);
 }
 
+static void TestSoccerKillHuman(PCHARINFO p);
+
 static void TestSoccerDelHuman(TestSoccerEnv &E)
 {
 	if (E.pHuman) {
@@ -1815,11 +1817,14 @@ static void TestSoccerReception(TestSoccerEnv &E)
 			bOther, TestSoccerSpeech(pNpc).empty());
 		if (!bBusy || strBusy != "いまは試合中です。" || !bTacticB || strTacticB != "あおの作戦を押し継ぎ型に変えました。" || !bTacticA || nTacticB != 1 || nTacticA != 2 ||
 			!bNone || strNone.find("ほげという作戦はありません") == std::string::npos || bOther || !TestSoccerSpeech(pNpc).empty()) abort();
-		/* 中断：始まって間もない間は受け付けない（受付に話しかけてのリセットと同じ条件） */
+		/* 中断：コートの床に人間がいる間は、コート外の人の発言では中断できない（以前は「始まって間もない間は断る」だったが、今は人間の有無で決まる。
+		   コートに人間がいない試合の即中断は TestSoccerRealSafety で確かめる） */
 		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
+		PCHARINFO pOnCourt = TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, 35, 65);
 		BOOL bEarly = SoccerReceptionHear(E.pHuman, "おしまい");
 		std::string strEarly = TestSoccerSpeech(pNpc);
 		int nStateEarly = SoccerMatchGetState();
+		TestSoccerKillHuman(pOnCourt);
 		/* あいさつ：GREET に入ると、受付がコイントスの結果を言い、選手が全員あいさつする */
 		SAFE_DELETE_ARRAY(pNpc->pszSpeech);
 		int nTick = 0;
@@ -1831,7 +1836,7 @@ static void TestSoccerReception(TestSoccerEnv &E)
 		PCHARINFO p00 = SoccerMatchGetPlayer(0, 0), p12 = SoccerMatchGetPlayer(1, 2);
 		printf("soccerhear greet ticks=%d state=%d toss=[%s] p00=[%s] p12=[%s]\n", nTick, SoccerMatchGetState(), TestSoccerSpeech(pNpc).c_str(), TestSoccerSpeech(p00).c_str(), TestSoccerSpeech(p12).c_str());
 		if (SoccerMatchGetState() != SOCCERSTATE_GREET || strTossNow != "うらが出ました。あおから" || TestSoccerSpeech(pNpc) != "うらが出ました。あおから" || TestSoccerSpeech(p00) != "あか、いきます！" || TestSoccerSpeech(p12) != "あお、いきます！") abort();
-		/* 経過 30 秒を超えると、コートに人がいなければ中断できる */
+		/* コートの人間がいなくなった試合は、経過時間に関係なく中断できる（ここでは 30 秒を過ぎている） */
 		for (nTick = 0; nTick < 70; nTick ++) TestSoccerTick(500);
 		int nStateLate = SoccerMatchGetState();
 		BOOL bLate = SoccerReceptionHear(E.pHuman, "リセット");		/* cmdReset は変えていないので、既定の語のまま使える */
@@ -3524,7 +3529,8 @@ static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1,
 		TestSoccerRealEnd(R);
 	}
 
-	/* ③ 受付に話してリセット：resetAfterSec 30 より前は断り・コートに人がいる間は断り・コートに人がいなくて 30 秒たてば片付く */
+	/* ③ 受付に話してリセット：コートに人がいなければ（NPC だけの試合は）resetAfterSec 30 を待たず 5 秒でもすぐ片付く（以前は 30 秒たつまで断っていた）・
+	      片付いたあと新しく始めた試合は、コートに人がいる間は断り・人がいなくなればすぐ片付く */
 	{
 		TestSoccerRealEnv R;
 		TestSoccerRealBegin(R, 34, 61);
@@ -3534,7 +3540,8 @@ static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1,
 		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
 		for (int k = 0; k < 10; k ++) TestSoccerTick(500);
 		SoccerReceptionTalk(R.E.pHuman, R.pReception);
-		int nEarly = (SoccerMatchGetState() != SOCCERSTATE_IDLE);			/* まだ 30 秒たっていない */
+		int nEarly = (SoccerMatchGetState() == SOCCERSTATE_IDLE);			/* まだ 30 秒たっていないが、NPC だけなのですぐ片付く */
+		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
 		for (int k = 0; k < 70; k ++) TestSoccerTick(500);
 		R.E.pHuman->dwX = 35; R.E.pHuman->dwY = 65;						/* コートの床に人がいる */
 		SoccerReceptionTalk(R.E.pHuman, R.pReception);
@@ -3543,13 +3550,110 @@ static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1,
 		int nCan = SoccerMatchCanReset();
 		SoccerReceptionTalk(R.E.pHuman, R.pReception);
 		int nOK = TestSoccerRealClean(R, nSaveEnv);
-		printf("real safety reset early-refused=%d in-court-refused=%d can=%d forced=%d clean=%d\n", nEarly, nInCourt, nCan, SoccerMatchGetLastForcedEnd(), nOK);
+		printf("real safety reset early-reset=%d in-court-refused=%d can=%d forced=%d clean=%d\n", nEarly, nInCourt, nCan, SoccerMatchGetLastForcedEnd(), nOK);
 		if (s_bRealStrict && (!nEarly || !nInCourt || !nCan || SoccerMatchGetLastForcedEnd() != SOCCER_FORCED_RESET || !nOK)) abort();
 		/* リセットのあと、新しい試合を始められる */
 		int nRestart = SoccerMatchStart(T0, T1);
 		printf("real safety reset restart=%d\n", nRestart);
 		if (s_bRealStrict && nRestart != SOCCER_START_OK) abort();
 		SoccerMatchAbort();
+		TestSoccerTuneClear(&aTest);
+		TestSoccerRealEnd(R);
+	}
+
+	/* ④ 中断の条件（受付への「終了」「リセット」・受付に話しかける）：
+	      コートに人間がいない（NPC だけの）試合は、resetAfterSec（既定 180 秒）を待たずにすぐ中断できる。
+	      コートに人間がいる試合は、コートの上の人間の発言だけ有効で、コート外の人の発言・話しかけでは、いつまでたっても中断できない */
+	{
+		TestSoccerRealEnv R;
+		TestSoccerRealBegin(R, 34, 61);
+		TestSoccerAddHuman(R.E, 46, 70);
+		nSaveEnv = TestSoccerCountSave();
+		TestSoccerTuneSet("\"restartMax\":99,\"matchExtraSec\":3000", &aTest);			/* resetAfterSec は既定（180 秒）のまま */
+		PCHARINFO pHuman = R.E.pHuman, pReception = R.pReception;
+		/* 受付の近く（聞き取りの距離内）で、コートの外の 1 マス（話す人の立ち位置） */
+		int nOutX = -1, nOutY = -1;
+		for (int dy = -4; dy <= 4 && nOutX < 0; dy ++) for (int dx = -4; dx <= 4 && nOutX < 0; dx ++) {
+			if (dx == 0 && dy == 0) continue;
+			if (!SoccerInCourt((int)pReception->dwX + dx, (int)pReception->dwY + dy)) { nOutX = (int)pReception->dwX + dx; nOutY = (int)pReception->dwY + dy; }
+		}
+		if (nOutX < 0) abort();
+		pHuman->dwX = (DWORD)nOutX; pHuman->dwY = (DWORD)nOutY;
+
+		/* a) NPC だけの試合：始まって 5 秒で「終了」（resetAfterSec の 180 秒より前）。以前は「いまは中断できません」になって試合が続いた */
+		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
+		for (int k = 0; k < 10; k ++) TestSoccerTick(500);
+		SAFE_DELETE_ARRAY(pReception->pszSpeech);
+		int nCanA = SoccerMatchCanReset();
+		BOOL bEndA = SoccerReceptionHear(pHuman, "終了");
+		int nIdleA = (SoccerMatchGetState() == SOCCERSTATE_IDLE);
+		std::string strA = TestSoccerSpeech(pReception);
+		int nOkA = TestSoccerRealClean(R, nSaveEnv);
+		printf("real safety end npc-only after=5s resetAfterSec=%u heard=%d can=%d idle=%d forced=%d reply=[%s] clean=%d\n", (unsigned)SoccerConfigTune(SOCCERTUNE_RESET_AFTER_SEC), bEndA, nCanA, nIdleA, SoccerMatchGetLastForcedEnd(), strA.c_str(), nOkA);
+		if (s_bRealStrict && (!bEndA || !nCanA || !nIdleA || SoccerMatchGetLastForcedEnd() != SOCCER_FORCED_RESET || strA != "試合を中断しました。" || !nOkA)) abort();
+		/* 中断のあと、新しい試合を始められる。「リセット」でも同じ */
+		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
+		for (int k = 0; k < 10; k ++) TestSoccerTick(500);
+		BOOL bResetB = SoccerReceptionHear(pHuman, "リセット");
+		int nOkB = TestSoccerRealClean(R, nSaveEnv);
+		printf("real safety end npc-only reset-word heard=%d idle=%d clean=%d\n", bResetB, SoccerMatchGetState() == SOCCERSTATE_IDLE, nOkB);
+		if (s_bRealStrict && (!bResetB || !nOkB)) abort();
+		/* NPC だけの試合で、受付に話しかけても（始まって 5 秒で）すぐ片付く */
+		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
+		for (int k = 0; k < 10; k ++) TestSoccerTick(500);
+		SoccerReceptionTalk(pHuman, pReception);
+		std::string strTalk = SoccerReceptionGetLastTalk();
+		int nOkC = TestSoccerRealClean(R, nSaveEnv);
+		printf("real safety end npc-only talk idle=%d clean=%d msg=%d\n", SoccerMatchGetState() == SOCCERSTATE_IDLE, nOkC, strTalk.find("試合を片付けました") != std::string::npos);
+		if (s_bRealStrict && (!nOkC || strTalk.find("試合を片付けました") == std::string::npos)) abort();
+
+		/* b) コートに人間がいる試合：コート外の人の「終了」「リセット」・話しかけは、180 秒を過ぎても効かない */
+		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
+		for (int k = 0; k < 10; k ++) TestSoccerTick(500);
+		PCHARINFO pPlayer = TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, 35, 65);		/* コートの床にいる人（試合に出ている人） */
+		SAFE_DELETE_ARRAY(pReception->pszSpeech);
+		BOOL bEarlyOut = SoccerReceptionHear(pHuman, "終了");
+		std::string strOut = TestSoccerSpeech(pReception);
+		int nRunEarly = (SoccerMatchGetState() != SOCCERSTATE_IDLE);
+		for (int k = 0; k < 400; k ++) TestSoccerTick(500);									/* 200 秒（resetAfterSec の 180 秒を過ぎる） */
+		int nStillRun = (SoccerMatchGetState() != SOCCERSTATE_IDLE);
+		BOOL bLateOut = SoccerReceptionHear(pHuman, "リセット");
+		int nRunLate = (SoccerMatchGetState() != SOCCERSTATE_IDLE);
+		int nCanHuman = SoccerMatchCanReset();
+		SoccerReceptionTalk(pHuman, pReception);
+		int nRunTalk = (SoccerMatchGetState() != SOCCERSTATE_IDLE);
+		std::string strTalkNg = SoccerReceptionGetLastTalk();
+		printf("real safety end human-in-court outside early heard=%d run=%d[%s] after200s run=%d late heard=%d run=%d can=%d talk run=%d\n", bEarlyOut, nRunEarly, strOut.c_str(), nStillRun, bLateOut, nRunLate, nCanHuman, nRunTalk);
+		if (s_bRealStrict && (!bEarlyOut || !nRunEarly || strOut.find("いまは中断できません") == std::string::npos || !nStillRun || !bLateOut || !nRunLate || nCanHuman || !nRunTalk ||
+			strTalkNg.find("いまは試合中です") == std::string::npos)) abort();
+
+		/* c) コートの上の人間が「終了」と言えば、始まって間もなくても（今は 200 秒たっているが、別の試合でも）すぐ中断できる */
+		SoccerMatchAbort();
+		if (SoccerMatchStartPractice(T0, T1) != SOCCER_START_OK) abort();
+		/* 床に人がいる状態で始まるので練習試合（人間の側に人間の選手が入る） */
+		for (int k = 0; k < 6; k ++) TestSoccerTick(500);
+		SAFE_DELETE_ARRAY(pReception->pszSpeech);
+		BOOL bIn = SoccerReceptionHear(pPlayer, "終了");
+		int nIdleIn = (SoccerMatchGetState() == SOCCERSTATE_IDLE);
+		std::string strIn = TestSoccerSpeech(pReception);
+		TestSoccerKillHuman(pPlayer);
+		int nOkIn = TestSoccerRealClean(R, nSaveEnv);
+		printf("real safety end human-in-court inside heard=%d idle=%d forced=%d reply=[%s] clean=%d\n", bIn, nIdleIn, SoccerMatchGetLastForcedEnd(), strIn.c_str(), nOkIn);
+		if (s_bRealStrict && (!bIn || !nIdleIn || SoccerMatchGetLastForcedEnd() != SOCCER_FORCED_RESET || strIn != "試合を中断しました。" || !nOkIn)) abort();
+
+		/* d) 人間がコートから出ていれば、コート外の人でもすぐ中断できる（NPC だけと同じ） */
+		pPlayer = TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, 35, 65);
+		if (SoccerMatchStartPractice(T0, T1) != SOCCER_START_OK) abort();
+		for (int k = 0; k < 6; k ++) TestSoccerTick(500);
+		BOOL bOutIn = SoccerReceptionHear(pHuman, "終了");
+		int nRunOutIn = (SoccerMatchGetState() != SOCCERSTATE_IDLE);
+		pPlayer->dwX = 46; pPlayer->dwY = 70;												/* コートの外へ出た */
+		BOOL bOutGone = SoccerReceptionHear(pHuman, "終了");
+		int nIdleGone = (SoccerMatchGetState() == SOCCERSTATE_IDLE);
+		TestSoccerKillHuman(pPlayer);
+		int nOkGone = TestSoccerRealClean(R, nSaveEnv);
+		printf("real safety end human-left heard-before=%d run=%d heard-after=%d idle=%d clean=%d\n", bOutIn, nRunOutIn, bOutGone, nIdleGone, nOkGone);
+		if (s_bRealStrict && (!bOutIn || !nRunOutIn || !bOutGone || !nIdleGone || !nOkGone)) abort();
 		TestSoccerTuneClear(&aTest);
 		TestSoccerRealEnd(R);
 	}

@@ -23,7 +23,7 @@
  *   受付は近く（rules.hearRange マス以内）の人間の通常の発言も聞き取り（SoccerReceptionHear）、コマンド語（作戦切替・開始・中断）に一致したら実行して返事を発言する。語・返事・説明・あいさつ・コイントスの文は設定の texts（SboSvrSoccerConfig.h）。
  *   SoccerMatchStart はコートに人間のプレイヤーがいる間は始めない。受付からの開始（SoccerMatchStartPractice）は、人間がいれば練習試合（下の「練習試合」）。試合中にマップから人がいなくなったら、すぐ片付ける。
  *   選手はほかの選手・人間と重なれる（受付・得点板・ボールなどの NPC と壁は障害物）。ボールが狭い範囲から出ない「膠着」は、片方が押し手を引き、もう片方が横へ逃がす。
- *   終わらない試合の安全装置：試合全体の時間の上限・ゴール無しの仕切り直しの連続・受付でのリセット（SoccerMatchCanReset）。どれも片付けて待機へ戻す。数値は設定の rules の調整値。
+ *   終わらない試合の安全装置：試合全体の時間の上限・ゴール無しの仕切り直しの連続・受付での中断（SoccerMatchCanReset・SoccerMatchCanEnd）。どれも片付けて待機へ戻す。数値は設定の rules の調整値。
  */
 
 #pragma once
@@ -131,7 +131,7 @@ enum {
 	SOCCERCMD_NONE = 0,											/* コマンドではない */
 	SOCCERCMD_TACTIC,											/* 「<チーム名>作戦<作戦名>」：そのチームの作戦を切り替える（試合中だけ） */
 	SOCCERCMD_START,											/* 「試合」「<チーム名>試合」：試合を始める（試合が無い時だけ。チーム名ありはそのチームを左に） */
-	SOCCERCMD_END,												/* 「終了」「リセット」：試合を中断する（受付に話しかけてのリセットと同じ条件） */
+	SOCCERCMD_END,												/* 「終了」「リセット」：試合を中断する（NPC だけの試合は誰の発言でもすぐ・人間がいる試合はコートの上の人間の発言だけ） */
 	SOCCERCMD_SHEET,											/* 「<チーム名>指示書<名前>」：そのチームの作戦をプレイヤーの指示書（SboSvrSoccerConfig.h の SoccerSheet）か基本の作戦の名前に切り替える（試合中だけ。strTactic が名前） */
 	SOCCERCMD_REGISTER											/* 「指示書登録」（コマンド語 cmdRegister。チーム名なし）：話した人のクライアントに、指示書の登録ページ（ゲーム内のポップアップ）を開かせる（試合中でも試合が無くても） */
 };
@@ -179,7 +179,8 @@ extern int  SoccerMatchGetActCount(int nTeam, int nAct);							/* 作戦で採�
 extern int  SoccerMatchGetStalemateCount(void);									/* 膠着とみなした回数（試合の間の合計） */
 extern int  SoccerMatchGetRestartRun(void);										/* ゴール無しで連続して仕切り直した回数 */
 extern int  SoccerMatchGetLastForcedEnd(void);									/* 最後の強制終了の理由（SOCCER_FORCED_*。始めると 0 に戻る） */
-extern BOOL SoccerMatchCanReset(void);											/* 受付に話してリセットできる状態か（試合中・コートに人間がいない・試合が resetAfterSec 以上続いている） */
+extern BOOL SoccerMatchCanReset(void);											/* 受付に話してリセットできる状態か（試合中・コートに人間がいない。経過時間は待たない） */
+extern BOOL SoccerMatchCanEnd(PCHARINFO pChar);									/* pChar の「終了」「リセット」の発言で中断できるか（コートに人間がいなければ誰でも・いればコートの床にいる人間だけ） */
 extern void SoccerMatchSetCoinFix(int nCoin);									/* コイントスの目を決め打つ（-1=ほんとうに投げる・0=表・1=裏） */
 extern std::string SoccerReceptionGetLastTalk(void);							/* 受付が最後に話しかけた人へ送った台詞（説明＋結果） */
 extern BOOL SoccerMatchIsPractice(void);										/* 今の試合は練習試合か（始める時にコートに人間がいた） */

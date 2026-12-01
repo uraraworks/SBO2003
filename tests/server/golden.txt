@@ -438,7 +438,7 @@ soccerhear start heard=1 state=1 reply=キックオフしますよ！ coin=1 kic
 soccerhear register-in-match heard=1 count=1->2 state=1 reply=指示書の登録ページを開きます。
 soccerhear in-match busy=1[いまは試合中です。] tactic-b=1[あおの作戦を押し継ぎ型に変えました。] tactic-a=1 tactics=2/1 none=1[あかにはほげという作戦はありません。（押し継ぎ型・守り重視型）] other-team=0 silent=1
 soccerhear greet ticks=27 state=2 toss=[うらが出ました。あおから] p00=[あか、いきます！] p12=[あお、いきます！]
-soccerhear end early=1[いまは中断できません。コートに人がいなくなって、しばらくすると中断できます。] state=1 late=1 state-before=9 reply=[試合を中断しました。] state-after=0 forced=3
+soccerhear end early=1[いまは中断できません。試合に出ている人（コートにいる人）が「おしまい」と話すと中断できます。] state=1 late=1 state-before=9 reply=[試合を中断しました。] state-after=0 forced=3
 soccerhear end-idle reply=いまは試合中ではありません。
 soccerhear start-team heard=1 teams=あお/あか coin=0 kickoff=0
 soccerhear toss-heads toss=[おもてが出ました。あおから]
@@ -629,8 +629,14 @@ real sample cleanup tactics=2 t3=0
 real tune default=1 set=1 refused=1 json=1 back=1
 real safety total-time ticks=120 forced=1 clean=1
 real safety restarts ticks=101 forced=2 run-max=2 clean=1
-real safety reset early-refused=1 in-court-refused=1 can=1 forced=3 clean=1
+real safety reset early-reset=1 in-court-refused=1 can=1 forced=3 clean=1
 real safety reset restart=0
+real safety end npc-only after=5s resetAfterSec=180 heard=1 can=1 idle=1 forced=3 reply=[試合を中断しました。] clean=1
+real safety end npc-only reset-word heard=1 idle=1 clean=1
+real safety end npc-only talk idle=1 clean=1 msg=1
+real safety end human-in-court outside early heard=1 run=1[いまは中断できません。試合に出ている人（コートにいる人）が「終了」と話すと中断できます。] after200s run=1 late heard=1 run=1 can=0 talk run=1
+real safety end human-in-court inside heard=1 idle=1 forced=3 reply=[試合を中断しました。] clean=1
+real safety end human-left heard-before=1 run=1 heard-after=1 idle=1 clean=1
 == SOCCER NEW (push-back / greet jitter / balloon / follow) ==
 new validate ng=32 of 32 ballReturnSec-kept=20
 new rules min-ok=1 default-ok=1
@@ -643,7 +649,7 @@ new balloon loaded=1 cheer=25 sad=26
 new balloon zero=0/0 other=34/26
 new return off pushed=0 warp=0 ball-warp=1 back-to-play=1
 new return timeout pushed=0 warp=1 ball-warp=1 back-to-play=1
-new greet jitter=default all-spoke=1 distinct=5 span-ms=900 max<=1
+new greet jitter=default all-spoke=1 distinct=5 span-ms=1000 max<=1
 new greet jitter=0 all-spoke=1 distinct=1 span-ms=0 max<=1
 new all-move tactics=1/2 min-moves>=5=1 (35 40 11 / 30 15 15) state=0
 new all-move tactics=2/1 min-moves>=5=1 (39 15 19 / 41 47 15) state=0
@@ -691,7 +697,7 @@ board abort mid-walk away=1 state=0 board=0,0 (before-abort=0) reception=34,61 b
 sim run ok=1 finished=1 score=[1,5] arrays=289 events=1
 sim determinism same=1 other-seed-differs=1
 sim untouched idle=1 chars=1 maps=1
-sim during-match start=0 state-before=11 same=1 record-same-as-idle=1 state-after-ticks=3
+sim during-match start=0 state-before=11 same=1 record-same-as-idle=1 state-after-ticks=9
 sim cap capped=1 limit60=1 finished=1 long-not-capped=1 limit300=1
 sim same-sheet ok=1 players=6
 sim script ok=1 error=1 untouched=1 no-base=1 bad-seed=1 garbage=1
