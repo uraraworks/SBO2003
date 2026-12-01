@@ -10320,6 +10320,7 @@ void RecvDataProcSUBGAMEINFO(PBYTE pData, DWORD dwDataSize)
 			pInfo->byX = pInfoRecv->byX;
 			pInfo->byY = pInfoRecv->byY;
 			pInfo->byMaxCount = pInfoRecv->byMaxCount;
+			pInfo->byLandLaps = pInfoRecv->byLandLaps;
 			pTmp = (PBYTE)(pInfoRecv + 1);
 
 			pInfo->aEventInfo.RemoveAll ();
@@ -13626,7 +13627,10 @@ void RecvDataProcSubGameSUGOROKU_JOINMODE(PBYTE pData, DWORD dwDataSize)
 	if (byMode == 0) {
 		CharTargetCancelPC (pChar);
 		/* 開始地点へ飛ばす */
-		SendCmdFADEINOUT (pChar->pID, 0);
+		/* 土地取りは暗転しない（盤の絵と帯が一瞬消えるため。同じマップの中の移動なので、そのままスタートのコマへ移る） */
+		if (pSugoroku->byRule != SUBGAME_SUGOROKU_RULE_LAND) {
+			SendCmdFADEINOUT (pChar->pID, 0);
+		}
 		pChar->byDirection = pSugoroku->aPlayerInfo[nNo].byDirection;
 		pChar->byDirectionBack2 = pChar->byDirection;
 		pChar->byDirectionBack = pChar->byDirection;
@@ -13638,7 +13642,9 @@ void RecvDataProcSubGameSUGOROKU_JOINMODE(PBYTE pData, DWORD dwDataSize)
 		pChar->dwYBack = pChar->dwY;
 		SendCmdCHARINFO (pChar->pID, -1);
 		SendCmdCHARPOS (pChar->pID, pChar->dwTblID, 1, 2);
-		SendCmdFADEINOUT (pChar->pID, 1);
+		if (pSugoroku->byRule != SUBGAME_SUGOROKU_RULE_LAND) {
+			SendCmdFADEINOUT (pChar->pID, 1);
+		}
 	}
 	SendCmdSUBSTATUS (pChar->dwTblID);
 
@@ -13665,12 +13671,11 @@ void RecvDataProcSubGameSUGOROKU_JOINMODE(PBYTE pData, DWORD dwDataSize)
 			nCpuNow = 0;
 		}
 		if (nCpuNow > 0) {
-			wsprintf (szTmp, "CPU%d人が加わるので、募集を待たずにすぐ開始します。", nCpuNow);
+			wsprintf (szTmp, "CPU%d人が加わるので、すぐ開始します。（人間%d人・CPU%d人）", nCpuNow, nHumanNow, nCpuNow);
 		} else {
-			wsprintf (szTmp, "%d人そろったので、募集を打ち切ってすぐ開始します。", nHumanNow);
+			wsprintf (szTmp, "%d人そろったので、すぐ開始します。", nHumanNow);
 		}
 		SubSugoroku_Msg (pSugoroku, szTmp);
-		SubSugoroku_Msg (pSugoroku, "ゲーム開始します。");
 		SubSugoroku_BeginGame (pSugoroku);
 		wsprintf (szMsg, "参加を受け付けました。ゲームを開始します。");
 	} else if (pSugoroku->byRule == SUBGAME_SUGOROKU_RULE_LAND) {

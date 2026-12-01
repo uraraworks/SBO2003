@@ -9,6 +9,7 @@
 #include "../Glbldata.h"
 #include "../SboCliSendCmd.h"
 #include "../../../common/PinballInfo.h"
+#include "AdminDlgEtcSubGameEditPinballBoard.h"
 
 /* ========================================================================= */
 /* グローバル変数定義														 */
@@ -24,6 +25,7 @@ void CloseDlgEtcSubGameEditPinball(void);										/* ダイアログ終了(サ�
 void GetDataDlgEtcSubGameEditPinball(void);										/* 入力データを取得(サブゲーム情報(ピンボール)) */
 static LRESULT CALLBACK DlgProc(HWND, UINT, WPARAM, LPARAM);					/* ダイアログ処理 */
 static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam);				/* メッセージハンドラ(WM_INITDIALOG) */
+static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify);		/* メッセージハンドラ(WM_COMMAND) */
 static int GetNum(int nID);														/* 入力欄の数を取得 */
 static void SetNum(HWND hWnd, int nID, int nNum);								/* 入力欄に数を設定 */
 
@@ -54,6 +56,7 @@ void ShowDlgEtcSubGameEditPinball(HWND hWndParent)
 /* ========================================================================= */
 void CloseDlgEtcSubGameEditPinball(void)
 {
+	CloseDlgEtcSubGameEditPinballBoard ();							/* 盤の配置の編集が開いていれば、編集内容を捨てて閉じる */
 	DestroyWindow (s_hWndDlg);
 	s_hWndDlg = NULL;
 	s_hWndParent = NULL;
@@ -125,11 +128,27 @@ static LRESULT CALLBACK DlgProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 {
     switch (msg) {
 	HANDLE_MSG (hWnd, WM_INITDIALOG, OnInitDialog);
+	HANDLE_MSG (hWnd, WM_COMMAND, OnCommand);
 
 	default:
 		return 0;
 	}
 	return 1;
+}
+
+/* ========================================================================= */
+/* 関数名：OnCommand														 */
+/* 内容：メッセージハンドラ(WM_COMMAND)										 */
+/*       「盤の配置を編集…」で、盤の配置の編集ダイアログを開く				 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
+{
+	switch (nID) {
+	case IDC_PB_BOARDEDIT:
+		ShowDlgEtcSubGameEditPinballBoard (g_hWndAdmin);
+		break;
+	}
 }
 
 /* ========================================================================= */

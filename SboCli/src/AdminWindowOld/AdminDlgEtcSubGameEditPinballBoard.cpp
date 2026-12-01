@@ -1,0 +1,1308 @@
+/* Copyright(C)URARA-works 2026 */
+/* ========================================================================= */
+/* 概要：		盤の配置の編集ダイアログ処理実装ファイル					 */
+/* ファイル名：	AdminDlgEtcSubGameEditPinballBoard.cpp						 */
+/* 作成日：		2026/12/01													 */
+/* ========================================================================= */
+/*
+ * サブゲーム情報(ピンボール)の「盤の配置を編集…」から開く小窓。リソースは IDD_ETC_SUBGAME_EDIT_PINBALL_BOARD。
+ * 盤（設計座標 160×448 ドット）を 1 倍で描き、バンパー（9）・ターゲット（6）・狙い的（2）・ランプの入口（2）・ランプの出口（2）を
+ * マウスとキーボードで動かす。物理（重力・反発など）は触らない（数値欄・データ API のまま）。
+ *
+ *   ・盤は自前のウィンドウクラス（SboPinballBoardView）の子ウィンドウに描く。1 枚の DIB（CImg32）に描いてから転送する。
+ *     縦は盤より窓が小さいので、右の縦スクロールバー・ホイールでスクロールする（開いた時は下の窓＝フリッパー側）。
+ *   ・クリックで部品を選ぶ（重なる時は小さい物・あとから描く物を優先）。ドラッグで移動（刻みは既定 2 ドット、Ctrl で 1 ドット）。
+ *     横線（ターゲット・狙い的・ランプの入口）は全体が動く。選んでいる横線の端をつかむと長さが変わる。
+ *   ・カーソルキーで 1 ドット、Shift で 8 ドット。横線は Ctrl+←→ で右端だけ動かす（長さを変える）。
+ *   ・範囲は common/Pinball.h の PB_SH_*（PinballShape::Clamp と同じ）に収める。
+ *   ・すき間が狭い部品は common/PinballGap.h で調べて赤く描く（警告だけ。保存はできる）。
+ *   ・「OK」で g_pSubGameInfo->pInfo の配置の欄（バンパー・ターゲット・狙い的・ランプ）だけに書き戻す。
+ *     物理の欄や親ダイアログの数値欄は触らない（親の OK で GetDataDlgEtcSubGameEditPinball が数値欄を取り込んで丸める時も、配置はそのまま）。
+ *     サーバーへ送るのは親ダイアログの OK。「キャンセル」は何も変えずに閉じる。
+ *
+ * ブラウザ版（W32 互換層）での注意：
+ *   ・SetCapture は使わない（互換層ではゲーム画面のマウスがこの窓へ回ってしまう）。ドラッグは WM_MOUSEMOVE の MK_LBUTTON で続きを見る。
+ *   ・小窓の中のキー入力は、WS_TABSTOP の付いた自前ウィンドウにだけ WM_KEYDOWN で届く（web/w32_popup_js.inc）。
+ *     Shift・Ctrl の状態はマウスの wParam（MK_SHIFT・MK_CONTROL）と、WM_KEYDOWN/UP の VK_SHIFT・VK_CONTROL で自分で覚える。
+ */
+#include "stdafx.h"
+#include "../../resource.h"
+#include "../Glbldata.h"
+#include "../../../common/PinballInfo.h"
+#include "../../../common/PinballGap.h"
+#include "AdminDlgEtcSubGameEditPinballBoard.h"
+
+/* ========================================================================= */
+/* 定数・構造体の定義														 */
+/* ========================================================================= */
+#ifndef DLGC_WANTARROWS
+#define DLGC_WANTARROWS		0x0001
+#endif
+#ifndef DLGC_WANTCHARS
+#define DLGC_WANTCHARS		0x0080
+#endif
+
+#define PBB_WNDNAME			"SboPinballBoardView"				/* 盤のウィンドウクラス名 */
+#define PBB_MARGIN			(8)									/* 盤の左右の余白(ドット)。盤の端まで動かしやすいように */
+#define PBB_VIEW_W			(PB_W + PBB_MARGIN * 2)				/* 盤の窓の幅 */
+#define PBB_LINE_STEP		(16)								/* スクロールバーの矢印 1 回・ホイール 1 目盛りの 1/3 */
+#define PBB_MIN_LEN			(4)									/* ドラッグで縮められる横線の最短(ドット) */
+#define PBB_DRAG_STEP		(2)									/* ドラッグの刻み(ドット)。Ctrl で 1 */
+#define PBB_KEY_STEP		(1)									/* カーソルキーの刻み。Shift で 8 */
+#define PBB_KEY_STEP_BIG	(8)
+
+enum {
+	PBB_KIND_BUMPER = 0,		/* バンパー（丸） */
+	PBB_KIND_TARGET,			/* ターゲット（横線） */
+	PBB_KIND_AIM,				/* 狙い的（横線） */
+	PBB_KIND_RAMPIN,			/* ランプの入口（横線） */
+	PBB_KIND_RAMPOUT,			/* ランプの出口（印） */
+};
+#define PBB_PARTS			(PB_SHAPE_BUMPERS + PB_SHAPE_TARGETS + PB_SHAPE_AIMS + PB_SHAPE_RAMPS * 2)	/* 部品の数（21） */
+
+enum {
+	PBB_DRAG_NONE = 0,
+	PBB_DRAG_WHOLE,				/* 全体を動かす */
+	PBB_DRAG_END1,				/* 横線の左端 */
+	PBB_DRAG_END2,				/* 横線の右端 */
+};
+
+typedef struct _PBB_PART {
+	int		nKind;				/* PBB_KIND_* */
+	int		nNo;				/* 種類の中の番号 */
+} PBB_PART;
+
+/* ========================================================================= */
+/* グローバル変数定義														 */
+/* ========================================================================= */
+static HWND s_hWndDlg = NULL;									/* ダイアログのウィンドウハンドル */
+static HWND s_hWndParent = NULL;								/* 親ウィンドウ */
+static HWND s_hWndBoard = NULL;									/* 盤のウィンドウ */
+static BOOL s_bRegistered = FALSE;								/* 盤のウィンドウクラスを登録した */
+static BOOL s_bLoading = FALSE;									/* 入力欄に入れている最中(変更通知を無視) */
+static PBB_PART s_aPart[PBB_PARTS];								/* 部品の一覧 */
+static PinballShape s_Shape;									/* 編集中の盤の形 */
+static PinballGapResult s_Gap;									/* すき間の検査の結果 */
+static int s_nSel = -1;											/* 選んでいる部品(無ければ -1) */
+static int s_nScroll = 0;										/* 盤の縦のスクロール位置(ドット) */
+static int s_nViewH = 0;										/* 盤の窓の高さ */
+static int s_nDrag = PBB_DRAG_NONE;								/* ドラッグ中の動き */
+static int s_nDragBx = 0, s_nDragBy = 0;						/* ドラッグを始めた盤の座標 */
+static int s_nOrgX1 = 0, s_nOrgX2 = 0, s_nOrgY = 0;				/* ドラッグを始めた時の部品の座標 */
+static BOOL s_bShift = FALSE, s_bCtrl = FALSE;					/* Shift・Ctrl を押している(キーの通知から覚える) */
+static LPBYTE s_pBits = NULL;									/* 描いている DIB のビット(下から上の 32bit) */
+static int s_nBitsW = 0, s_nBitsH = 0;							/* 描いている DIB の大きさ */
+
+/* ========================================================================= */
+/* 関数プロトタイプ宣言														 */
+/* ========================================================================= */
+void ShowDlgEtcSubGameEditPinballBoard(HWND hWndParent);						/* ダイアログ表示(盤の配置の編集) */
+void CloseDlgEtcSubGameEditPinballBoard(void);									/* ダイアログ終了(盤の配置の編集) */
+static LRESULT CALLBACK DlgProc(HWND, UINT, WPARAM, LPARAM);					/* ダイアログ処理 */
+static LRESULT CALLBACK BoardProc(HWND, UINT, WPARAM, LPARAM);					/* 盤のウィンドウの処理 */
+static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam);				/* メッセージハンドラ(WM_INITDIALOG) */
+static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify);		/* メッセージハンドラ(WM_COMMAND) */
+static void OnVScroll(HWND hWnd, HWND hWndCtl, UINT code, int pos);				/* メッセージハンドラ(WM_VSCROLL) */
+static void OnBoardPaint(HWND hWnd);											/* 盤の描画 */
+static void OnBoardMouse(UINT msg, WPARAM wParam, LPARAM lParam);				/* 盤のマウス */
+static void OnBoardKey(UINT msg, WPARAM wParam);								/* 盤のキー */
+static void DrawBoard(void);													/* DIB に盤を描く */
+static void DrawPart(int nPart, BOOL bSel);										/* 部品を描く */
+static void PutPix(int x, int y, COLORREF cl);									/* 点を打つ */
+static void BlendPix(int x, int y, COLORREF cl, int nAlpha);					/* 点を混ぜる(nAlpha は 0〜255) */
+static void DrawLine(int x1, int y1, int x2, int y2, COLORREF cl);				/* 線 */
+static void DrawRect(int x1, int y1, int x2, int y2, COLORREF cl);				/* 枠 */
+static void FillRectBlend(int x1, int y1, int x2, int y2, COLORREF cl, int nAlpha);	/* 塗りつぶし(混ぜる) */
+static void DrawCircle(int cx, int cy, int r, COLORREF cl, int nTop);			/* 円（nTop なら中心より上の半分だけ） */
+static void FillCircle(int cx, int cy, int r, COLORREF cl, int nAlpha);			/* 円の塗りつぶし(混ぜる) */
+static int *PartX1(int nPart);													/* 部品の x（横線は左端）へのポインタ */
+static int *PartX2(int nPart);													/* 横線の右端（横線でなければ NULL） */
+static int *PartY(int nPart);													/* 部品の y */
+static void PartRangeX(int nPart, int *pnMin, int *pnMax);						/* x の範囲 */
+static void PartName(int nPart, char *pszOut);									/* 部品の名前 */
+static COLORREF PartColor(int nPart);											/* 部品の色 */
+static int HitPart(int bx, int by);												/* 盤の座標にある部品(無ければ -1) */
+static int HitHandle(int nPart, int bx, int by);								/* 選んでいる横線の端をつかんだか(1=左端 2=右端 0=なし) */
+static void MoveWhole(int nPart, int nOrgX1, int nOrgX2, int nOrgY, int dx, int dy);	/* 全体を動かす(範囲に収める) */
+static void MoveEnd(int nPart, int nEnd, int nOrgX1, int nOrgX2, int dx);		/* 横線の端を動かす */
+static int Quantize(int nDelta, int nStep);										/* 刻みに丸める */
+static void SelectPart(int nPart, BOOL bScroll);								/* 部品を選ぶ */
+static void Renew(BOOL bEdits);													/* 変更の後始末(すき間・表示・再描画) */
+static void RenewTexts(void);													/* 画面下の名前・座標・警告 */
+static void LoadEdits(void);													/* 選んだ部品の座標を入力欄へ */
+static void ApplyEdits(void);													/* 入力欄の座標を選んだ部品へ */
+static BOOL GetNum(int nID, int *pnNum);										/* 入力欄の数(数でなければ FALSE) */
+static void SetNum(int nID, int nNum);											/* 入力欄に数を設定 */
+static void SetScroll(int nPos);												/* スクロール位置を決める */
+static void ScrollTo(int nTop, int nBottom);									/* 盤の nTop〜nBottom が見えるようにする */
+static void SetDefaultShape(void);												/* 配置を既定に戻す */
+static void WriteBack(PSUBGAME_PINBALLINFOSAVE pInfo);							/* 配置を書き戻す */
+
+/* ========================================================================= */
+/* 関数名：ShowDlgEtcSubGameEditPinballBoard								 */
+/* 内容：ダイアログ表示(盤の配置の編集)										 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+void ShowDlgEtcSubGameEditPinballBoard(HWND hWndParent)
+{
+	int i, n;
+	PSUBGAME_PINBALLINFOSAVE pInfo;
+
+	if (s_hWndDlg) {
+		SetForegroundWindow (s_hWndDlg);
+		return;
+	}
+	if (g_pSubGameInfo == NULL || g_pSubGameInfo->pInfo == NULL || g_pSubGameInfo->byType != SUBGAMEID_PINBALL) {
+		return;
+	}
+
+	/* 部品の一覧（バンパー → ターゲット → 狙い的 → ランプの入口 → ランプの出口） */
+	n = 0;
+	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) { s_aPart[n].nKind = PBB_KIND_BUMPER;	s_aPart[n].nNo = i; n ++; }
+	for (i = 0; i < PB_SHAPE_TARGETS; i ++) { s_aPart[n].nKind = PBB_KIND_TARGET;	s_aPart[n].nNo = i; n ++; }
+	for (i = 0; i < PB_SHAPE_AIMS; i ++)	{ s_aPart[n].nKind = PBB_KIND_AIM;		s_aPart[n].nNo = i; n ++; }
+	for (i = 0; i < PB_SHAPE_RAMPS; i ++)	{ s_aPart[n].nKind = PBB_KIND_RAMPIN;	s_aPart[n].nNo = i; n ++; }
+	for (i = 0; i < PB_SHAPE_RAMPS; i ++)	{ s_aPart[n].nKind = PBB_KIND_RAMPOUT;	s_aPart[n].nNo = i; n ++; }
+
+	/* 今のサブゲーム情報から盤の形を作る（範囲に丸めた値） */
+	pInfo = (PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo;
+	PinballInfoToShape (pInfo, &s_Shape);
+
+	s_hWndParent	= hWndParent;
+	s_nSel			= -1;
+	s_nDrag			= PBB_DRAG_NONE;
+	s_bShift		= FALSE;
+	s_bCtrl			= FALSE;
+	s_hWndDlg = CreateDialog (NULL, (LPCTSTR)IDD_ETC_SUBGAME_EDIT_PINBALL_BOARD, hWndParent, (DLGPROC)DlgProc);
+	if (s_hWndDlg == NULL) {
+		return;
+	}
+
+	/* 管理者ウィンドウに重ねて出す */
+	if (hWndParent) {
+		RECT rc;
+		GetWindowRect (hWndParent, &rc);
+		SetWindowPos (s_hWndDlg, NULL, rc.left + 24, rc.top + 24, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+	}
+	/* 閉じるまで管理者ウィンドウは触れない（親のダイアログの OK で編集内容が消えないように） */
+	if (hWndParent) {
+		EnableWindow (hWndParent, FALSE);
+	}
+	ShowWindow (s_hWndDlg, SW_SHOW);
+}
+
+/* ========================================================================= */
+/* 関数名：CloseDlgEtcSubGameEditPinballBoard								 */
+/* 内容：ダイアログ終了(盤の配置の編集。編集内容は捨てる)					 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+void CloseDlgEtcSubGameEditPinballBoard(void)
+{
+	if (s_hWndDlg == NULL) {
+		return;
+	}
+	if (s_hWndParent) {
+		EnableWindow (s_hWndParent, TRUE);
+	}
+	DestroyWindow (s_hWndDlg);
+	s_hWndDlg = NULL;
+	s_hWndParent = NULL;
+	s_hWndBoard = NULL;
+	s_nDrag = PBB_DRAG_NONE;
+}
+
+/* ========================================================================= */
+/* 関数名：DlgProc															 */
+/* 内容：ダイアログ処理														 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static LRESULT CALLBACK DlgProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+	switch (msg) {
+	HANDLE_MSG (hWnd, WM_INITDIALOG, OnInitDialog);
+	HANDLE_MSG (hWnd, WM_COMMAND, OnCommand);
+	HANDLE_MSG (hWnd, WM_VSCROLL, OnVScroll);
+
+	case WM_MOUSEWHEEL:		/* 盤以外の上でも回せるように（盤の上は盤のウィンドウが受ける） */
+		SetScroll (s_nScroll - (int)(short)HIWORD (wParam) * (PBB_LINE_STEP * 3) / 120);
+		break;
+
+	default:
+		return 0;
+	}
+	return 1;
+}
+
+/* ========================================================================= */
+/* 関数名：OnInitDialog														 */
+/* 内容：メッセージハンドラ(WM_INITDIALOG)									 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
+{
+	int i, nMax;
+	char szTmp[64];
+	HWND hWndView, hWndScr;
+	RECT rc;
+	POINT pt;
+
+	s_hWndDlg = hWnd;				/* CreateDialog の戻り値より先にここへ来るので、先に覚える */
+
+	/* 盤のウィンドウクラスを登録（1 回だけ） */
+	if (!s_bRegistered) {
+		WNDCLASS wc;
+
+		ZeroMemory (&wc, sizeof (wc));
+		wc.lpfnWndProc		= (WNDPROC)BoardProc;
+		wc.hInstance		= g_hInstance;
+		wc.hCursor			= LoadCursor ((HINSTANCE)NULL, IDC_ARROW);
+		wc.hbrBackground	= (HBRUSH)GetStockObject (BLACK_BRUSH);
+		wc.lpszClassName	= PBB_WNDNAME;
+		RegisterClass (&wc);
+		s_bRegistered = TRUE;
+	}
+
+	/* 盤の窓：リソースの枠（IDC_PBB_VIEW）の位置・高さに、幅 PBB_VIEW_W で作る */
+	hWndView = GetDlgItem (hWnd, IDC_PBB_VIEW);
+	GetWindowRect (hWndView, &rc);
+	pt.x = rc.left;
+	pt.y = rc.top;
+	ScreenToClient (hWnd, &pt);
+	s_nViewH = rc.bottom - rc.top;
+	ShowWindow (hWndView, SW_HIDE);
+	s_hWndBoard = CreateWindow (PBB_WNDNAME, "", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+			pt.x, pt.y, PBB_VIEW_W, s_nViewH, hWnd, (HMENU)IDC_PBB_BOARD, g_hInstance, NULL);
+
+	/* 縦スクロールバー（開いた時は下の窓＝フリッパー側） */
+	nMax = max (0, PB_H - s_nViewH);
+	hWndScr = GetDlgItem (hWnd, IDC_PBB_SCROLL);
+	SetScrollRange (hWndScr, SB_CTL, 0, nMax, FALSE);
+	s_nScroll = nMax;
+	SetScrollPos (hWndScr, SB_CTL, s_nScroll, TRUE);
+
+	/* 部品の一覧 */
+	for (i = 0; i < PBB_PARTS; i ++) {
+		PartName (i, szTmp);
+		SendDlgItemMessage (hWnd, IDC_PBB_LIST, LB_ADDSTRING, 0, (LPARAM)szTmp);
+	}
+
+	SetDlgItemText (hWnd, IDC_PBB_HELP,
+			"クリックで選び、ドラッグで動かす\n"
+			"刻みは 2 ドット（Ctrl で 1 ドット）\n"
+			"カーソルキーで 1 ドット（Shift で 8）\n"
+			"横線は選ぶと両端をつかめて長さが変わる\n"
+			"（Ctrl+←→ で右端を動かす）\n"
+			"赤い部品は、すき間が狭いです");
+
+	Renew (TRUE);
+	return FALSE;
+}
+
+/* ========================================================================= */
+/* 関数名：OnCommand														 */
+/* 内容：メッセージハンドラ(WM_COMMAND)										 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
+{
+	switch (nID) {
+	case IDOK:
+		{
+			/* 親のサブゲーム情報が今も同じピンボールなら、配置だけ書き戻す */
+			if (g_pSubGameInfo && g_pSubGameInfo->pInfo && g_pSubGameInfo->byType == SUBGAMEID_PINBALL) {
+				WriteBack ((PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo);
+			}
+			CloseDlgEtcSubGameEditPinballBoard ();
+		}
+		break;
+
+	case IDCANCEL:
+		CloseDlgEtcSubGameEditPinballBoard ();
+		break;
+
+	case IDC_PBB_LIST:
+		if (nCodeNotify == LBN_SELCHANGE) {
+			int nSel = (int)SendDlgItemMessage (hWnd, IDC_PBB_LIST, LB_GETCURSEL, 0, 0);
+			if (nSel >= 0 && nSel < PBB_PARTS && nSel != s_nSel) {
+				SelectPart (nSel, TRUE);
+			}
+		}
+		break;
+
+	case IDC_PBB_X1:
+	case IDC_PBB_X2:
+	case IDC_PBB_Y:
+		if (nCodeNotify == EN_CHANGE && !s_bLoading) {
+			ApplyEdits ();
+		}
+		break;
+
+	case IDC_PBB_APPLY:		/* 入力欄の値を反映し、範囲に収めた値を入力欄へ戻す */
+		ApplyEdits ();
+		Renew (TRUE);
+		break;
+
+	case IDC_PBB_DEFAULT:
+		if (MessageBox (hWnd, "盤の配置（バンパー・ターゲット・狙い的・ランプ）を既定に戻します。\nよろしいですか？",
+				"盤の配置の編集", MB_YESNO) == IDYES) {
+			SetDefaultShape ();
+			Renew (TRUE);
+		}
+		break;
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：OnVScroll														 */
+/* 内容：メッセージハンドラ(WM_VSCROLL)										 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void OnVScroll(HWND hWnd, HWND hWndCtl, UINT code, int pos)
+{
+	switch (code) {
+	case SB_LINEUP:
+		SetScroll (s_nScroll - PBB_LINE_STEP);
+		break;
+	case SB_LINEDOWN:
+		SetScroll (s_nScroll + PBB_LINE_STEP);
+		break;
+	case SB_PAGEUP:
+		SetScroll (s_nScroll - (s_nViewH - PBB_LINE_STEP));
+		break;
+	case SB_PAGEDOWN:
+		SetScroll (s_nScroll + (s_nViewH - PBB_LINE_STEP));
+		break;
+	case SB_THUMBPOSITION:
+	case SB_THUMBTRACK:
+		SetScroll (pos);
+		break;
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：BoardProc														 */
+/* 内容：盤のウィンドウの処理												 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static LRESULT CALLBACK BoardProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+	switch (msg) {
+	case WM_PAINT:
+		OnBoardPaint (hWnd);
+		return 0;
+
+	case WM_ERASEBKGND:
+		return 1;
+
+	case WM_GETDLGCODE:		/* カーソルキーをダイアログに取られない */
+		return DLGC_WANTARROWS | DLGC_WANTCHARS;
+
+	case WM_LBUTTONDOWN:
+	case WM_MOUSEMOVE:
+	case WM_LBUTTONUP:
+		OnBoardMouse (msg, wParam, lParam);
+		return 0;
+
+	case WM_MOUSEWHEEL:
+		SetScroll (s_nScroll - (int)(short)HIWORD (wParam) * (PBB_LINE_STEP * 3) / 120);
+		return 0;
+
+	case WM_KEYDOWN:
+	case WM_KEYUP:
+		OnBoardKey (msg, wParam);
+		return 0;
+
+	case WM_KILLFOCUS:
+		s_bShift = FALSE;
+		s_bCtrl = FALSE;
+		s_nDrag = PBB_DRAG_NONE;
+		return 0;
+	}
+	return DefWindowProc (hWnd, msg, wParam, lParam);
+}
+
+/* ========================================================================= */
+/* 関数名：OnBoardMouse														 */
+/* 内容：盤のマウス（クリックで選ぶ・ドラッグで動かす）						 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void OnBoardMouse(UINT msg, WPARAM wParam, LPARAM lParam)
+{
+	int x, y, bx, by, nHit, nHandle, nStep, dx, dy;
+	int *pX1, *pX2, *pY;
+
+	x = (int)(short)LOWORD (lParam);
+	y = (int)(short)HIWORD (lParam);
+	bx = x - PBB_MARGIN;
+	by = y + s_nScroll;
+	/* Shift・Ctrl は、マウスの通知が持っている値で覚え直す */
+	s_bShift = (wParam & MK_SHIFT) ? TRUE : FALSE;
+	s_bCtrl = (wParam & MK_CONTROL) ? TRUE : FALSE;
+
+	switch (msg) {
+	case WM_LBUTTONDOWN:
+		if (s_hWndBoard) {
+			SetFocus (s_hWndBoard);			/* このあとのカーソルキーを受ける */
+		}
+		s_nDrag = PBB_DRAG_NONE;
+		/* 選んでいる横線の端をつかんだ？ → 長さを変える */
+		nHandle = (s_nSel >= 0) ? HitHandle (s_nSel, bx, by) : 0;
+		if (nHandle) {
+			nHit = s_nSel;
+		} else {
+			nHit = HitPart (bx, by);
+		}
+		if (nHit < 0) {
+			SelectPart (-1, FALSE);
+			return;
+		}
+		if (nHit != s_nSel) {
+			SelectPart (nHit, FALSE);
+		}
+		pX1 = PartX1 (nHit);
+		pX2 = PartX2 (nHit);
+		pY = PartY (nHit);
+		s_nOrgX1 = *pX1;
+		s_nOrgX2 = pX2 ? *pX2 : *pX1;
+		s_nOrgY = *pY;
+		s_nDragBx = bx;
+		s_nDragBy = by;
+		s_nDrag = nHandle ? ((nHandle == 1) ? PBB_DRAG_END1 : PBB_DRAG_END2) : PBB_DRAG_WHOLE;
+		break;
+
+	case WM_MOUSEMOVE:
+		if (s_nDrag == PBB_DRAG_NONE || s_nSel < 0) {
+			return;
+		}
+		if (!(wParam & MK_LBUTTON)) {		/* 窓の外で離した */
+			s_nDrag = PBB_DRAG_NONE;
+			return;
+		}
+		nStep = s_bCtrl ? 1 : PBB_DRAG_STEP;
+		dx = Quantize (bx - s_nDragBx, nStep);
+		dy = Quantize (by - s_nDragBy, nStep);
+		if (s_nDrag == PBB_DRAG_WHOLE) {
+			MoveWhole (s_nSel, s_nOrgX1, s_nOrgX2, s_nOrgY, dx, dy);
+		} else {
+			MoveEnd (s_nSel, (s_nDrag == PBB_DRAG_END1) ? 1 : 2, s_nOrgX1, s_nOrgX2, dx);
+		}
+		Renew (TRUE);
+		break;
+
+	case WM_LBUTTONUP:
+		s_nDrag = PBB_DRAG_NONE;
+		break;
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：OnBoardKey														 */
+/* 内容：盤のキー（カーソルキーで動かす）									 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void OnBoardKey(UINT msg, WPARAM wParam)
+{
+	int nStep, dx, dy;
+	int *pX1, *pX2, *pY;
+	BOOL bShift, bCtrl;
+
+	/* Shift・Ctrl の押し離し（互換層ではゲームのキー状態が更新されないので自分で覚える） */
+	if (wParam == VK_SHIFT) {
+		s_bShift = (msg == WM_KEYDOWN) ? TRUE : FALSE;
+		return;
+	}
+	if (wParam == VK_CONTROL) {
+		s_bCtrl = (msg == WM_KEYDOWN) ? TRUE : FALSE;
+		return;
+	}
+	if (msg != WM_KEYDOWN || s_nSel < 0) {
+		return;
+	}
+	if (wParam != VK_LEFT && wParam != VK_RIGHT && wParam != VK_UP && wParam != VK_DOWN) {
+		return;
+	}
+	bShift = (s_bShift || (GetKeyState (VK_SHIFT) & 0x8000)) ? TRUE : FALSE;
+	bCtrl = (s_bCtrl || (GetKeyState (VK_CONTROL) & 0x8000)) ? TRUE : FALSE;
+	nStep = bShift ? PBB_KEY_STEP_BIG : PBB_KEY_STEP;
+	dx = 0;
+	dy = 0;
+	switch (wParam) {
+	case VK_LEFT:	dx = -nStep;	break;
+	case VK_RIGHT:	dx = nStep;		break;
+	case VK_UP:		dy = -nStep;	break;
+	case VK_DOWN:	dy = nStep;		break;
+	}
+
+	pX1 = PartX1 (s_nSel);
+	pX2 = PartX2 (s_nSel);
+	pY = PartY (s_nSel);
+	if (bCtrl && pX2) {
+		/* Ctrl+←→：横線の右端だけ動かして長さを変える */
+		if (dx) {
+			MoveEnd (s_nSel, 2, *pX1, *pX2, dx);
+		}
+	} else {
+		MoveWhole (s_nSel, *pX1, pX2 ? *pX2 : *pX1, *pY, dx, dy);
+	}
+	Renew (TRUE);
+}
+
+/* ========================================================================= */
+/* 関数名：OnBoardPaint														 */
+/* 内容：盤の描画（1 枚の DIB に描いてから転送）							 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void OnBoardPaint(HWND hWnd)
+{
+	HDC hDC, hDCDib;
+	PAINTSTRUCT ps;
+	RECT rc;
+	CImg32 Dib;
+
+	hDC = BeginPaint (hWnd, &ps);
+	GetClientRect (hWnd, &rc);
+	if (rc.right > 0 && rc.bottom > 0 && Dib.Create (rc.right, rc.bottom)) {
+		hDCDib = Dib.Lock ();
+		s_pBits = Dib.GetBits ();
+		s_nBitsW = rc.right;
+		s_nBitsH = rc.bottom;
+		DrawBoard ();
+		BitBlt (hDC, 0, 0, rc.right, rc.bottom, hDCDib, 0, 0, SRCCOPY);
+		Dib.Unlock ();
+		s_pBits = NULL;
+	}
+	EndPaint (hWnd, &ps);
+}
+
+/* ========================================================================= */
+/* 関数名：DrawBoard														 */
+/* 内容：DIB に盤を描く（壁・アーチ・フリッパーは薄く、部品は色分け）		 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void DrawBoard(void)
+{
+	int i, y, nOfsX, nOfsY;
+	const PinballTable &T = PinballGetTable ();
+	COLORREF clWall = RGB (92, 104, 140), clFlip = RGB (130, 142, 176);
+
+	nOfsX = PBB_MARGIN;
+	nOfsY = -s_nScroll;
+
+	/* 背景（盤の外は暗く） */
+	FillRectBlend (0, 0, s_nBitsW - 1, s_nBitsH - 1, RGB (10, 12, 20), 255);
+	FillRectBlend (nOfsX, nOfsY, nOfsX + PB_W - 1, nOfsY + PB_H - 1, RGB (20, 26, 42), 255);
+	/* 32 ドットごとの薄い横線（位置の目安） */
+	for (y = 0; y < PB_H; y += 32) {
+		DrawLine (nOfsX, nOfsY + y, nOfsX + PB_W - 1, nOfsY + y, RGB (30, 38, 60));
+	}
+
+	/* 壁（ターゲット・狙い的でない線分） */
+	for (i = 0; i < T.nSeg; i ++) {
+		const PBSEG &W = T.aSeg[i];
+		if (W.nTarget >= 0) {
+			continue;
+		}
+		DrawLine (nOfsX + W.x1 / PB_FP, nOfsY + W.y1 / PB_FP, nOfsX + W.x2 / PB_FP, nOfsY + W.y2 / PB_FP, clWall);
+	}
+	/* アーチ（中心より上の半円） */
+	DrawCircle (nOfsX + T.nArchCx / PB_FP, nOfsY + T.nArchCy / PB_FP, T.nArchR / PB_FP, clWall, TRUE);
+	/* フリッパー（休み位置と上がり切った位置）と軸 */
+	for (i = 0; i < 2; i ++) {
+		int nPx = (i == 0) ? T.nPivotLx : T.nPivotRx, tx, ty;
+
+		PinballFlipperTip (T, i, 0, &tx, &ty);
+		DrawLine (nOfsX + nPx / PB_FP, nOfsY + T.nPivotY / PB_FP, nOfsX + tx / PB_FP, nOfsY + ty / PB_FP, clFlip);
+		PinballFlipperTip (T, i, PB_FLIP_STEPS, &tx, &ty);
+		DrawLine (nOfsX + nPx / PB_FP, nOfsY + T.nPivotY / PB_FP, nOfsX + tx / PB_FP, nOfsY + ty / PB_FP, RGB (60, 68, 92));
+		FillCircle (nOfsX + nPx / PB_FP, nOfsY + T.nPivotY / PB_FP, 3, clFlip, 255);
+	}
+
+	/* 部品（大きい物を先に描き、選んだ物は最後にもう一度上へ） */
+	for (i = 0; i < PBB_PARTS; i ++) {
+		if (s_aPart[i].nKind == PBB_KIND_BUMPER) DrawPart (i, FALSE);
+	}
+	for (i = 0; i < PBB_PARTS; i ++) {
+		if (s_aPart[i].nKind != PBB_KIND_BUMPER) DrawPart (i, FALSE);
+	}
+	if (s_nSel >= 0) {
+		DrawPart (s_nSel, TRUE);
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：DrawPart															 */
+/* 内容：部品を描く															 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void DrawPart(int nPart, BOOL bSel)
+{
+	int nKind = s_aPart[nPart].nKind, nNo = s_aPart[nPart].nNo;
+	int x1 = *PartX1 (nPart), y = *PartY (nPart), x2 = PartX2 (nPart) ? *PartX2 (nPart) : x1;
+	int nBad = 0;
+	COLORREF cl;
+
+	switch (nKind) {
+	case PBB_KIND_BUMPER:	nBad = s_Gap.abBumper[nNo];		break;
+	case PBB_KIND_TARGET:	nBad = s_Gap.abTarget[nNo];		break;
+	case PBB_KIND_AIM:		nBad = s_Gap.abAim[nNo];		break;
+	case PBB_KIND_RAMPOUT:	nBad = s_Gap.abRampOut[nNo];	break;
+	}
+	cl = bSel ? RGB (255, 236, 60) : nBad ? RGB (255, 56, 56) : PartColor (nPart);
+
+	/* 画面の座標へ */
+	x1 += PBB_MARGIN;
+	x2 += PBB_MARGIN;
+	y -= s_nScroll;
+
+	switch (nKind) {
+	case PBB_KIND_BUMPER:
+		if (bSel && nBad) {
+			DrawCircle (x1, y, PB_BUMPER_R / PB_FP + 2, RGB (255, 56, 56), FALSE);
+		}
+		FillCircle (x1, y, PB_BUMPER_R / PB_FP, cl, bSel ? 110 : 60);
+		DrawCircle (x1, y, PB_BUMPER_R / PB_FP, cl, FALSE);
+		DrawLine (x1 - 2, y, x1 + 2, y, cl);
+		DrawLine (x1, y - 2, x1, y + 2, cl);
+		break;
+
+	case PBB_KIND_TARGET:
+	case PBB_KIND_AIM:
+		if (bSel && nBad) {
+			DrawRect (x1 - 4, y - 4, x2 + 4, y + 4, RGB (255, 56, 56));
+		}
+		FillRectBlend (x1, y - 1, x2, y + 1, cl, 255);
+		if (bSel) {			/* 端をつかむ目印 */
+			DrawRect (x1 - 3, y - 3, x1 + 3, y + 3, cl);
+			DrawRect (x2 - 3, y - 3, x2 + 3, y + 3, cl);
+		}
+		break;
+
+	case PBB_KIND_RAMPIN:
+		{
+			/* 入口から出口へ薄い線（どこへ出るかの目安） */
+			int ox = *PartX1 (PBB_PARTS - PB_SHAPE_RAMPS + nNo) + PBB_MARGIN, oy = *PartY (PBB_PARTS - PB_SHAPE_RAMPS + nNo) - s_nScroll;
+			DrawLine ((x1 + x2) / 2, y, ox, oy, bSel ? RGB (150, 140, 40) : RGB (80, 40, 90));
+		}
+		FillRectBlend (x1, y - 1, x2, y + 1, cl, 255);
+		DrawLine (x1, y - 4, x1, y + 4, cl);
+		DrawLine (x2, y - 4, x2, y + 4, cl);
+		if (bSel) {
+			DrawRect (x1 - 3, y - 3, x1 + 3, y + 3, cl);
+			DrawRect (x2 - 3, y - 3, x2 + 3, y + 3, cl);
+		}
+		break;
+
+	case PBB_KIND_RAMPOUT:
+		{
+			/* 出る向き（速さの向き。1 ステップあたりの 1/256 ドット） */
+			int vx = s_Shape.aRampVx[nNo], vy = s_Shape.aRampVy[nNo];
+			DrawLine (x1, y, x1 + vx * 12 / PB_FP, y + vy * 12 / PB_FP, bSel ? cl : RGB (120, 70, 130));
+		}
+		if (bSel && nBad) {
+			DrawCircle (x1, y, 8, RGB (255, 56, 56), FALSE);
+		}
+		DrawCircle (x1, y, 4, cl, FALSE);
+		DrawLine (x1 - 4, y, x1 + 4, y, cl);
+		DrawLine (x1, y - 4, x1, y + 4, cl);
+		break;
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：PutPix ほか（DIB への描画の部品）								 */
+/* 内容：点・線・枠・塗りつぶし・円											 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void PutPix(int x, int y, COLORREF cl)
+{
+	PDWORD pdw;
+
+	if (s_pBits == NULL || x < 0 || y < 0 || x >= s_nBitsW || y >= s_nBitsH) {
+		return;
+	}
+	pdw = (PDWORD)(s_pBits + ((s_nBitsH - 1 - y) * s_nBitsW + x) * 4);
+	*pdw = ((cl & 0x0000FF) << 16) | (cl & 0x00FF00) | ((cl & 0xFF0000) >> 16);
+}
+
+static void BlendPix(int x, int y, COLORREF cl, int nAlpha)
+{
+	PBYTE p;
+
+	if (s_pBits == NULL || x < 0 || y < 0 || x >= s_nBitsW || y >= s_nBitsH) {
+		return;
+	}
+	p = s_pBits + ((s_nBitsH - 1 - y) * s_nBitsW + x) * 4;		/* B, G, R, X */
+	p[0] = (BYTE)((p[0] * (255 - nAlpha) + GetBValue (cl) * nAlpha) / 255);
+	p[1] = (BYTE)((p[1] * (255 - nAlpha) + GetGValue (cl) * nAlpha) / 255);
+	p[2] = (BYTE)((p[2] * (255 - nAlpha) + GetRValue (cl) * nAlpha) / 255);
+}
+
+static void DrawLine(int x1, int y1, int x2, int y2, COLORREF cl)
+{
+	int dx = (x2 > x1) ? (x2 - x1) : (x1 - x2), dy = (y2 > y1) ? (y2 - y1) : (y1 - y2);
+	int sx = (x1 < x2) ? 1 : -1, sy = (y1 < y2) ? 1 : -1;
+	int err = dx - dy, e2, nLoop = 0;
+
+	for (;;) {
+		PutPix (x1, y1, cl);
+		if ((x1 == x2 && y1 == y2) || ++ nLoop > 4000) {
+			break;
+		}
+		e2 = err * 2;
+		if (e2 > -dy) { err -= dy; x1 += sx; }
+		if (e2 < dx)  { err += dx; y1 += sy; }
+	}
+}
+
+static void DrawRect(int x1, int y1, int x2, int y2, COLORREF cl)
+{
+	DrawLine (x1, y1, x2, y1, cl);
+	DrawLine (x1, y2, x2, y2, cl);
+	DrawLine (x1, y1, x1, y2, cl);
+	DrawLine (x2, y1, x2, y2, cl);
+}
+
+static void FillRectBlend(int x1, int y1, int x2, int y2, COLORREF cl, int nAlpha)
+{
+	int x, y;
+
+	if (y1 < 0) y1 = 0;
+	if (x1 < 0) x1 = 0;
+	if (x2 >= s_nBitsW) x2 = s_nBitsW - 1;
+	if (y2 >= s_nBitsH) y2 = s_nBitsH - 1;
+	for (y = y1; y <= y2; y ++) {
+		for (x = x1; x <= x2; x ++) {
+			if (nAlpha >= 255) {
+				PutPix (x, y, cl);
+			} else {
+				BlendPix (x, y, cl, nAlpha);
+			}
+		}
+	}
+}
+
+static void DrawCircle(int cx, int cy, int r, COLORREF cl, int nTop)
+{
+	int x = r, y = 0, err = 1 - r;
+
+	while (x >= y) {
+		PutPix (cx + x, cy - y, cl);	PutPix (cx - x, cy - y, cl);
+		PutPix (cx + y, cy - x, cl);	PutPix (cx - y, cy - x, cl);
+		if (!nTop) {
+			PutPix (cx + x, cy + y, cl);	PutPix (cx - x, cy + y, cl);
+			PutPix (cx + y, cy + x, cl);	PutPix (cx - y, cy + x, cl);
+		}
+		y ++;
+		if (err < 0) {
+			err += 2 * y + 1;
+		} else {
+			x --;
+			err += 2 * (y - x) + 1;
+		}
+	}
+}
+
+static void FillCircle(int cx, int cy, int r, COLORREF cl, int nAlpha)
+{
+	int x, y;
+
+	for (y = -r; y <= r; y ++) {
+		for (x = -r; x <= r; x ++) {
+			if (x * x + y * y > r * r) {
+				continue;
+			}
+			if (nAlpha >= 255) {
+				PutPix (cx + x, cy + y, cl);
+			} else {
+				BlendPix (cx + x, cy + y, cl, nAlpha);
+			}
+		}
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：PartX1 ほか（部品の座標・範囲・名前・色）						 */
+/* 内容：部品の番号から、盤の形（s_Shape）の値を引く						 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static int *PartX1(int nPart)
+{
+	int nNo = s_aPart[nPart].nNo;
+
+	switch (s_aPart[nPart].nKind) {
+	case PBB_KIND_BUMPER:	return &s_Shape.aBumperX[nNo];
+	case PBB_KIND_TARGET:	return &s_Shape.aTargetX1[nNo];
+	case PBB_KIND_AIM:		return &s_Shape.aAimX1[nNo];
+	case PBB_KIND_RAMPIN:	return &s_Shape.aRampX1[nNo];
+	}
+	return &s_Shape.aRampOx[nNo];
+}
+
+static int *PartX2(int nPart)
+{
+	int nNo = s_aPart[nPart].nNo;
+
+	switch (s_aPart[nPart].nKind) {
+	case PBB_KIND_TARGET:	return &s_Shape.aTargetX2[nNo];
+	case PBB_KIND_AIM:		return &s_Shape.aAimX2[nNo];
+	case PBB_KIND_RAMPIN:	return &s_Shape.aRampX2[nNo];
+	}
+	return NULL;
+}
+
+static int *PartY(int nPart)
+{
+	int nNo = s_aPart[nPart].nNo;
+
+	switch (s_aPart[nPart].nKind) {
+	case PBB_KIND_BUMPER:	return &s_Shape.aBumperY[nNo];
+	case PBB_KIND_TARGET:	return &s_Shape.aTargetY[nNo];
+	case PBB_KIND_AIM:		return &s_Shape.aAimY[nNo];
+	case PBB_KIND_RAMPIN:	return &s_Shape.aRampY[nNo];
+	}
+	return &s_Shape.aRampOy[nNo];
+}
+
+/* x の範囲（バンパー・出口は円・点が壁をはみ出さない範囲、横線は線の太さが壁をはみ出さない範囲）。y は PB_SH_Y_MIN〜PB_SH_Y_MAX 共通 */
+static void PartRangeX(int nPart, int *pnMin, int *pnMax)
+{
+	if (PartX2 (nPart)) {
+		*pnMin = PB_SH_TX_MIN;
+		*pnMax = PB_SH_TX_MAX;
+	} else {
+		*pnMin = PB_SH_BX_MIN;
+		*pnMax = PB_SH_BX_MAX;
+	}
+}
+
+static void PartName(int nPart, char *pszOut)
+{
+	int nNo = s_aPart[nPart].nNo;
+	LPCSTR pszSide = (nNo == 0) ? "左" : "右";
+
+	switch (s_aPart[nPart].nKind) {
+	case PBB_KIND_BUMPER:	wsprintf (pszOut, "バンパー %d", nNo + 1);			break;
+	case PBB_KIND_TARGET:	wsprintf (pszOut, "ターゲット %d", nNo + 1);		break;
+	case PBB_KIND_AIM:		wsprintf (pszOut, "狙い的 %s", pszSide);			break;
+	case PBB_KIND_RAMPIN:	wsprintf (pszOut, "ランプ%sの入口", pszSide);		break;
+	default:				wsprintf (pszOut, "ランプ%sの出口", pszSide);		break;
+	}
+}
+
+static COLORREF PartColor(int nPart)
+{
+	switch (s_aPart[nPart].nKind) {
+	case PBB_KIND_BUMPER:	return RGB (255, 150, 40);		/* オレンジ */
+	case PBB_KIND_TARGET:	return RGB (90, 220, 110);		/* 緑 */
+	case PBB_KIND_AIM:		return RGB (70, 200, 240);		/* 水色 */
+	case PBB_KIND_RAMPIN:	return RGB (230, 100, 230);		/* ピンク */
+	}
+	return RGB (255, 170, 250);							/* 薄いピンク（出口） */
+}
+
+/* ========================================================================= */
+/* 関数名：HitPart															 */
+/* 内容：盤の座標にある部品。重なる時は小さい物（出口＜横線＜バンパー、横線は短い順）、同じならあとの番号（上に描いた物） */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static int HitPart(int bx, int by)
+{
+	int i, nBest = -1, nBestScore = 0x7FFFFFFF;
+
+	for (i = 0; i < PBB_PARTS; i ++) {
+		int x1 = *PartX1 (i), y = *PartY (i), nScore;
+		int *pX2 = PartX2 (i);
+
+		switch (s_aPart[i].nKind) {
+		case PBB_KIND_BUMPER:
+			{
+				int dx = bx - x1, dy = by - y, r = PB_BUMPER_R / PB_FP + 1;
+				if (dx * dx + dy * dy > r * r) continue;
+				nScore = 2000;
+			}
+			break;
+		case PBB_KIND_RAMPOUT:
+			if (bx < x1 - 5 || bx > x1 + 5 || by < y - 5 || by > y + 5) continue;
+			nScore = 0;
+			break;
+		default:
+			if (bx < x1 - 3 || bx > *pX2 + 3 || by < y - 3 || by > y + 3) continue;
+			nScore = 1000 + (*pX2 - x1);
+			break;
+		}
+		if (nScore <= nBestScore) {			/* 同じ点数なら、あとの番号を優先 */
+			nBestScore = nScore;
+			nBest = i;
+		}
+	}
+	return nBest;
+}
+
+/* ========================================================================= */
+/* 関数名：HitHandle														 */
+/* 内容：選んでいる横線の端をつかんだか（1=左端 2=右端 0=なし）				 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static int HitHandle(int nPart, int bx, int by)
+{
+	int *pX2 = PartX2 (nPart);
+	int x1, x2, y, d1, d2;
+
+	if (pX2 == NULL) {
+		return 0;
+	}
+	x1 = *PartX1 (nPart);
+	x2 = *pX2;
+	y = *PartY (nPart);
+	if (by < y - 5 || by > y + 5) {
+		return 0;
+	}
+	d1 = (bx > x1) ? (bx - x1) : (x1 - bx);
+	d2 = (bx > x2) ? (bx - x2) : (x2 - bx);
+	if (d1 > 4 && d2 > 4) {
+		return 0;
+	}
+	return (d1 <= d2) ? 1 : 2;
+}
+
+/* ========================================================================= */
+/* 関数名：MoveWhole														 */
+/* 内容：全体を動かす（範囲に収める。横線は長さを変えずに収める）			 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void MoveWhole(int nPart, int nOrgX1, int nOrgX2, int nOrgY, int dx, int dy)
+{
+	int nMin, nMax;
+	int *pX1 = PartX1 (nPart), *pX2 = PartX2 (nPart), *pY = PartY (nPart);
+
+	PartRangeX (nPart, &nMin, &nMax);
+	dx = PbClampI (dx, nMin - nOrgX1, nMax - nOrgX2);
+	*pX1 = nOrgX1 + dx;
+	if (pX2) {
+		*pX2 = nOrgX2 + dx;
+	}
+	*pY = PbClampI (nOrgY + dy, PB_SH_Y_MIN, PB_SH_Y_MAX);
+}
+
+/* ========================================================================= */
+/* 関数名：MoveEnd															 */
+/* 内容：横線の端を動かす（nEnd 1=左端 2=右端。最短 PBB_MIN_LEN）			 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void MoveEnd(int nPart, int nEnd, int nOrgX1, int nOrgX2, int dx)
+{
+	int nMin, nMax, nLo, nHi;
+	int *pX1 = PartX1 (nPart), *pX2 = PartX2 (nPart);
+
+	if (pX2 == NULL) {
+		return;
+	}
+	PartRangeX (nPart, &nMin, &nMax);
+	if (nEnd == 1) {
+		nLo = nMin;
+		nHi = nOrgX2 - PBB_MIN_LEN;
+		if (nHi < nLo) nHi = nLo;
+		*pX1 = PbClampI (nOrgX1 + dx, nLo, nHi);
+		*pX2 = nOrgX2;
+	} else {
+		nLo = nOrgX1 + PBB_MIN_LEN;
+		nHi = nMax;
+		if (nLo > nHi) nLo = nHi;
+		*pX1 = nOrgX1;
+		*pX2 = PbClampI (nOrgX2 + dx, nLo, nHi);
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：Quantize															 */
+/* 内容：動かした量を刻みに丸める（0 に近い向きへ丸めず、四捨五入）			 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static int Quantize(int nDelta, int nStep)
+{
+	if (nStep <= 1) {
+		return nDelta;
+	}
+	if (nDelta >= 0) {
+		return ((nDelta + nStep / 2) / nStep) * nStep;
+	}
+	return -(((-nDelta + nStep / 2) / nStep) * nStep);
+}
+
+/* ========================================================================= */
+/* 関数名：SelectPart														 */
+/* 内容：部品を選ぶ（-1 で選択を外す。bScroll なら盤の窓に見えるよう動かす）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void SelectPart(int nPart, BOOL bScroll)
+{
+	s_nSel = nPart;
+	SendDlgItemMessage (s_hWndDlg, IDC_PBB_LIST, LB_SETCURSEL, (WPARAM)nPart, 0);	/* -1 で選択なし */
+	if (bScroll && nPart >= 0) {
+		int y = *PartY (nPart);
+		ScrollTo (y - 24, y + 24);
+	}
+	Renew (TRUE);
+}
+
+/* ========================================================================= */
+/* 関数名：Renew															 */
+/* 内容：変更の後始末（すき間の検査・表示・再描画）。bEdits なら入力欄も直す	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void Renew(BOOL bEdits)
+{
+	s_Shape.Clamp ();
+	PinballGapCheck (s_Shape, &s_Gap);
+	if (bEdits) {
+		LoadEdits ();
+	}
+	RenewTexts ();
+	if (s_hWndBoard) {
+		InvalidateRect (s_hWndBoard, NULL, FALSE);
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：RenewTexts														 */
+/* 内容：画面下の名前・座標・警告											 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void RenewTexts(void)
+{
+	char szName[64], szTmp[192];
+	int *pX2;
+
+	if (s_nSel < 0) {
+		SetDlgItemText (s_hWndDlg, IDC_PBB_STATUS, "選んでいる部品：なし（盤の部品をクリックしてください）");
+	} else {
+		PartName (s_nSel, szName);
+		pX2 = PartX2 (s_nSel);
+		if (pX2) {
+			wsprintf (szTmp, "選んでいる部品：%s　X=%d〜%d（長さ%d）　Y=%d", szName, *PartX1 (s_nSel), *pX2, *pX2 - *PartX1 (s_nSel), *PartY (s_nSel));
+		} else {
+			wsprintf (szTmp, "選んでいる部品：%s　X=%d　Y=%d", szName, *PartX1 (s_nSel), *PartY (s_nSel));
+		}
+		SetDlgItemText (s_hWndDlg, IDC_PBB_STATUS, szTmp);
+	}
+	SetDlgItemText (s_hWndDlg, IDC_PBB_WARN, s_Gap.nBad ? "すき間が狭い部品があります（赤い部品。保存はできます）" : "");
+}
+
+/* ========================================================================= */
+/* 関数名：LoadEdits														 */
+/* 内容：選んだ部品の名前・座標を入力欄へ									 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void LoadEdits(void)
+{
+	char szName[64];
+	BOOL bSel = (s_nSel >= 0), bLine = FALSE;
+	int nID;
+
+	s_bLoading = TRUE;
+	if (bSel) {
+		PartName (s_nSel, szName);
+		bLine = (PartX2 (s_nSel) != NULL);
+		SetDlgItemText (s_hWndDlg, IDC_PBB_NAME, szName);
+		SetDlgItemText (s_hWndDlg, IDC_PBB_LBLX1, bLine ? "X1：" : "X：");
+		SetNum (IDC_PBB_X1, *PartX1 (s_nSel));
+		if (bLine) {
+			SetNum (IDC_PBB_X2, *PartX2 (s_nSel));
+		} else {
+			SetDlgItemText (s_hWndDlg, IDC_PBB_X2, "");
+		}
+		SetNum (IDC_PBB_Y, *PartY (s_nSel));
+	} else {
+		SetDlgItemText (s_hWndDlg, IDC_PBB_NAME, "（部品を選んでください）");
+		SetDlgItemText (s_hWndDlg, IDC_PBB_X1, "");
+		SetDlgItemText (s_hWndDlg, IDC_PBB_X2, "");
+		SetDlgItemText (s_hWndDlg, IDC_PBB_Y, "");
+	}
+	s_bLoading = FALSE;
+
+	/* 選んでいなければ入力欄は使えない。X2 は横線だけ */
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_X1), bSel);
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_Y), bSel);
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_APPLY), bSel);
+	nID = (bSel && bLine) ? SW_SHOW : SW_HIDE;
+	ShowWindow (GetDlgItem (s_hWndDlg, IDC_PBB_X2), nID);
+	ShowWindow (GetDlgItem (s_hWndDlg, IDC_PBB_LBLX2), nID);
+}
+
+/* ========================================================================= */
+/* 関数名：ApplyEdits														 */
+/* 内容：入力欄の座標を選んだ部品へ（範囲に収める。横線は X1 ≤ X2 の時だけ）	 */
+/*       入力途中の値で入力欄を書き換えないよう、入力欄はそのまま			 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void ApplyEdits(void)
+{
+	int nX1, nX2, nY, nMin, nMax;
+	int *pX2;
+
+	if (s_nSel < 0) {
+		return;
+	}
+	PartRangeX (s_nSel, &nMin, &nMax);
+	pX2 = PartX2 (s_nSel);
+	if (GetNum (IDC_PBB_X1, &nX1)) {
+		nX1 = PbClampI (nX1, nMin, nMax);
+		if (pX2 == NULL) {
+			*PartX1 (s_nSel) = nX1;
+		} else if (GetNum (IDC_PBB_X2, &nX2)) {
+			nX2 = PbClampI (nX2, nMin, nMax);
+			if (nX1 <= nX2) {		/* 入れ替わっている間は、そろうまで反映しない */
+				*PartX1 (s_nSel) = nX1;
+				*pX2 = nX2;
+			}
+		}
+	}
+	if (GetNum (IDC_PBB_Y, &nY)) {
+		*PartY (s_nSel) = PbClampI (nY, PB_SH_Y_MIN, PB_SH_Y_MAX);
+	}
+	Renew (FALSE);
+}
+
+/* ========================================================================= */
+/* 関数名：GetNum															 */
+/* 内容：入力欄の数を取得（空・数字でない時は FALSE）						 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static BOOL GetNum(int nID, int *pnNum)
+{
+	char szTmp[32];
+	char *p;
+
+	ZeroMemory (szTmp, sizeof (szTmp));
+	GetWindowText (GetDlgItem (s_hWndDlg, nID), szTmp, sizeof (szTmp));
+	p = szTmp;
+	if (*p == '-') {
+		p ++;
+	}
+	if (*p < '0' || *p > '9') {
+		return FALSE;
+	}
+	*pnNum = atoi (szTmp);
+	return TRUE;
+}
+
+/* ========================================================================= */
+/* 関数名：SetNum															 */
+/* 内容：入力欄に数を設定													 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void SetNum(int nID, int nNum)
+{
+	char szTmp[32];
+
+	wsprintf (szTmp, "%d", nNum);
+	SetWindowText (GetDlgItem (s_hWndDlg, nID), szTmp);
+}
+
+/* ========================================================================= */
+/* 関数名：SetScroll														 */
+/* 内容：スクロール位置を決める（0〜PB_H-窓の高さに収める）					 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void SetScroll(int nPos)
+{
+	int nMax = PB_H - s_nViewH;
+
+	if (nMax < 0) nMax = 0;
+	nPos = PbClampI (nPos, 0, nMax);
+	if (s_hWndDlg) {
+		SetScrollPos (GetDlgItem (s_hWndDlg, IDC_PBB_SCROLL), SB_CTL, nPos, TRUE);
+	}
+	if (nPos == s_nScroll) {
+		return;
+	}
+	s_nScroll = nPos;
+	if (s_hWndBoard) {
+		InvalidateRect (s_hWndBoard, NULL, FALSE);
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：ScrollTo															 */
+/* 内容：盤の nTop〜nBottom が窓に見えるようにする							 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void ScrollTo(int nTop, int nBottom)
+{
+	if (nTop < s_nScroll) {
+		SetScroll (nTop);
+	} else if (nBottom > s_nScroll + s_nViewH) {
+		SetScroll (nBottom - s_nViewH);
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：SetDefaultShape													 */
+/* 内容：配置を既定に戻す（配置の欄だけ。物理は今のまま）					 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void SetDefaultShape(void)
+{
+	PinballShape D;
+	int i;
+
+	D.SetDefault ();
+	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+		s_Shape.aBumperX[i] = D.aBumperX[i];
+		s_Shape.aBumperY[i] = D.aBumperY[i];
+	}
+	for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
+		s_Shape.aTargetX1[i] = D.aTargetX1[i];
+		s_Shape.aTargetX2[i] = D.aTargetX2[i];
+		s_Shape.aTargetY[i] = D.aTargetY[i];
+	}
+	for (i = 0; i < PB_SHAPE_AIMS; i ++) {
+		s_Shape.aAimX1[i] = D.aAimX1[i];
+		s_Shape.aAimX2[i] = D.aAimX2[i];
+		s_Shape.aAimY[i] = D.aAimY[i];
+	}
+	for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
+		s_Shape.aRampX1[i] = D.aRampX1[i];
+		s_Shape.aRampX2[i] = D.aRampX2[i];
+		s_Shape.aRampY[i] = D.aRampY[i];
+		s_Shape.aRampOx[i] = D.aRampOx[i];
+		s_Shape.aRampOy[i] = D.aRampOy[i];
+		s_Shape.aRampVx[i] = D.aRampVx[i];
+		s_Shape.aRampVy[i] = D.aRampVy[i];
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：WriteBack														 */
+/* 内容：配置を書き戻す（バンパー・ターゲット・狙い的・ランプの欄だけ。物理は触らない） */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void WriteBack(PSUBGAME_PINBALLINFOSAVE pInfo)
+{
+	int i;
+
+	s_Shape.Clamp ();
+	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+		pInfo->awBumperX[i] = (WORD)s_Shape.aBumperX[i];
+		pInfo->awBumperY[i] = (WORD)s_Shape.aBumperY[i];
+	}
+	for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
+		pInfo->awTargetX1[i] = (WORD)s_Shape.aTargetX1[i];
+		pInfo->awTargetX2[i] = (WORD)s_Shape.aTargetX2[i];
+		pInfo->awTargetY[i] = (WORD)s_Shape.aTargetY[i];
+	}
+	for (i = 0; i < PB_SHAPE_AIMS; i ++) {
+		pInfo->awAimX1[i] = (WORD)s_Shape.aAimX1[i];
+		pInfo->awAimX2[i] = (WORD)s_Shape.aAimX2[i];
+		pInfo->awAimY[i] = (WORD)s_Shape.aAimY[i];
+	}
+	for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
+		pInfo->awRampX1[i] = (WORD)s_Shape.aRampX1[i];
+		pInfo->awRampX2[i] = (WORD)s_Shape.aRampX2[i];
+		pInfo->awRampY[i] = (WORD)s_Shape.aRampY[i];
+		pInfo->awRampOx[i] = (WORD)s_Shape.aRampOx[i];
+		pInfo->awRampOy[i] = (WORD)s_Shape.aRampOy[i];
+	}
+}
+
+/* Copyright(C)URARA-works 2026 */

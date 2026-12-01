@@ -190,6 +190,7 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 			break;
 		case SUBGAMEID_PINBALL:
 			GetDataDlgEtcSubGameEditPinball ();
+			break;
 		case SUBGAMEID_JANJAN:
 			GetDataDlgEtcSubGameEditJanjan ();
 			break;
@@ -246,6 +247,7 @@ static void OnInitEnd(HWND hWnd, WPARAM wParam, LPARAM lParam)
 		break;
 	case SUBGAMEID_PINBALL:
 		ShowDlgEtcSubGameEditPinball (hWndTmp);
+		break;
 	case SUBGAMEID_JANJAN:
 		ShowDlgEtcSubGameEditJanjan (hWndTmp);
 		break;

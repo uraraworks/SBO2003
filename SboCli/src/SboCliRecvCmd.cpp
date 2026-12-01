@@ -7947,6 +7947,7 @@ void RecvDataProcSUBGAMEINFO(BYTE *pData, DWORD dwDataSize)
 
 		case SUBGAMEID_PINBALL:		/* ピンボール */
 			CopyMemory (g_pSubGameInfo->pInfo, pRecv + 1, sizeof (SUBGAME_PINBALLINFOSAVE));
+			break;
 		case SUBGAMEID_JANJAN:		/* SBOじゃん */
 			CopyMemory (g_pSubGameInfo->pInfo, pRecv + 1, sizeof (SUBGAME_JANJANINFOSAVE));
 			break;
@@ -7973,6 +7974,7 @@ void RecvDataProcSUBGAMEINFO(BYTE *pData, DWORD dwDataSize)
 				pInfo->byX = pInfoRecv->byX;
 				pInfo->byY = pInfoRecv->byY;
 				pInfo->byMaxCount = pInfoRecv->byMaxCount;
+				pInfo->byLandLaps = pInfoRecv->byLandLaps;
 
 				pTmp = (PBYTE)(pInfoRecv + 1);
 

@@ -10,6 +10,7 @@
 #define PINBALLINFO_BOARDNAME	(32)
 #define PINBALLINFO_RESERVED	(13)
 #include "common/PinballInfo.h"
+#include "common/PinballGap.h"
 struct TestInfo {
 	unsigned short wCoinItem; unsigned char byCoinCount, byBalls, bySaveSec, byBandSide;
 	unsigned short wScoreBumper, wScoreTarget, wScoreBonus, wComboMs;
@@ -1679,6 +1680,23 @@ int main()
 			CHECK (anAfterAim[0] + anAfterAim[1] >= (anRampFirst[0] + anRampFirst[1]) * 9 / 10);		/* 入ったら（ほぼ）必ず出口の真上の狙い的に当たる */
 			CHECK (nBumper1 < nBumper0);
 		}
+	}
+
+	/* 管理者ウィンドウの盤の配置の編集が赤く描くすき間の検査（common/PinballGap.h）：既定の盤は 1 つも狭くなく、重なる置き方は狭い扱いになる */
+	{
+		PinballShape S;
+		PinballGapResult R;
+
+		S.SetDefault (); S.Clamp ();
+		PinballGapCheck (S, &R);
+		CHECK (R.nBad == 0);
+		S.aBumperX[0] = S.aBumperX[1]; S.aBumperY[0] = S.aBumperY[1];		/* バンパーを重ねる */
+		PinballGapCheck (S, &R);
+		CHECK (R.nBad >= 2 && R.abBumper[0] && R.abBumper[1]);
+		S.SetDefault ();
+		S.aRampOx[0] = S.aBumperX[0]; S.aRampOy[0] = S.aBumperY[0];			/* ランプの出口をバンパーに重ねる */
+		PinballGapCheck (S, &R);
+		CHECK (R.abRampOut[0]);
 	}
 
 	printf (g_nNg ? "NG %d 件\n" : "一致\n", g_nNg);

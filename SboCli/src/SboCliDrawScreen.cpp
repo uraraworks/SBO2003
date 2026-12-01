@@ -3820,6 +3820,17 @@ static void DrawMaze(int nX, int nY, BOOL bTop)
 /*		 素材（land_cells.png のコマ絵・land_ui.png の枠・旗・ポインタ・サイコロ）が読めていれば		 */
 /*		 コマの背景に絵、帯HUD に 9 スライス枠・ポインタ・サイコロの目を描く。読めない時は単色と文字だけ	 */
 /* ========================================================================= */
+/* 文字列の幅（ドット） */
+static int LandTextWidth(HDC hDC, LPSTR pszText)
+{
+	SIZE size;
+
+	size.cx = 0;
+	size.cy = 0;
+	GetTextExtentPoint32 (hDC, pszText, strlen (pszText), &size);
+	return (int)size.cx;
+}
+
 /* 上段（土地名・値段）の暗い帯の濃さ（0〜255）。ドット絵と anime2（g_bLandArtStyle。細かい絵なので文字が埋もれやすい）で別々に決める */
 static const int s_nLandTopAlphaDot = 140;
 static const int s_nLandTopAlphaArt = 165;
@@ -3880,6 +3891,10 @@ static BOOL LandCellScreen(const CMDPARA_LANDSTATE &St, PCHARINFO pChar, int i, 
 	return !((*psx + nCell <= nX) || (*psx >= nX + SCRSIZEX) || (*psy + nCell <= nY) || (*psy >= nY + SCRSIZEY));
 }
 
+static BOOL s_bLandHintLive = FALSE;			/* 遊びの状態を見ている間 TRUE（始まった瞬間を見つけるため） */
+static DWORD s_dwLandHintStart = 0;				/* 遊びの状態を最初に見た時刻（遊び方のヒントを出す期間の始まり） */
+#define LAND_HINT_MS	(20000)					/* 開始のヒント（帯の下の遊び方）を出し続ける時間。最初のサイコロが振られたら消す */
+
 static void DrawLand(int nX, int nY, BOOL bTop)
 {
 	CMDPARA_LANDSTATE St;
@@ -3897,6 +3912,7 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 	BOOL bMyTurn, bIdle;
 
 	if ((g_nMyCharID < 0) || (g_nMyCharID >= g_aCharInfo.GetSize ()) || !GetLandState (&St, &dwRecv)) {
+		s_bLandHintLive = FALSE;
 		return;
 	}
 	pChar = g_aCharInfo[g_nMyCharID];
@@ -4006,10 +4022,11 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 				pszName = (LPSTR)C.szShort;
 			}
 			if (bTown) {
-				PuzText (hDC, sx + nCell / 2, sy + 3, pszName, RGB (255, 255, 255), 12, TRUE);
+				/* 文字はコマの中の決まった位置（上段 y=3・17）に描く。画面の端にかかる時は、画面に入る字だけが出る（位置は動かさない） */
+				PuzTextClipChars (hDC, sx + (nCell - LandTextWidth (hDC, pszName)) / 2, sy + 3, pszName, RGB (255, 255, 255), 12);
 				_snprintf (szTmp, sizeof (szTmp) - 1, "%dG", (int)C.wPrice);
 				szTmp[sizeof (szTmp) - 1] = 0;
-				PuzText (hDC, sx + nCell / 2, sy + 17, szTmp, bOwned ? RGB (255, 255, 160) : RGB (180, 255, 180), 12, TRUE);
+				PuzTextClipChars (hDC, sx + (nCell - LandTextWidth (hDC, szTmp)) / 2, sy + 17, szTmp, bOwned ? RGB (255, 255, 160) : RGB (180, 255, 180), 12);
 				/* 下段：開発段階の場所（段階 1 は未開発。3 段階ぶんの空の枠を薄く出す）。
 				   素材がある時は旗（持ち主の目印）を左下の角に出すので、枠は 16×16（宿・店・城のアイコンと同じ大きさ）で右寄せ */
 				for (nDx = 0; nDx < 3; nDx ++) {
@@ -4027,37 +4044,16 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 					}
 				}
 			} else {
-				/* 四隅のコマ：駒（四隅と中央に立つ。絵は立つマスの上に 10 ドットほどはみ出し、名前札も下に出る）が名前に重ならないよう、
-				   名前は 3 段のうち駒の立つマスが一番少ない段に出す（誰もいない段があればそこ。同数なら 中段→下段→上段）。
-				   段ごとの字の高さは、上段 y=3・中段 y=38（上の段の駒の名前札の下）・下段 y=70（中央の駒の名前札の下） */
-				int aRow[3] = {0, 0, 0}, nBest = 1, nTx, nTy, k;
-				static const int s_anRowY[3] = {3, 38, 70};
+				/* 四隅のコマの名前も、コマの中の決まった位置（上段 y=3）に描く。以前は駒の立つマスが少ない段へ動かしていたため、
+				   歩くたびに名前が上下に動いて見えた。駒に重なっても読めるよう、名前の行だけ暗い帯を敷く（絵の有無にかかわらず） */
+				int nTx = sx + (nCell - LandTextWidth (hDC, pszName)) / 2, nTy = sy + 3;
 
-				LandCellOffset (i, &nDx, &nDy);
-				for (k = 0; k < g_aCharInfo.GetSize (); k ++) {
-					PCHARINFO pOther = g_aCharInfo[k];
-					int tx = (int)pOther->dwX - ((int)St.wOriginX + nDx * LAND_CELL_TILES);
-					int ty = (int)pOther->dwY - ((int)St.wOriginY + nDy * LAND_CELL_TILES);
-
-					if ((pOther->dwMapID == pChar->dwMapID) && (tx >= 0) && (tx < LAND_CELL_TILES) && (ty >= 0) && (ty < LAND_CELL_TILES)) {
-						aRow[ty] ++;
+				for (yy = -2; yy < 15; yy ++) {
+					if ((nTy + yy >= nY) && (nTy + yy < nY + SCRSIZEY)) {
+						PuzSpan (hDC, sx, nTy + yy, nCell, RGB (0, 0, 0), bArt ? 140 : 100);
 					}
 				}
-				if (aRow[2] < aRow[nBest]) {
-					nBest = 2;
-				}
-				if (aRow[0] < aRow[nBest]) {
-					nBest = 0;
-				}
-				nTx = sx + nCell / 2;
-				nTy = sy + s_anRowY[nBest];
-				if (bArt) {
-					/* 絵の上でも名前が読めるよう、名前の行だけ暗い帯を敷く */
-					for (yy = -2; yy < 15; yy ++) {
-						PuzSpan (hDC, sx, nTy + yy, nCell, RGB (0, 0, 0), 140);
-					}
-				}
-				PuzText (hDC, nTx, nTy, pszName, RGB (255, 220, 120), 12, TRUE);
+				PuzTextClipChars (hDC, nTx, nTy, pszName, RGB (255, 220, 120), 12);
 			}
 		}
 		/* CPU の駒：実キャラがいないので、いるコマの中段に人の色の丸と「C」・名前を描く（簡易マーカー）。
@@ -4065,7 +4061,9 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 		for (i = 0; i < (int)St.byPlayers; i ++) {
 			const CMDPARA_LANDSTATE_PLAYER &P = St.aPlayer[i];
 			int nOrder = 0, j;
+			MAZEPIECE Pc;
 
+			ZeroMemory (&Pc, sizeof (Pc));
 			if (!P.byCpu || !P.byAlive || (P.byPos >= LAND_CELLS) || (i >= LAND_MAX_PLAYERS) || !LandCellScreen (St, pChar, P.byPos, nX, nY, &sx, &sy)) {
 				continue;
 			}
@@ -4074,9 +4072,15 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 					nOrder ++;
 				}
 			}
-			MazeCircle (hDC, sx + 24 + nOrder * 24, sy + 46, 9, s_aclLandPlayer[i], RGB (40, 30, 20), 255);
-			PuzText (hDC, sx + 24 + nOrder * 24, sy + 40, (LPSTR)"C", RGB (40, 30, 20), 12, TRUE);
-			PuzText (hDC, sx + 24 + nOrder * 24, sy + 57, (LPSTR)P.szName, RGB (255, 255, 255), 12, TRUE);
+			if (P.wCpuGrpID && MazeGrpSource (P.wCpuGrpID, CHARGRP_MAIN_NORMAL, 0, 1, &Pc)) {
+				/* NPC と同じキャラ画像（下向きの立ち絵）を、いるコマの中段のマス（駒の代表位置）に重ねる。名前札はその下 */
+				MazeBltPiece (sx + 16 + nOrder * 24, sy + 32, Pc);
+				PuzText (hDC, sx + 32 + nOrder * 24, sy + 66, (LPSTR)P.szName, RGB (255, 255, 255), 12, TRUE);
+			} else {
+				MazeCircle (hDC, sx + 24 + nOrder * 24, sy + 46, 9, s_aclLandPlayer[i], RGB (40, 30, 20), 255);
+				PuzText (hDC, sx + 24 + nOrder * 24, sy + 40, (LPSTR)"C", RGB (40, 30, 20), 12, TRUE);
+				PuzText (hDC, sx + 24 + nOrder * 24, sy + 57, (LPSTR)P.szName, RGB (255, 255, 255), 12, TRUE);
+			}
 		}
 	} else {
 		/* 帯HUD：1 行目に題・手番・残り時間・出目、その下に各自の所持金・周回・土地数（位置・大きさは上で決めてある） */
@@ -4199,6 +4203,28 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 				g_bDraw = TRUE;
 			}
 			s_nLandSec = nSec;
+		}
+		/* 開始のヒント：始まって最初の約 20 秒（最初のサイコロが振られるまで）、帯の下に遊び方を 2 行で出し続ける。
+		   開始のメッセージ（左下のログ）は短くてすぐ消えるので、読めなかった人のため。途中から見始めた人（観戦）には出さない */
+		if (bIdle) {
+			s_bLandHintLive = FALSE;
+		} else {
+			if (!s_bLandHintLive) {
+				s_bLandHintLive = TRUE;
+				s_dwLandHintStart = dwNow;
+			}
+			if ((St.byDice1 == 0) && (St.byPhase != LANDPHASE_OVER) && (St.wRound <= 1) && ((dwNow - s_dwLandHintStart) < LAND_HINT_MS)) {
+				const int nHintH = 40;
+
+				PuzFrame (hDC, x0, y0 + nHeight + 4, nWidth, nHintH, RGB (230, 200, 120), 150);
+				_snprintf (szTmp, sizeof (szTmp) - 1, "サイコロで進み、空き地は買って土地を増やそう（所持金%dG）", LAND_START_GOLD);
+				szTmp[sizeof (szTmp) - 1] = 0;
+				PuzText (hDC, x0 + 8, y0 + nHeight + 8, szTmp, RGB (255, 255, 255), 14, FALSE);
+				_snprintf (szTmp, sizeof (szTmp) - 1, "他人の土地は通行料。払えないと脱落。%d周で総資産が多い人の勝ち", (int)St.wMaxLaps);
+				szTmp[sizeof (szTmp) - 1] = 0;
+				PuzText (hDC, x0 + 8, y0 + nHeight + 24, szTmp, RGB (255, 235, 120), 14, FALSE);
+				g_bDraw = TRUE;		/* 時間で消えるので描き直し続ける */
+			}
 		}
 	}
 	SelectObject (hDC, hFontOld);

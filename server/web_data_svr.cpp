@@ -2364,6 +2364,7 @@ static const DATAFIELD s_aFieldSgSugoroku[] = {
 	FLD (SUBGAME_SUGOROKUINFO, byY,		"参加受付Y",			FT_U8, 0, NULL),
 	FLD (SUBGAME_SUGOROKUINFO, byRule,	"ルール",				FT_U8, 0, NULL),
 	FLD (SUBGAME_SUGOROKUINFO, byMaxCount,"最大参加人数",		FT_U8, 0, NULL),
+	FLD (SUBGAME_SUGOROKUINFO, byLandLaps,"土地取りの周回数",	FT_U8, 0, "ルールが土地取り（byRule 2）の時の終了する周回数。0=既定（6周）。2〜30"),
 };
 static const DATAFIELD s_aFieldSgMazeTable[] = {
 	FLDS(SUBGAME_MAZETABLEINFO, szName,	"台の名前",				FT_STR, 0, "管理用の呼び名（ゲーム中は使わない）"),
@@ -5352,6 +5353,13 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 				return false;
 			}
 			bLandEv = true;
+		}
+	}
+	if (nTypeNew == SUBGAMEID_SUGOROKU && pDetail) {
+		BYTE byLaps = ((const SUBGAME_SUGOROKUINFO *)&aWork[0])->byLandLaps;
+		if ((byLaps != 0) && ((byLaps < LAND_LAPS_MIN) || (byLaps > LAND_LAPS_MAX))) {
+			strErr = "detail.byLandLaps（土地取りの周回数）は 0（既定）か 2〜30 で指定してください";
+			return false;
 		}
 	}
 	if (nTypeNew == SUBGAMEID_MAZE && pDetail && !CheckMazeDetail((const SUBGAME_MAZEINFO *)&aWork[0], strErr)) {
