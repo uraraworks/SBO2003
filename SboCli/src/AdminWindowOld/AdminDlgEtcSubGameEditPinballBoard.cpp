@@ -7,7 +7,8 @@
 /*
  * サブゲーム情報(ピンボール)の「盤の配置を編集…」から開く小窓。リソースは IDD_ETC_SUBGAME_EDIT_PINBALL_BOARD。
  * 盤（設計座標 160×448 ドット）を 1 倍で描き、バンパー（最大 16・既定 9）・ターゲット（最大 12・既定 6）・狙い的（2）・ランプの入口（2）・ランプの出口（2）を
- * マウスとキーボードで動かす。物理（重力・反発など）は触らない（数値欄・データ API のまま）。
+ * マウスとキーボードで動かす。右の列に、物理の値（重力・反発 5 種・バンパーが返す速さ・フリッパーの強さ・打ち出しの強さ・球の速さの上限。
+ * PinballShape の nGravity〜nVMax）の入力欄を並べる（範囲は PinballShape::Clamp と同じ PB_SH_*。範囲外・数でない値は丸めて警告を出す）。
  * バンパー・ターゲットは台ごとに個数を変えられる（PinballShape::nBumpers・nTargets）。「バンパーを足す」「ターゲットを足す」は、すき間の狭くならない
  * 余裕のある場所（PinballGapFindFree）へ 1 つ足し、「選択中の部品を消す」は選んでいるバンパー・ターゲットを消して後ろを詰める。個数は 0〜上限の範囲に収まる
  * （上限のとき足すボタンは使えず、消せない部品（狙い的・ランプ）を選んでいる間は消すボタンが使えない）。
@@ -21,8 +22,11 @@
  *   ・「この部品を使う」のチェックで、選んだ部品の使う／使わないを切り替える（PinballShape::dwOff。ランプは入口・出口が同じ指定）。
  *     使わない部品は盤の上で灰色の点線に薄く描き、一覧には「（使わない）」と出し、すき間の警告の対象から外れる（ゲームでは判定せず描かない）。
  *   ・すき間が狭い部品は common/PinballGap.h で調べて赤く描く（警告だけ。保存はできる）。
- *   ・「OK」で g_pSubGameInfo->pInfo の配置の欄（バンパー・ターゲット・狙い的・ランプ）と、使わない部品（dwPartsOff）だけに書き戻す。
- *     物理の欄や親ダイアログの数値欄は触らない（親の OK で GetDataDlgEtcSubGameEditPinball が数値欄を取り込んで丸める時も、配置はそのまま）。
+ *   ・物理の入力欄は、打っている最中は触らない。「範囲に丸める」か「OK」で読み取り、範囲外・数でない値は丸めて欄へ戻し、警告を出す。
+ *     OK の時に丸めた値があれば、閉じずに警告を出して止まる（直した値を見てからもう一度 OK で確定）。
+ *   ・「OK」で g_pSubGameInfo->pInfo の配置の欄（バンパー・ターゲット・狙い的・ランプ）・使わない部品（dwPartsOff）・物理の欄（wGravity〜wVMax）に書き戻す。
+ *     物理の値の持ち主は pInfo の 1 か所。親ダイアログにも「フリッパーの強さ・反発」の欄があり、「盤の配置を編集…」を押した時に親が欄を pInfo へ取り込んでからこの窓を開き、
+ *     この窓の OK のあとで親の欄を入れ直す（ReloadPhysDlgEtcSubGameEditPinball）。親の OK では、この 2 つの欄を pInfo へ取り込む（そのほかの物理・配置は触らない）。
  *     サーバーへ送るのは親ダイアログの OK。「キャンセル」は何も変えずに閉じる。
  *
  * ブラウザ版（W32 互換層）での注意：
@@ -35,6 +39,7 @@
 #include "../Glbldata.h"
 #include "../../../common/PinballInfo.h"
 #include "../../../common/PinballGap.h"
+#include "AdminDlgEtcSubGameEditPinball.h"
 #include "AdminDlgEtcSubGameEditPinballBoard.h"
 
 /* ========================================================================= */
@@ -55,6 +60,7 @@
 #define PBB_DRAG_STEP		(2)									/* ドラッグの刻み(ドット)。Ctrl で 1 */
 #define PBB_KEY_STEP		(1)									/* カーソルキーの刻み。Shift で 8 */
 #define PBB_KEY_STEP_BIG	(8)
+#define PBB_PHYS_NUM		(10)								/* 物理の入力欄の数 */
 
 enum {
 	PBB_KIND_BUMPER = 0,		/* バンパー（丸） */
@@ -72,6 +78,12 @@ enum {
 	PBB_DRAG_END2,				/* 横線の右端 */
 };
 
+typedef struct _PBB_PHYS {
+	const char	*pszName;			/* 欄の名前 */
+	int			nMin;				/* 範囲(最小) */
+	int			nMax;				/* 範囲(最大) */
+} PBB_PHYS;
+
 typedef struct _PBB_PART {
 	int		nKind;				/* PBB_KIND_* */
 	int		nNo;				/* 種類の中の番号（バンパーは PinballShape::aBumperX の配列の番号＝枠。盤が高い時は並びの番号と同じ） */
@@ -80,6 +92,19 @@ typedef struct _PBB_PART {
 /* ========================================================================= */
 /* グローバル変数定義														 */
 /* ========================================================================= */
+/* 物理の入力欄（PinballShape の nGravity・nEWall・nEArch・nETarget・nEBumper・nEFlipper・nBumperKick・nFlipPower・nLaunchPct・nVMax の順。範囲は Clamp と同じ） */
+static const PBB_PHYS s_aPhys[PBB_PHYS_NUM] = {
+	{ "重力",					PB_SH_GRAVITY_MIN,	PB_SH_GRAVITY_MAX },
+	{ "壁の反発",				0,					PB_SH_E_MAX },
+	{ "アーチの反発",			0,					PB_SH_E_MAX },
+	{ "ターゲットの反発",		0,					PB_SH_E_MAX },
+	{ "バンパーの反発",			0,					PB_SH_E_MAX },
+	{ "フリッパーの反発",		0,					PB_SH_E_MAX },
+	{ "バンパーが返す速さ",		0,					PB_SH_KICK_MAX },
+	{ "フリッパーの強さ%",	PB_SH_FLIPPOW_MIN,	PB_SH_FLIPPOW_MAX },
+	{ "打ち出しの強さ%",		PB_SH_LAUNCH_MIN,	PB_SH_LAUNCH_MAX },
+	{ "球の速さの上限",			PB_SH_VMAX_MIN,		PB_SH_VMAX_MAX },
+};
 static HWND s_hWndDlg = NULL;									/* ダイアログのウィンドウハンドル */
 static HWND s_hWndParent = NULL;								/* 親ウィンドウ */
 static HWND s_hWndBoard = NULL;									/* 盤のウィンドウ */
@@ -152,7 +177,10 @@ static BOOL GetNum(int nID, int *pnNum);										/* 入力欄の数(数でな�
 static void SetNum(int nID, int nNum);											/* 入力欄に数を設定 */
 static void SetScroll(int nPos);												/* スクロール位置を決める */
 static void ScrollTo(int nTop, int nBottom);									/* 盤の nTop〜nBottom が見えるようにする */
-static void SetDefaultShape(void);												/* 配置を既定に戻す */
+static void SetDefaultShape(void);												/* 配置・使う／使わない・物理を既定に戻す */
+static int *PhysOf(PinballShape *pShape, int nNo);								/* 物理の値(nGravity〜nVMax の nNo 番目)へのポインタ */
+static void LoadPhys(void);														/* 物理の値を入力欄へ */
+static BOOL ApplyPhys(void);													/* 入力欄の物理の値を読んで範囲に丸める(丸めた値があれば TRUE。警告も出す) */
 static void WriteBack(PSUBGAME_PINBALLINFOSAVE pInfo);							/* 配置を書き戻す */
 
 /* ========================================================================= */
@@ -288,6 +316,18 @@ static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 	s_nScroll = nMax;
 	SetScrollPos (hWndScr, SB_CTL, s_nScroll, TRUE);
 
+	/* 物理の入力欄（名前に範囲を付ける） */
+	{
+		int i;
+		char szTmp[96];
+
+		for (i = 0; i < PBB_PHYS_NUM; i ++) {
+			wsprintf (szTmp, "%s %d〜%d", s_aPhys[i].pszName, s_aPhys[i].nMin, s_aPhys[i].nMax);
+			SetDlgItemText (hWnd, IDC_PBB_PHLBL0 + i, szTmp);
+		}
+		LoadPhys ();
+	}
+
 	/* 部品の一覧 */
 	RefreshList ();
 
@@ -314,9 +354,14 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 	switch (nID) {
 	case IDOK:
 		{
-			/* 親のサブゲーム情報が今も同じピンボールなら、配置だけ書き戻す */
+			/* 物理の欄に範囲外・数でない値があれば、丸めて警告を出して止まる（直した値を見てからもう一度 OK） */
+			if (ApplyPhys ()) {
+				break;
+			}
+			/* 親のサブゲーム情報が今も同じピンボールなら、配置・物理を書き戻す */
 			if (g_pSubGameInfo && g_pSubGameInfo->pInfo && g_pSubGameInfo->byType == SUBGAMEID_PINBALL) {
 				WriteBack ((PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo);
+				ReloadPhysDlgEtcSubGameEditPinball ();		/* 親の入力欄（フリッパーの強さ・反発）を書き戻した値に */
 			}
 			CloseDlgEtcSubGameEditPinballBoard ();
 		}
@@ -380,10 +425,20 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 		}
 		break;
 
+	case IDC_PBB_PHAPPLY:	/* 物理の入力欄を範囲に丸める */
+		if (nCodeNotify == BN_CLICKED) {
+			if (!ApplyPhys ()) {
+				SetDlgItemText (hWnd, IDC_PBB_PHWARN, "物理の値は、すべて範囲の中です。");
+			}
+		}
+		break;
+
 	case IDC_PBB_DEFAULT:
-		if (MessageBox (hWnd, "盤の配置（バンパー・ターゲット・狙い的・ランプ。個数も）と、部品の使う／使わないを既定に戻します。\nよろしいですか？",
+		if (MessageBox (hWnd, "盤の配置（バンパー・ターゲット・狙い的・ランプ。個数も）と、部品の使う／使わない、物理の値を既定に戻します。\nよろしいですか？",
 				"盤の配置の編集", MB_YESNO) == IDYES) {
 			SetDefaultShape ();
+			LoadPhys ();
+			SetDlgItemText (hWnd, IDC_PBB_PHWARN, "");
 			BuildParts ();
 			s_nSel = -1;
 			RefreshList ();
@@ -1479,7 +1534,7 @@ static void ScrollTo(int nTop, int nBottom)
 
 /* ========================================================================= */
 /* 関数名：SetDefaultShape													 */
-/* 内容：配置と使う／使わないを既定に戻す（配置の欄だけ。物理は今のまま）					 */
+/* 内容：配置・使う／使わない・物理の値を既定に戻す							 */
 /* 日付：2026/12/01															 */
 /* ========================================================================= */
 static void SetDefaultShape(void)
@@ -1489,6 +1544,9 @@ static void SetDefaultShape(void)
 
 	D.SetDefault ();
 	s_Shape.dwOff = D.dwOff;			/* 使う／使わないも既定（全部使う）に戻す */
+	for (i = 0; i < PBB_PHYS_NUM; i ++) {		/* 物理の値も既定に戻す */
+		*PhysOf (&s_Shape, i) = *PhysOf (&D, i);
+	}
 	s_Shape.nBumpers = D.nBumpers;		/* 個数も既定（バンパー 9・ターゲット 6）に戻す */
 	s_Shape.nTargets = D.nTargets;
 	for (i = 0; i < PB_SHAPE_BUMPERS_MAX; i ++) {
@@ -1518,7 +1576,7 @@ static void SetDefaultShape(void)
 
 /* ========================================================================= */
 /* 関数名：WriteBack														 */
-/* 内容：配置を書き戻す（バンパー・ターゲット・狙い的・ランプの欄と、バンパー・ターゲットの個数、使わない部品。物理は触らない） */
+/* 内容：配置・物理を書き戻す（バンパー・ターゲット・狙い的・ランプの欄と、バンパー・ターゲットの個数、使わない部品、物理の欄） */
 /* 日付：2026/12/01															 */
 /* ========================================================================= */
 static void WriteBack(PSUBGAME_PINBALLINFOSAVE pInfo)
@@ -1560,6 +1618,84 @@ static void WriteBack(PSUBGAME_PINBALLINFOSAVE pInfo)
 		pInfo->awRampOy[i] = (WORD)s_Shape.aRampOy[i];
 	}
 	pInfo->dwPartsOff = s_Shape.dwOff;		/* 使わない部品（Clamp 済み＝この盤に無い部品のビットは落ちている） */
+	pInfo->wGravity		= (WORD)s_Shape.nGravity;	pInfo->wEWall		= (WORD)s_Shape.nEWall;		pInfo->wEArch		= (WORD)s_Shape.nEArch;
+	pInfo->wETarget		= (WORD)s_Shape.nETarget;	pInfo->wEBumper		= (WORD)s_Shape.nEBumper;	pInfo->wEFlipper	= (WORD)s_Shape.nEFlipper;
+	pInfo->wBumperKick	= (WORD)s_Shape.nBumperKick;	pInfo->wFlipPower	= (WORD)s_Shape.nFlipPower;	pInfo->wLaunchPct	= (WORD)s_Shape.nLaunchPct;
+	pInfo->wVMax		= (WORD)s_Shape.nVMax;		/* 物理（Clamp 済み） */
+}
+
+/* ========================================================================= */
+/* 関数名：PhysOf															 */
+/* 内容：物理の値(nGravity〜nVMax の nNo 番目)へのポインタ					 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static int *PhysOf(PinballShape *pShape, int nNo)
+{
+	int *apn[PBB_PHYS_NUM];
+
+	apn[0] = &pShape->nGravity;		apn[1] = &pShape->nEWall;		apn[2] = &pShape->nEArch;
+	apn[3] = &pShape->nETarget;		apn[4] = &pShape->nEBumper;		apn[5] = &pShape->nEFlipper;
+	apn[6] = &pShape->nBumperKick;	apn[7] = &pShape->nFlipPower;	apn[8] = &pShape->nLaunchPct;
+	apn[9] = &pShape->nVMax;
+	return apn[PbClampI (nNo, 0, PBB_PHYS_NUM - 1)];
+}
+
+/* ========================================================================= */
+/* 関数名：LoadPhys															 */
+/* 内容：物理の値を入力欄へ													 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void LoadPhys(void)
+{
+	int i;
+
+	s_bLoading = TRUE;
+	for (i = 0; i < PBB_PHYS_NUM; i ++) {
+		SetNum (IDC_PBB_PHVAL0 + i, *PhysOf (&s_Shape, i));
+	}
+	s_bLoading = FALSE;
+}
+
+/* ========================================================================= */
+/* 関数名：ApplyPhys														 */
+/* 内容：入力欄の物理の値を読んで範囲に丸める（数でない欄は今の値のまま）。	 */
+/*       丸めた欄・数でない欄があれば、欄を直して警告を出し TRUE を返す		 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static BOOL ApplyPhys(void)
+{
+	int i, nNum, nFix;
+	int nBad = 0;
+	char szTmp[256], szOne[96];
+
+	szTmp[0] = '\0';
+	for (i = 0; i < PBB_PHYS_NUM; i ++) {
+		if (GetNum (IDC_PBB_PHVAL0 + i, &nNum)) {
+			nFix = PbClampI (nNum, s_aPhys[i].nMin, s_aPhys[i].nMax);
+			if (nFix == nNum) {
+				*PhysOf (&s_Shape, i) = nNum;
+				continue;
+			}
+			*PhysOf (&s_Shape, i) = nFix;
+			wsprintf (szOne, "%s：%d → %d\n", s_aPhys[i].pszName, nNum, nFix);
+		} else {
+			wsprintf (szOne, "%s：数ではないので今の値のまま\n", s_aPhys[i].pszName);
+		}
+		nBad ++;
+		if (strlen (szTmp) + strlen (szOne) < sizeof (szTmp)) {		/* 欄に入りきらない分は省く（個数だけ数える） */
+			strcat (szTmp, szOne);
+		}
+	}
+	if (nBad == 0) {
+		SetDlgItemText (s_hWndDlg, IDC_PBB_PHWARN, "");
+		return FALSE;
+	}
+	LoadPhys ();
+	if (strlen (szTmp) + 40 < sizeof (szTmp)) {
+		strcat (szTmp, "範囲に丸めました。\n（OK でもう一度確定）");
+	}
+	SetDlgItemText (s_hWndDlg, IDC_PBB_PHWARN, szTmp);
+	return TRUE;
 }
 
 /* Copyright(C)URARA-works 2026 */

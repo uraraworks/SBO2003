@@ -11,5 +11,6 @@
 extern void ShowDlgEtcSubGameEditPinball(HWND hWndParent);				/* ダイアログ表示(サブゲーム情報(ピンボール)) */
 extern void CloseDlgEtcSubGameEditPinball(void);						/* ダイアログ終了(サブゲーム情報(ピンボール)) */
 extern void GetDataDlgEtcSubGameEditPinball(void);						/* 入力データを取得(サブゲーム情報(ピンボール)) */
+extern void ReloadPhysDlgEtcSubGameEditPinball(void);					/* 物理の入力欄（フリッパーの強さ・反発）をサブゲーム情報の値で入れ直す */
 
 /* Copyright(C)URARA-works 2003-2005 */

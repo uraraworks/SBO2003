@@ -631,7 +631,7 @@ int main()
 		{
 			PinballGame g;
 			int nHold = 0, nVert = 0;
-			s_dwRnd = 75;		/* ランプ・入口は打ち返した球だけで物理の版が 6 になったので、同じ「縦のはまり」が起きる種を探し直した（以前は 27・98・959・781） */
+			s_dwRnd = 351;		/* 物理の版が 7 になって（フリッパーを押している間は止まった球を数えない・フリッパーの面の摩擦）乱数列が変わったので、同じ「縦のはまり」（横が狭く縦に往復して、はまりの弾きが出る）が起きる種を探し直した（版 6 では 75。その前は 27・98・959・781。0〜2999 では 351・733・1041・1110・2017 で起きる） */
 			g.Start ();
 			for (i = 0; i < 120 * 120; i ++) {
 				if ((Rnd () % 90) == 0) g.SetFlipper (0, Rnd () & 1);
@@ -644,6 +644,80 @@ int main()
 				if (g.nPhase == PB_PHASE_OVER) g.Start ();
 			}
 			CHECK (nVert >= 1);
+		}
+
+		/* 版 7：フリッパーの付け根に球を止める。フリッパーを押している間は、盤の下側で止まっていても「止まった球の救い」で弾かれない（2000 ステップ＝約 17 秒）。
+		   付け根で静止している間は、打ち返し（PB_EV_FLIPHIT）も出ない（以前は速度が変わったかどうかで決めていたので、毎ステップ出ていた） */
+		for (int nSide = 0; nSide < 2; nSide ++) {
+			PinballGame h;
+			int nStallEv = 0, nFlipHitLate = 0, nMaxV = 0;
+
+			h.Start ();
+			h.nPhase = PB_PHASE_PLAY; h.nSaveSteps = 1000000;
+			h.nX = PbX (nSide ? 109 : 49); h.nY = PbY (PB_PIVOT_Y - 12); h.nVx = h.nVy = 0;
+			h.SetFlipper (nSide, 1);
+			for (i = 0; i < 2000; i ++) {
+				int nEv = h.Step ();
+				if (nEv & PB_EV_STALL) nStallEv ++;
+				if (i >= 400) {		/* 落ちて落ち着いたあと */
+					int nV = (int)PbIsqrt ((unsigned long long)((long long)h.nVx * h.nVx + (long long)h.nVy * h.nVy));
+					if (nEv & PB_EV_FLIPHIT) nFlipHitLate ++;
+					if (nV > nMaxV) nMaxV = nV;
+				}
+			}
+			CHECK (h.nPhase == PB_PHASE_PLAY);
+			CHECK (nStallEv == 0);					/* 勝手にはじかれない */
+			CHECK (nFlipHitLate == 0);				/* 静止ホールド中は FLIPHIT が出ない */
+			CHECK (nMaxV < 24);						/* 付け根で止まったまま */
+			CHECK (h.nY >= PbY (PB_DIAG_TOP) && h.nStall == 0);		/* 止まった球の数えは（押している間は）進まない */
+		}
+		/* 押していない置き去りの球は、今までどおり救う。向きは盤の真ん中向き（左半分なら右へ・右半分なら左へ。dwStep の偶奇ではない） */
+		for (int nCase = 0; nCase < 4; nCase ++) {
+			PinballGame h;
+			int bLeft = (nCase & 1) == 0, bHold = (nCase & 2) != 0, nEv;
+
+			h.Start ();
+			h.nPhase = PB_PHASE_PLAY; h.nSaveSteps = 1000000;
+			h.nX = PbX (bLeft ? 20 : 120); h.nY = PbY (PB_DIAG_TOP) + 5 * PB_FP;		/* 盤の下側。壁ぎわの空き地（動かないよう速さは 0） */
+			h.nVx = h.nVy = 0;
+			if (bHold) h.SetFlipper (nCase & 1, 1);
+			h.nStall = PB_STALL_MS * PB_STEP_HZ / 1000 - 1;
+			h.dwStep = (nCase < 2) ? 10 : 11;			/* 偶奇を変えても向きは変わらない */
+			nEv = h.Step ();
+			if (bHold) {
+				CHECK (!(nEv & PB_EV_STALL) && h.nStall == 0);		/* 押している間は数え直す */
+			} else {
+				CHECK ((nEv & PB_EV_STALL) && h.nVy == -320);
+				CHECK (bLeft ? (h.nVx == PB_STALL_VX) : (h.nVx == -PB_STALL_VX));
+			}
+		}
+		/* 通常の打ち返し：付け根で止めた球を離して、転がり落ちるところをもう一度振ると FLIPHIT が出る（面の相対法線速度が大きい） */
+		for (int nSide = 0; nSide < 2; nSide ++) {
+			PinballGame h;
+			int nHit = 0;
+
+			h.Start ();
+			h.nPhase = PB_PHASE_PLAY; h.nSaveSteps = 1000000;
+			h.nX = PbX (nSide ? 109 : 49); h.nY = PbY (PB_PIVOT_Y - 12); h.nVx = h.nVy = 0;
+			h.SetFlipper (nSide, 1);
+			for (i = 0; i < 400; i ++) h.Step ();		/* 付け根で落ち着く */
+			h.SetFlipper (nSide, 0);
+			for (i = 0; i < 70; i ++) h.Step ();		/* 離すと、下がるフリッパーの上を転がる */
+			CHECK (h.nPhase == PB_PHASE_PLAY);
+			h.SetFlipper (nSide, 1);
+			for (i = 0; i < 40; i ++) if (h.Step () & PB_EV_FLIPHIT) nHit ++;
+			CHECK (nHit >= 1);
+		}
+		/* 上から勢いよく落ちた球も、フリッパーに当たれば FLIPHIT が出る */
+		{
+			PinballGame h;
+			int nHit = 0;
+
+			h.Start ();
+			h.nPhase = PB_PHASE_PLAY; h.nSaveSteps = 1000000;
+			h.nX = PbX (49); h.nY = PbY (PB_PIVOT_Y - 60); h.nVx = 0; h.nVy = 300;
+			for (i = 0; i < 60; i ++) if (h.Step () & PB_EV_FLIPHIT) nHit ++;
+			CHECK (nHit >= 1);
 		}
 
 		/* 通常の遊び：打ち出して何もしないで落ちるまでは、はまりの弾きは起きない（ランダム遊びの毎ステップが変更前と同じことは、変更前のヘッダーとのハッシュ比較で確認した） */
@@ -1443,7 +1517,7 @@ int main()
 			int nScoreRamp = PB_SCORE_TARGET * PB_RAMP_SCORE_NUM / PB_RAMP_SCORE_DEN;
 
 			D.SetDefault ();
-			CHECK (PB_RAMPS == 2 && PB_SHAPE_RAMPS == 2 && PB_RAMP_STEPS == 40 && PB_PHYSICS_VER == 6 && (PB_EV_RAMP & (PB_EV_STALL | PB_EV_WALL | PB_EV_FLIPHIT | PB_EV_LAUNCH)) == 0);
+			CHECK (PB_RAMPS == 2 && PB_SHAPE_RAMPS == 2 && PB_RAMP_STEPS == 40 && PB_PHYSICS_VER == 7 && (PB_EV_RAMP & (PB_EV_STALL | PB_EV_WALL | PB_EV_FLIPHIT | PB_EV_LAUNCH)) == 0);
 			CHECK (nScoreRamp == 500);
 			/* 既定：入口は壁ぎわの横線（左右は 147-x の鏡。右端はレーンの仕切りの手前）、出口は盤の中ほどで、ほぼ真上へ出る。範囲に丸めても変わらない */
 			CHECK (D.aRampX1[0] == 8 && D.aRampX2[0] == 53 && D.aRampX1[1] == 94 && D.aRampX2[1] == 139 && D.aRampY[0] == 330 && D.aRampY[1] == 330);
@@ -1630,7 +1704,7 @@ int main()
 					PinballShape C = D;
 
 					if (nSeed >= 3) { C.aRampVx[0] = 140; C.aRampVy[1] = -300; C.aRampOy[0] = 270; C.aRampX2[0] = 70; }		/* 形を変えた盤も */
-					s_dwRnd = 500 + nSeed;
+					s_dwRnd = 1000 + nSeed;
 					a.Start (NULL, &C); b.Start (NULL, &C);
 					for (i2 = 0; i2 < 120 * 400; i2 ++) {
 						int nEvA, nEvB;
@@ -2122,7 +2196,7 @@ int main()
 		CHECK (D0.nBumpers == PB_BUMPERS && D0.nTargets == PB_TARGETS && PinballShapeIsDefault (D0));
 		CHECK (PB_BUMPERS_MAX >= PB_BUMPERS && PB_TARGETS_MAX >= PB_TARGETS && PB_SHAPE_BUMPERS_MAX == 16 && PB_SHAPE_TARGETS_MAX == 12);
 		CHECK (PB_FLASH_BITS_ALL <= 32 && PB_SEG_MAX >= 8 + PB_TARGETS_MAX + PB_AIMS);
-		CHECK (PB_PHYSICS_VER == 6);		/* 個数が既定なら物理は今までと同じなので、物理の版は上げない */
+		CHECK (PB_PHYSICS_VER == 7);		/* 個数が既定なら物理は個数の変更では変わらない（版 7 はフリッパーの付け根の変更で上げた） */
 
 		/* 個数が既定（9/6）の盤は今までと同じ：足して消すと元の形に戻る・印の番号は既定の個数までは今までと同じ */
 		{
@@ -2288,7 +2362,7 @@ int main()
 					PinballReplayRec RR;
 					std::map<unsigned int, unsigned int> mapA;
 
-					LivePlay (77, NULL, &A, &RR, &mapA, 120000);
+					LivePlay (80, NULL, &A, &RR, &mapA, 120000);
 					CHECK (RR.aKey.size () > 0);
 					Rec.nPhysVer = PB_PHYSICS_VER;
 					Rec.Shape = A;

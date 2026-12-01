@@ -681,6 +681,31 @@
 #define IDC_PBB_ADDBUMPER                  1652
 #define IDC_PBB_ADDTARGET                  1653
 #define IDC_PBB_REMOVE                     1654
+#define IDC_PBB_PHLBL0             1655
+#define IDC_PBB_PHLBL1             1656
+#define IDC_PBB_PHLBL2             1657
+#define IDC_PBB_PHLBL3             1658
+#define IDC_PBB_PHLBL4             1659
+#define IDC_PBB_PHLBL5             1660
+#define IDC_PBB_PHLBL6             1661
+#define IDC_PBB_PHLBL7             1662
+#define IDC_PBB_PHLBL8             1663
+#define IDC_PBB_PHLBL9             1664
+#define IDC_PBB_PHVAL0             1665
+#define IDC_PBB_PHVAL1             1666
+#define IDC_PBB_PHVAL2             1667
+#define IDC_PBB_PHVAL3             1668
+#define IDC_PBB_PHVAL4             1669
+#define IDC_PBB_PHVAL5             1670
+#define IDC_PBB_PHVAL6             1671
+#define IDC_PBB_PHVAL7             1672
+#define IDC_PBB_PHVAL8             1673
+#define IDC_PBB_PHVAL9             1674
+#define IDC_PBB_PHWARN             1675
+#define IDC_PBB_PHAPPLY            1676
+#define IDC_PBB_PHTITLE            1677
+#define IDC_PB_FLIPPOW                     1678
+#define IDC_PB_EFLIPPER                    1679
 
 // Next default values for new objects
 // 
@@ -688,7 +713,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        262
 #define _APS_NEXT_COMMAND_VALUE         40038
-#define _APS_NEXT_CONTROL_VALUE         1655
+#define _APS_NEXT_CONTROL_VALUE         1680
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif
