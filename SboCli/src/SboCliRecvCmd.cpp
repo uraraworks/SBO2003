@@ -63,7 +63,7 @@ int		GetSubGameDataSize					(BYTE);													/* サブゲーム種別毎の�
 int		GetItemDataSize						(BYTE);													/* アイテム種別毎のデータサイズを取得 */
 int		GetItemCount						(DWORD);												/* アイテム数を取得 */
 int		GetItemCountType					(DWORD, BYTE);											/* 種類指定でアイテム数を取得 */
-int		GetItemCountTypeEqu					(DWORD, BYTE);											/* 種類指定でアイテム数を取得(装備不可は除く) */
+int		GetItemCountTypeEqu					(DWORD, BYTE, int *);							/* 種類指定でアイテム数を取得(装備不可は除く) */
 int		GetItemCountTypeID					(DWORD, BYTE, BYTE);									/* 種類指定でアイテムIDを取得 */
 int		GetItemCountTypeIDEqu				(DWORD, BYTE, BYTE);									/* 種類指定でアイテムIDを取得(装備不可は除く) */
 int		GetItemCountTypeNo					(DWORD, BYTE, BYTE);									/* 種類指定でアイテム番号を取得 */
@@ -758,7 +758,7 @@ int GetItemCountType(DWORD dwID, BYTE byType)
 /* 内容：種類指定でアイテム数を取得(装備不可は除く)							 */
 /* 日付：2004/07/17															 */
 /* ========================================================================= */
-int GetItemCountTypeEqu(DWORD dwID, BYTE byType)
+int GetItemCountTypeEqu(DWORD dwID, BYTE byType, int *pnMaxWidth)
 {
 	PCHARINFO pChar = g_aCharInfo[dwID];
 	int i, nRet = 0;
@@ -820,6 +820,10 @@ int GetItemCountTypeEqu(DWORD dwID, BYTE byType)
 			}
 			if (pItem->byType == byType) {
 				nRet ++;
+				/* 付与で伸びた名前も入る幅を呼び出し側が決められるよう、一番長い名前の幅を返す */
+				if (pnMaxWidth) {
+					*pnMaxWidth = max (*pnMaxWidth, SboTextWidth (ItemNameOf (pChar->waItem[i])));
+				}
 			}
 		}
 	}
