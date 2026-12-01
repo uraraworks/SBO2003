@@ -1399,7 +1399,7 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 	   「リプレイを選んでください」・今の選択（順位指定は名前と得点・日時）・◀▶・Xで決定を出す。盤は待機中の台のまま（決定するまで流し方は変わらない） */
 	if (D.bRepSel && !St.byMine) {
 		const CMDPARA_PINBALLREPSEL &R = D.RepSel;
-		BOOL bDetail = ((R.byKind == PBI_REPSEL_RANK) && R.szDate[0]) || R.byNow;
+		BOOL bDetail = TRUE;	/* 順位以外は「どうなるか」の説明を、順位は日時を出す */
 		const int nBarW = min (s_nPzR - s_nPzL - 8, 400), nBarH = bDetail ? 80 : 62;
 		int bx = (s_nPzL + s_nPzR) / 2 - nBarW / 2, by = s_nPzB - nBarH - 6, cx = (s_nPzL + s_nPzR) / 2, ny = by + 23;
 		char szLine[160], szName[PINBALLREPLAY_NAME + 8];
@@ -1416,7 +1416,10 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 		PuzText (hDC, cx, ny, szLine, RGB (255, 255, 255), 16, TRUE);
 		if (bDetail) {
 			ny += 19;
-			wsprintf (szLine, "%s%s%s", (R.byKind == PBI_REPSEL_RANK) ? R.szDate : "", ((R.byKind == PBI_REPSEL_RANK) && R.szDate[0] && R.byNow) ? "　" : "", R.byNow ? "（今の流し方）" : "");
+			{
+				const char *pszInfo = (R.byKind == PBI_REPSEL_RANK) ? R.szDate : (R.byKind == PBI_REPSEL_RANDOM) ? "ランダムに流す" : (R.byKind == PBI_REPSEL_STOP) ? "流さない" : "上位から順に流す";
+				wsprintf (szLine, "%s%s%s", pszInfo, (pszInfo[0] && R.byNow) ? "　" : "", R.byNow ? "（今の流し方）" : "");
+			}
 			PuzText (hDC, cx, ny, szLine, RGB (200, 255, 200), 14, TRUE);
 		}
 		PuzText (hDC, cx, ny + 19, (LPSTR)"←→で選ぶ　Xで決定　ESCでやめる", RGB (200, 220, 255), 14, TRUE);
