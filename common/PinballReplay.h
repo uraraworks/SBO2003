@@ -29,6 +29,7 @@
 #define PBR_AIM_INTS		(PB_SHAPE_AIMS * 3)	/* 狙い的の配置を並べた整数の数（物理の版 3 から。それ以前の記録には無い） */
 #define PBR_RAMP_INTS		(PB_SHAPE_RAMPS * 7)	/* ランプの配置（入口 x1・x2・y、出口 x・y、出口の速さ x・y）を並べた整数の数（物理の版 5 から。それ以前の記録には無い） */
 #define PBR_OFF_INTS		(1)			/* 使わない部品のビット（PinballShape::dwOff）を並べた整数の数。古い記録には列が無く 0＝全部使う（物理は dwOff=0 で変わらないので、物理の版は上げていない） */
+#define PBR_PARTS_INTS		(2 + (PB_SHAPE_BUMPERS_MAX - PB_SHAPE_BUMPERS) * 2 + (PB_SHAPE_TARGETS_MAX - PB_SHAPE_TARGETS) * 3)	/* 部品の個数（バンパー・ターゲット。0 は「記録に無い」とみなすため +1 して入れる）と、足した分（バンパー枠 9〜・ターゲット 6〜）の配置を並べた整数の数。古い記録には列が無く、全部 0＝既定の個数（物理は個数が既定なら変わらないので、物理の版は上げていない） */
 #define PBR_KEEP_MAX		(10)		/* 保存するリプレイの数（得点の高い順に 10 件。台全体で 1 つの枠） */
 #define PBR_CFG_INTS		(6)			/* Cfg を並べた整数の数 */
 
@@ -176,6 +177,29 @@ struct PinballReplayData {
 	void OffFromInts(const int *pn)
 	{
 		Shape.dwOff = (unsigned int)pn[0];
+		Shape.Clamp ();
+	}
+	/* 部品の個数と足した部品（PBR_PARTS_INTS 個）。個数は +1 して入れる（記録に無い古いデータは全部 0 なので、読まずに既定の個数のままにする） */
+	void PartsToInts(int *pn) const
+	{
+		int i, n = 0;
+
+		pn[n ++] = Shape.nBumpers + 1;
+		pn[n ++] = Shape.nTargets + 1;
+		for (i = PB_SHAPE_BUMPERS; i < PB_SHAPE_BUMPERS_MAX; i ++) { pn[n ++] = Shape.aBumperX[i]; pn[n ++] = Shape.aBumperY[i]; }
+		for (i = PB_SHAPE_TARGETS; i < PB_SHAPE_TARGETS_MAX; i ++) { pn[n ++] = Shape.aTargetX1[i]; pn[n ++] = Shape.aTargetX2[i]; pn[n ++] = Shape.aTargetY[i]; }
+	}
+	void PartsFromInts(const int *pn)
+	{
+		int i, n = 0;
+
+		if (pn[0] <= 0 || pn[1] <= 0) {
+			return;
+		}
+		Shape.nBumpers = pn[n ++] - 1;
+		Shape.nTargets = pn[n ++] - 1;
+		for (i = PB_SHAPE_BUMPERS; i < PB_SHAPE_BUMPERS_MAX; i ++) { Shape.aBumperX[i] = pn[n ++]; Shape.aBumperY[i] = pn[n ++]; }
+		for (i = PB_SHAPE_TARGETS; i < PB_SHAPE_TARGETS_MAX; i ++) { Shape.aTargetX1[i] = pn[n ++]; Shape.aTargetX2[i] = pn[n ++]; Shape.aTargetY[i] = pn[n ++]; }
 		Shape.Clamp ();
 	}
 	/* 今の物理の版で再生できるか */

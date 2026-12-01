@@ -58,7 +58,8 @@ typedef struct _PBVIEW {
 	PinballTable			Tbl;			/* Shape から作った盤（描画が使う。先読みの Sim は自分の分を持つ） */
 	int						nArt;			/* 絵のセット番号（0〜PBI_ART_MAX） */
 	DWORD					dwOverTime;		/* 本人のゲームオーバーを受けた時刻（0=なし） */
-	DWORD					dwFlashTime[PB_FLASH_BITS];	/* 当たった印を受けた時刻（バンパー・ターゲット・狙い的・ランプの入口の順） */
+	DWORD					dwFlashTime[PB_FLASH_BITS_ALL];	/* 当たった印を受けた時刻（バンパー・ターゲット・狙い的・ランプの入口の順。足した部品の分は後ろ） */
+	DWORD					dwFlashEx, dwTargetsEx;	/* 盤の形の末尾に付いてきた、足した部品の当たった印（PB_FLASH_BITS ビット目以降）・倒れた印（8 ビット目以降）。付いていなければ 0 */
 	/* 本人の先読み */
 	PinballGame				Sim;			/* 先読みの状態 */
 	BOOL					bSim;			/* Sim が使える */
@@ -117,7 +118,7 @@ static BOOL Predictable(const PBVIEW *pView)
 }
 
 /* サーバーの状態から先読み用のゲームを作る */
-static void SimFromState(PinballGame *pG, const CMDPARA_PINBALLSTATE &St, const PinballShape &Shape)
+static void SimFromState(PinballGame *pG, const CMDPARA_PINBALLSTATE &St, const PinballShape &Shape, DWORD dwTargetsEx)
 {
 	PinballConfig Cfg;
 
@@ -145,7 +146,7 @@ static void SimFromState(PinballGame *pG, const CMDPARA_PINBALLSTATE &St, const 
 	pG->bRampOk = (St.byCharge & PB_CHARGE_RAMPOK) ? 1 : 0;
 	pG->bHoldL = (St.byHeld & 1) ? 1 : 0;
 	pG->bHoldR = (St.byHeld & 2) ? 1 : 0;
-	pG->nTargetMask = St.byTargets;
+	pG->nTargetMask = St.byTargets | (dwTargetsEx << 8);		/* 8 ビット目以降（足したターゲット）は盤の形の末尾から */
 	pG->dwScore = St.dwScore;
 	pG->nBallsLeft = St.byBalls;
 	pG->dwStep = St.dwStep;
@@ -218,7 +219,7 @@ static void Rebase(PBVIEW *pView, DWORD dwNow)
 		nOldY = pView->Sim.nY + pView->nOffY;
 		bOldPlay = TRUE;
 	}
-	SimFromState (&T, pView->St, pView->Shape);
+	SimFromState (&T, pView->St, pView->Shape, pView->dwTargetsEx);
 	/* 状態は片道ぶん古い。その時刻から今まで、未処理のキーを時刻どおりにかけながら進める */
 	dwVt = dwNow - (DWORD)pView->nLatMs;
 	for (i = 0; i < pView->nPred; i ++) {
@@ -258,6 +259,8 @@ static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
 	int nArt = 0;
 
 	S.SetDefault ();
+	pView->dwFlashEx = 0;
+	pView->dwTargetsEx = 0;
 	if (dwDataSize >= sizeof (CMDPARA_PINBALLSTATE) + PINBALLSHAPE_BASE_SIZE) {		/* リプレイの情報が末尾に付く時は、その分を引いた大きさで渡される */
 		CMDPARA_PINBALLSHAPE Sh;
 		DWORD dwShapeSize = dwDataSize - (DWORD)sizeof (CMDPARA_PINBALLSTATE);
@@ -265,8 +268,12 @@ static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
 		ZeroMemory (&Sh, sizeof (Sh));
 		memcpy (&Sh, pData + sizeof (CMDPARA_PINBALLSTATE), (dwShapeSize < sizeof (Sh)) ? dwShapeSize : sizeof (Sh));
 		if (Sh.byVersion == PINBALLSHAPE_VERSION) {
-			PinballShapeFromWire (Sh, dwShapeSize, PINBALLSHAPE_AIM_SIZE, PINBALLSHAPE_RAMP_SIZE, (DWORD)sizeof (CMDPARA_PINBALLSHAPE), &S);
+			PinballShapeFromWire (Sh, dwShapeSize, PINBALLSHAPE_AIM_SIZE, PINBALLSHAPE_RAMP_SIZE, PINBALLSHAPE_OFF_SIZE, &S, (DWORD)sizeof (CMDPARA_PINBALLSHAPE));
 			nArt = PbiClampInt (Sh.byArt, 0, PBI_ART_MAX);
+			if (dwShapeSize >= sizeof (CMDPARA_PINBALLSHAPE)) {		/* 個数を知らない古いサーバーの形には、足した部品の印は付いていない */
+				pView->dwFlashEx = Sh.dwFlashEx;
+				pView->dwTargetsEx = Sh.dwTargetsEx;
+			}
 		}
 	}
 	S.Clamp ();
@@ -328,9 +335,11 @@ void RecvDataProcPINBALLSTATE(PBYTE pData, DWORD dwDataSize)
 		}
 		ViewSetShape (pView, pData, dwDataSize);
 		/* 当たった印（光らせる） */
-		for (i = 0; i < PB_FLASH_BITS; i ++) {
-			/* 16 ビット目まで（0〜15）は wFlash、17 ビット目以降は byHeld の bit3〜（PB_FLASH_HELD_SHIFT） */
-			BOOL bHit = (i < 16) ? ((pPara->wFlash & (1 << i)) ? TRUE : FALSE) : ((pPara->byHeld & (1 << (PB_FLASH_HELD_SHIFT + i - 16))) ? TRUE : FALSE);
+		for (i = 0; i < PB_FLASH_BITS_ALL; i ++) {
+			/* 16 ビット目まで（0〜15）は wFlash、17 ビット目〜PB_FLASH_BITS 番目は byHeld の bit3〜（PB_FLASH_HELD_SHIFT）、それより上（足したバンパー・ターゲット）は盤の形の末尾の dwFlashEx */
+			BOOL bHit = (i < 16) ? ((pPara->wFlash & (1 << i)) ? TRUE : FALSE) :
+				(i < PB_FLASH_BITS) ? ((pPara->byHeld & (1 << (PB_FLASH_HELD_SHIFT + i - 16))) ? TRUE : FALSE) :
+				((pView->dwFlashEx & (1u << (i - PB_FLASH_BITS))) ? TRUE : FALSE);
 			if (bHit) {
 				pView->dwFlashTime[i] = dwNow ? dwNow : 1;
 			}
@@ -783,7 +792,7 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 	pOut->St = pView->St;
 	pOut->pTbl = &pView->Tbl;
 	pOut->nArt = pView->nArt;
-	pOut->nTargetMask = pView->St.byTargets;
+	pOut->nTargetMask = pView->St.byTargets | (pView->dwTargetsEx << 8);
 	pOut->bOver = (pView->dwOverTime != 0) || (pView->St.byOver != 0);
 	if (pView->bSelect && pView->St.byMine) {
 		pOut->bSelect = TRUE;
@@ -803,7 +812,7 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 			pOut->bOver = FALSE;
 		}
 	}
-	for (i = 0; i < PB_FLASH_BITS; i ++) {
+	for (i = 0; i < PB_FLASH_BITS_ALL; i ++) {
 		pOut->dwFlashAge[i] = pView->dwFlashTime[i] ? (DWORD)(dwNow - pView->dwFlashTime[i]) : 0xFFFFFFFF;
 		if (pOut->dwFlashAge[i] < PINBALL_FLASH_MS) {
 			g_bDraw = TRUE;

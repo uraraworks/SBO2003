@@ -6,6 +6,7 @@
 /* ========================================================================= */
 /*
  * INFO と INFOSAVE は同じ並びの別の構造体なので、どちらにも使えるようテンプレートにしてある。
+ * 部品の個数（バンパー・ターゲット。配列の先頭の個数ぶんだけ使う。足した分は Ex の配列）は版 8 で足した（保存データに無い古いデータは既定の個数＝バンパー 9・ターゲット 6）。
  * 盤の形（バンパー・ターゲットの配置と物理）と絵のセット番号は版 3 で足した。狙い的（中段の的 2 つ）の配置は版 5、ランプ（入口・出口・出口の速さ 2 組）は版 6、使わない部品のビットマスク（dwPartsOff。PB_OFF_*）は版 7 で足した（保存データに無い古いデータは既定の値＝0＝全部使う）。既定値・範囲は common/Pinball.h の PinballShape（既定は今までの定数・配置）。
  * 既定値は、サブゲーム情報にする前のピンボールの定数と同じ（球 3・ボールセーブ 8 秒・100/300/1000 点・コンボ 2 秒・盤 -2,-6・席 0,+1・帯は右・無料）。
  */
@@ -33,14 +34,25 @@ template<class T> static inline void PinballInfoToShape(const T *p, PinballShape
 	pS->nETarget = p->wETarget;		pS->nEBumper = p->wEBumper;		pS->nEFlipper = p->wEFlipper;
 	pS->nBumperKick = p->wBumperKick;	pS->nFlipPower = p->wFlipPower;	pS->nLaunchPct = p->wLaunchPct;
 	pS->nVMax = p->wVMax;
+	pS->nBumpers = p->byBumperCount;
+	pS->nTargets = p->byTargetCount;
 	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
 		pS->aBumperX[i] = p->awBumperX[i];
 		pS->aBumperY[i] = p->awBumperY[i];
+	}
+	for (i = PB_SHAPE_BUMPERS; i < PB_SHAPE_BUMPERS_MAX; i ++) {
+		pS->aBumperX[i] = p->awBumperXEx[i - PB_SHAPE_BUMPERS];
+		pS->aBumperY[i] = p->awBumperYEx[i - PB_SHAPE_BUMPERS];
 	}
 	for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
 		pS->aTargetX1[i] = p->awTargetX1[i];
 		pS->aTargetX2[i] = p->awTargetX2[i];
 		pS->aTargetY[i] = p->awTargetY[i];
+	}
+	for (i = PB_SHAPE_TARGETS; i < PB_SHAPE_TARGETS_MAX; i ++) {
+		pS->aTargetX1[i] = p->awTargetX1Ex[i - PB_SHAPE_TARGETS];
+		pS->aTargetX2[i] = p->awTargetX2Ex[i - PB_SHAPE_TARGETS];
+		pS->aTargetY[i] = p->awTargetYEx[i - PB_SHAPE_TARGETS];
 	}
 	for (i = 0; i < PB_SHAPE_AIMS; i ++) {
 		pS->aAimX1[i] = p->awAimX1[i];
@@ -68,14 +80,25 @@ template<class T> static inline void PinballInfoFromShape(T *p, const PinballSha
 	p->wETarget = (unsigned short)S.nETarget;		p->wEBumper = (unsigned short)S.nEBumper;		p->wEFlipper = (unsigned short)S.nEFlipper;
 	p->wBumperKick = (unsigned short)S.nBumperKick;	p->wFlipPower = (unsigned short)S.nFlipPower;	p->wLaunchPct = (unsigned short)S.nLaunchPct;
 	p->wVMax = (unsigned short)S.nVMax;
+	p->byBumperCount = (unsigned char)S.nBumpers;
+	p->byTargetCount = (unsigned char)S.nTargets;
 	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
 		p->awBumperX[i] = (unsigned short)S.aBumperX[i];
 		p->awBumperY[i] = (unsigned short)S.aBumperY[i];
+	}
+	for (i = PB_SHAPE_BUMPERS; i < PB_SHAPE_BUMPERS_MAX; i ++) {
+		p->awBumperXEx[i - PB_SHAPE_BUMPERS] = (unsigned short)S.aBumperX[i];
+		p->awBumperYEx[i - PB_SHAPE_BUMPERS] = (unsigned short)S.aBumperY[i];
 	}
 	for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
 		p->awTargetX1[i] = (unsigned short)S.aTargetX1[i];
 		p->awTargetX2[i] = (unsigned short)S.aTargetX2[i];
 		p->awTargetY[i] = (unsigned short)S.aTargetY[i];
+	}
+	for (i = PB_SHAPE_TARGETS; i < PB_SHAPE_TARGETS_MAX; i ++) {
+		p->awTargetX1Ex[i - PB_SHAPE_TARGETS] = (unsigned short)S.aTargetX1[i];
+		p->awTargetX2Ex[i - PB_SHAPE_TARGETS] = (unsigned short)S.aTargetX2[i];
+		p->awTargetYEx[i - PB_SHAPE_TARGETS] = (unsigned short)S.aTargetY[i];
 	}
 	for (i = 0; i < PB_SHAPE_AIMS; i ++) {
 		p->awAimX1[i] = (unsigned short)S.aAimX1[i];
@@ -271,6 +294,18 @@ template<class T> static inline void PinballShapeToWire(const PinballShape &S, T
 		pSh->awTargetX2[i] = (unsigned short)S.aTargetX2[i];
 		pSh->awTargetY[i] = (unsigned short)S.aTargetY[i];
 	}
+	/* 部品の個数と足した部品（古いクライアントは読まない） */
+	pSh->byBumperCount = (unsigned char)S.nBumpers;
+	pSh->byTargetCount = (unsigned char)S.nTargets;
+	for (i = PB_SHAPE_BUMPERS; i < PB_SHAPE_BUMPERS_MAX; i ++) {
+		pSh->awBumperXEx[i - PB_SHAPE_BUMPERS] = (unsigned short)S.aBumperX[i];
+		pSh->awBumperYEx[i - PB_SHAPE_BUMPERS] = (unsigned short)S.aBumperY[i];
+	}
+	for (i = PB_SHAPE_TARGETS; i < PB_SHAPE_TARGETS_MAX; i ++) {
+		pSh->awTargetX1Ex[i - PB_SHAPE_TARGETS] = (unsigned short)S.aTargetX1[i];
+		pSh->awTargetX2Ex[i - PB_SHAPE_TARGETS] = (unsigned short)S.aTargetX2[i];
+		pSh->awTargetYEx[i - PB_SHAPE_TARGETS] = (unsigned short)S.aTargetY[i];
+	}
 	for (i = 0; i < PB_SHAPE_AIMS; i ++) {
 		pSh->awAimX1[i] = (unsigned short)S.aAimX1[i];
 		pSh->awAimX2[i] = (unsigned short)S.aAimX2[i];
@@ -285,12 +320,22 @@ template<class T> static inline void PinballShapeToWire(const PinballShape &S, T
 		pSh->asRampVx[i] = (short)S.aRampVx[i];
 		pSh->asRampVy[i] = (short)S.aRampVy[i];
 	}
+	/* 使わない部品。個数を減らして無くなった既定の枠（バンパー 0〜8・ターゲット 0〜5）も立てて送る（個数を知らない古いクライアントが、描かず判定しないように） */
 	pSh->dwOff = S.dwOff;
+	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+		if (!S.BumperUsed (i)) pSh->dwOff |= 1u << (PB_OFF_BUMPER0 + i);
+	}
+	for (i = S.nTargets; i < PB_SHAPE_TARGETS; i ++) {
+		pSh->dwOff |= 1u << (PB_OFF_TARGET0 + i);
+	}
+	pSh->dwFlashEx = 0;			/* 毎回の状態（呼ぶ側が入れる） */
+	pSh->dwTargetsEx = 0;
 }
 /* 通信の盤の形から PinballShape にする。*pS は先に SetDefault しておく（届いた大きさに無い項目は既定のまま）。
-   dwShapeSize は届いた形の大きさ、dwAimSize・dwRampSize・dwFullSize は PINBALLSHAPE_AIM_SIZE・PINBALLSHAPE_RAMP_SIZE・sizeof (CMDPARA_PINBALLSHAPE)。
-   狙い的は dwAimSize 以上、ランプは dwRampSize 以上、使わない部品は dwFullSize 以上の時だけ読む（古いサーバーの形には無い）。範囲には丸めない（呼ぶ側が Clamp する） */
-template<class T> static inline void PinballShapeFromWire(const T &Sh, unsigned int dwShapeSize, unsigned int dwAimSize, unsigned int dwRampSize, unsigned int dwFullSize, PinballShape *pS)
+   dwShapeSize は届いた形の大きさ、dwAimSize・dwRampSize・dwFullSize は PINBALLSHAPE_AIM_SIZE・PINBALLSHAPE_RAMP_SIZE・PINBALLSHAPE_OFF_SIZE（使わない部品までの大きさ）。
+   dwCountSize は部品の個数まで入った大きさ（sizeof (CMDPARA_PINBALLSHAPE)。省くと使わない部品までの大きさ＝個数は読まない）。
+   狙い的は dwAimSize 以上、ランプは dwRampSize 以上、使わない部品は dwFullSize 以上、部品の個数・足した部品は dwCountSize 以上の時だけ読む（古いサーバーの形には無い）。範囲には丸めない（呼ぶ側が Clamp する） */
+template<class T> static inline void PinballShapeFromWire(const T &Sh, unsigned int dwShapeSize, unsigned int dwAimSize, unsigned int dwRampSize, unsigned int dwFullSize, PinballShape *pS, unsigned int dwCountSize = 0xFFFFFFFFu)
 {
 	int i;
 
@@ -330,6 +375,21 @@ template<class T> static inline void PinballShapeFromWire(const T &Sh, unsigned 
 	/* 使わない部品（ランプまでのサーバーの形には付いていない。その時は 0＝全部使う） */
 	if (dwShapeSize >= dwFullSize) {
 		pS->dwOff = Sh.dwOff;
+	}
+	/* 部品の個数と足した部品（使わない部品までのサーバーの形には付いていない。その時は既定の個数）。
+	   個数を減らして使わない既定の枠は、サーバーが dwOff に立てて送ってくる（古いクライアント向け）が、個数の外なので Clamp が丸めて落とす */
+	if (dwShapeSize >= dwCountSize) {
+		pS->nBumpers = Sh.byBumperCount;
+		pS->nTargets = Sh.byTargetCount;
+		for (i = PB_SHAPE_BUMPERS; i < PB_SHAPE_BUMPERS_MAX; i ++) {
+			pS->aBumperX[i] = Sh.awBumperXEx[i - PB_SHAPE_BUMPERS];
+			pS->aBumperY[i] = Sh.awBumperYEx[i - PB_SHAPE_BUMPERS];
+		}
+		for (i = PB_SHAPE_TARGETS; i < PB_SHAPE_TARGETS_MAX; i ++) {
+			pS->aTargetX1[i] = Sh.awTargetX1Ex[i - PB_SHAPE_TARGETS];
+			pS->aTargetX2[i] = Sh.awTargetX2Ex[i - PB_SHAPE_TARGETS];
+			pS->aTargetY[i] = Sh.awTargetYEx[i - PB_SHAPE_TARGETS];
+		}
 	}
 }
 

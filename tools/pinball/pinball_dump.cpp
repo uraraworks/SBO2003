@@ -31,7 +31,7 @@ int main()
 		printf ("%s[%g, %g, %g, %g, %d]", nLx ++ ? ", " : "", Dot (T.aSeg[i].x1), Dot (T.aSeg[i].y1), Dot (T.aSeg[i].x2), Dot (T.aSeg[i].y2), T.aSeg[i].nTarget);
 	}
 	printf ("],\n\"bumpers\": [");
-	for (i = 0; i < PB_BUMPERS; i ++) {
+	for (i = 0; i < T.Shape.nBumpers; i ++) {
 		printf ("%s[%g, %g]", i ? ", " : "", Dot (T.aBumper[i].x), Dot (T.aBumper[i].y));
 	}
 	printf ("]\n}\n");

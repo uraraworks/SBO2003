@@ -19,7 +19,7 @@ typedef struct _PINBALLDRAW {
 	int			nAngL, nAngR;						/* 描くフリッパーの段階 */
 	unsigned int nTargetMask;						/* 倒れたターゲット（本人は先読みの分も含む） */
 	int			nCharge;							/* 溜めている打ち出しの強さ（0〜100 ％。溜めていなければ 0） */
-	DWORD		dwFlashAge[PB_FLASH_BITS];			/* 当たってからの経過(ms)（PINBALL_FLASH_MS を超えたら光らない。バンパー・ターゲット・狙い的・ランプの入口の順） */
+	DWORD		dwFlashAge[PB_FLASH_BITS_ALL];		/* 当たってからの経過(ms)（PINBALL_FLASH_MS を超えたら光らない。バンパー・ターゲット・狙い的・ランプの入口の順。足したバンパー・ターゲットの分は後ろ。添字は PbFlashBumper・PbFlashSlot・PB_FLASH_RAMP0） */
 	int			nInRamp;							/* 球がランプの中にいる（0=いない・1=左のランプ・2=右のランプ。球は描かず、入口を光らせ続ける） */
 	BOOL		bOver;								/* 「GAME OVER」を出す */
 	int			nSpring;							/* 打ち出しのバネの沈み（ドット。0〜PBART_SPRING_DEPTH。頭と、休み位置にいる球をこれだけ下へずらして描く） */

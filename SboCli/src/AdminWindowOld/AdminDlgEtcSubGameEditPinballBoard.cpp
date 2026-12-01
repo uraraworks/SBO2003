@@ -6,8 +6,11 @@
 /* ========================================================================= */
 /*
  * サブゲーム情報(ピンボール)の「盤の配置を編集…」から開く小窓。リソースは IDD_ETC_SUBGAME_EDIT_PINBALL_BOARD。
- * 盤（設計座標 160×448 ドット）を 1 倍で描き、バンパー（9）・ターゲット（6）・狙い的（2）・ランプの入口（2）・ランプの出口（2）を
+ * 盤（設計座標 160×448 ドット）を 1 倍で描き、バンパー（最大 16・既定 9）・ターゲット（最大 12・既定 6）・狙い的（2）・ランプの入口（2）・ランプの出口（2）を
  * マウスとキーボードで動かす。物理（重力・反発など）は触らない（数値欄・データ API のまま）。
+ * バンパー・ターゲットは台ごとに個数を変えられる（PinballShape::nBumpers・nTargets）。「バンパーを足す」「ターゲットを足す」は、すき間の狭くならない
+ * 余裕のある場所（PinballGapFindFree）へ 1 つ足し、「選択中の部品を消す」は選んでいるバンパー・ターゲットを消して後ろを詰める。個数は 0〜上限の範囲に収まる
+ * （上限のとき足すボタンは使えず、消せない部品（狙い的・ランプ）を選んでいる間は消すボタンが使えない）。
  *
  *   ・盤は自前のウィンドウクラス（SboPinballBoardView）の子ウィンドウに描く。1 枚の DIB（CImg32）に描いてから転送する。
  *     縦は盤より窓が小さいので、右の縦スクロールバー・ホイールでスクロールする（開いた時は下の窓＝フリッパー側）。
@@ -60,7 +63,7 @@ enum {
 	PBB_KIND_RAMPIN,			/* ランプの入口（横線） */
 	PBB_KIND_RAMPOUT,			/* ランプの出口（印） */
 };
-#define PBB_PARTS			(PB_SHAPE_BUMPERS + PB_SHAPE_TARGETS + PB_SHAPE_AIMS + PB_SHAPE_RAMPS * 2)	/* 部品の数（21） */
+#define PBB_PARTS_MAX		(PB_SHAPE_BUMPERS_MAX + PB_SHAPE_TARGETS_MAX + PB_SHAPE_AIMS + PB_SHAPE_RAMPS * 2)	/* 部品の数の上限（バンパー 16・ターゲット 12 のとき 34）。今の部品の数は s_nParts */
 
 enum {
 	PBB_DRAG_NONE = 0,
@@ -71,7 +74,7 @@ enum {
 
 typedef struct _PBB_PART {
 	int		nKind;				/* PBB_KIND_* */
-	int		nNo;				/* 種類の中の番号 */
+	int		nNo;				/* 種類の中の番号（バンパーは PinballShape::aBumperX の配列の番号＝枠。盤が高い時は並びの番号と同じ） */
 } PBB_PART;
 
 /* ========================================================================= */
@@ -82,7 +85,8 @@ static HWND s_hWndParent = NULL;								/* 親ウィンドウ */
 static HWND s_hWndBoard = NULL;									/* 盤のウィンドウ */
 static BOOL s_bRegistered = FALSE;								/* 盤のウィンドウクラスを登録した */
 static BOOL s_bLoading = FALSE;									/* 入力欄に入れている最中(変更通知を無視) */
-static PBB_PART s_aPart[PBB_PARTS];								/* 部品の一覧 */
+static PBB_PART s_aPart[PBB_PARTS_MAX];							/* 部品の一覧（バンパー → ターゲット → 狙い的 → ランプの入口 → ランプの出口の順。個数に合わせて BuildParts が作る） */
+static int s_nParts = 0;										/* 部品の数 */
 static PinballShape s_Shape;									/* 編集中の盤の形 */
 static PinballGapResult s_Gap;									/* すき間の検査の結果 */
 static int s_nSel = -1;											/* 選んでいる部品(無ければ -1) */
@@ -128,6 +132,12 @@ static COLORREF PartColor(int nPart);											/* 部品の色 */
 static int PartOffBit(int nPart);												/* 部品の「使わない」ビット（PinballShape::dwOff の何ビット目か） */
 static BOOL PartIsOff(int nPart);												/* 使わない部品か */
 static void RefreshList(void);													/* 部品の一覧を作り直す（使わない部品に印を付ける） */
+static void BuildParts(void);													/* 個数に合わせて部品の表を作り直す */
+static int FindPart(int nKind, int nNo);										/* 種類と番号から部品の表の位置(無ければ -1) */
+static void UpdateButtons(void);												/* 足す・消すボタンの有効・無効 */
+static void AddPartBumper(void);												/* バンパーを足す */
+static void AddPartTarget(void);												/* ターゲットを足す */
+static void RemovePart(void);													/* 選んでいるバンパー・ターゲットを消す */
 static int HitPart(int bx, int by);												/* 盤の座標にある部品(無ければ -1) */
 static int HitHandle(int nPart, int bx, int by);								/* 選んでいる横線の端をつかんだか(1=左端 2=右端 0=なし) */
 static void MoveWhole(int nPart, int nOrgX1, int nOrgX2, int nOrgY, int dx, int dy);	/* 全体を動かす(範囲に収める) */
@@ -152,7 +162,6 @@ static void WriteBack(PSUBGAME_PINBALLINFOSAVE pInfo);							/* 配置を書き�
 /* ========================================================================= */
 void ShowDlgEtcSubGameEditPinballBoard(HWND hWndParent)
 {
-	int i, n;
 	PSUBGAME_PINBALLINFOSAVE pInfo;
 
 	if (s_hWndDlg) {
@@ -163,17 +172,10 @@ void ShowDlgEtcSubGameEditPinballBoard(HWND hWndParent)
 		return;
 	}
 
-	/* 部品の一覧（バンパー → ターゲット → 狙い的 → ランプの入口 → ランプの出口） */
-	n = 0;
-	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) { s_aPart[n].nKind = PBB_KIND_BUMPER;	s_aPart[n].nNo = i; n ++; }
-	for (i = 0; i < PB_SHAPE_TARGETS; i ++) { s_aPart[n].nKind = PBB_KIND_TARGET;	s_aPart[n].nNo = i; n ++; }
-	for (i = 0; i < PB_SHAPE_AIMS; i ++)	{ s_aPart[n].nKind = PBB_KIND_AIM;		s_aPart[n].nNo = i; n ++; }
-	for (i = 0; i < PB_SHAPE_RAMPS; i ++)	{ s_aPart[n].nKind = PBB_KIND_RAMPIN;	s_aPart[n].nNo = i; n ++; }
-	for (i = 0; i < PB_SHAPE_RAMPS; i ++)	{ s_aPart[n].nKind = PBB_KIND_RAMPOUT;	s_aPart[n].nNo = i; n ++; }
-
-	/* 今のサブゲーム情報から盤の形を作る（範囲に丸めた値） */
+	/* 今のサブゲーム情報から盤の形を作る（範囲に丸めた値）。部品の一覧は、その個数に合わせて作る */
 	pInfo = (PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo;
 	PinballInfoToShape (pInfo, &s_Shape);
+	BuildParts ();
 
 	s_hWndParent	= hWndParent;
 	s_nSel			= -1;
@@ -293,11 +295,10 @@ static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 			"クリックで選び、ドラッグで動かす\n"
 			"刻みは 2 ドット（Ctrl で 1 ドット）\n"
 			"カーソルキーで 1 ドット（Shift で 8）\n"
-			"横線は選ぶと両端をつかめて長さが変わる\n"
-			"（Ctrl+←→ で右端を動かす）\n"
+			"横線は選ぶと両端をつかめる（Ctrl+←→ で右端）\n"
 			"赤い部品は、すき間が狭いです\n"
 			"点線の灰色は「使わない」部品です\n"
-			"（ゲームでは判定せず、描きません）");
+			"バンパー最大 16・ターゲット最大 12 まで足せます");
 
 	Renew (TRUE);
 	return FALSE;
@@ -328,7 +329,7 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 	case IDC_PBB_LIST:
 		if (nCodeNotify == LBN_SELCHANGE) {
 			int nSel = (int)SendDlgItemMessage (hWnd, IDC_PBB_LIST, LB_GETCURSEL, 0, 0);
-			if (nSel >= 0 && nSel < PBB_PARTS && nSel != s_nSel) {
+			if (nSel >= 0 && nSel < s_nParts && nSel != s_nSel) {
 				SelectPart (nSel, TRUE);
 			}
 		}
@@ -348,7 +349,7 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 		break;
 
 	case IDC_PBB_USE:		/* この部品を使う（チェックを外すと使わない） */
-		if (nCodeNotify == BN_CLICKED && s_nSel >= 0) {
+		if (nCodeNotify == BN_CLICKED && s_nSel >= 0 && PartOffBit (s_nSel) >= 0) {
 			unsigned int dwBit = 1u << PartOffBit (s_nSel);
 
 			if (IsDlgButtonChecked (hWnd, IDC_PBB_USE) == BST_CHECKED) {
@@ -361,10 +362,30 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 		}
 		break;
 
+	case IDC_PBB_ADDBUMPER:
+		if (nCodeNotify == BN_CLICKED) {
+			AddPartBumper ();
+		}
+		break;
+
+	case IDC_PBB_ADDTARGET:
+		if (nCodeNotify == BN_CLICKED) {
+			AddPartTarget ();
+		}
+		break;
+
+	case IDC_PBB_REMOVE:
+		if (nCodeNotify == BN_CLICKED) {
+			RemovePart ();
+		}
+		break;
+
 	case IDC_PBB_DEFAULT:
-		if (MessageBox (hWnd, "盤の配置（バンパー・ターゲット・狙い的・ランプ）と、部品の使う／使わないを既定に戻します。\nよろしいですか？",
+		if (MessageBox (hWnd, "盤の配置（バンパー・ターゲット・狙い的・ランプ。個数も）と、部品の使う／使わないを既定に戻します。\nよろしいですか？",
 				"盤の配置の編集", MB_YESNO) == IDYES) {
 			SetDefaultShape ();
+			BuildParts ();
+			s_nSel = -1;
 			RefreshList ();
 			Renew (TRUE);
 		}
@@ -638,10 +659,10 @@ static void DrawBoard(void)
 	}
 
 	/* 部品（大きい物を先に描き、選んだ物は最後にもう一度上へ） */
-	for (i = 0; i < PBB_PARTS; i ++) {
+	for (i = 0; i < s_nParts; i ++) {
 		if (s_aPart[i].nKind == PBB_KIND_BUMPER) DrawPart (i, FALSE);
 	}
-	for (i = 0; i < PBB_PARTS; i ++) {
+	for (i = 0; i < s_nParts; i ++) {
 		if (s_aPart[i].nKind != PBB_KIND_BUMPER) DrawPart (i, FALSE);
 	}
 	if (s_nSel >= 0) {
@@ -714,7 +735,7 @@ static void DrawPart(int nPart, BOOL bSel)
 	case PBB_KIND_RAMPIN:
 		{
 			/* 入口から出口へ薄い線（どこへ出るかの目安） */
-			int ox = *PartX1 (PBB_PARTS - PB_SHAPE_RAMPS + nNo) + PBB_MARGIN, oy = *PartY (PBB_PARTS - PB_SHAPE_RAMPS + nNo) - s_nScroll;
+			int ox = *PartX1 (s_nParts - PB_SHAPE_RAMPS + nNo) + PBB_MARGIN, oy = *PartY (s_nParts - PB_SHAPE_RAMPS + nNo) - s_nScroll;
 			if (!bOff) {
 				DrawLine ((x1 + x2) / 2, y, ox, oy, bSel ? RGB (150, 140, 40) : RGB (80, 40, 90));
 			}
@@ -927,7 +948,7 @@ static void PartName(int nPart, char *pszOut)
 	LPCSTR pszSide = (nNo == 0) ? "左" : "右";
 
 	switch (s_aPart[nPart].nKind) {
-	case PBB_KIND_BUMPER:	wsprintf (pszOut, "バンパー %d", nNo + 1);			break;
+	case PBB_KIND_BUMPER:	wsprintf (pszOut, "バンパー %d", PbBumperRank (nNo) + 1);	break;		/* 並びの番号（盤が高い時は枠と同じ） */
 	case PBB_KIND_TARGET:	wsprintf (pszOut, "ターゲット %d", nNo + 1);		break;
 	case PBB_KIND_AIM:		wsprintf (pszOut, "狙い的 %s", pszSide);			break;
 	case PBB_KIND_RAMPIN:	wsprintf (pszOut, "ランプ%sの入口", pszSide);		break;
@@ -946,14 +967,14 @@ static COLORREF PartColor(int nPart)
 	return RGB (255, 170, 250);							/* 薄いピンク（出口） */
 }
 
-/* 部品の「使わない」ビット（common/Pinball.h の PB_OFF_*。ランプの入口・出口は同じビット） */
+/* 部品の「使わない」ビット（common/Pinball.h の PB_OFF_*。ランプの入口・出口は同じビット。指定できない部品は -1） */
 static int PartOffBit(int nPart)
 {
 	int nNo = s_aPart[nPart].nNo;
 
 	switch (s_aPart[nPart].nKind) {
-	case PBB_KIND_BUMPER:	return PB_OFF_BUMPER0 + nNo;
-	case PBB_KIND_TARGET:	return PB_OFF_TARGET0 + nNo;
+	case PBB_KIND_BUMPER:	return (nNo < PB_SHAPE_BUMPERS) ? PB_OFF_BUMPER0 + nNo : -1;		/* 足した分（枠 9 以降）は「使わない」の指定が無い（要らなければ消す） */
+	case PBB_KIND_TARGET:	return (nNo < PB_SHAPE_TARGETS) ? PB_OFF_TARGET0 + nNo : -1;
 	case PBB_KIND_AIM:		return PB_OFF_AIM0 + nNo;
 	}
 	return PB_OFF_RAMP0 + nNo;
@@ -961,7 +982,9 @@ static int PartOffBit(int nPart)
 
 static BOOL PartIsOff(int nPart)
 {
-	return ((s_Shape.dwOff >> PartOffBit (nPart)) & 1u) ? TRUE : FALSE;
+	int nBit = PartOffBit (nPart);
+
+	return (nBit >= 0 && ((s_Shape.dwOff >> nBit) & 1u)) ? TRUE : FALSE;
 }
 
 /* 部品の一覧を作り直す（使わない部品の名前の後ろに「（使わない）」を付ける。選んでいる行と先頭の位置は保つ） */
@@ -975,7 +998,7 @@ static void RefreshList(void)
 	}
 	nTop = (int)SendDlgItemMessage (s_hWndDlg, IDC_PBB_LIST, LB_GETTOPINDEX, 0, 0);
 	SendDlgItemMessage (s_hWndDlg, IDC_PBB_LIST, LB_RESETCONTENT, 0, 0);
-	for (i = 0; i < PBB_PARTS; i ++) {
+	for (i = 0; i < s_nParts; i ++) {
 		PartName (i, szTmp);
 		if (PartIsOff (i)) {
 			strcat (szTmp, "（使わない）");
@@ -989,6 +1012,130 @@ static void RefreshList(void)
 }
 
 /* ========================================================================= */
+/* 関数名：BuildParts														 */
+/* 内容：個数（s_Shape.nBumpers・nTargets）に合わせて部品の表を作り直す。選んでいる部品は呼ぶ側が決め直す	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void BuildParts(void)
+{
+	int i, n = 0;
+
+	for (i = 0; i < s_Shape.nBumpers; i ++)	{ s_aPart[n].nKind = PBB_KIND_BUMPER;	s_aPart[n].nNo = PbBumperSlot (i); n ++; }	/* 並びの順（配列の番号は枠） */
+	for (i = 0; i < s_Shape.nTargets; i ++)	{ s_aPart[n].nKind = PBB_KIND_TARGET;	s_aPart[n].nNo = i; n ++; }
+	for (i = 0; i < PB_SHAPE_AIMS; i ++)	{ s_aPart[n].nKind = PBB_KIND_AIM;		s_aPart[n].nNo = i; n ++; }
+	for (i = 0; i < PB_SHAPE_RAMPS; i ++)	{ s_aPart[n].nKind = PBB_KIND_RAMPIN;	s_aPart[n].nNo = i; n ++; }
+	for (i = 0; i < PB_SHAPE_RAMPS; i ++)	{ s_aPart[n].nKind = PBB_KIND_RAMPOUT;	s_aPart[n].nNo = i; n ++; }
+	s_nParts = n;
+}
+
+/* 種類と番号から部品の表の位置（無ければ -1） */
+static int FindPart(int nKind, int nNo)
+{
+	int i;
+
+	for (i = 0; i < s_nParts; i ++) {
+		if (s_aPart[i].nKind == nKind && s_aPart[i].nNo == nNo) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* ========================================================================= */
+/* 関数名：UpdateButtons													 */
+/* 内容：足す・消すボタンの有効・無効（個数が上限なら足せない。バンパー・ターゲット以外を選んでいたら消せない）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void UpdateButtons(void)
+{
+	BOOL bRemove;
+
+	if (s_hWndDlg == NULL) {
+		return;
+	}
+	bRemove = (s_nSel >= 0 && (s_aPart[s_nSel].nKind == PBB_KIND_BUMPER || s_aPart[s_nSel].nKind == PBB_KIND_TARGET)) ? TRUE : FALSE;
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_ADDBUMPER), (s_Shape.nBumpers < PB_BUMPERS_MAX) ? TRUE : FALSE);
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_ADDTARGET), (s_Shape.nTargets < PB_TARGETS_MAX) ? TRUE : FALSE);
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_REMOVE), bRemove);
+}
+
+/* ========================================================================= */
+/* 関数名：AddPartBumper・AddPartTarget										 */
+/* 内容：バンパー・ターゲットを 1 つ足す。すき間の狭くならない余裕のある場所を探し（PinballGapFindFree）、無ければ今見ている窓の真ん中に置く（赤い警告が出る）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void AddPartBumper(void)
+{
+	int nX, nY, nSlot;
+
+	if (s_Shape.nBumpers >= PB_BUMPERS_MAX) {
+		return;
+	}
+	if (!PinballGapFindFree (s_Shape, 0, &nX, &nY)) {
+		nX = PB_W / 2;
+		nY = s_nScroll + s_nViewH / 2;
+	}
+	nSlot = s_Shape.AddBumper (nX, nY);
+	if (nSlot < 0) {
+		return;
+	}
+	BuildParts ();
+	s_nSel = FindPart (PBB_KIND_BUMPER, nSlot);
+	RefreshList ();
+	SelectPart (s_nSel, TRUE);
+}
+
+static void AddPartTarget(void)
+{
+	int nX, nY, nNo;
+
+	if (s_Shape.nTargets >= PB_TARGETS_MAX) {
+		return;
+	}
+	if (!PinballGapFindFree (s_Shape, 1, &nX, &nY)) {
+		nX = (PB_W - PBGAP_TARGET_LEN) / 2;
+		nY = s_nScroll + s_nViewH / 2;
+	}
+	nNo = s_Shape.AddTarget (nX, nX + PBGAP_TARGET_LEN, nY);
+	if (nNo < 0) {
+		return;
+	}
+	BuildParts ();
+	s_nSel = FindPart (PBB_KIND_TARGET, nNo);
+	RefreshList ();
+	SelectPart (s_nSel, TRUE);
+}
+
+/* ========================================================================= */
+/* 関数名：RemovePart														 */
+/* 内容：選んでいるバンパー・ターゲットを消す（後ろの番号は前へ詰まり、「使わない」の指定も一緒に詰まる。選択は外れる）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void RemovePart(void)
+{
+	int nKind, nNo, bOk = 0;
+
+	if (s_nSel < 0) {
+		return;
+	}
+	nKind = s_aPart[s_nSel].nKind;
+	nNo = s_aPart[s_nSel].nNo;
+	if (nKind == PBB_KIND_BUMPER) {
+		bOk = s_Shape.RemoveBumper (nNo);
+	} else if (nKind == PBB_KIND_TARGET) {
+		bOk = s_Shape.RemoveTarget (nNo);
+	}
+	if (!bOk) {
+		return;
+	}
+	s_nDrag = PBB_DRAG_NONE;
+	BuildParts ();
+	s_nSel = -1;
+	RefreshList ();
+	Renew (TRUE);
+}
+
+/* ========================================================================= */
 /* 関数名：HitPart															 */
 /* 内容：盤の座標にある部品。重なる時は小さい物（出口＜横線＜バンパー、横線は短い順）、同じならあとの番号（上に描いた物） */
 /* 日付：2026/12/01															 */
@@ -997,7 +1144,7 @@ static int HitPart(int bx, int by)
 {
 	int i, nBest = -1, nBestScore = 0x7FFFFFFF;
 
-	for (i = 0; i < PBB_PARTS; i ++) {
+	for (i = 0; i < s_nParts; i ++) {
 		int x1 = *PartX1 (i), y = *PartY (i), nScore;
 		int *pX2 = PartX2 (i);
 
@@ -1146,6 +1293,7 @@ static void Renew(BOOL bEdits)
 		LoadEdits ();
 	}
 	RenewTexts ();
+	UpdateButtons ();
 	if (s_hWndBoard) {
 		InvalidateRect (s_hWndBoard, NULL, FALSE);
 	}
@@ -1215,7 +1363,7 @@ static void LoadEdits(void)
 	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_X1), bSel);
 	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_Y), bSel);
 	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_APPLY), bSel);
-	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_USE), bSel);
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_USE), (bSel && PartOffBit (s_nSel) >= 0) ? TRUE : FALSE);		/* 足したバンパー・ターゲットは「使わない」にできない（消す） */
 	CheckDlgButton (s_hWndDlg, IDC_PBB_USE, (bSel && PartIsOff (s_nSel)) ? BST_UNCHECKED : BST_CHECKED);
 	nID = (bSel && bLine) ? SW_SHOW : SW_HIDE;
 	ShowWindow (GetDlgItem (s_hWndDlg, IDC_PBB_X2), nID);
@@ -1341,11 +1489,13 @@ static void SetDefaultShape(void)
 
 	D.SetDefault ();
 	s_Shape.dwOff = D.dwOff;			/* 使う／使わないも既定（全部使う）に戻す */
-	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+	s_Shape.nBumpers = D.nBumpers;		/* 個数も既定（バンパー 9・ターゲット 6）に戻す */
+	s_Shape.nTargets = D.nTargets;
+	for (i = 0; i < PB_SHAPE_BUMPERS_MAX; i ++) {
 		s_Shape.aBumperX[i] = D.aBumperX[i];
 		s_Shape.aBumperY[i] = D.aBumperY[i];
 	}
-	for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
+	for (i = 0; i < PB_SHAPE_TARGETS_MAX; i ++) {
 		s_Shape.aTargetX1[i] = D.aTargetX1[i];
 		s_Shape.aTargetX2[i] = D.aTargetX2[i];
 		s_Shape.aTargetY[i] = D.aTargetY[i];
@@ -1368,7 +1518,7 @@ static void SetDefaultShape(void)
 
 /* ========================================================================= */
 /* 関数名：WriteBack														 */
-/* 内容：配置を書き戻す（バンパー・ターゲット・狙い的・ランプの欄と、使わない部品。物理は触らない） */
+/* 内容：配置を書き戻す（バンパー・ターゲット・狙い的・ランプの欄と、バンパー・ターゲットの個数、使わない部品。物理は触らない） */
 /* 日付：2026/12/01															 */
 /* ========================================================================= */
 static void WriteBack(PSUBGAME_PINBALLINFOSAVE pInfo)
@@ -1376,14 +1526,26 @@ static void WriteBack(PSUBGAME_PINBALLINFOSAVE pInfo)
 	int i;
 
 	s_Shape.Clamp ();
+	s_Shape.NormalizeUnused ();			/* 個数の外の（使わない）枠は既定の値にそろえて保存する */
+	pInfo->byBumperCount = (BYTE)s_Shape.nBumpers;
+	pInfo->byTargetCount = (BYTE)s_Shape.nTargets;
 	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
 		pInfo->awBumperX[i] = (WORD)s_Shape.aBumperX[i];
 		pInfo->awBumperY[i] = (WORD)s_Shape.aBumperY[i];
+	}
+	for (i = PB_SHAPE_BUMPERS; i < PB_SHAPE_BUMPERS_MAX; i ++) {
+		pInfo->awBumperXEx[i - PB_SHAPE_BUMPERS] = (WORD)s_Shape.aBumperX[i];
+		pInfo->awBumperYEx[i - PB_SHAPE_BUMPERS] = (WORD)s_Shape.aBumperY[i];
 	}
 	for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
 		pInfo->awTargetX1[i] = (WORD)s_Shape.aTargetX1[i];
 		pInfo->awTargetX2[i] = (WORD)s_Shape.aTargetX2[i];
 		pInfo->awTargetY[i] = (WORD)s_Shape.aTargetY[i];
+	}
+	for (i = PB_SHAPE_TARGETS; i < PB_SHAPE_TARGETS_MAX; i ++) {
+		pInfo->awTargetX1Ex[i - PB_SHAPE_TARGETS] = (WORD)s_Shape.aTargetX1[i];
+		pInfo->awTargetX2Ex[i - PB_SHAPE_TARGETS] = (WORD)s_Shape.aTargetX2[i];
+		pInfo->awTargetYEx[i - PB_SHAPE_TARGETS] = (WORD)s_Shape.aTargetY[i];
 	}
 	for (i = 0; i < PB_SHAPE_AIMS; i ++) {
 		pInfo->awAimX1[i] = (WORD)s_Shape.aAimX1[i];

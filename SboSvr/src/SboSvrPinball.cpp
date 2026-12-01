@@ -466,8 +466,8 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 	Head.byOver		= (BYTE)(bRep ? (Table.Rep.bDone ? 1 : 0) : (bIdle && Table.bOverShow) ? 1 : 0);
 	Head.byPhase	= (BYTE)g.nPhase;
 	Head.byBalls	= (BYTE)g.nBallsLeft;
-	Head.byTargets	= (BYTE)g.nTargetMask;
-	Head.wFlash	= (WORD)(bFlash ? g.nFlash : 0);
+	Head.byTargets	= (BYTE)(g.nTargetMask & 0xFF);		/* 8 ビット目以降（足したターゲット）は盤の形の末尾 dwTargetsEx で送る */
+	Head.wFlash	= (WORD)(bFlash ? (g.nFlash & 0xFFFF) : 0);
 	Head.byCombo	= (BYTE)((g.nCombo > 255) ? 255 : g.nCombo);
 	Head.byAngL		= (BYTE)g.nAngL;
 	Head.byAngR		= (BYTE)g.nAngR;
@@ -548,6 +548,11 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 		Sh.byVersion	= PINBALLSHAPE_VERSION;
 		Sh.byArt		= (BYTE)nArtNo;
 		PinballShapeToWire (S, &Sh);
+		/* 足したバンパー・ターゲットの当たった印・倒れた印（wFlash・byHeld・byTargets に入りきらない分。待機中は 0）。足した部品が無ければ 0 のまま */
+		if (!bIdle) {
+			Sh.dwFlashEx = bFlash ? (g.nFlash >> PB_FLASH_BITS) : 0;
+			Sh.dwTargetsEx = g.nTargetMask >> 8;
+		}
 		aBuf.resize (sizeof (Head) + sizeof (Sh));
 		memcpy (&aBuf[sizeof (Head)], &Sh, sizeof (Sh));
 	}

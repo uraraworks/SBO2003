@@ -29,6 +29,7 @@
 #include "SboSvrPinball.h"
 #include "../common/FallingPuzzle.h"
 #include "../common/PinballInfo.h"
+#include "../common/PinballGap.h"
 #include "../common/Janjan.h"
 #include "SboSvrMarket.h"
 #include "SboSvrMapSwapEdit.h"
@@ -302,6 +303,7 @@ enum {
 	FT_U8ARR,		/* BYTE の配列（nSize は要素数） */
 	FT_U16ARR,		/* WORD の配列（nSize は要素数） */
 	FT_S16ARR,		/* short の配列（-32768〜32767。nSize は要素数） */
+	FT_PBPARTS,		/* ピンボールの盤のバンパー・ターゲットの配置（個数が台ごとに変わる配列。nSize は PBP_*。JSON は個数ぶんの数の配列。個数は配列の長さで決まる） */
 	FT_JANROLES,	/* SBOじゃんの役表（nOffset は SUBGAME_JANJANINFO の byRoleCount。{BYTE 件数, BYTE 詰め物, JANJANROLE[nSize]} の並び。JSON は [{name,tiles,point,meld}]） */
 };
 
@@ -325,6 +327,10 @@ typedef struct _DATAFIELD {
 
 /* JSON のキーをメンバー名と別にしたい時（メンバー名を変えても、保存済みの JSON や既存のページのキーを変えないため） */
 #define FLDK(st, name, key, label, type, flags, note)	{ key, label, type, offsetof(st, name), 0, flags, note }
+
+/* ピンボールの部品の配置（FT_PBPARTS）：nSize に入れる、どの配列か */
+enum { PBP_BX = 0, PBP_BY, PBP_TX1, PBP_TX2, PBP_TY };
+#define FLDP(name, label, which, note)	{ #name, label, FT_PBPARTS, offsetof(SUBGAME_PINBALLINFO, byBumperCount), which, 0, note }
 
 static const char *s_pszNoteMagicType =
 	"0=効果無し 1=HP減少 2=HP増加 3=明かり 4=魔法発生 5=帰還 6=HP減少(攻撃力) 7=魔法発生(自分) 8=蘇生 9=HP減少(HP消費) 10=HP減少(率) 11=加速(データ1=速くなる率%・2=秒) 12=毒(データ1=2秒ごとのダメージ・2=秒・3=成功率%) 13=眠り(データ1=秒・2=成功率%) 14=攻撃力アップ(データ1=上がる率%・2=秒・3=最低でも上がる量、プレイヤーだけ) 15=守備力アップ(同じ) 16=隠れる(データ2=秒、自分にかける。敵が見つけられる範囲が半分になり、攻撃すると解ける)";
@@ -774,6 +780,7 @@ static const char *TypeName(int nType)
 	case FT_STR:	return "string";
 	case FT_U8ARR:	return "u8[]";
 	case FT_U16ARR:	return "u16[]";
+	case FT_PBPARTS:	return "u16[]";
 	case FT_S16ARR:	return "s16[]";
 	case FT_JANROLES:	return "roles";
 	}
@@ -785,6 +792,7 @@ static void TypeRange(int nType, long long &nMin, long long &nMax)
 	switch (nType) {
 	case FT_S8:		nMin = -128;	nMax = 127;			break;
 	case FT_U16:
+	case FT_PBPARTS:
 	case FT_U16ARR:	nMin = 0;		nMax = 65535;		break;
 	case FT_S16ARR:	nMin = -32768;	nMax = 32767;		break;
 	case FT_U32:	nMin = 0;		nMax = 4294967295LL;	break;
@@ -820,6 +828,33 @@ static std::string FieldValueJson(const BYTE *pBase, const DATAFIELD &f)
 		}
 		out += "]";
 		return out;
+	case FT_PBPARTS:
+		{
+			/* 個数ぶん（並びの順）の配列。個数は byBumperCount・byTargetCount（範囲に丸めた値） */
+			PinballShape S;
+			int nNum;
+
+			PinballInfoToShape ((const SUBGAME_PINBALLINFO *)pBase, &S);
+			nNum = (f.nSize <= PBP_BY) ? S.nBumpers : S.nTargets;
+			out = "[";
+			for (int k = 0; k < nNum; k ++) {
+				int nSlot = (f.nSize <= PBP_BY) ? PbBumperSlot (k) : k, n = 0;
+
+				switch (f.nSize) {
+				case PBP_BX:	n = S.aBumperX[nSlot];	break;
+				case PBP_BY:	n = S.aBumperY[nSlot];	break;
+				case PBP_TX1:	n = S.aTargetX1[nSlot];	break;
+				case PBP_TX2:	n = S.aTargetX2[nSlot];	break;
+				default:		n = S.aTargetY[nSlot];	break;
+				}
+				if (k) {
+					out += ",";
+				}
+				out += JsonNum (n);
+			}
+			out += "]";
+			return out;
+		}
 	case FT_JANROLES:
 		{
 			int nNum = (p[0] > (int)f.nSize) ? (int)f.nSize : p[0];
@@ -949,6 +984,8 @@ static bool SetField(BYTE *pBase, const DATAFIELD &f, const JVal &v, std::string
 			}
 		}
 		return true;
+	case FT_PBPARTS:
+		return true;		/* ApplyPinballParts が先に（個数と一緒に）反映する */
 	case FT_JANROLES:
 		{
 			/* 役表は丸ごと置き換える（[{name,tiles:[3 つ],point,meld}]。名前は省いてよい・meld を省くと 0=誰の捨て牌でも） */
@@ -1052,6 +1089,10 @@ static std::string FieldSchemaJson(const DATAFIELD *paField, int nCount)
 		}
 		if (f.nType == FT_U8ARR || f.nType == FT_U16ARR || f.nType == FT_S16ARR || f.nType == FT_JANROLES) {
 			out += ",\"count\":" + JsonNum((long long)f.nSize);
+		}
+		if (f.nType == FT_PBPARTS) {
+			/* 個数が台ごとに変わる配列：count は個数の上限、variableCount は 0〜count 個で指定できること */
+			out += ",\"count\":" + JsonNum((f.nSize <= PBP_BY) ? PB_BUMPERS_MAX : PB_TARGETS_MAX) + ",\"variableCount\":true";
 		}
 		if (f.nFlags & FF_READONLY) {
 			out += ",\"readonly\":true";
@@ -2411,11 +2452,11 @@ static const DATAFIELD s_aFieldSgPinball[] = {
 	FLD (SUBGAME_PINBALLINFO, wFlipPower,	"フリッパーの強さ(%)",	FT_U16, 0, "25〜200。フリッパーが球へ伝える速さの倍率（打ち返しの速さ）。既定 100"),
 	FLD (SUBGAME_PINBALLINFO, wLaunchPct,	"打ち出しの強さの倍率(%)",	FT_U16, 0, "50〜150。↓を押し切った時の最大の強さに掛ける。既定 100"),
 	FLD (SUBGAME_PINBALLINFO, wVMax,		"球の速さの上限",		FT_U16, 0, "300〜1500（1 ステップあたり。打ち出しレーンの中は別）。既定 900"),
-	FLDA(SUBGAME_PINBALLINFO, awBumperX,	"バンパーの x",			FT_U16ARR, WORD, 0, "9 個（必ず全部指定）。設計座標の中心の x。15〜132（円が壁・レーンの仕切りに重ならない範囲）。0〜2=下側・3〜5=上側（アーチの下）・6〜7=中ほど・8=フリッパーの上の真ん中。盤が低い設定（PB_H）の時は 0〜2 と 8 だけ使う。既定 [58,100,79,58,100,79,34,124,74]"),
-	FLDA(SUBGAME_PINBALLINFO, awBumperY,	"バンパーの y",			FT_U16ARR, WORD, 0, "9 個（必ず全部指定）。盤の上端からのドット（盤の高さ 448）。20〜388。既定 [286,286,316,62,62,92,252,252,388]。半径 9 の円が壁やほかのバンパー・ターゲットに重ならないようにする（重なる配置は止められない）"),
-	FLDA(SUBGAME_PINBALLINFO, awTargetX1,	"ターゲットの左端x",	FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。横線の左端の x。8〜139。0〜2=下側・3〜5=上側。既定 [28,66,104,28,66,104]"),
-	FLDA(SUBGAME_PINBALLINFO, awTargetX2,	"ターゲットの右端x",	FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。横線の右端の x。8〜139。左端より小さければ入れ替わる。既定 [44,82,120,44,82,120]"),
-	FLDA(SUBGAME_PINBALLINFO, awTargetY,	"ターゲットのy",		FT_U16ARR, WORD, 0, "6 個（必ず全部指定）。盤の上端からのドット。20〜388。既定 [354,354,354,150,150,150]"),
+	FLDP(awBumperX,	"バンパーの x",		PBP_BX, "個数ぶんの配列（0〜16 個。配列の長さがバンパーの個数。awBumperY と同じ長さで両方指定する。省くと今のまま。既定は 9 個）。設計座標の中心の x。15〜132（円が壁・レーンの仕切りに重ならない範囲）。0〜2=下側・3〜5=上側（アーチの下）・6〜7=中ほど・8=フリッパーの上の真ん中（既定の 9 個の並び）。バンパーを足す・消すには配列の長さを変える（消す時は、使わない部品 dwPartsOff の 0〜8 のビットが並びの番号のまま残るので注意。番号を詰めて指定し直す）。盤が低い設定（PB_H）の時は 0〜2・8・9〜15 を使う。既定 [58,100,79,58,100,79,34,124,74]"),
+	FLDP(awBumperY,	"バンパーの y",		PBP_BY, "個数ぶんの配列（awBumperX と同じ長さ）。盤の上端からのドット（盤の高さ 448）。20〜388。既定 [286,286,316,62,62,92,252,252,388]。半径 9 の円が壁やほかのバンパー・ターゲットに重ならないようにする（球が通れない狭いすき間・重なる配置は、配列を指定した時に断られる。基準は管理者ウィンドウの盤の編集の赤い警告と同じ）"),
+	FLDP(awTargetX1,	"ターゲットの左端x",	PBP_TX1, "個数ぶんの配列（0〜12 個。配列の長さがターゲットの個数。awTargetX2・awTargetY と同じ長さで 3 つとも指定する。省くと今のまま。既定は 6 個）。横線の左端の x。8〜139。0〜2=下側・3〜5=上側（既定の 6 個の並び）。既定 [28,66,104,28,66,104]。ターゲット全部を倒すとボーナス（個数ぶん。0 個ならボーナスなし）"),
+	FLDP(awTargetX2,	"ターゲットの右端x",	PBP_TX2, "個数ぶんの配列（awTargetX1 と同じ長さ）。横線の右端の x。8〜139。左端より小さければ入れ替わる。既定 [44,82,120,44,82,120]"),
+	FLDP(awTargetY,	"ターゲットのy",		PBP_TY, "個数ぶんの配列（awTargetX1 と同じ長さ）。盤の上端からのドット。20〜388。既定 [354,354,354,150,150,150]。壁・ほかの的との狭いすき間は、配列を指定した時に断られる"),
 	FLDA(SUBGAME_PINBALLINFO, awAimX1,		"狙い的の左端x",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。狙い的（フリッパーから狙って、バンパーを通らずに当てられる中段の的。当てると倒れ、フリッパーで打ち返すたびに起き上がる）の横線の左端の x。8〜139。0=左・1=右。既定 [30,90]（ランプの出口の真上）。盤が低い設定（PB_H）の時は使わない"),
 	FLDA(SUBGAME_PINBALLINFO, awAimX2,		"狙い的の右端x",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。横線の右端の x。8〜139。左端より小さければ入れ替わる。既定 [70,130]"),
 	FLDA(SUBGAME_PINBALLINFO, awAimY,		"狙い的のy",			FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。盤の上端からのドット。20〜388。既定 [224,224]。得点はターゲットの得点（wScoreTarget）の 2 倍（既定 600）。ターゲット全部のボーナスには数えない"),
@@ -5079,6 +5120,139 @@ static bool CheckMazeDetail(const SUBGAME_MAZEINFO *p, std::string &strErr)
 	return true;
 }
 
+/* ピンボールの detail にバンパー・ターゲットの配置の配列（個数を決める）が入っているか */
+static bool PinballPartsGiven(const JVal &chg)
+{
+	static const char *s_apsz[] = { "awBumperX", "awBumperY", "awTargetX1", "awTargetX2", "awTargetY", NULL };
+
+	for (int i = 0; s_apsz[i]; i ++) {
+		if (chg.Get(s_apsz[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* ピンボールのバンパー・ターゲットの配置を反映する。配列の長さが個数になる（バンパー 0〜PB_BUMPERS_MAX・ターゲット 0〜PB_TARGETS_MAX）。
+   バンパーは awBumperX・awBumperY、ターゲットは awTargetX1・awTargetX2・awTargetY を、どれか 1 つでも指定したら全部を同じ長さで指定する（片方だけだと個数が決まらない）。
+   値の範囲は CheckPinballDetail が断る（ここでは 0〜65535 の整数かだけ見る）。範囲外の長さ・食い違う長さは断る */
+static bool ApplyPinballParts(BYTE *pBase, const JVal &chg, std::string &strErr)
+{
+	SUBGAME_PINBALLINFO *p = (SUBGAME_PINBALLINFO *)pBase;
+	static const char *s_apszB[] = { "awBumperX", "awBumperY" };
+	static const char *s_apszT[] = { "awTargetX1", "awTargetX2", "awTargetY" };
+
+	for (int nKind = 0; nKind < 2; nKind ++) {
+		const char **apsz = (nKind == 0) ? s_apszB : s_apszT;
+		const int nKeys = (nKind == 0) ? 2 : 3;
+		const int nMax = (nKind == 0) ? PB_BUMPERS_MAX : PB_TARGETS_MAX;
+		const JVal *apV[3] = { NULL, NULL, NULL };
+		std::vector<int> aVal[3];
+		int nGiven = 0;
+
+		for (int k = 0; k < nKeys; k ++) {
+			apV[k] = chg.Get(apsz[k]);
+			if (apV[k]) {
+				nGiven ++;
+			}
+		}
+		if (nGiven == 0) {
+			continue;
+		}
+		if (nGiven != nKeys) {
+			strErr = std::string("detail.") + apsz[0] + " ・ " + apsz[1] + ((nKeys == 3) ? std::string(" ・ ") + apsz[2] : std::string()) + " は同じ個数で全部指定してください（個数は配列の長さで決まります）";
+			return false;
+		}
+		for (int k = 0; k < nKeys; k ++) {
+			if (apV[k]->t != JVal::ARR) {
+				strErr = std::string("detail.") + apsz[k] + " は数の配列で指定してください";
+				return false;
+			}
+			if (apV[k]->a.size() != apV[0]->a.size()) {
+				strErr = std::string("detail.") + apsz[k] + " の個数（" + JsonNum((long long)apV[k]->a.size()) + "）が detail." + apsz[0] + " の個数（" + JsonNum((long long)apV[0]->a.size()) + "）と違います。同じ個数で指定してください";
+				return false;
+			}
+		}
+		if ((int)apV[0]->a.size() > nMax) {
+			strErr = std::string("detail.") + apsz[0] + " は " + JsonNum(nMax) + " 個までです（今は " + JsonNum((long long)apV[0]->a.size()) + " 個）";
+			return false;
+		}
+		for (int k = 0; k < nKeys; k ++) {
+			for (size_t i = 0; i < apV[k]->a.size(); i ++) {
+				long long n;
+				if (!GetInt(apV[k]->a[i], 0, 65535, n, strErr, std::string("detail.") + apsz[k] + "[" + JsonNum((long long)i) + "]")) {
+					return false;
+				}
+				aVal[k].push_back((int)n);
+			}
+		}
+		const int nCount = (int)apV[0]->a.size();
+		if (nKind == 0) {
+			p->byBumperCount = (BYTE)nCount;
+			for (int i = 0; i < nCount; i ++) {
+				int nSlot = PbBumperSlot(i);		/* 並び i 番目は、配列の nSlot 番（9 以上は Ex の配列） */
+				if (nSlot < PB_SHAPE_BUMPERS) {
+					p->awBumperX[nSlot] = (WORD)aVal[0][i];
+					p->awBumperY[nSlot] = (WORD)aVal[1][i];
+				} else {
+					p->awBumperXEx[nSlot - PB_SHAPE_BUMPERS] = (WORD)aVal[0][i];
+					p->awBumperYEx[nSlot - PB_SHAPE_BUMPERS] = (WORD)aVal[1][i];
+				}
+			}
+		} else {
+			p->byTargetCount = (BYTE)nCount;
+			for (int i = 0; i < nCount; i ++) {
+				if (i < PB_SHAPE_TARGETS) {
+					p->awTargetX1[i] = (WORD)aVal[0][i];
+					p->awTargetX2[i] = (WORD)aVal[1][i];
+					p->awTargetY[i] = (WORD)aVal[2][i];
+				} else {
+					p->awTargetX1Ex[i - PB_SHAPE_TARGETS] = (WORD)aVal[0][i];
+					p->awTargetX2Ex[i - PB_SHAPE_TARGETS] = (WORD)aVal[1][i];
+					p->awTargetYEx[i - PB_SHAPE_TARGETS] = (WORD)aVal[2][i];
+				}
+			}
+		}
+	}
+	return true;
+}
+
+/* 配置のすき間・重なり・壁へのめり込み（管理者ウィンドウの盤の編集の赤い警告と同じ基準：common/PinballGap.h）。バンパー・ターゲットの配列を指定した時だけ呼ぶ */
+static bool CheckPinballGap(const SUBGAME_PINBALLINFO *p, std::string &strErr)
+{
+	PinballShape S;
+	PinballGapResult R;
+	std::string strList;
+
+	PinballInfoToShape(p, &S);
+	PinballGapCheck(S, &R);
+	if (R.nBad == 0) {
+		return true;
+	}
+	for (int i = 0; i < S.nBumpers; i ++) {
+		if (R.abBumper[PbBumperSlot(i)]) {
+			strList += (strList.empty() ? "" : "、") + std::string("バンパー ") + JsonNum(i) + "（awBumperX・awBumperY の " + JsonNum(i) + " 番目）";
+		}
+	}
+	for (int i = 0; i < S.nTargets; i ++) {
+		if (R.abTarget[i]) {
+			strList += (strList.empty() ? "" : "、") + std::string("ターゲット ") + JsonNum(i) + "（awTargetX1・awTargetX2・awTargetY の " + JsonNum(i) + " 番目）";
+		}
+	}
+	for (int i = 0; i < PB_SHAPE_AIMS; i ++) {
+		if (R.abAim[i]) {
+			strList += (strList.empty() ? "" : "、") + std::string("狙い的 ") + JsonNum(i);
+		}
+	}
+	for (int i = 0; i < PB_SHAPE_RAMPS; i ++) {
+		if (R.abRampOut[i]) {
+			strList += (strList.empty() ? "" : "、") + std::string("ランプ ") + JsonNum(i) + " の出口";
+		}
+	}
+	strErr = "配置のすき間が狭い・部品や壁と重なっている所があります: " + strList + "。バンパーどうし・バンパーと的・バンパーと壁・的と壁の間は、球が詰まらない広さ（球の直径＋1 ドットより広い）か、的は壁に接している必要があります。位置を離してください";
+	return false;
+}
+
 /* ピンボールの設定が範囲に収まっているか確かめる（管理者ウィンドウ・保存データはサーバーが範囲に丸めるが、データ API は断る） */
 static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, int nSelf, std::string &strErr)
 {
@@ -5114,6 +5288,15 @@ static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, int nSelf, std::str
 		strErr = "detail.byArt は 0〜" + JsonNum(PBI_ART_MAX) + " にしてください";
 		return false;
 	}
+	/* 部品の個数（配列の長さで決まる。上限の外は断る） */
+	if (p->byBumperCount > PB_BUMPERS_MAX) {
+		strErr = "バンパーの個数（awBumperX・awBumperY の長さ）は 0〜" + JsonNum(PB_BUMPERS_MAX) + " 個にしてください";
+		return false;
+	}
+	if (p->byTargetCount > PB_TARGETS_MAX) {
+		strErr = "ターゲットの個数（awTargetX1・awTargetX2・awTargetY の長さ）は 0〜" + JsonNum(PB_TARGETS_MAX) + " 個にしてください";
+		return false;
+	}
 	/* 使わない部品のビット：19 ビット（PB_OFF_BITS）の範囲の外は断る（この盤に存在しない部品のビットは無視するだけ） */
 	if (p->dwPartsOff >> PB_OFF_BITS) {
 		strErr = "detail.dwPartsOff は 0〜" + JsonNum((1LL << PB_OFF_BITS) - 1) + " にしてください（bit 0〜8=バンパー・bit 9〜14=ターゲット・bit 15〜16=狙い的・bit 17〜18=ランプ）";
@@ -5134,16 +5317,21 @@ static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, int nSelf, std::str
 				return false;
 			}
 		}
-		for (int i = 0; i < PB_SHAPE_BUMPERS; i ++) {
-			if ((int)p->awBumperX[i] != Cl.aBumperX[i] || (int)p->awBumperY[i] != Cl.aBumperY[i]) {
-				strErr = "バンパー " + JsonNum(i) + " の位置（awBumperX・awBumperY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_BX_MIN) + "〜" + JsonNum(PB_SH_BX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください（9 個とも指定）";
+		for (int i = 0; i < Cl.nBumpers; i ++) {		/* 並び i 番目（配列の枠 PbBumperSlot）。個数の外の枠は見ない */
+			int nSlot = PbBumperSlot(i);
+			int nX = (nSlot < PB_SHAPE_BUMPERS) ? p->awBumperX[nSlot] : p->awBumperXEx[nSlot - PB_SHAPE_BUMPERS];
+			int nY = (nSlot < PB_SHAPE_BUMPERS) ? p->awBumperY[nSlot] : p->awBumperYEx[nSlot - PB_SHAPE_BUMPERS];
+			if (nX != Cl.aBumperX[nSlot] || nY != Cl.aBumperY[nSlot]) {
+				strErr = "バンパー " + JsonNum(i) + " の位置（awBumperX・awBumperY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_BX_MIN) + "〜" + JsonNum(PB_SH_BX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください";
 				return false;
 			}
 		}
-		for (int i = 0; i < PB_SHAPE_TARGETS; i ++) {
-			if ((int)p->awTargetX1[i] < PB_SH_TX_MIN || (int)p->awTargetX1[i] > PB_SH_TX_MAX || (int)p->awTargetX2[i] < PB_SH_TX_MIN || (int)p->awTargetX2[i] > PB_SH_TX_MAX ||
-				(int)p->awTargetY[i] < PB_SH_Y_MIN || (int)p->awTargetY[i] > PB_SH_Y_MAX) {
-				strErr = "ターゲット " + JsonNum(i) + " の位置（awTargetX1・awTargetX2・awTargetY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_TX_MIN) + "〜" + JsonNum(PB_SH_TX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください（6 個とも指定）";
+		for (int i = 0; i < Cl.nTargets; i ++) {
+			int nX1 = (i < PB_SHAPE_TARGETS) ? p->awTargetX1[i] : p->awTargetX1Ex[i - PB_SHAPE_TARGETS];
+			int nX2 = (i < PB_SHAPE_TARGETS) ? p->awTargetX2[i] : p->awTargetX2Ex[i - PB_SHAPE_TARGETS];
+			int nY = (i < PB_SHAPE_TARGETS) ? p->awTargetY[i] : p->awTargetYEx[i - PB_SHAPE_TARGETS];
+			if (nX1 < PB_SH_TX_MIN || nX1 > PB_SH_TX_MAX || nX2 < PB_SH_TX_MIN || nX2 > PB_SH_TX_MAX || nY < PB_SH_Y_MIN || nY > PB_SH_Y_MAX) {
+				strErr = "ターゲット " + JsonNum(i) + " の位置（awTargetX1・awTargetX2・awTargetY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_TX_MIN) + "〜" + JsonNum(PB_SH_TX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください";
 				return false;
 			}
 		}
@@ -5372,6 +5560,9 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 	if (bNew && nTypeNew == SUBGAMEID_JANJAN && nSize > 0) {
 		JanjanInfoSetDefault((PSUBGAME_JANJANINFO)&aWork[0]);		/* 省いた項目は既定値（CPU強さは 2） */
 	}
+	if (nTypeNew == SUBGAMEID_PINBALL && pDetail && !ApplyPinballParts(&aWork[0], *pDetail, strErr)) {
+		return false;		/* バンパー・ターゲットの個数と配置（配列の長さが個数。ApplyFields は配置の項目を飛ばす） */
+	}
 	if (nTypeNew == SUBGAMEID_SOCCER) {
 		/* サッカーは入れ子の設定なので、項目表ではなく SoccerConfigApply が範囲・部品名・ルール数・参照を確かめて当てる（失敗なら作業用は変わらない） */
 		if (bNew) {
@@ -5427,6 +5618,16 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 	}
 	if (nTypeNew == SUBGAMEID_PINBALL && !CheckPinballDetail((const SUBGAME_PINBALLINFO *)&aWork[0], nID, strErr)) {
 		return false;
+	}
+	if (nTypeNew == SUBGAMEID_PINBALL && pDetail && PinballPartsGiven(*pDetail) && !CheckPinballGap((const SUBGAME_PINBALLINFO *)&aWork[0], strErr)) {
+		return false;		/* 配置を指定した時は、すき間・重なり・壁へのめり込みも断る（管理者ウィンドウの警告と同じ基準） */
+	}
+	if (nTypeNew == SUBGAMEID_PINBALL) {
+		/* 個数の外の枠を既定の値にそろえる（範囲は上で確かめ済みなので、ほかの値は変わらない） */
+		PinballShape Sn;
+		PinballInfoToShape((const SUBGAME_PINBALLINFO *)&aWork[0], &Sn);
+		Sn.NormalizeUnused();
+		PinballInfoFromShape((PSUBGAME_PINBALLINFO)&aWork[0], Sn);
 	}
 	if (nTypeNew == SUBGAMEID_JANJAN && !CheckJanjanDetail((const SUBGAME_JANJANINFO *)&aWork[0], strErr)) {
 		return false;
