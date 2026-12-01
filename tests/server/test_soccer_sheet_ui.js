@@ -536,6 +536,38 @@ server.listen(0, '127.0.0.1', async function () {
 		eq(await ps.locator('#mode-script').getAttribute('class'), 'on');
 		eq(await ps.locator('#mode-simple, #mode-json, #script-check, #script-export').count(), 4, '切り替え・変換・書き出しのボタン');
 		eq((await ps.locator('.count').last().innerText()).indexOf('スクリプト ') === 0, true, '大きさの表示');
+		/* 「AIに頼む用の文章をコピー」：依頼文が docs 由来の中身でクリップボードに入る。失敗したら選べる欄を出す */
+		eq(await ps.locator('#ai-copy').innerText(), 'AIに頼む用の文章をコピー', 'コピーのボタン');
+		var REFDATA = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'account', 'soccer-sheet-ref-data.js'), 'utf8');
+		var AIP = (new Function('var window = {}; ' + REFDATA + '; return window.SBO_SOCCER_REF.aiPrompt;'))();
+		eq(Buffer.byteLength(AIP) < 24000, true, '依頼文は大きすぎない: ' + Buffer.byteLength(AIP));
+		eq(await ps.inputValue('#ai-prompt'), AIP, '依頼文の欄は元の依頼文');
+		await ctxS.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+		await ps.click('#ai-copy');
+		await ps.waitForFunction(function () { return document.getElementById('ai-status').textContent.indexOf('コピーしました') === 0; });
+		var clip = await ps.evaluate(function () { return navigator.clipboard.readText(); });
+		eq(clip, AIP, 'クリップボードに依頼文が入る');
+		['SBO2003', '【書式】', '【条件】', '【行動】', '【持ち場の項目】', '【向きの語】', '【用語】', '【制限】', '【例 1：押し継ぎ型】', '【出力のルール】',
+			'コードブロック', '8192 バイト', '24576 バイト', '【作りたい動き】\nここに書いてください',
+			'ルール 通常', '回り込んで押す', 'ボールに付いていく', 'ゴール方向', '膠着 引く側', 'GX', '余裕'].forEach(function (w) {
+			eq(clip.indexOf(w) >= 0, true, '依頼文に「' + w + '」がある');
+		});
+		eq(clip.trim().slice(-'ここに書いてください'.length), 'ここに書いてください', '最後は「作りたい動き」の欄');
+		/* 欄を書き換えると、書き換えた文章がコピーされる */
+		await ps.click('#ai-details > summary');
+		await ps.fill('#ai-prompt', AIP.replace('ここに書いてください', '3人とも押し続ける'));
+		await ps.click('#ai-copy');
+		await ps.waitForFunction(function () { return navigator.clipboard.readText().then(function (t) { return t.indexOf('3人とも押し続ける') >= 0; }); });
+		/* コピーに失敗したら、欄を開いて全部選ぶ */
+		await ps.evaluate(function () { navigator.clipboard.writeText = function () { return Promise.reject(new Error('no')); }; });
+		await ps.click('#ai-details > summary');
+		await ps.click('#ai-copy');
+		await ps.waitForFunction(function () { return document.getElementById('ai-status').textContent.indexOf('コピーできませんでした') === 0; });
+		eq(await ps.evaluate(function () { var t = document.getElementById('ai-prompt'); return document.getElementById('ai-details').open && t.selectionStart === 0 && t.selectionEnd === t.value.length; }), true, '失敗時は欄が開いて全部選ばれる');
+		await sshot(ps, '02a-pc-script-ai', '#ai-box');
+		await ps.click('#ai-reset');
+		eq(await ps.inputValue('#ai-prompt'), AIP, '元に戻せる');
+		await ps.click('#ai-details > summary');
 		await sshot(ps, '02-pc-script-new', '#script');
 		/* 書き方リファレンス：折りたたみ・検索・押すと入力欄のカーソル位置へ例が入る。中身は docs の表と一致 */
 		var DOC = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'soccer-script.md'), 'utf8');

@@ -125,7 +125,72 @@ def build():
     # 制限
     lim = sc.split('## 制限')[1].split('\n## ')[0]
     ref['limits'] = [re.sub(r'\*\*|`', '', ln[2:]) for ln in lim.strip().split('\n') if ln.startswith('- ')]
+    ref['aiPrompt'] = build_ai_prompt(sc, ref)
     return ref
+
+def plain(s):
+    return re.sub(r'\*\*|`', '', s)
+
+def build_ai_prompt(sc, ref):
+    """登録ページの「AIに頼む用の文章をコピー」で渡す依頼文。上で読んだ docs の表・文だけから作る（docs と食い違わない）。
+    例は docs/soccer-script.md の「例 1」「例 3」のスクリプトをそのまま使う。"""
+    def example(title_marker):
+        sec = sc.split(title_marker)[1]
+        return re.search(r'```script\n(.*?)```', sec, re.S).group(1).rstrip('\n')
+    out = []
+    out.append('あなたは、サッカーゲーム SBO2003 のNPC用「指示書スクリプト」を書くアシスタントです。')
+    out.append('下の【書式】【条件】【行動】【持ち場の項目】【向きの語】【用語】【制限】と【例】だけを使って、'
+               '一番下の【作りたい動き】を実現するスクリプトを書いてください。')
+    out.append('スクリプトは、選手 3 人以内のチームの動かし方（条件 → 行動のルールの表）を日本語に近い書き方で書いたものです。'
+               'プログラムではなく、ここに書いてある語しか使えません。')
+    out.append('')
+    out.append('【書式】')
+    for e in ref['lines']:
+        out.append('- ' + plain(e['key']) + '：' + plain(e['form']) + '　… ' + plain(e['mean']))
+    for e in ref['rules']:
+        out.append('- ' + plain(e['key']) + ('' if e['mean'][:1] in '（。は' else '：') + plain(e['mean']))
+    out.append('')
+    out.append('【条件】（「もし」の行に、かつ でつないで書く。○ には数が入る）')
+    for e in ref['conds']:
+        out.append('- ' + e['form'] + '　… ' + plain(e['mean']))
+    out.append('')
+    out.append('【行動】（役割ごとの行に書く。* は持ち場の名前が必須）')
+    for e in ref['acts']:
+        out.append('- ' + e['form'] + ('（*）' if e['required'] else '') + '　… ' + plain(e['mean']))
+    out.append('')
+    out.append('【持ち場の項目】（「持ち場 名前 項目 数 項目 数 …」）')
+    for e in ref['params']:
+        out.append('- ' + e['form'] + '　… ' + plain(e['mean']) + '（' + plain(e['range']) + '）')
+    out.append('')
+    out.append('【向きの語】（「向き」「押す向き」の値）')
+    for e in ref['dirs']:
+        out.append('- ' + e['form'] + '（' + e['num'] + '）… ' + plain(e['mean']))
+    out.append('')
+    out.append('【用語】')
+    for e in ref['terms']:
+        out.append('- ' + plain(e['key']) + '：' + plain(e['mean']) if e['key'] != '選手 3 人' else '- ' + plain(e['mean']))
+    out.append('')
+    out.append('【制限】')
+    for ln in ref['limits']:
+        out.append('- ' + ln)
+    out.append('')
+    out.append('【例 1：押し継ぎ型】')
+    out.append(example('### 例 1'))
+    out.append('')
+    out.append('【例 2：条件の否定・時間と点差・名前の引用】')
+    out.append(example('### 例 3'))
+    out.append('')
+    out.append('【出力のルール】')
+    out.append('- スクリプトだけを、1 つのコードブロックに入れて出してください。前置き・説明・あとがきは要りません。')
+    out.append('- 上の【条件】【行動】【持ち場の項目】【向きの語】に無い語は、使わないでください（作らないでください）。数は整数です。')
+    out.append('- 位置を使う条件・行動で使う持ち場の名前は、必ず「持ち場」の行で先に決めてください。')
+    out.append('- 最後のルールは「いつでも」にしてください。ルールは 32 個まで、1 つのルールの条件は 8 個までです。')
+    out.append('- 変換後の作戦表が 8192 バイト以内、スクリプトが 24576 バイト（24 KB）・1000 行以内に収まるようにしてください。長くなりすぎる時は、ルールや持ち場を減らしてください。')
+    out.append('- 作りたい動きに足りない点・あいまいな点があっても質問せず、いちばん素直な解釈で書いてください。')
+    out.append('')
+    out.append('【作りたい動き】')
+    out.append('ここに書いてください')
+    return '\n'.join(out) + '\n'
 
 def render(ref):
     body = json.dumps(ref, ensure_ascii=False, indent=1)

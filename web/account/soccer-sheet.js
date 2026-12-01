@@ -10,7 +10,7 @@
  *     「JSON で直接編集」（上級者）と「スクリプトで書く」（日本語に近い簡易テキスト。docs/soccer-script.md）の 3 つの編集方法を行き来できる。
  *     新しく作る時は、基本の作戦（既定の 2 種＋サンプル）からコピーして始める
  *     基本の作戦は作戦表とコメントつきスクリプトの両方を持つ（web/account/soccer-sheet-base.js。tools/soccer/make-sheet-bases.py が docs の JSON と docs/soccer-default-scripts.md から作る）
- *   ・「スクリプトで書く」…外の AI で書いたスクリプトを貼り付けて保存できる。保存・「変換して確かめる」で、書き間違いは
+ *   ・「スクリプトで書く」…「AIに頼む用の文章をコピー」（依頼文は docs から作る。サーバーでは AI を使わない）で、自分の AI に書かせたスクリプトを貼り付けて保存できる。保存・「変換して確かめる」で、書き間違いは
  *     行番号・文字・理由・ヒントを行ごとに出す。「作戦表から書き出す」で、いまのフォーム／JSON の中身をスクリプトにする。
  *     スクリプトで保存したものは元の文章を残し（直す時に戻る）、フォーム／JSON で保存し直すとスクリプトは書き出し直しになる。
  *     変換・書き出しは API（check・export・create/update の script）がサーバー（C 側）でする
@@ -955,7 +955,11 @@
 	}
 	function renderScript() {
 		var ed = S.ed;
-		elApp.appendChild(h('p', { class: 'hint', text: '日本語に近い書き方（スクリプト）で作戦を書きます。外のAIに書かせたものを貼り付けてもかまいません（AIに渡すひな形と書き方は、Wiki の「サッカーの指示書スクリプト」にあります）。保存すると作戦表に変換され、書き間違いは行番号つきで知らせます。' }));
+		elApp.appendChild(h('p', { class: 'hint', text: '日本語に近い書き方（スクリプト）で作戦を書きます。外のAIに書かせたものを貼り付けてもかまいません（下の「AIに頼む用の文章をコピー」で、AIに渡す依頼文が作れます）。貼り付けたら「変換して確かめる」で、書き間違いを行番号つきで確かめられます。保存すると作戦表に変換され、書き間違いは行番号つきで知らせます。' }));
+		/* AIに頼む用の依頼文のコピー（soccer-sheet-ref.js。依頼文は docs から作った soccer-sheet-ref-data.js の aiPrompt） */
+		if (window.sboSoccerAiPanel && window.SBO_SOCCER_REF && window.SBO_SOCCER_REF.aiPrompt) {
+			elApp.appendChild(window.sboSoccerAiPanel());
+		}
 		elApp.appendChild(h('div', { class: 'row', style: 'margin:6px 0' }, [
 			h('button', { type: 'button', class: 'b', id: 'script-check', text: '変換して確かめる', onclick: function () {
 				if (S.busy) {
