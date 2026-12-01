@@ -33,6 +33,8 @@ typedef struct _PINBALLDRAW {
 	int			nSelIndex, nSelCount;				/* 選んでいる盤の番号（0 から）と選べる盤の件数 */
 	BOOL		bSelMark;							/* 選んでいる盤は、ペアの台の先に遊んでいる人が遊んでいる盤 */
 	char		szSelName[PINBALLSELECT_NAME];		/* 選んでいる盤の名前（UTF-8） */
+	BOOL		bRepSel;							/* リプレイの流し方の選択モード（本人が台の近くで、座らずに選んでいる間。画面の下に「リプレイを選んでください」と今の選択・◀▶・Xで決定を出す。盤は待機中の台のまま） */
+	CMDPARA_PINBALLREPSEL	RepSel;					/* 選択の情報（選択肢の番号・件数・種類・順位・得点・名前・日時） */
 	int			nCamY;								/* 窓（高さ PB_VIEW_H）の上端が、盤の上端から何ドット下か（0〜PB_YOFS。待機中・打ち出し前は下端 PB_YOFS）。クライアントだけで決める */
 } PINBALLDRAW, *PPINBALLDRAW;
 

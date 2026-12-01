@@ -1343,6 +1343,34 @@ int main()
 		}
 		CHECK (PinballSelectTimedOut (1000, 1000, 30000) == 0 && PinballSelectTimedOut (30999, 1000, 30000) == 0 && PinballSelectTimedOut (31000, 1000, 30000) == 1);
 		CHECK (PinballSelectTimedOut (500, 0xFFFFFF00u, 30000) == 0 && PinballSelectTimedOut (30000, 0xFFFFFF00u, 30000) == 1);		/* 32 ビットの回り込み */
+		/* リプレイの流し方の選択モード：流せるリプレイが 1 件以上ある時だけ。並びは 順番・ランダム・1位〜n位・停止。端で回る */
+		CHECK (PinballRepSelMode (0) == 0 && PinballRepSelMode (1) == 1 && PinballRepSelMode (10) == 1);
+		CHECK (PinballRepSelCount (0) == 0 && PinballRepSelCount (1) == 4 && PinballRepSelCount (10) == 13);
+		{
+			int n, i, k;
+			for (n = 1; n <= 10; n ++) {
+				int nCnt = PinballRepSelCount (n);
+				CHECK (PinballRepSelKind (0, n) == PBI_REPSEL_ORDER && PinballRepSelKind (1, n) == PBI_REPSEL_RANDOM);
+				CHECK (PinballRepSelKind (nCnt - 1, n) == PBI_REPSEL_STOP);
+				CHECK (PinballRepSelKind (-1, n) == PBI_REPSEL_ORDER && PinballRepSelKind (nCnt, n) == PBI_REPSEL_ORDER);		/* 範囲外は順番 */
+				for (i = 2; i < nCnt - 1; i ++) {
+					CHECK (PinballRepSelKind (i, n) == PBI_REPSEL_RANK && PinballRepSelPos (i, n) == i - 2);
+				}
+				CHECK (PinballRepSelPos (0, n) == -1 && PinballRepSelPos (1, n) == -1 && PinballRepSelPos (nCnt - 1, n) == -1);
+				/* 右へ件数回で元に戻る。順番の左は停止、停止の右は順番（端で回る） */
+				CHECK (PinballSelectStep (0, nCnt, -1) == nCnt - 1 && PinballSelectStep (nCnt - 1, nCnt, 1) == 0);
+				for (i = 0; i < nCnt; i ++) {
+					int nIdx = i;
+					for (k = 0; k < nCnt; k ++) nIdx = PinballSelectStep (nIdx, nCnt, 1);
+					CHECK (nIdx == i);
+				}
+				/* 入った時の最初の選択肢：今の流し方に合わせる */
+				CHECK (PinballRepSelStart (PBI_REPSEL_ORDER, 0, n) == 0 && PinballRepSelStart (PBI_REPSEL_RANDOM, 0, n) == 1);
+				CHECK (PinballRepSelStart (PBI_REPSEL_STOP, 0, n) == nCnt - 1);
+				CHECK (PinballRepSelStart (PBI_REPSEL_RANK, 0, n) == 2 && PinballRepSelStart (PBI_REPSEL_RANK, n - 1, n) == n + 1);
+				CHECK (PinballRepSelStart (PBI_REPSEL_RANK, n, n) == 0 && PinballRepSelStart (PBI_REPSEL_RANK, -1, n) == 0);		/* その順位が無ければ順番 */
+			}
+		}
 	}
 
 	/* ===== 狙い的（ランプの出口の真上の的） ===== */

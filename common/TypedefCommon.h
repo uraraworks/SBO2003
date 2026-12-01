@@ -4896,6 +4896,7 @@ enum {
 #define PINBALLIDLE_FREE	(0x04)									/* この台は必要な枚数が 0（SEAT と一緒に付く） */
 #define PINBALLIDLE_REPLAY	(0x08)									/* リプレイ再生中の台（ON と一緒に付く。パケットの末尾に CMDPARA_PINBALLREPLAY が付く。盤は遊んでいる台と同じに描く） */
 #define PINBALLIDLE_SELECT	(0x10)									/* 盤の選択モード（受け取った本人が座って盤を選んでいる間。ON は付かない。パケットの一番末尾に CMDPARA_PINBALLSELECT が付く。本人以外には ON の待機中の台として送る） */
+#define PINBALLIDLE_REPSEL	(0x20)									/* リプレイの流し方の選択モード（待機中の台の近くで、受け取った本人が座らずに選んでいる間。ON・REPLAY・SEAT はそのまま付く。盤は待機中の台のまま。CMDPARA_PINBALLREPSEL が、リプレイの末尾（CMDPARA_PINBALLREPLAY）の手前に付く。本人にだけ付ける） */
 #pragma pack(push, 1)
 typedef struct _CMDPARA_PINBALLSTATE {
 	BYTE		byCmd;												/* コマンドID */
@@ -5038,6 +5039,27 @@ typedef struct _CMDPARA_PINBALLSELECT {
 } CMDPARA_PINBALLSELECT, *PCMDPARA_PINBALLSELECT;
 #pragma pack(pop)
 static_assert (sizeof (CMDPARA_PINBALLSELECT) == 36 && sizeof (CMDPARA_PINBALLSELECT) < PINBALLSHAPE_BASE_SIZE, "CMDPARA_PINBALLSELECT");
+
+/* リプレイの流し方の選択モード（byIdle に PINBALLIDLE_REPSEL が付いている時だけ）の、選択の情報。台NPCに S キーで話しかけた本人にだけ付ける（座らない。盤の選択モードと同じ見た目・操作）。
+   CMDPARA_PINBALLSTATE ［＋ CMDPARA_PINBALLSHAPE］ ＋ これ ［＋ CMDPARA_PINBALLREPLAY（リプレイ再生中の台の時だけ。いつも一番末尾）］。
+   キーは盤の選択モードと同じ PINBALLKEY_SELECT_PREV・SELECT_NEXT・SELECT_START（X で決定）・LEAVE（ESC でやめる）を、座っていない人から受ける（新しい CMD・キーは足さない）。
+   大きさは PINBALLSHAPE_BASE_SIZE より小さいので、古いクライアントは盤の形が無いパケットとして読む（形が付く時は形の位置が変わらない。リプレイ再生中は末尾の CMDPARA_PINBALLREPLAY を今まで通り読める。
+   古いクライアントは選択の表示も操作も出せないので、30 秒たつか台から離れると選択モードは終わる）。新しいクライアントは REPSEL の印がある時だけ、末尾（REPLAY を外した後）からこれを読む */
+#define PINBALLREPSEL_VERSION	(1)
+#pragma pack(push, 1)
+typedef struct _CMDPARA_PINBALLREPSEL {
+	BYTE		byVersion;											/* PINBALLREPSEL_VERSION */
+	BYTE		byIndex;											/* 選んでいる選択肢（0 から。順番・ランダム・1位〜・停止の並び） */
+	BYTE		byCount;											/* 選択肢の数（流せるリプレイの件数 + 3） */
+	BYTE		byKind;												/* 0=順番 1=ランダム 2=順位指定（byRank 位） 3=停止（common/PinballInfo.h の PBI_REPSEL_*） */
+	BYTE		byRank;												/* 順位指定の時：ランキングの順位（1〜） */
+	BYTE		byNow;												/* この台の今の流し方と同じ選択肢なら 1（「今の設定」の目印） */
+	DWORD		dwScore;											/* 順位指定の時：得点 */
+	char		szName[PINBALLREPLAY_NAME];							/* 順位指定の時：記録したプレイヤー名（UTF-8） */
+	char		szDate[PINBALLREPLAY_DATE];							/* 順位指定の時：記録した日時（無ければ空） */
+} CMDPARA_PINBALLREPSEL, *PCMDPARA_PINBALLREPSEL;
+#pragma pack(pop)
+static_assert (sizeof (CMDPARA_PINBALLREPSEL) == 70 && sizeof (CMDPARA_PINBALLREPSEL) < PINBALLSHAPE_BASE_SIZE, "CMDPARA_PINBALLREPSEL");
 
 /* CMD_PINBALLKEY の中身（CMDPARA_PUZZLEKEY と同じ並び） */
 typedef struct _CMDPARA_PINBALLKEY {

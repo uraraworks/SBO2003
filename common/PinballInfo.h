@@ -225,6 +225,52 @@ static inline int PinballSelectTimedOut(unsigned int dwNow, unsigned int dwLast,
 	return ((unsigned int)(dwNow - dwLast) >= dwTimeoutMs) ? 1 : 0;
 }
 
+/* リプレイの流し方の選択モード（台NPCに S キーで話しかけると、座らずに左右キーで「順番／ランダム／1位・2位…／停止」を回して選ぶ。盤の選択モードと同じ見た目・操作）。
+   選択肢の並び：0=順番、1=ランダム、2〜nPlayable+1=流せるリプレイの 1 件目〜（得点の高い順）、nPlayable+2=停止。端は回る（PinballSelectStep）。
+   放置の判定は盤の選択モードと同じ（PinballSelectTimedOut）。種類（PBI_REPSEL_*）の値は common/PinballReplay.h の PBREPLAY_MODE_* と同じ */
+#define PBI_REPSEL_ORDER	(0)		/* 上位から順番に */
+#define PBI_REPSEL_RANDOM	(1)		/* ランダム */
+#define PBI_REPSEL_RANK		(2)		/* 順位を指定（その 1 件を繰り返し） */
+#define PBI_REPSEL_STOP		(3)		/* 停止 */
+
+/* 選択モードにできるか：流せるリプレイが 1 件以上ある時だけ（無ければ「リプレイはまだありません」） */
+static inline int PinballRepSelMode(int nPlayable)
+{
+	return (nPlayable >= 1) ? 1 : 0;
+}
+
+/* 選択肢の数（順番・ランダム・流せる件数・停止）。選択モードにできない時は 0 */
+static inline int PinballRepSelCount(int nPlayable)
+{
+	return PinballRepSelMode (nPlayable) ? (nPlayable + 3) : 0;
+}
+
+/* 選択肢の添字の種類（範囲外は PBI_REPSEL_ORDER） */
+static inline int PinballRepSelKind(int nIdx, int nPlayable)
+{
+	if ((nIdx < 0) || (nIdx >= PinballRepSelCount (nPlayable))) {
+		return PBI_REPSEL_ORDER;
+	}
+	if (nIdx == 0) return PBI_REPSEL_ORDER;
+	if (nIdx == 1) return PBI_REPSEL_RANDOM;
+	return (nIdx == nPlayable + 2) ? PBI_REPSEL_STOP : PBI_REPSEL_RANK;
+}
+
+/* 順位の選択肢が、流せる一覧の何件目か（0 から。順位の選択肢でなければ -1） */
+static inline int PinballRepSelPos(int nIdx, int nPlayable)
+{
+	return (PinballRepSelKind (nIdx, nPlayable) == PBI_REPSEL_RANK) ? (nIdx - 2) : -1;
+}
+
+/* 今の流し方から、選択モードに入った時の最初の添字。順位指定は流せる一覧の nPos 件目（0 から。無ければ 0 番＝順番） */
+static inline int PinballRepSelStart(int nKind, int nPos, int nPlayable)
+{
+	if (nKind == PBI_REPSEL_RANDOM) return 1;
+	if (nKind == PBI_REPSEL_STOP) return PinballRepSelMode (nPlayable) ? (nPlayable + 2) : 0;
+	if ((nKind == PBI_REPSEL_RANK) && (nPos >= 0) && (nPos < nPlayable)) return nPos + 2;
+	return 0;
+}
+
 /* 範囲に丸める（保存データ・管理者ウィンドウの入力が範囲外でも、遊べる値にする） */
 template<class T> static inline void PinballInfoClamp(T *p)
 {

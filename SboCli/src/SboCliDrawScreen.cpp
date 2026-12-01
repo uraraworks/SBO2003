@@ -10,6 +10,7 @@
 #include "common/BowFlight.h"
 #include "common/FallingPuzzle.h"
 #include "common/Pinball.h"
+#include "common/PinballInfo.h"
 #include "SboCliPinball.h"
 #include "common/Janjan.h"
 #include "common/MazeAttack.h"
@@ -1393,6 +1394,33 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 		wsprintf (szLine, "◀  %s%s  ▶  (%d/%d)", D.szSelName, D.bSelMark ? "（遊んでいる盤）" : "", D.nSelIndex + 1, D.nSelCount);
 		PuzText (hDC, cx, by + 23, szLine, RGB (255, 255, 255), 16, TRUE);
 		PuzText (hDC, cx, by + 42, (LPSTR)"←→で選ぶ　Xで開始　ESCで席を立つ", RGB (200, 220, 255), 14, TRUE);
+	}
+	/* リプレイの流し方の選択モード（座らずに、左右で順番・ランダム・1位…・停止を選んでいる間）：盤の選択モードと同じ作りで、画面の下に
+	   「リプレイを選んでください」・今の選択（順位指定は名前と得点・日時）・◀▶・Xで決定を出す。盤は待機中の台のまま（決定するまで流し方は変わらない） */
+	if (D.bRepSel && !St.byMine) {
+		const CMDPARA_PINBALLREPSEL &R = D.RepSel;
+		BOOL bDetail = ((R.byKind == PBI_REPSEL_RANK) && R.szDate[0]) || R.byNow;
+		const int nBarW = min (s_nPzR - s_nPzL - 8, 400), nBarH = bDetail ? 80 : 62;
+		int bx = (s_nPzL + s_nPzR) / 2 - nBarW / 2, by = s_nPzB - nBarH - 6, cx = (s_nPzL + s_nPzR) / 2, ny = by + 23;
+		char szLine[160], szName[PINBALLREPLAY_NAME + 8];
+
+		PuzFrame (hDC, bx, by, nBarW, nBarH, RGB (240, 200, 60), 190);
+		PuzText (hDC, cx, by + 4, (LPSTR)"リプレイを選んでください", RGB (255, 235, 120), 16, TRUE);
+		if (R.byKind == PBI_REPSEL_RANK) {
+			strncpy (szName, R.szName, sizeof (szName) - 1);
+			szName[sizeof (szName) - 1] = 0;
+			wsprintf (szLine, "◀  %d位 %s %u点  ▶  (%d/%d)", (int)R.byRank, szName, (unsigned int)R.dwScore, (int)R.byIndex + 1, (int)R.byCount);
+		} else {
+			wsprintf (szLine, "◀  %s  ▶  (%d/%d)", (R.byKind == PBI_REPSEL_RANDOM) ? "ランダム" : (R.byKind == PBI_REPSEL_STOP) ? "停止" : "順番", (int)R.byIndex + 1, (int)R.byCount);
+		}
+		PuzText (hDC, cx, ny, szLine, RGB (255, 255, 255), 16, TRUE);
+		if (bDetail) {
+			ny += 19;
+			wsprintf (szLine, "%s%s%s", (R.byKind == PBI_REPSEL_RANK) ? R.szDate : "", ((R.byKind == PBI_REPSEL_RANK) && R.szDate[0] && R.byNow) ? "　" : "", R.byNow ? "（今の流し方）" : "");
+			PuzText (hDC, cx, ny, szLine, RGB (200, 255, 200), 14, TRUE);
+		}
+		PuzText (hDC, cx, ny + 19, (LPSTR)"←→で選ぶ　Xで決定　ESCでやめる", RGB (200, 220, 255), 14, TRUE);
+		g_bDraw = TRUE;
 	}
 }
 
