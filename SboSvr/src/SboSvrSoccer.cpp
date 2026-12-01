@@ -336,6 +336,7 @@ struct Match {
 	int			nWhistleCount;									/* キックオフの笛の吹き出しを出した回数（テスト用） */
 	BoardJob	Board;											/* 得点板を歩いて書き換える仕事 */
 	DWORD		dwBoardDone;									/* 最後に書き換えが終わった時刻（整列の待ちはここから数える。0=まだ） */
+	bool		bEndForced;										/* 強制的な終わり（練習試合で人間が全員コートから出た）：終了後にボールを押し戻さず、従来どおり退場の始まりでワープする */
 	bool		bRecvAway;										/* 受付が得点板へ歩いて、元の場所にいない */
 	int			nRecvHomeX, nRecvHomeY;							/* 受付の元の場所 */
 	Match() { Clear (); }
@@ -369,6 +370,7 @@ struct Match {
 		nDotsCount = nWhistleCount = 0;
 		Board.Reset ();
 		dwBoardDone = 0;
+		bEndForced = false;
 		bRecvAway = false;
 		nRecvHomeX = nRecvHomeY = 0;
 		for (i = 0; i < 2; i ++) {
@@ -1796,6 +1798,10 @@ static void BeginLineup(PCHARINFO pBall, DWORD dwNow)
 /*   退避：ボールが押せない形（跳ね返りで出られない・立つマスへ行けない）のままか、押しても動かないまま		 */
 /*   SOCCER_RETURN_STUCK_MS 経ったら、1 マスだけサーバーが転がす（回数 SoccerMatchGetReturnCount(2)）。		 */
 /*   ballReturnSec を超えたら BeginLineup（ワープ）へ退避する。												 */
+/*   試合が終わったあとも、ボールが中央になければ同じ手順（ProcReturn）で押し戻してから退場する（状態 ENDRETURN）。	 */
+/*   押すのは失点した側（引き分けは一番ボールに近い選手のいる側）の 1 人で、ほかの選手はその場で待つ。着いたら退場（LEAVE）、	 */
+/*   ballReturnSec を超えた・押す人がいない時だけ、従来どおりワープして退場へ進む（回数は種別 1）。	 */
+/*   強制終了・リセット・安全装置の中断（人間がいない・時間切れ）は、すぐ片付けるのでここを通らず従来どおりワープする。	 */
 /* ------------------------------------------------------------------------- */
 
 /* ボールを押す向き（定位置の方。横を先に、そろったら縦。定位置にあれば -1） */
@@ -1889,13 +1895,80 @@ static void ReturnRoll(PCHARINFO pBall, int nDir, DWORD dwNow)
 	g_anReturnCount[2] ++;
 }
 
+/* 試合が終わったあとの押し戻しが間に合わない・押す人がいない：従来どおりボールを中央へ置いて（ワープ）、退場へ */
+static void EndReturnWarp(PCHARINFO pBall, DWORD dwNow)
+{
+	SoccerResetBall (pBall, FALSE);
+	g_Match.nRetTeam = g_Match.nRetIdx = -1;
+	SetState (SOCCERSTATE_LEAVE, dwNow);
+}
+
+/* 試合が終わったあと、退場の前にボールを押し戻すか（endReturnBall=1・ballReturnSec が 1 以上・強制的な終わりではない・ボールが中央になくて、選手がまだいる） */
+static BOOL EndReturnWanted(PCHARINFO pBall)
+{
+	int t, i;
+
+	if ((SoccerConfigTune (SOCCERTUNE_END_RETURN_BALL) == 0) || (SoccerConfigTune (SOCCERTUNE_BALL_RETURN_SEC) == 0) || g_Match.bEndForced) {
+		return FALSE;
+	}
+	if (((int)pBall->dwX == Court ().nBallX) && ((int)pBall->dwY == Court ().nBallY)) {
+		return FALSE;
+	}
+	for (t = 0; t < 2; t ++) {
+		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+			if (GetPlayer (t, i) != NULL) {
+				return TRUE;
+			}
+		}
+	}
+	return FALSE;
+}
+
+/* 試合が終わったあとの押し戻しを始める。押すのは失点した側（勝ち負けがあれば負けた側。引き分けは一番ボールに近い選手のいる側）の 1 人 */
+static void BeginEndReturn(PCHARINFO pBall, DWORD dwNow)
+{
+	int t, i, nBest = 0x7FFFFFFF;
+
+	if (g_Match.nWinner >= 0) {
+		g_Match.nKickoff = 1 - g_Match.nWinner;					/* ChooseReturnPusher は nKickoff の側から選ぶ（終わったあとは再開しないので、この値は他に使わない） */
+	} else {
+		for (t = 0; t < 2; t ++) {
+			for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+				PCHARINFO pChar = GetPlayer (t, i);
+				int nDist;
+
+				if (pChar == NULL) {
+					continue;
+				}
+				nDist = abs ((int)pChar->dwX - (int)pBall->dwX) + abs ((int)pChar->dwY - (int)pBall->dwY);
+				if (nDist < nBest) {
+					nBest = nDist;
+					g_Match.nKickoff = t;
+				}
+			}
+		}
+	}
+	g_Match.nRetTeam = g_Match.nRetIdx = -1;
+	g_Match.nRetBX = (int)pBall->dwX;
+	g_Match.nRetBY = (int)pBall->dwY;
+	g_Match.dwRetMoveTime = dwNow;
+	SetState (SOCCERSTATE_ENDRETURN, dwNow);
+}
+
 /* 押し戻しの 1 回の判断 */
 static void ProcReturn(PCHARINFO pBall, DWORD dwNow)
 {
 	int nDir = ReturnDir (pBall), nVX, nVY, nSX, nSY, nIX, nIY, nTX, nTY;
 	PCHARINFO pPusher;
+	BOOL bEnd = (g_Match.nState == SOCCERSTATE_ENDRETURN);			/* 試合が終わったあとの押し戻し（着いたら退場へ。ほかの選手は動かさない） */
 
 	if (nDir < 0) {
+		if (bEnd) {
+			g_anReturnCount[0] ++;
+			g_Match.nRetTeam = g_Match.nRetIdx = -1;
+			SetState (SOCCERSTATE_LEAVE, dwNow);					/* 中央に戻った：全員が退場する */
+			return;
+		}
 		/* 定位置に着いた：続けて整列へ（ボールのまわりの見張りを最初からにする） */
 		g_anReturnCount[0] ++;
 		g_Match.nPusher = -1;
@@ -1910,6 +1983,10 @@ static void ProcReturn(PCHARINFO pBall, DWORD dwNow)
 	if ((DWORD)(dwNow - g_Match.dwStateTime) >= SoccerConfigTune (SOCCERTUNE_BALL_RETURN_SEC) * 1000) {
 		/* 間に合わない：今までどおり、ボールを定位置へ置く */
 		g_anReturnCount[1] ++;
+		if (bEnd) {
+			EndReturnWarp (pBall, dwNow);
+			return;
+		}
 		BeginLineup (pBall, dwNow);
 		return;
 	}
@@ -1921,6 +1998,10 @@ static void ProcReturn(PCHARINFO pBall, DWORD dwNow)
 	if ((g_Match.nRetTeam < 0) || (GetPlayer (g_Match.nRetTeam, g_Match.nRetIdx) == NULL)) {
 		if (!ChooseReturnPusher (pBall)) {
 			g_anReturnCount[1] ++;
+			if (bEnd) {
+				EndReturnWarp (pBall, dwNow);
+				return;
+			}
 			BeginLineup (pBall, dwNow);
 			return;
 		}
@@ -1943,7 +2024,9 @@ static void ProcReturn(PCHARINFO pBall, DWORD dwNow)
 		/* S はボールの入れない壁：I から S の方へ押すと、跳ね返って I へ出る */
 	} else {
 		ReturnRoll (pBall, nDir, dwNow);						/* 押せる立ち位置が無い：退避 */
-		WalkToLineup (FALSE, g_Match.nRetTeam, g_Match.nRetIdx);
+		if (!bEnd) {
+			WalkToLineup (FALSE, g_Match.nRetTeam, g_Match.nRetIdx);
+		}
 		return;
 	}
 	s_bMouthWalk = TRUE;
@@ -1959,7 +2042,9 @@ static void ProcReturn(PCHARINFO pBall, DWORD dwNow)
 	if (((DWORD)(dwNow - g_Match.dwRetMoveTime) >= SOCCER_RETURN_STUCK_MS) || g_Match.aPlan[g_Match.nRetTeam][g_Match.nRetIdx].bGiveUp) {
 		ReturnRoll (pBall, nDir, dwNow);
 	}
-	WalkToLineup (FALSE, g_Match.nRetTeam, g_Match.nRetIdx);			/* ほかの選手は整列へ */
+	if (!bEnd) {
+		WalkToLineup (FALSE, g_Match.nRetTeam, g_Match.nRetIdx);		/* ほかの選手は整列へ（試合が終わったあとは、押す人のほかは動かさない） */
+	}
 }
 
 /* 試合を終える（勝ち負けを知らせて、終了の表示へ） */
@@ -1987,9 +2072,20 @@ static void BeginFinish(DWORD dwNow)
 /* 練習試合で人間が全員コートから出た：試合を続けず、終了の表示へ（勝敗は付けない。そのあと選手は退場して片付く） */
 static void BeginPracticeLeave(DWORD dwNow)
 {
+	PCHARINFO pBall = FindBall ();
+
+	g_nLastForcedEnd = SOCCER_FORCED_PRACTICE_LEAVE;
+	g_Match.bEndForced = true;									/* 人間がいないので、ボールを押し戻さず従来どおり退場の始まりでワープする */
+	if (g_Match.nState == SOCCERSTATE_ENDRETURN) {
+		/* 試合の終わりの押し戻しの最中に人間がいなくなった：もう終わりを知らせてあるので、すぐボールを置いて退場へ */
+		if (pBall) {
+			SoccerResetBall (pBall, FALSE);
+		}
+		SetState (SOCCERSTATE_LEAVE, dwNow);
+		return;
+	}
 	Say (SoccerConfigText ("practiceLeave").c_str ());
 	g_Match.nWinner = -1;
-	g_nLastForcedEnd = SOCCER_FORCED_PRACTICE_LEAVE;
 	SetState (SOCCERSTATE_FINISH, dwNow);
 }
 
@@ -1999,7 +2095,7 @@ static BOOL WatchPracticeHumans(PMAPINFO pMap, DWORD dwNow)
 {
 	int nInCourt = 0;
 
-	if (!g_Match.bPractice || (g_Match.nState == SOCCERSTATE_FINISH) || (g_Match.nState == SOCCERSTATE_LEAVE)) {
+	if (!g_Match.bPractice || (g_Match.nState == SOCCERSTATE_FINISH) || (g_Match.nState == SOCCERSTATE_LEAVE) || g_Match.bEndForced) {
 		return FALSE;
 	}
 	CountHuman (pMap, &nInCourt);
@@ -2289,6 +2385,10 @@ void SoccerMatchProc(void)
 		ProcReturn (pBall, dwNow);
 		break;
 
+	case SOCCERSTATE_ENDRETURN:
+		ProcReturn (pBall, dwNow);								/* 試合が終わったあとの押し戻し（着いたら退場へ。上限は ballReturnSec。試合全体の時間の上限と安全装置は上で見ている） */
+		break;
+
 	case SOCCERSTATE_LINEUP:
 		BoardWalk (dwNow);
 		WalkToLineup (FALSE);
@@ -2323,8 +2423,12 @@ void SoccerMatchProc(void)
 
 	case SOCCERSTATE_FINISH:
 		if ((dwNow - g_Match.dwStateTime) >= (DWORD)SOCCER_FINISH_MS) {
-			SoccerResetBall (pBall, FALSE);
-			SetState (SOCCERSTATE_LEAVE, dwNow);
+			if (EndReturnWanted (pBall)) {
+				BeginEndReturn (pBall, dwNow);					/* ボールが中央になければ、選手が押して戻してから退場（動かさない） */
+			} else {
+				SoccerResetBall (pBall, FALSE);					/* 押し戻さない設定・強制的な終わり：従来どおり退場の始まりでワープ */
+				SetState (SOCCERSTATE_LEAVE, dwNow);
+			}
 		}
 		break;
 

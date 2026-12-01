@@ -328,10 +328,10 @@ match greet ticks=14 state=3 elapsed=0
 match goal1 ticks=10 state=4 score=1-0 board=0,0 kickoff=1 out=0 ballout=0
 match restart ticks=26 ball-at-spot=1 play=1 kickoff=1 team0-chaser=35,65 team1-chaser=39,63 board-before-kickoff=1 board=1,0
 match finish ticks=128 state=7 score=5-0 boards=5,0
-match leave ticks=36 state=0 players=0 walked-out=1 ball=37,65 boards=0,0 save-same=1
+match leave ticks=47 state=0 players=0 walked-out=1 ball=37,65 boards=0,0 save-same=1
 timeup notice5=300 notice1=540 finish=610 state=7 score=0-0 stall>0=1
 timeup leave ticks=33 state=0 players=0 ball=37,65
-default tactics end-state=0 play>0=1 out=0 goals=9 ticks=475
+default tactics end-state=0 play>0=1 out=0 goals=9 ticks=486
 alone case=0 before-state=1 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
 alone case=1 before-state=10 players=6 save-mid-same=1 -> state=0 players=0 ball=37,65 boards=0,0 save-same=1
 top-gate enter ticks=29 state=2 min-y=61 first-via-gate=6
@@ -534,8 +534,9 @@ real safety restarts ticks=101 forced=2 run-max=2 clean=1
 real safety reset early-refused=1 in-court-refused=1 can=1 forced=3 clean=1
 real safety reset restart=0
 == SOCCER NEW (push-back / greet jitter / balloon / follow) ==
-new validate ng=28 of 28 ballReturnSec-kept=20
+new validate ng=32 of 32 ballReturnSec-kept=20
 new rules min-ok=1 default-ok=1
+new endReturnBall default=1 off=1 on=1 reset=1
 new kickoff config default=1 max=1 zero=1 text=1 text-reset=1 rules-reset=1
 new whistle config default=1 max=1 zero=1 text=1 text0=1 text-reset=1 rules-reset=1
 new balloon text default=1 set=1 reset=1
@@ -588,6 +589,20 @@ board reception team0-npc=0 at-goal=2 final=1 seq=[3,4,5,0,1] pushes=5 walked=1 
 board finish at-goal=0 state=7 board=1,0 busy=0 walked=0
 board finish leave state=0 board=0,0
 board abort mid-walk away=1 state=0 board=0,0 (before-abort=0) reception=34,61 busy=0
+== SOCCER END (ball is pushed back to the center before the players leave) ==
+end goal kind=0 ball-at-finish=42,65 finish-ms=3010 endreturn-ms=6010 home-ms=7500 leave-ms=7510 idle-ms=16490 ball-moves=5 unpushed=0 jump=0 warp-with-players=0 players-at-home=6 leave-before-home=0 pushed=1 warp=0 roll=0 player-jump=0 idle=1 ball-home=1 players-left=0
+end goal kind=1 ball-at-finish=32,65 finish-ms=3010 endreturn-ms=6010 home-ms=7220 leave-ms=7230 idle-ms=15650 ball-moves=5 unpushed=0 jump=0 warp-with-players=0 players-at-home=6 leave-before-home=0 pushed=1 warp=0 roll=0 player-jump=0 idle=1 ball-home=1 players-left=0
+end timeup ball=35,64 at-finish=35,64 endreturn-ms=36430 home-ms=38430 leave-ms=38440 idle-ms=47420 ball-moves=3 unpushed=0 jump=0 warp-with-players=0 players-at-home=6 leave-before-home=0 pushed=1 warp=0 roll=0 player-jump=0 idle=1 ball-home=1 players-left=0
+end timeup ball=33,66 at-finish=33,66 endreturn-ms=36430 home-ms=38750 leave-ms=38760 idle-ms=47740 ball-moves=5 unpushed=0 jump=0 warp-with-players=0 players-at-home=6 leave-before-home=0 pushed=1 warp=0 roll=0 player-jump=0 idle=1 ball-home=1 players-left=0
+end timeup ball=40,63 at-finish=40,63 endreturn-ms=36430 home-ms=38470 leave-ms=38480 idle-ms=47460 ball-moves=5 unpushed=0 jump=0 warp-with-players=0 players-at-home=6 leave-before-home=0 pushed=1 warp=0 roll=0 player-jump=0 idle=1 ball-home=1 players-left=0
+end timeup center endreturn-ms=-1 leave-ms=36430 ball-moves=0 jump=0 pushed=0 warp=0 idle=1 ball-home=1
+end fallback blocked: endreturn-ms=6010 leave-ms=18010 jump=1 ball-home-at-leave=1 pushed=0 warp=1 idle=1 ball-home=1 / short-limit: endreturn-ms=6010 leave-ms=7010 jump=1 pushed=0 warp=1 idle=1 ball-home=1
+end totaltime endreturn-ms=37560 leave-ms=-1 idle-ms=76500 forced=1 idle=1 ball-home=1 players-left=0
+end legacy "endReturnBall":0 endreturn-ms=-1 leave-ms=6010 jump=1 warp-with-players=1 pushed=0 warp=0 idle=1 ball-home=1
+end legacy "ballReturnSec":0 endreturn-ms=-1 leave-ms=6010 jump=1 warp-with-players=1 pushed=0 warp=0 idle=1 ball-home=1
+end legacy timeup endreturn-ms=-1 leave-ms=36430 at-finish=35,64 jump=1 warp-with-players=1 pushed=0 warp=0 idle=1 ball-home=1
+end abort kind=3 idle=1 ball-home=1 players-left=0
+end abort kind=4 idle=1 ball-home=1 players-left=0
 == world chars=884 pc=0 npc=884 maps=116 ==
 npctype 1 count 501
 npctype 2 count 35

@@ -61,8 +61,11 @@ const TuneDef s_aTuneDef[SOCCERTUNE_MAX] = {
 	{"scoreboardMode",		1,		0,		1,		1},				/* 得点板の書き換え方（0=従来どおり自動・1=選手が歩いていって操作）。保存は 1 or 2 */
 	{"scoreboardPushMs",	400,	200,	2000,	0},				/* 歩いて書き換える時の「押す」の間隔のミリ秒 */
 	{"scoreboardMaxSec",	30,		0,		120,	1},				/* 歩いて書き換える動きの上限の秒数（超えたら自動書き換えに退避。0=最初から自動）。保存は 1〜121 */
-	{"stepMs",				280,	200,	1000,	0}				/* 選手の 1 歩の間隔のミリ秒。クライアントは 1 マスを約 253ms（歩き始めを 27ms 先に進めるので 280−27）で歩き終えるので、280ms なら止まらず次の 1 歩になる（これより短いと、前の歩きの途中で次の位置が届いて飛ぶ） */
+	{"stepMs",				280,	200,	1000,	0},				/* 選手の 1 歩の間隔のミリ秒。クライアントは 1 マスを約 253ms（歩き始めを 27ms 先に進めるので 280−27）で歩き終えるので、280ms なら止まらず次の 1 歩になる（これより短いと、前の歩きの途中で次の位置が届いて飛ぶ） */
+	{"endReturnBall",		1,		0,		1,		1}				/* 試合が終わったあと、ボールが中央になければ、選手が押して中央へ戻してから退場するか（0=従来どおり退場の始まりでワープ・1=押し戻す。上限秒数は ballReturnSec）。保存は 1 or 2 */
 };
+static_assert (sizeof (s_aTuneDef) / sizeof (s_aTuneDef[0]) == SOCCERTUNE_MAX, "調整値の表と SOCCERTUNE_* の数が合っていない");
+static_assert (SOCCERTUNE_MAX <= SOCCERCFG_TUNE_MAX, "調整値の保存の枠（SOCCERCFG_TUNE_MAX）が足りない。増やすと保存の形が変わる");
 DWORD						s_adwTune[SOCCERTUNE_MAX];						/* 今の調整値（Refresh で入れる。始めは既定） */
 bool						s_bTuneInit = false;
 
@@ -966,7 +969,7 @@ BOOL ApplyRules(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 {
 	static const char *const apszKey[] = { "byWinScore", "timeSec", "noticeFive", "noticeOne",
 		"judgeMs", "enterSec", "lineupSec", "leaveSec", "stallSec", "stalemateSec", "stalemateRange", "stalemateRestartSec",
-		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", "ballReturnSec", "greetJitterMs", "kickoffWaitMs", "whistleWaitMs", "scoreboardMode", "scoreboardPushMs", "scoreboardMaxSec", "stepMs", NULL };
+		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", "ballReturnSec", "greetJitterMs", "kickoffWaitMs", "whistleWaitMs", "scoreboardMode", "scoreboardPushMs", "scoreboardMaxSec", "stepMs", "endReturnBall", NULL };
 	int k;
 	const JVal *p;
 	int n;
