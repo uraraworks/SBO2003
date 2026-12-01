@@ -3314,8 +3314,30 @@ void DrawWindowCONF(PWNDINFO pWnd)
 	HFONT hFontOld = (HFONT)SelectObject (hDC, g_hFontBasic);
 	SetBkMode (hDC, TRANSPARENT);
 
-	TextOut2 (hDC, 32, 16, "はい", clText);
-	TextOut2 (hDC, 32, 32, "いいえ", clText);
+	if (pWnd->nType2 == IDCONFIRMTYPE_TALKMENU) {
+		/* 会話データの項目メニュー：pszMsg の項目名（改行区切り）を上から並べる */
+		int nRow = 0;
+		const char *p = pWnd->pszMsg ? pWnd->pszMsg : "";
+
+		while ((nRow < pWnd->nData2) && (nRow < TALKMENU_MAX)) {
+			const char *pEnd = strchr (p, '\n');
+			char szItem[128];
+			size_t nItem = pEnd ? (size_t)(pEnd - p) : strlen (p);
+
+			nItem = min (nItem, sizeof (szItem) - 1);
+			memcpy (szItem, p, nItem);
+			szItem[nItem] = 0;
+			TextOut2 (hDC, 32, 16 + nRow * 16, szItem, clText);
+			nRow ++;
+			if (pEnd == NULL) {
+				break;
+			}
+			p = pEnd + 1;
+		}
+	} else {
+		TextOut2 (hDC, 32, 16, "はい", clText);
+		TextOut2 (hDC, 32, 32, "いいえ", clText);
+	}
 
 	SelectObject (hDC, hFontOld);
 	pWnd->pDib->Unlock ();
@@ -5605,6 +5627,12 @@ void EraseWindow(PWNDINFO pWnd)
 	case WNDTYPE_MSGVIEW:
 	case WNDTYPE_MSG3SEC:
 		SAFE_DELETE_ARRAY (pWnd->pszMsg);
+		break;
+
+	case WNDTYPE_CONF:
+		if (pWnd->nType2 == IDCONFIRMTYPE_TALKMENU) {
+			SAFE_DELETE_ARRAY (pWnd->pszMsg);					/* 項目メニューが持つ項目名 */
+		}
 		break;
 
 	case WNDTYPE_LOGIN:

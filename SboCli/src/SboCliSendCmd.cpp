@@ -63,6 +63,7 @@ DWORD SendCmdPUZZLEKEY		(BYTE);									/* 落ち物パズルのキー入力 */
 DWORD SendCmdPINBALLKEY		(BYTE);									/* ピンボールのキー入力 */
 void SendCmdJANKEY			(BYTE, BYTE);							/* SBOじゃんの操作 */
 void SendCmdTALKANSWER		(DWORD, BOOL);							/* 会話データの「はい・いいえ」の答え */
+void SendCmdTALKANSWERNo	(DWORD, BYTE);							/* 会話データの項目メニューの答え（選んだ番号） */
 void SendCmdSTOPRAND		(DWORD);								/* 止まるかランダム切り替え */
 void SendCmdGETACCINFO		(DWORD);								/* アカウント情報要求 */
 void SendCmdCHGACCSTATE		(DWORD, BYTE);							/* アカウント状態更新 */
@@ -1368,6 +1369,26 @@ void SendCmdTALKANSWER(DWORD dwNpcTblID, BOOL bYes)
 	ZeroMemory (pSendData, sizeof (CMDPARA_DATA1));
 	pSendData->byCmd = CMD_TALKANSWER;
 	pSendData->byData = bYes ? 1 : 0;
+	pSendData->dwTblID = dwNpcTblID;
+
+	cliSock.Send ((PBYTE)pSendData, sizeof (CMDPARA_DATA1));
+	delete pSendData;
+}
+
+/* ========================================================================= */
+/* 関数名：SendCmdTALKANSWERNo												 */
+/* 内容：コマンド送信(会話データの項目メニューの答え)						 */
+/*       台詞の最後の @m で出した項目メニューで選んだ番号（0 始まり）を、	 */
+/*       話しかけた NPC のテーブルIDと一緒に送る（CMD_TALKANSWER の byData）。	 */
+/*       はい・いいえの 1/0 と同じ形なので、解釈はサーバー側の受け手が決める	 */
+/* ========================================================================= */
+void SendCmdTALKANSWERNo(DWORD dwNpcTblID, BYTE byNo)
+{
+	PCMDPARA_DATA1 pSendData;
+	pSendData = new CMDPARA_DATA1;
+	ZeroMemory (pSendData, sizeof (CMDPARA_DATA1));
+	pSendData->byCmd = CMD_TALKANSWER;
+	pSendData->byData = byNo;
 	pSendData->dwTblID = dwNpcTblID;
 
 	cliSock.Send ((PBYTE)pSendData, sizeof (CMDPARA_DATA1));

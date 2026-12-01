@@ -8538,7 +8538,7 @@ void RecvDataProcTALKRAND(PBYTE pData, DWORD dwDataSize)
 		}
 		return;
 	}
-	/* サッカー受付（台詞が「@s」）？ 話しかけると説明と選択メニューを出す（試合開始を選ぶと始まる。試合中は案内だけ） */
+	/* サッカー受付（台詞が「@s」）？ 話しかけると問いと項目メニューを出す（「試合を始める」を選ぶと始まる。試合中は案内だけ） */
 	if (SoccerIsReceptionNpc (pChar)) {
 		if ((s_nCharNoRecv >= 0) && IsNearRecvChar (pChar, 2)) {
 			SoccerReceptionTalk (g_aCharInfo[s_nCharNoRecv], pChar);
@@ -16799,8 +16799,8 @@ void RecvDataProcTALKANSWER(PBYTE pData, DWORD dwDataSize)
 	if (TrialRoomAnswer (g_aCharInfo[s_nCharNoRecv], pPara->dwTblID, pPara->byData ? TRUE : FALSE)) {
 		return;
 	}
-	/* サッカー受付のメニュー（試合開始・指示書の登録を開く・もう一度聞く）への答えなら、そちらで受ける */
-	if (SoccerReceptionAnswer (g_aCharInfo[s_nCharNoRecv], pPara->dwTblID, pPara->byData ? TRUE : FALSE)) {
+	/* サッカー受付の項目メニュー（試合を始める・指示書の登録・発言コマンドの説明）への答えなら、そちらで受ける（byData は選んだ番号。ほかの NPC は従来どおり 0/1 を はい/いいえ に読む） */
+	if (SoccerReceptionAnswer (g_aCharInfo[s_nCharNoRecv], pPara->dwTblID, (int)pPara->byData)) {
 		return;
 	}
 	/* 落ち物パズル・ピンボール・SBOじゃんの「始めますか？」「乱入しますか？」への答えなら、そちらで受ける */

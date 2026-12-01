@@ -98,6 +98,7 @@ void	TimerProcCharMagicLV		(PCHARINFO pChar);					/* タイマー処理(キャ�
 BOOL	MsgProc						(PWNDINFO);							/* メッセージ処理 */
 void	StartPosConfirmOpen			(PWNDINFO, int, int, int, int);		/* 復活位置の確認を出す */
 void	TalkAskOpen					(PWNDINFO);							/* 会話データの「はい・いいえ」を出す */
+void	TalkMenuOpen				(PWNDINFO);							/* 会話データの項目メニューを出す（台詞の最後の @m の後ろに項目名） */
 int		GetWindowID					(DWORD);							/* ウィンドウ番号を取得 */
 int		GetCharID					(DWORD);							/* キャラ番号を取得 */
 void	StopBGM						();									/* BGM停止 */
@@ -3475,6 +3476,67 @@ void TalkAskOpen(PWNDINFO pWnd)
 }
 
 /* ========================================================================= */
+/* 関数名：TalkMenuOpen														 */
+/* 内容：会話データの項目メニューを出す（台詞の最後の「@m」まで流れた時）	 */
+/*       「@m」の後ろは項目名（改行区切り・最大 TALKMENU_MAX 個）。項目名は	 */
+/*       台詞の文字列から切り離して項目メニューの窓に持たせ、台詞は「@y」で	 */
+/*       終わる形に書き換える（描画・読み飛ばしは @y と同じ扱いになる）。	 */
+/*       選んだ番号（0 始まり）は KeyProcCONF がサーバーへ送る。			 */
+/*       pWnd->nData1 は「m」の位置									 */
+/* ========================================================================= */
+void TalkMenuOpen(PWNDINFO pWnd)
+{
+	char szItems[512];
+	int nAt = pWnd->nData1 - 1;							/* "@m" の '@' の位置 */
+	const char *pszItems = pWnd->pszMsg + pWnd->nData1 + 1;
+	int nCount = 0;
+	size_t nLen = 0;
+
+	/* 項目名を取り出す（空でない行だけ・最大 TALKMENU_MAX 個・全体は szItems に入るぶんまで） */
+	szItems[0] = 0;
+	while (*pszItems && (nCount < TALKMENU_MAX)) {
+		const char *pEnd = strchr (pszItems, '\n');
+		size_t nItem = pEnd ? (size_t)(pEnd - pszItems) : strlen (pszItems);
+
+		if ((nItem > 0) && (nLen + nItem + 2 < sizeof (szItems))) {
+			if (nCount > 0) {
+				szItems[nLen ++] = '\n';
+			}
+			memcpy (szItems + nLen, pszItems, nItem);
+			nLen += nItem;
+			szItems[nLen] = 0;
+			nCount ++;
+		}
+		if (pEnd == NULL) {
+			break;
+		}
+		pszItems = pEnd + 1;
+	}
+	/* 台詞を「@y」で終わる形にする（項目名の部分は切り落とす。文字列は短くなるだけなので同じ領域でよい） */
+	pWnd->pszMsg[nAt + 1] = 'y';
+	pWnd->pszMsg[nAt + 2] = 0;
+	pWnd->nData1 = nAt + 2;
+	if (nCount == 0) {
+		TalkAskOpen (pWnd);								/* 項目が無い台詞は、はい・いいえにする */
+		return;
+	}
+
+	pWnd->nData2 = MSGSTATE_TALKASK;
+	pWnd->dwTimeDrawStart = 0;
+	/* 待っている間は dwTime を使わないので、出した時刻を入れておく（出た直後の決定ボタンの連打で選ばれないように） */
+	pWnd->dwTime = timeGetTime ();
+
+	/* 項目メニュー（メッセージ欄の右上に出す） */
+	PWNDINFO pWndMenu = MakeWindowTALKMENU (pWnd->nX + pWnd->nCx, pWnd->nY, szItems, nCount);
+	pWndMenu->dwData = pWnd->dwData;
+	pWndMenu->pParent = pWnd;
+	pWnd->pChild = pWndMenu;
+	g_WndInfo.Add (pWndMenu);
+	g_dwActiveMsgID = pWndMenu->dwID;
+	g_bDraw = TRUE;
+}
+
+/* ========================================================================= */
 /* 関数名：MsgProc															 */
 /* 内容：メッセージ処理														 */
 /* 日付：2003/06/11															 */
@@ -3562,6 +3624,12 @@ BOOL MsgProc(PWNDINFO pWnd)
 	case 'y':
 		pWnd->nData1 ++;
 		TalkAskOpen (pWnd);
+		bRet = FALSE;
+		break;
+
+	/* 会話データの項目メニュー（行の最後。後ろの項目名ごと台詞から切り離して、選ぶまで止める） */
+	case 'm':
+		TalkMenuOpen (pWnd);
 		bRet = FALSE;
 		break;
 

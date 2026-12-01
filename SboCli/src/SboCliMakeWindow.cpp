@@ -84,6 +84,7 @@ PWNDINFO MakeWindowSUBGAME_BOMBINFO				(void);				/* サブゲーム：爆弾ゲ
 PWNDINFO MakeWindowSUBGAME_BOMBSET				(void);				/* サブゲーム：爆弾ゲーム設定 */
 PWNDINFO MakeWindowCHGPASSWORD					(void);				/* パスワードの変更 */
 PWNDINFO MakeWindowCONF							(int, int, int);	/* 確認 */
+PWNDINFO MakeWindowTALKMENU						(int, int, LPCSTR, int);	/* 会話データの項目メニュー */
 PWNDINFO MakeWindowJOB							(BYTE);				/* 冒険者登録所 */
 PWNDINFO MakeWindowJOB_JOBSELECT				(void);				/* 冒険者登録所：職業の選択 */
 PWNDINFO MakeWindowCOMMANDMAGIC					(void);				/* 魔法 */
@@ -2252,6 +2253,54 @@ PWNDINFO MakeWindowCONF(int x, int y, int nType)
 	pWnd->nCx = 16 * 6;
 	pWnd->nCy = 16 * (2 + pWnd->nData2);
 	pWnd->nType = WNDTYPE_CONF;
+	pWnd->pDib = new CImg32;
+	pWnd->pDib->Create (pWnd->nCx, pWnd->nCy);
+	pWnd->pDib->SetColorKey (RGB (40, 40, 40));
+
+	DXAudio.PlaySecoundary (&aSoundTbl[SOUND_CONFIRM]);
+	return pWnd;
+}
+
+/* ========================================================================= */
+/* 関数名：MakeWindowTALKMENU												 */
+/* 内容：ウィンドウの作成(会話データの項目メニュー)							 */
+/*       MakeWindowCONF と同じ作り（種別は確認ウィンドウ）で、項目数 nCount	 */
+/*       （最大 TALKMENU_MAX）に合わせて高さ、項目名の長さに合わせて幅を決める。*/
+/*       pszItems は項目名の改行区切り。窓に複製して持つ（EraseWindow で解放）。 */
+/*       x は窓の右端、y は窓の下端の位置（会話の窓の右上に収める）			 */
+/* ========================================================================= */
+PWNDINFO MakeWindowTALKMENU(int nRight, int nBottom, LPCSTR pszItems, int nCount)
+{
+	PWNDINFO pWnd = new WNDINFO;
+	int nMaxPx = 0, nPx = 0;
+	LPCSTR p;
+
+	ZeroMemory (pWnd, sizeof (WNDINFO));
+	pWnd->dwID = g_dwNewID;
+	g_dwNewID ++;
+	pWnd->nType2 = IDCONFIRMTYPE_TALKMENU;
+	pWnd->nData1 = 0;
+	pWnd->nData2 = nCount;
+	/* いちばん長い項目の幅（表示幅 1 = 8 ドット。全角は 2）。左の余白とカーソル 32・右の余白 16 を足して 16 の倍数にそろえる */
+	for (p = pszItems; *p; ) {
+		if (*p == '\n') {
+			nMaxPx = max (nMaxPx, nPx);
+			nPx = 0;
+			p ++;
+			continue;
+		}
+		int nLen = max (SboTextCharLen (p), 1);
+		nPx += SboTextCharWidth (p) * 8;
+		p += nLen;
+	}
+	nMaxPx = max (nMaxPx, nPx);
+	pWnd->nCx = max (16 * 6, ((32 + nMaxPx + 16) + 15) / 16 * 16);
+	pWnd->nCy = 16 * (2 + nCount);
+	pWnd->nX = nRight - pWnd->nCx;
+	pWnd->nY = nBottom - pWnd->nCy;
+	pWnd->nType = WNDTYPE_CONF;
+	pWnd->pszMsg = new char[strlen (pszItems) + 1];
+	strcpy (pWnd->pszMsg, pszItems);
 	pWnd->pDib = new CImg32;
 	pWnd->pDib->Create (pWnd->nCx, pWnd->nCy);
 	pWnd->pDib->SetColorKey (RGB (40, 40, 40));

@@ -57,6 +57,7 @@ extern DWORD SendCmdPINBALLKEY		(BYTE);									/* ピンボールのキー入�
 extern void SendCmdJANKEY			(BYTE, BYTE);							/* SBOじゃんの操作(JAN_ACT_*、牌id・組の添字) */
 extern void SendCmdMAZEKEY		(BYTE, BYTE, BYTE, BYTE, BYTE);			/* 迷路対戦の操作(MAZEACT_*, 向き, 壁の列, 壁の行, 壁の向き) */
 extern void SendCmdTALKANSWER		(DWORD, BOOL);							/* 会話データの「はい・いいえ」の答え(NPCのテーブルID・はいならTRUE) */
+extern void SendCmdTALKANSWERNo		(DWORD, BYTE);							/* 会話データの項目メニューの答え(NPCのテーブルID・選んだ番号 0 始まり) */
 extern void SendCmdSTOPRAND			(DWORD);								/* 止まるかランダム切り替え */
 extern void SendCmdGETACCINFO		(DWORD);								/* アカウント情報要求 */
 extern void SendCmdCHGACCSTATE		(DWORD, BYTE);							/* アカウント状態更新 */

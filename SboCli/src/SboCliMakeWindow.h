@@ -66,6 +66,7 @@ extern PWNDINFO MakeWindowSUBGAME_BOMBINFO				(void);						/* サブゲーム：
 extern PWNDINFO MakeWindowSUBGAME_BOMBSET				(void);						/* サブゲーム：爆弾ゲーム設定 */
 extern PWNDINFO MakeWindowCHGPASSWORD					(void);						/* パスワードの変更 */
 extern PWNDINFO MakeWindowCONF							(int x, int y, int nType);	/* 確認 */
+extern PWNDINFO MakeWindowTALKMENU						(int nRight, int nBottom, LPCSTR pszItems, int nCount);	/* 会話データの項目メニュー（項目名は改行区切り・最大 TALKMENU_MAX 個） */
 extern PWNDINFO MakeWindowJOB							(BYTE);						/* 冒険者登録所 */
 extern PWNDINFO MakeWindowJOB_JOBSELECT					(void);						/* 冒険者登録所：職業の選択 */
 extern PWNDINFO MakeWindowCOMMANDMAGIC					(void);						/* 魔法コマンド */

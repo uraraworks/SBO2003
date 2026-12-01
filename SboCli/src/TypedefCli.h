@@ -277,12 +277,14 @@ enum {
 	IDCONFIRMTYPE_STORYRESET,									/* 思い出の本：シナリオを最初からやり直す確認 */
 	IDCONFIRMTYPE_DGLEAVE,										/* 番外編ダンジョン：開始マスを踏んだ「抜けますか？」（dwData=出した時刻。nData2=出した時の座標 x<<16|y） */
 	IDCONFIRMTYPE_TALKASK,										/* 会話データの「はい・いいえ」（台詞の最後の @y。pParent=会話の窓。dwData=話しかけた NPC のテーブルID） */
+	IDCONFIRMTYPE_TALKMENU,										/* 会話データの項目メニュー（台詞の最後の @m ＋項目名の改行区切り。pParent=会話の窓。dwData=話しかけた NPC のテーブルID。nData1=カーソル位置・nData2=項目数（最大 TALKMENU_MAX）・pszMsg=項目名（改行区切り。窓を消す時に解放）） */
 	IDCONFIRMTYPE_LANDBUY,										/* 土地取りすごろく：空き地を「買いますか？」（nData2=問い合わせたマス。dwData=出した時刻） */
 };
 
 
 /* メッセージウィンドウ(WNDTYPE_MSG)の nData2 の状態 */
 #define MSGSTATE_STARTPOSCONF	(3)								/* 復活位置の「はい・いいえ」待ち */
+#define TALKMENU_MAX			(8)								/* 項目メニューの項目数の上限 */
 #define MSGSTATE_TALKASK		(4)								/* 会話データの「はい・いいえ」待ち（@y） */
 
 /* ３秒メッセージ終了後イベントID */
