@@ -81,7 +81,7 @@ extern BOOL SoccerConfigIsActive(void);																			/* サブゲーム情�
 #define SOCCERCFG_TEXT_WORD_MAX		(31)							/* コマンド語の長さの上限（バイト） */
 #define SOCCERCFG_TEXT_SENT_MAX		(200)							/* 返事・あいさつなど 1 文の長さの上限（バイト） */
 #define SOCCERCFG_TEXT_MARK_MAX		(20)							/* 埋め NPC の目印の長さの上限（バイト。チーム名 40＋A/B/C 1＋目印がキャラ名の欄（64）に入る長さ） */
-#define SOCCERCFG_TEXT_LONG_MAX		(400)							/* 説明文の長さの上限（バイト） */
+#define SOCCERCFG_TEXT_LONG_MAX		(600)							/* 説明文の長さの上限（バイト） */
 extern int  SoccerConfigTextCount(void);																			/* 台詞の項目の数 */
 extern const char *SoccerConfigTextKey(int nIndex);																/* 項目名（範囲外は NULL） */
 extern std::string SoccerConfigTextDefault(const char *pszKey);														/* 既定文（知らない項目名は空） */

@@ -537,6 +537,73 @@ server.listen(0, '127.0.0.1', async function () {
 		eq(await ps.locator('#mode-simple, #mode-json, #script-check, #script-export').count(), 4, '切り替え・変換・書き出しのボタン');
 		eq((await ps.locator('.count').last().innerText()).indexOf('スクリプト ') === 0, true, '大きさの表示');
 		await sshot(ps, '02-pc-script-new', '#script');
+		/* 書き方リファレンス：折りたたみ・検索・押すと入力欄のカーソル位置へ例が入る。中身は docs の表と一致 */
+		var DOC = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'soccer-script.md'), 'utf8');
+		function docRows(strMarker) {
+			var ls = DOC.split('\n'), i = ls.findIndex(function (l) { return l.indexOf(strMarker) >= 0; }), rows = [];
+			while (ls[i].charAt(0) !== '|') { i++; }
+			for (i += 2; i < ls.length && ls[i].charAt(0) === '|'; i++) {
+				rows.push(ls[i].replace(/^\||\|\s*$/g, '').split('|').map(function (c) { return c.trim().replace(/`|\*\*/g, ''); }));
+			}
+			return rows;
+		}
+		var REFSEC = '#ref-panel .refsec[data-sec=';
+		eq(await ps.locator('#ref-panel').count(), 1, 'リファレンスのパネルがある');
+		eq(await ps.evaluate(function () { return document.getElementById('ref-panel').open; }), false, '初めは折りたたまれている');
+		await ps.click('#ref-panel > summary');
+		eq(await ps.evaluate(function () { return document.getElementById('ref-panel').open; }), true, '押すと開く');
+		async function refKeys(sec) {
+			return ps.evaluate(function (sel) {
+				return Array.prototype.map.call(document.querySelectorAll(sel + ' .refkey'), function (e) { return e.textContent; });
+			}, REFSEC + sec + ']');
+		}
+		eq(await refKeys('cond'), docRows('### 条件（').map(function (r) { return r[0]; }), '条件の一覧が docs の表と同じ（' + docRows('### 条件（').length + ' 通り）');
+		eq(await refKeys('act'), docRows('### 行動（').map(function (r) { return r[0].replace(/ \*$/, '').replace(/ \/ /g, ' / '); }), '行動の一覧が docs の表と同じ');
+		var refParams = await refKeys('param');
+		eq(refParams, docRows('### 持ち場の項目').map(function (r) { return r[0]; }).concat(docRows('**向きの語**').map(function (r) { return r[0]; })), '持ち場の項目・向きの語が docs の表と同じ');
+		eq(await ps.locator(REFSEC + 'act] .reftag').allInnerTexts().then(function (a) { return a.length; }), 4, '持ち場の名前が必須の行動に印（4 つ）');
+		var refMeans = await ps.evaluate(function (sel) { return Array.prototype.map.call(document.querySelectorAll(sel + ' .refmean'), function (e) { return e.textContent; }); }, REFSEC + 'cond]');
+		eq(refMeans, docRows('### 条件（').map(function (r) { return r[1]; }), '条件の意味も docs の文のまま');
+		eq(require('child_process').spawnSync('python3', [path.join(__dirname, '..', '..', 'tools', 'soccer', 'make-sheet-ref.py'), '--check']).status, 0, 'リファレンスの元データは docs から作り直したものと同じ');
+		/* 検索 */
+		await ps.fill('#ref-q', '壁際');
+		var hit = await ps.evaluate(function () { return Array.prototype.filter.call(document.querySelectorAll('#ref-panel li'), function (li) { return !li.hidden; }).length; });
+		eq(hit > 0 && hit < 20, true, '検索で絞られる（' + hit + ' 件）');
+		eq((await ps.locator('.refcount').innerText()).indexOf('件') > 0, true, '件数が出る');
+		eq(await ps.locator(REFSEC + 'term]').isHidden(), true, '当てはまらない区分は隠れる');
+		await ps.fill('#ref-q', 'ほげほげ');
+		eq(await ps.locator('.refstatus').innerText(), '当てはまる項目がありません', '無い時の案内');
+		await ps.fill('#ref-q', '立つ');
+		eq(await ps.locator(REFSEC + 'act] li:not([hidden])').count() >= 1, true, '行動の検索');
+		await ps.fill('#ref-q', '');
+		/* 押すと、入力欄のカーソル位置へ入る（役割名・持ち場名は入力欄のものに置き換わる） */
+		var src = '役割 追い手 守り\n持ち場 追い手 距離 4 行 65\n\nルール 通常\n  もし ';
+		await ps.fill('#script', src);
+		await ps.evaluate(function () { var t = document.getElementById('script'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
+		await ps.locator(REFSEC + 'cond] button', { hasText: 'ボールが壁際 ○マス以内' }).click();
+		eq(await ps.inputValue('#script'), src + 'ボールが壁際 2マス以内\n'.replace(/\n$/, ''), '条件が（空白を足さず）カーソル位置に入る');
+		await ps.locator(REFSEC + 'cond] button', { hasText: /^ボールに一番近いのは 役割名/ }).click();
+		eq((await ps.inputValue('#script')).endsWith('もし ボールが壁際 2マス以内 ボールに一番近いのは 追い手'), true, '空白を 1 つ足し、役割名は入力欄の最初の役割に');
+		await ps.click(REFSEC + 'act] > summary');
+		await ps.locator(REFSEC + 'act] button', { hasText: /^立つ 持ち場の名前/ }).click();
+		var v1 = await ps.inputValue('#script');
+		eq(v1.endsWith('追い手\n    追い手 は 立つ 追い手\n'), true, '行動は新しい行に（役割名・持ち場名は入力欄から）: ' + JSON.stringify(v1.slice(-30)));
+		eq((await ps.locator('.count').last().innerText()).indexOf('スクリプト ' + Buffer.byteLength(v1)) === 0, true, '入れると文字数の表示も更新される');
+		/* 途中に入れる：選んだ範囲は置き換わる */
+		await ps.fill('#script', '役割 a b\n\nXXX\nルール 通常\n');
+		await ps.evaluate(function () { var t = document.getElementById('script'); t.focus(); t.setSelectionRange(t.value.indexOf('XXX'), t.value.indexOf('XXX') + 3); });
+		await ps.locator(REFSEC + 'format] button', { hasText: /^持ち場 名前 項目/ }).click();
+		eq(await ps.inputValue('#script'), '役割 a b\n\n持ち場 追い手 距離 4 行 65\n\nルール 通常\n', '行の例は選んだ範囲と置き換わる');
+		await ps.click(REFSEC + 'param] > summary');
+		await ps.locator(REFSEC + 'param] button', { hasText: /^GX/ }).click();
+		eq((await ps.inputValue('#script')).indexOf('GX 3') > 0, true, '持ち場の項目の例');
+		/* 閉じる・開くは覚えている（描き直しても保つ） */
+		await ps.fill('#script', BASES[0].script);
+		await sshot(ps, '02b-pc-script-ref', '#ref-panel');
+		await ps.click('#ref-panel > summary');
+		await ps.waitForFunction(function () { return localStorage.getItem('sbo_soccer_ref_open') === '0'; });
+		eq(await ps.evaluate(function () { return localStorage.getItem('sbo_soccer_ref_open'); }), '0', '閉じたことを覚える');
+		await ps.click('#ref-panel > summary');
 		/* 書き間違い（知らない条件）→ 保存で行番号つきのエラー。欄の中身は残る */
 		var bad = BASES[0].script.replace('もし 押したのは敵 かつ ボールが自陣 なら', 'もし ボールが近い なら');
 		var badLine = bad.split('\n').findIndex(function (l) { return l.indexOf('ボールが近い') >= 0; }) + 1;

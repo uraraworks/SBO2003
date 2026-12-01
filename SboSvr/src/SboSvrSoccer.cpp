@@ -207,13 +207,27 @@ namespace {
    通信（システムメッセージ・吹き出し・位置の通知など）を一切送らず、ここへ記録するだけにする（本番のプレイヤーに何も届かない） */
 struct SimEvent {
 	DWORD		dwAt;											/* 起きた時刻（偽の時計。ミリ秒） */
-	std::string	strKind;										/* goal / finish / restart / forced / msg / whistle / dots / cheer / sad / speech */
+	std::string	strKind;										/* goal / finish / restart / forced / msg / whistle / dots / cheer / sad / speech / rule（採用ルールの切り替わり）/ act（選手の行動の切り替わり） */
 	int			nTeam, nIdx;									/* チームと選手の番号（-1=なし） */
 	std::string	strText;
 };
 struct SimRec {
 	std::vector<SimEvent>	aEvent;
+	int						anLastRule[2];									/* 行動ログ用：チームごとに最後に記録した採用ルールの番号（-2=まだ） */
+	int						anLastAct[2][3];								/* 行動ログ用：選手ごとに最後に記録した行動（SACT_*。-1=まだ） */
+	int						nActNote;										/* 行動ログ（rule・act）を記録した数（上限 SOCCERSIM_ACTNOTE_MAX） */
+	SimRec() : nActNote (0) {
+		int t, i;
+
+		for (t = 0; t < 2; t ++) {
+			anLastRule[t] = -2;
+			for (i = 0; i < 3; i ++) {
+				anLastAct[t][i] = -1;
+			}
+		}
+	}
 };
+#define SOCCERSIM_ACTNOTE_MAX	(6000)										/* 行動ログ（rule・act）の記録数の上限（記録の大きさを抑える。超えたら増やさない） */
 SimRec *g_pSim = NULL;
 } /* namespace */
 
@@ -1814,7 +1828,23 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 		Ctx.nStalemate = (nTeam == nYield) ? 1 : 2;
 	}
 	Ctx.pField = &Field;
-	SoccerTacticDecide (*pT, Ctx, aMove);
+	int nRule = SoccerTacticDecide (*pT, Ctx, aMove);
+
+	/* 試せるページの行動ログ：採用したルールと各選手の行動が変わった時だけ記録する（kind=rule / act。team・idx つき） */
+	if (g_pSim && (nTeam >= 0) && (nTeam < 2) && (g_pSim->nActNote < SOCCERSIM_ACTNOTE_MAX)) {
+		if (nRule != g_pSim->anLastRule[nTeam]) {
+			g_pSim->anLastRule[nTeam] = nRule;
+			SimNote ("rule", nTeam, -1, ((nRule >= 0) && (nRule < (int)pT->aRule.size ())) ? pT->aRule[nRule].strName.c_str () : "");
+			g_pSim->nActNote ++;
+		}
+		for (i = 0; i < nCount; i ++) {
+			if ((anIndex[i] >= 0) && (anIndex[i] < 3) && (aMove[i].nAct >= 0) && (aMove[i].nAct < SACT_MAX) && (aMove[i].nAct != g_pSim->anLastAct[nTeam][anIndex[i]])) {
+				g_pSim->anLastAct[nTeam][anIndex[i]] = aMove[i].nAct;
+				SimNote ("act", nTeam, anIndex[i], SoccerActName (aMove[i].nAct));
+				g_pSim->nActNote ++;
+			}
+		}
+	}
 
 	for (i = 0; i < nCount; i ++) {
 		PCHARINFO pChar = apPlayer[i];
@@ -2601,17 +2631,36 @@ BOOL SoccerReceptionParse(const char *pszSpeech, int *pnTeam0, int *pnTeam1)
 	return TRUE;
 }
 
-/* 受付に話した人がリセットできるか：試合中で、コートの床に人間が誰もいなくて、試合が一定時間（resetAfterSec）以上続いている */
-BOOL SoccerMatchCanReset(void)
+/* コートの床に人間が誰もいない（NPC だけの）試合か。試合が無い・コートが無い時は FALSE */
+static BOOL IsMatchNpcOnly(void)
 {
-	int nInCourt = 0;
-	DWORD dwNow = timeGetTime ();
+	int anSide[2];
 
 	if ((g_Match.nState == SOCCERSTATE_IDLE) || (GetCourtMap () == NULL)) {
 		return FALSE;
 	}
-	CountHuman (GetCourtMap (), &nInCourt);
-	return (nInCourt == 0) && ((DWORD)(dwNow - g_Match.dwMatchStart) >= SoccerConfigTune (SOCCERTUNE_RESET_AFTER_SEC) * 1000);
+	return CountHumanSides (GetCourtMap (), anSide) == 0;
+}
+
+/* 受付に話しかけて試合を片付けられるか：試合中で、コートの床に人間が誰もいない（NPC だけの試合）なら、経過時間を待たずにすぐできる。
+   コートに人間がいる間はできない（人間の参加者の意思だけで止める。SoccerMatchCanEnd） */
+BOOL SoccerMatchCanReset(void)
+{
+	return IsMatchNpcOnly ();
+}
+
+/* 受付への「終了」「リセット」の発言で中断できるか：
+   コートに人間がいなければ、誰の発言でもすぐできる。コートに人間がいる間は、コートの床にいる人間（試合に参加している人）の発言だけ有効で、コート外の人の発言は効かない */
+BOOL SoccerMatchCanEnd(PCHARINFO pChar)
+{
+	if ((g_Match.nState == SOCCERSTATE_IDLE) || (GetCourtMap () == NULL)) {
+		return FALSE;
+	}
+	if (IsMatchNpcOnly ()) {
+		return TRUE;
+	}
+	return (pChar != NULL) && (pChar->byNpcType == NPCTYPE_INIT) && (pChar->byGameState >= GAMESTATE_MOVE) && (pChar->dwMapID == Court ().dwMapID) &&
+		SoccerInCourt ((int)pChar->dwX, (int)pChar->dwY);
 }
 
 /* 設定のチーム（2 件以上あればそれ。無ければ既定の 2 チーム） */
@@ -2727,53 +2776,158 @@ static std::string PracticeReply(void)
 	return SoccerConfigTextF ("replyPractice", mapVar);
 }
 
-void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
+/* ---- 受付に話しかけた時のメニュー ----
+   話しかけると、説明（texts.talkExplain。@n でページごとに入力待ち）→ 選択メニューを出す。選択肢は「はい・いいえ」しか無いので、
+   試合開始 → 指示書の登録を開く → もう一度聞く、の順に聞き、最後も「いいえ」ならやめる（何もしない）。
+   （落ち物パズルのリプレイのメニューと同じ作り。クライアントは変えない。答えは SoccerReceptionAnswer） */
+enum {
+	TALKSTEP_START = 0,											/* 試合を始めますか */
+	TALKSTEP_SHEET,												/* 指示書の登録ページを開きますか */
+	TALKSTEP_AGAIN												/* もう一度説明を聞きますか（いいえ＝やめる） */
+};
+struct TalkAsk {
+	DWORD	dwNpc;												/* 話しかけた受付のテーブルID */
+	int		nStep;												/* 今聞いていること（TALKSTEP_*） */
+	DWORD	dwTime;												/* 問いを出した時刻 */
+};
+static std::map<DWORD, TalkAsk> s_mapTalkAsk;					/* 話しかけた人のテーブルID → 問い */
+static BOOL s_bTalkNoRange = FALSE;								/* テスト用：答える時の距離の確認をしない（コートの中の人に話しかけさせるため） */
+void SoccerReceptionTestNoRange(BOOL bOn)
 {
-	std::string strText;
-	std::string strMsg, strExplain;
+	s_bTalkNoRange = bOn;
+}
+
+/* 台詞を送る（最後に入力待ち）。テスト用に覚えておく */
+static void SendReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc, const std::string &strMsg)
+{
+	g_strLastTalk = strMsg;
+	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, strMsg.c_str ());
+}
+
+/* 説明のあとに選択メニューの問い（nStep 番目）を付けて送る。bExplain=FALSE なら問いだけ */
+static void SendTalkMenu(PCHARINFO pChar, PCHARINFO pNpc, int nStep, BOOL bExplain)
+{
+	static const char *const apszKey[] = { "talkMenuStart", "talkMenuSheet", "talkMenuAgain" };
+	std::string strExplain, strMsg;
+	TalkAsk Ask;
+
+	if (bExplain) {
+		strExplain = SoccerConfigTextF ("talkExplain", TextVars ());
+		while ((strExplain.size () >= 2) && (strExplain[strExplain.size () - 2] == '@') &&
+			   ((strExplain[strExplain.size () - 1] == '0') || (strExplain[strExplain.size () - 1] == '2') || (strExplain[strExplain.size () - 1] == 'n'))) {
+			strExplain.resize (strExplain.size () - 2);			/* 末尾の入力待ち・改ページの印は、問いが続くのでここで付け直す */
+		}
+		if (!strExplain.empty ()) {
+			strMsg = strExplain + "@n";							/* 説明の最後のページも、キーを押してから問いへ */
+		}
+	}
+	strMsg += SoccerConfigTextF (apszKey[nStep], TextVars ()) + "@y";
+	Ask.dwNpc = pNpc->dwTblID;
+	Ask.nStep = nStep;
+	Ask.dwTime = timeGetTime ();
+	s_mapTalkAsk[pChar->dwTblID] = Ask;
+	SendReceptionTalk (pChar, pNpc, strMsg);
+}
+
+/* 試合を始めて、結果の台詞を返す（従来の「話しかけると始まる」処理。始められなければ理由） */
+static std::string StartAndReply(PCHARINFO pNpc)
+{
 	int nInCourt = 0;
 
+	switch (StartByReception (pNpc, std::string ())) {
+	case SOCCER_START_OK:
+		return g_Match.bPractice ? PracticeReply () : SoccerConfigTextF ("replyStart", TextVars ());
+	case SOCCER_START_TOOMANY:
+		return SoccerConfigText ("replyTooMany");
+	case SOCCER_START_BUSY:
+		/* コートに人間が誰もいなければ（NPC だけの試合）、待たずにリセット（強制終了して片付け）を受け付ける */
+		if (SoccerMatchCanReset ()) {
+			ForceEnd (SOCCER_FORCED_RESET, NULL);
+			return SoccerConfigTextF ("talkReset", TextVars ());
+		}
+		if (CountHuman (GetCourtMap (), &nInCourt) > 0 && nInCourt > 0) {
+			return SoccerConfigTextF ("talkBusyCourt", TextVars ());
+		}
+		return SoccerConfigTextF ("talkBusyWait", TextVars ());
+	case SOCCER_START_HUMAN_IN_COURT:
+		return SoccerConfigTextF ("talkCourtHuman", TextVars ());
+	case SOCCER_START_NOSPACE:
+		return SoccerConfigTextF ("talkNoSpace", TextVars ());
+	}
+	return SoccerConfigTextF ("replyStartFail", TextVars ());
+}
+
+/* 指示書の登録ページを開かせる（発言の「指示書登録」・メニューの両方から。開くのはブラウザ版だけ） */
+static int s_nSheetOpenCount = 0;								/* 指示書の登録ページを開かせた回数（テスト用） */
+static DWORD s_dwSheetOpenLast = 0;								/* 最後に開かせた相手のプレイヤー ID（テスト用） */
+static void OpenSheetPage(PCHARINFO pChar)
+{
+	SendCmdWEBACCOUNT (pChar->pID, WEBACC_OPENSHEET);
+	s_nSheetOpenCount ++;
+	s_dwSheetOpenLast = pChar->pID;
+}
+
+void SoccerReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
+{
 	if ((pChar == NULL) || (pNpc == NULL) || (pChar->byNpcType != NPCTYPE_INIT)) {
 		return;
 	}
-	switch (StartByReception (pNpc, std::string ())) {
-	case SOCCER_START_OK:
-		strText = g_Match.bPractice ? PracticeReply () : std::string ("サッカーの試合を始めます。コートから離れて見ていてください。");
-		break;
-	case SOCCER_START_TOOMANY:
-		strText = SoccerConfigText ("replyTooMany");
-		break;
-	case SOCCER_START_BUSY:
-		/* 試合が長く続いていて、コートに人間が誰もいなければ、リセット（強制終了して片付け）を受け付ける */
-		if (SoccerMatchCanReset ()) {
-			ForceEnd (SOCCER_FORCED_RESET, NULL);
-			strText = "試合を片付けました。もう一度話しかけると、新しい試合を始められます。";
-		} else if (CountHuman (GetCourtMap (), &nInCourt) > 0 && nInCourt > 0) {
-			strText = "いまは試合中です。コートに人がいなくなって、しばらくすると片付けられます。";
+	s_mapTalkAsk.erase (pChar->dwTblID);
+	if (g_Match.nState == SOCCERSTATE_IDLE) {
+		SendTalkMenu (pChar, pNpc, TALKSTEP_START, TRUE);			/* 試合が無い：説明 → メニュー（ここでは始めない） */
+		return;
+	}
+	/* 試合中：従来どおり（NPC だけの試合は片付け・人のいる試合は中断の案内） */
+	SendReceptionTalk (pChar, pNpc, StartAndReply (pNpc) + "@2");
+}
+
+BOOL SoccerReceptionAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes)
+{
+	std::map<DWORD, TalkAsk>::iterator it;
+	TalkAsk Ask;
+	PCHARINFO pNpc;
+
+	if ((pChar == NULL) || (pChar->pID == 0)) {
+		return FALSE;
+	}
+	it = s_mapTalkAsk.find (pChar->dwTblID);
+	if ((it == s_mapTalkAsk.end ()) || (it->second.dwNpc != dwNpcTblID)) {
+		return FALSE;
+	}
+	Ask = it->second;
+	s_mapTalkAsk.erase (it);
+	/* 時間切れ・離れた・受付でなくなった答えは、黙って捨てる */
+	if (((DWORD)(timeGetTime () - Ask.dwTime) > (DWORD)TALK_ASK_TIMEOUT) || (dwNpcTblID >= (DWORD)g_aCharInfo.GetSize ())) {
+		return TRUE;
+	}
+	pNpc = g_aCharInfo[dwNpcTblID];
+	if (!SoccerIsReceptionNpc (pNpc) || (pNpc->dwMapID != pChar->dwMapID) || !IsSameSpace (pChar, pNpc) ||
+		(!s_bTalkNoRange && ((abs ((int)pChar->dwX - (int)pNpc->dwX) > TALK_ASK_RANGE) || (abs ((int)pChar->dwY - (int)pNpc->dwY) > TALK_ASK_RANGE)))) {
+		return TRUE;
+	}
+	switch (Ask.nStep) {
+	case TALKSTEP_START:
+		if (bYes) {
+			SendReceptionTalk (pChar, pNpc, StartAndReply (pNpc) + "@2");	/* 問いのあとで試合が始まっていたら、従来の案内が返る */
 		} else {
-			strText = "いまは試合中です。終わるまで待ってください。";
+			SendTalkMenu (pChar, pNpc, TALKSTEP_SHEET, FALSE);
 		}
 		break;
-	case SOCCER_START_HUMAN_IN_COURT:
-		strText = "コートに人がいるので始められません。コートから出てください。";
-		break;
-	case SOCCER_START_NOSPACE:
-		strText = "選手の入り口がふさがっているので始められません。";
+	case TALKSTEP_SHEET:
+		if (bYes) {
+			OpenSheetPage (pChar);
+			SendReceptionTalk (pChar, pNpc, SoccerConfigTextF ("replyRegister", TextVars ()) + "@2");
+		} else {
+			SendTalkMenu (pChar, pNpc, TALKSTEP_AGAIN, FALSE);
+		}
 		break;
 	default:
-		strText = "いまは試合を始められません。";
-		break;
+		if (bYes) {
+			SendTalkMenu (pChar, pNpc, TALKSTEP_START, TRUE);		/* 説明を最初のページから */
+		}
+		break;														/* いいえ＝やめる（何もしない） */
 	}
-	/* 先にコマンドの出し方の説明（設定の texts.talkExplain）、そのあと従来の結果の台詞 */
-	strExplain = SoccerConfigTextF ("talkExplain", TextVars ());
-	while ((strExplain.size () >= 2) && (strExplain[strExplain.size () - 2] == '@') &&
-		   ((strExplain[strExplain.size () - 1] == '0') || (strExplain[strExplain.size () - 1] == '2'))) {
-		strExplain.resize (strExplain.size () - 2);							/* 末尾の入力待ちの印は、続きがあるので外す */
-	}
-	strMsg = strExplain.empty () ? std::string () : strExplain + "@n";
-	strMsg += strText + "@2";
-	g_strLastTalk = strMsg;
-	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, strMsg.c_str ());
+	return TRUE;
 }
 
 /* ========================================================================= */
@@ -2910,8 +3064,6 @@ static PCHARINFO FindHearingReception(PCHARINFO pChar)
 	return pBest;
 }
 
-static int s_nSheetOpenCount = 0;								/* 指示書の登録ページを開かせた回数（テスト用） */
-static DWORD s_dwSheetOpenLast = 0;								/* 最後に開かせた相手のプレイヤー ID（テスト用） */
 int SoccerSheetOpenCount(DWORD *pdwLastID)
 {
 	if (pdwLastID) {
@@ -3015,9 +3167,7 @@ BOOL SoccerReceptionHear(PCHARINFO pChar, const char *pszSpeech)
 		break;
 	case SOCCERCMD_REGISTER:
 		/* 話した人のクライアントに、指示書の登録ページ（ゲーム内のポップアップ）を開かせる。開くのはブラウザ版だけ（ほかは無視する）。試合の状態は見ない */
-		SendCmdWEBACCOUNT (pChar->pID, WEBACC_OPENSHEET);
-		s_nSheetOpenCount ++;
-		s_dwSheetOpenLast = pChar->pID;
+		OpenSheetPage (pChar);
 		strReply = SoccerConfigTextF ("replyRegister", mapVar);
 		break;
 	case SOCCERCMD_START:
@@ -3041,8 +3191,8 @@ BOOL SoccerReceptionHear(PCHARINFO pChar, const char *pszSpeech)
 	case SOCCERCMD_END:
 		if (g_Match.nState == SOCCERSTATE_IDLE) {
 			strReply = SoccerConfigTextF ("replyIdle", mapVar);
-		} else if (SoccerMatchCanReset ()) {
-			ForceEnd (SOCCER_FORCED_RESET, NULL);					/* 受付に話しかけてのリセットと同じ条件（コートに人がいない・一定時間続いている） */
+		} else if (SoccerMatchCanEnd (pChar)) {
+			ForceEnd (SOCCER_FORCED_RESET, NULL);					/* NPC だけの試合は誰の発言でもすぐ・人間がいる試合はコートの上の人間の発言だけ */
 			strReply = SoccerConfigTextF ("replyEnd", mapVar);
 		} else {
 			strReply = SoccerConfigTextF ("replyEndNg", mapVar);

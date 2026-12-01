@@ -97,8 +97,19 @@ const TextDef s_aTextDef[] = {
 	{"replyBusy",		"いまは試合中です。",										SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyStartFail",	"いまは試合を始められません。コートに人がいないか確かめてください。", SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyEnd",		"試合を中断しました。",										SOCCERCFG_TEXT_SENT_MAX, false},
-	{"replyEndNg",		"いまは中断できません。コートに人がいなくなって、しばらくすると中断できます。", SOCCERCFG_TEXT_SENT_MAX, false},
-	{"talkExplain",		"近く（{range}マス以内）で話すと、私が聞き取ります。@1「（チーム名）{cmdTactic}（作戦名）」で作戦を変え、「（チーム名）{cmdSheet}（指示書名）」で自分や公開された指示書に変え、「{cmdStart}」で試合開始、「{cmdEnd}」「{cmdReset}」で中断します。@1チーム：{teams}@1作戦：{tactics}", SOCCERCFG_TEXT_LONG_MAX, false},
+	{"replyEndNg",		"いまは中断できません。試合に出ている人（コートにいる人）が「{cmdEnd}」と話すと中断できます。", SOCCERCFG_TEXT_SENT_MAX, false},
+	/* 受付に話しかけた時の説明（ページごとに入力待ち。ページの区切りは @n、改行は @1。最後のページの後ろにメニューの問いが続く） */
+	{"talkExplain",		"近く（{range}マス以内）で話すと、私が聞き取ります。@1聞き取れる言葉を、順に教えます。@n「（チーム名）{cmdTactic}（作戦名）」@1…その作戦に変える@1「（チーム名）{cmdSheet}（指示書名）」@1…自分や公開された指示書に変える@n「{cmdStart}」…試合を始める@1「{cmdEnd}」「{cmdReset}」…試合を中断する@1「{cmdRegister}」…指示書の登録ページを開く@nチーム：{teams}@1作戦：{tactics}", SOCCERCFG_TEXT_LONG_MAX, false},
+	/* 説明のあとの選択メニュー（「はい・いいえ」を順に聞く。問いの後ろの @y はプログラムが付ける） */
+	{"talkMenuStart",	"試合を始めますか？（「いいえ」で次の選択肢）",				SOCCERCFG_TEXT_SENT_MAX, false},
+	{"talkMenuSheet",	"指示書の登録ページを開きますか？（「いいえ」で次の選択肢）",	SOCCERCFG_TEXT_SENT_MAX, false},
+	{"talkMenuAgain",	"もう一度、説明を聞きますか？（「いいえ」でやめます）",		SOCCERCFG_TEXT_SENT_MAX, false},
+	/* 受付に話しかけた時の、試合の状態に応じた案内 */
+	{"talkReset",		"試合を片付けました。もう一度話しかけると、新しい試合を始められます。", SOCCERCFG_TEXT_SENT_MAX, false},
+	{"talkBusyCourt",	"いまは試合中です。コートの人が「{cmdEnd}」と話すと中断できます。",	SOCCERCFG_TEXT_SENT_MAX, false},
+	{"talkBusyWait",	"いまは試合中です。終わるまで待ってください。",				SOCCERCFG_TEXT_SENT_MAX, false},
+	{"talkCourtHuman",	"コートに人がいるので始められません。コートから出てください。", SOCCERCFG_TEXT_SENT_MAX, false},
+	{"talkNoSpace",		"選手の入り口がふさがっているので始められません。",			SOCCERCFG_TEXT_SENT_MAX, false},
 	{"greetPlayer",		"よろしくお願いします",									SOCCERCFG_TEXT_SENT_MAX, false},
 	{"greetEnd",		"ありがとうございました",									SOCCERCFG_TEXT_SENT_MAX, false},
 	{"coinHeads",		"表",			SOCCERCFG_TEXT_WORD_MAX, true},

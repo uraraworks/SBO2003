@@ -8,6 +8,9 @@
  *     選べる作戦の一覧は /api/soccer/sim/options。書き間違いのスクリプトは、行・桁・理由・ヒントと、その行の文を出す
  *   ・返ってきた記録（docs/soccer.md「試せるページ（シミュレーション）」）を再生する：Canvas に床・壁・ゴール・得点板・選手 6 人・ボール。
  *     再生／一時停止・1x/2x/4x/8x・シークバー・得点と経過時間・出来事の一覧（押すとそこへ飛ぶ）・試合のあとの数字（移動距離・ボール保持・押した回数・膠着・行動の使用回数）
+ *   ・行動ログ：「誰が・いつ・何をしたか」を、再生に合わせて流す（最新へ自動スクロール・行を押すとその時刻へ）。出どころは
+ *     ①記録の events（ゴール・笛・発言など。rule＝採用した作戦のルール、act＝選手の行動の切り替わりはサーバーが足した記録。古い記録には無い）と
+ *     ②frames（位置・向き・ボール）から作る移動・キック・パス。だれ・種類で絞れる
  *   ・記録は 250ms ごと。表示は隣り合う記録の間を直線でつなぐ（ワープ（ボールを戻した時など）は飛ばす）
  * 本人確認は localStorage の sbo_device_token（soccer-sheet と同じ）。URL 直（/soccer-sim）でも、ログインしたことがある端末ならそのまま使える。
  *   トークンが無い・無効（401）の時は、ゲームに入ってログインしてから開く案内（「ゲームを開く」）を出す（ドット絵工房と同じ）。
@@ -32,6 +35,12 @@
 	var KIND_LABEL = { base: '基本の作戦', mine: '自分の指示書', public: 'みんなの公開指示書', script: 'スクリプトを貼る' };
 	var KINDS = ['base', 'mine', 'public', 'script'];
 	var SPEEDS = [1, 2, 4, 8];
+	/* 行動ログの種類（kind）→ 絞り込みの束 */
+	var LOG_CAT = { move: 'move', kick: 'ball', pass: 'ball', goal: 'game', whistle: 'game', dots: 'game', cheer: 'game', sad: 'game', finish: 'game', restart: 'game', forced: 'game', msg: 'game', rule: 'tactic', act: 'tactic', speech: 'talk' };
+	var LOG_EMOTE = { whistle: '笛を吹いた', dots: '合図を待っている（…）', cheer: '喜んだ', sad: '悲しんだ' };
+	var LOG_DOM_MAX = 300;			/* 行動ログに DOM として置く行の数（古い方から消す。戻る・シークでは作り直す） */
+	var LOG_DERIVE_MAX = 6000;		/* frames から作る移動・キックの行の上限 */
+	var DIR_DX = [0, 0, -1, 1], DIR_DY = [-1, 1, 0, 0];		/* 向き 0=上 1=下 2=左 3=右 */
 
 	function $(id) {
 		return document.getElementById(id);
@@ -379,6 +388,7 @@
 		$('seek').max = String(rec.frames.length - 1);
 		buildLegend();
 		buildEvents();
+		buildActLog();
 		buildStats();
 		buildSpeeds();
 		sizeCanvas();
@@ -492,6 +502,7 @@
 		for (k = 0; k < lis.length; k++) {
 			lis[k].className = (lis[k].className.replace(/\bcur\b/g, '').trim() + (k === cur ? ' cur' : '')).trim();
 		}
+		syncActLog(cur);
 		draw(fi);
 	}
 
@@ -693,6 +704,199 @@
 		});
 	}
 
+	/* ---- 行動ログ（誰が・いつ・何をしたか） ---- */
+	function playerName(t, i) {
+		var ps = S.rec.players || [];
+		return ps[t * 3 + i] || (S.rec.teams[t].name + String.fromCharCode(65 + i));
+	}
+	function roleOf(t, i) {
+		var r = S.rec.teams[t].roles || [];
+		return r.length ? r[Math.min(i, r.length - 1)] : '';
+	}
+	/* frames から、移動・キック・パスを作る（プレイ中の記録だけ）。frame: [state, s0, s1, b0, b1, ballX, ballY, (x, y, dir) × 6] */
+	function deriveFromFrames() {
+		var rec = S.rec, fm = rec.frameMs, fr = rec.frames, out = [], n = fr.length, i, p, k;
+		var seg = [null, null, null, null, null, null];		/* 選手ごとの、いま歩いている区間 {t, x0, y0, x1, y1} */
+		var lastKick = null;									/* 直前にボールを押した {t, team, idx} */
+		function flush(q, upto) {
+			var g = seg[q];
+			seg[q] = null;
+			if (g && (g.x0 !== g.x1 || g.y0 !== g.y1) && out.length < LOG_DERIVE_MAX) {
+				var tm = Math.floor(q / 3), ix = q % 3;
+				out.push({ t: g.t, kind: 'move', team: tm, idx: ix, text: playerName(tm, ix) + ' が (' + g.x0 + ',' + g.y0 + ') から (' + g.x1 + ',' + g.y1 + ') へ歩いた' });
+			}
+		}
+		for (i = 0; i + 1 < n; i++) {
+			var a = fr[i], b = fr[i + 1];
+			if (a[0] !== 3 || b[0] !== 3) {
+				for (p = 0; p < 6; p++) {
+					flush(p);
+				}
+				lastKick = null;
+				continue;
+			}
+			/* 移動 */
+			for (p = 0; p < 6; p++) {
+				k = 7 + p * 3;
+				var dd = Math.abs(b[k] - a[k]) + Math.abs(b[k + 1] - a[k + 1]);
+				if (dd > 0 && dd <= 2) {
+					if (!seg[p]) {
+						seg[p] = { t: i * fm, x0: a[k], y0: a[k + 1], x1: b[k], y1: b[k + 1] };
+					}
+					seg[p].x1 = b[k];
+					seg[p].y1 = b[k + 1];
+				} else {
+					flush(p);
+				}
+			}
+			/* ボールが動いた = 誰かが押した（ワープは数えない） */
+			var bd = Math.abs(b[5] - a[5]) + Math.abs(b[6] - a[6]);
+			if (bd > 0 && bd <= 3 && out.length < LOG_DERIVE_MAX) {
+				var who = -1, best = 9;
+				for (p = 0; p < 6; p++) {
+					k = 7 + p * 3;
+					var d0 = Math.abs(a[k] - a[5]) + Math.abs(a[k + 1] - a[6]);
+					var face = a[k] + DIR_DX[a[k + 2]] === a[5] && a[k + 1] + DIR_DY[a[k + 2]] === a[6];
+					var sc = d0 === 1 ? (face ? 0 : 2) : (b[k] === a[5] && b[k + 1] === a[6] ? 1 : 9);		/* 手前で向き合っていた＞押したあと前へ進んだ＞隣にいた */
+					if (sc < best) {
+						best = sc;
+						who = p;
+					}
+				}
+				var t0 = i * fm + Math.floor(fm / 2);
+				var pos = '(' + a[5] + ',' + a[6] + ') → (' + b[5] + ',' + b[6] + ')';
+				if (who < 0 || best > 2) {
+					out.push({ t: t0, kind: 'kick', team: -1, idx: -1, text: 'ボールが動いた ' + pos });
+					lastKick = null;
+				} else {
+					var tm2 = Math.floor(who / 3), ix2 = who % 3;
+					if (lastKick && lastKick.team === tm2 && lastKick.idx !== ix2 && t0 - lastKick.t <= 3000) {
+						out.push({ t: t0, kind: 'pass', team: tm2, idx: ix2, text: playerName(tm2, lastKick.idx) + ' から ' + playerName(tm2, ix2) + ' へパス ' + pos });
+					} else {
+						out.push({ t: t0, kind: 'kick', team: tm2, idx: ix2, text: playerName(tm2, ix2) + ' がボールを押した ' + pos });
+					}
+					lastKick = { t: t0, team: tm2, idx: ix2 };
+				}
+			}
+		}
+		for (p = 0; p < 6; p++) {
+			flush(p);
+		}
+		return out;
+	}
+	/* 記録の events（サーバーの記録）を行動ログの行にする */
+	function eventsToLog() {
+		var rec = S.rec, out = [];
+		(rec.events || []).forEach(function (e) {
+			var who = (e.team >= 0 && e.idx >= 0) ? playerName(e.team, e.idx) : (e.team >= 0 ? rec.teams[e.team].name : '');
+			var tx;
+			if (e.kind === 'act') {
+				tx = who + '（' + roleOf(e.team, e.idx) + '）の行動：' + (ACT_LABEL[e.text] || e.text);
+			} else if (e.kind === 'rule') {
+				tx = rec.teams[e.team] ? rec.teams[e.team].name + ' の作戦：ルール「' + (e.text || '（名前なし）') + '」を採用' : 'ルール「' + e.text + '」';
+			} else if (LOG_EMOTE[e.kind]) {
+				tx = (who || '') + (who ? ' が' : '') + LOG_EMOTE[e.kind] + (e.text ? '（' + e.text + '）' : '');
+			} else if (e.kind === 'speech') {
+				tx = who + '「' + (e.text || '') + '」';
+			} else {
+				tx = e.text || e.kind;
+			}
+			out.push({ t: e.t, kind: e.kind, team: e.team, idx: e.idx, text: tx });
+		});
+		return out;
+	}
+	function logPass(e) {
+		var who = $('log-who').value;
+		if (who !== 'all' && e.team !== -1 && String(e.team) !== who) {
+			return false;
+		}
+		if (who !== 'all' && e.team === -1 && e.kind !== 'goal' && e.kind !== 'msg' && e.kind !== 'finish' && e.kind !== 'kick') {
+			return false;
+		}
+		var cat = LOG_CAT[e.kind] || 'game';
+		return $('log-c-' + cat).checked;
+	}
+	function logRow(e, k) {
+		var cls = 'k-' + e.kind + (e.team === 0 ? ' t0' : (e.team === 1 ? ' t1' : ''));
+		return h('li', { class: cls, 'data-k': String(k), onclick: function () { play(false); seekTo(e.t); } }, [
+			h('span', { class: 'at', text: mmss(e.t) }), h('span', { class: 'tx', text: e.text })
+		]);
+	}
+	function buildActLog() {
+		var all = eventsToLog().concat(deriveFromFrames());
+		all.forEach(function (e, k) { e.o = k; });
+		all.sort(function (p, q) { return p.t - q.t || p.o - q.o; });
+		S.logAll = all;
+		S.logHasAct = (S.rec.events || []).some(function (e) { return e.kind === 'act' || e.kind === 'rule'; });
+		$('log-who').options[1].textContent = S.rec.teams[0].name;
+		$('log-who').options[2].textContent = S.rec.teams[1].name;
+		$('actlog-note').textContent = '再生した所までが流れます。行を押すとその時刻へ飛びます。移動・キック・パスは位置の記録（250ms ごと）から割り出しているので、細かいずれがあります。' +
+			(S.logHasAct ? '' : '（この記録には作戦の判断（ルール・行動）は入っていません。）');
+		rebuildLog();
+	}
+	/* 絞り込みが変わった・シークで戻った時は、置き直す */
+	function rebuildLog() {
+		if (!S.rec) {
+			return;
+		}
+		S.logList = S.logAll.filter(logPass);
+		S.logShown = 0;
+		S.logTop = 0;
+		$('actlog').textContent = '';
+		syncActLog();
+	}
+	function syncActLog() {
+		if (!S.rec || !S.logList) {
+			return;
+		}
+		var ul = $('actlog'), list = S.logList, lo = 0, hi = list.length, k;
+		while (lo < hi) {			/* t が今以下の行の数（二分探索） */
+			var mid = (lo + hi) >> 1;
+			if (list[mid].t <= S.t) {
+				lo = mid + 1;
+			} else {
+				hi = mid;
+			}
+		}
+		var n = lo;
+		if (n < S.logShown || n - S.logShown > LOG_DOM_MAX) {
+			ul.textContent = '';			/* 戻った・大きく飛んだ：今の位置の直前から置き直す */
+			S.logTop = Math.max(0, n - LOG_DOM_MAX);
+			S.logShown = S.logTop;
+		}
+		var changed = false;
+		for (k = S.logShown; k < n; k++) {
+			ul.appendChild(logRow(list[k], k));
+			changed = true;
+		}
+		S.logShown = n;
+		while (ul.children.length > LOG_DOM_MAX) {
+			ul.removeChild(ul.firstChild);
+			S.logTop++;
+			changed = true;
+		}
+		if (!n && !ul.querySelector('.empty')) {
+			ul.appendChild(h('li', { class: 'empty', text: '再生すると、ここに「誰が・いつ・何をしたか」が流れます' }));
+		} else if (n) {
+			var em = ul.querySelector('.empty');
+			if (em) {
+				ul.removeChild(em);
+			}
+		}
+		if (changed) {
+			var last = ul.querySelector('.last');
+			if (last) {
+				last.classList.remove('last');
+			}
+			if (ul.lastElementChild && n) {
+				ul.lastElementChild.classList.add('last');
+			}
+			if ($('log-auto').checked) {
+				ul.scrollTop = ul.scrollHeight;
+			}
+		}
+	}
+
 	/* ---- 試合のあとの数字 ---- */
 	function sum(a) {
 		return a.reduce(function (p, q) { return p + q; }, 0);
@@ -789,6 +993,9 @@
 			sizeCanvas();
 		}
 	});
+	['log-who', 'log-c-move', 'log-c-ball', 'log-c-game', 'log-c-tactic', 'log-c-talk'].forEach(function (id) {
+		$(id).addEventListener('change', rebuildLog);
+	});
 	wireSide(0);
 	wireSide(1);
 	S.sysEvents = [];
@@ -839,7 +1046,7 @@
 		});
 	}
 	/* テスト・確認用の入口 */
-	window.sboSoccerSimUi = { state: S, seekTo: seekTo, play: play };
+	window.sboSoccerSimUi = { state: S, seekTo: seekTo, play: play, loadRecord: loadRecord };
 
 	loadOptions();
 })();
