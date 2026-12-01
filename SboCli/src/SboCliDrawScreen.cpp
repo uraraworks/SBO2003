@@ -2041,15 +2041,18 @@ typedef struct _JANWINARR {
 	int		nTile;							/* 隠した牌の数（3 の倍数） */
 	int		aTile[JAN_HAND_WIRE + 1];		/* 組ごとに 3 枚ずつ並べた牌 */
 	int		nSet;							/* 隠した牌の組の数 */
-	int		aKind[JAN_HAND_WIRE];			/* 組ごとの JANJAN_MELD_*（そろい／組そろい） */
+	int		aKind[JAN_HAND_WIRE];			/* 組ごとの JANJAN_MELD_*（そろい／組そろい／役表の組） */
+	int		aRole[JAN_HAND_WIRE];			/* 組ごとの役表の行番号（役表の組でなければ -1） */
 	int		nWinPos;						/* 上がり牌の位置（aTile の添字。なければ -1） */
 } JANWINARR;
 
 /* 上がった席 nSeat（手牌が表で届いている時だけ）の並び。並べられなければ FALSE */
-static BOOL JanWinArrange(const CMDPARA_JANSTATE &St, int nSeat, JANWINARR *pOut)
+static BOOL JanWinArrange(const JANDRAW &D, int nSeat, JANWINARR *pOut)
 {
+	const CMDPARA_JANSTATE &St = D.St;
 	const JANSEATWIRE &Seat = St.aSeat[nSeat];
-	int aIn[JAN_HAND_WIRE + 1], aSet[JAN_HAND_WIRE][4], n = min ((int)Seat.byHandNum, JAN_HAND_WIRE), i, k, nWin = -1;
+	int aIn[JAN_HAND_WIRE + 1], aSet[JAN_HAND_WIRE][4], aRole[JAN_HAND_WIRE], n = min ((int)Seat.byHandNum, JAN_HAND_WIRE), i, k, nWin = -1;
+	JanjanRoles Roles;
 
 	if ((St.byResult != JANJAN_RESULT_WIN) || (nSeat != (int)St.byWinner) || (n <= 0)) {
 		return FALSE;
@@ -2065,7 +2068,11 @@ static BOOL JanWinArrange(const CMDPARA_JANSTATE &St, int nSeat, JANWINARR *pOut
 	} else if (((n % JANJAN_SET_SIZE) == 2) && (St.byLastTile < JANJAN_KINDS)) {
 		nWin = aIn[n ++] = St.byLastTile;		/* ロン：手牌には入っていないので上がり牌を足す */
 	}
-	k = JanjanArrangeWin (aIn, n, aSet);
+	JanjanRolesFromInfo (&D, &Roles);		/* サーバーの上がりの数え方と同じ（役表を入れた並べ方＝点の一番高い分け方） */
+	for (i = 0; i < JAN_HAND_WIRE; i ++) {
+		aRole[i] = -1;
+	}
+	k = JanjanArrangeWin (aIn, n, aSet, &Roles, aRole);
 	if (k < 0) {
 		return FALSE;
 	}
@@ -2074,6 +2081,7 @@ static BOOL JanWinArrange(const CMDPARA_JANSTATE &St, int nSeat, JANWINARR *pOut
 	pOut->nWinPos = -1;
 	for (i = 0; i < k; i ++) {
 		pOut->aKind[i] = aSet[i][3];
+		pOut->aRole[i] = aRole[i];
 		for (n = 0; n < JANJAN_SET_SIZE; n ++) {
 			pOut->aTile[i * JANJAN_SET_SIZE + n] = aSet[i][n];
 			if ((pOut->nWinPos < 0) && (aSet[i][n] == nWin)) {
@@ -2110,10 +2118,22 @@ static int JanSetLayout(int nSet, int nMeld, int nStep, int nSetGap, int *aHandO
 	return nAlong;
 }
 
-/* 組の色（そろい＝緑・組そろい＝青。鳴いた組と同じ） */
+/* 組の色（そろい＝緑・組そろい＝青・役表の組＝金。鳴いた組と同じ） */
 static COLORREF JanKindColor(int nKind)
 {
-	return (nKind == JANJAN_MELD_SOROI) ? RGB (60, 160, 70) : RGB (70, 110, 220);
+	return (nKind == JANJAN_MELD_SOROI) ? RGB (60, 160, 70) : (nKind == JANJAN_MELD_ROLE) ? RGB (225, 170, 40) : RGB (70, 110, 220);
+}
+
+/* 組の種類の名前（鳴いた時の表示・上がりの組の内訳） */
+static const char *JanKindName(int nKind)
+{
+	return (nKind == JANJAN_MELD_SOROI) ? "そろい" : (nKind == JANJAN_MELD_ROLE) ? "役の組" : "組そろい";
+}
+
+/* 役の名前（空の名前は「特別な組」） */
+static const char *JanRoleName(const JANJANROLE &R)
+{
+	return R.szName[0] ? R.szName : "特別な組";
 }
 
 /* 席の手牌の行（列）の並び：手牌（引いた牌は少し離す）→ 鳴いた組（公開）。
@@ -2198,6 +2218,36 @@ static void JanFitText(HDC hDC, const char *pszSrc, int nMaxW, char *pszOut, int
 	}
 }
 
+/* 上がった組のうち役表の組の名前と点数（「ひみつの組＋○○の組 8点」）。役表のない卓・役表の組がない上がりは空文字 */
+static void JanWinRoleText(HDC hDC, const JANDRAW &D, int nMaxW, char *pszOut, int nOutSize)
+{
+	char szNames[JAN_NAME_LEN * 3 + 16], szFit[JAN_NAME_LEN * 3 + 16], szPt[16];
+	int i, nName = 0;
+
+	pszOut[0] = '\0';
+	szNames[0] = '\0';
+	if (D.byRoleCount == 0) {
+		return;
+	}
+	for (i = 0; i < 3; i ++) {
+		int r = (int)D.St.abyWinRole[i] - 1;
+		if ((r < 0) || (r >= (int)D.byRoleCount) || (strlen (szNames) + strlen (JanRoleName (D.aRole[r])) + 4 >= sizeof (szNames))) {
+			continue;
+		}
+		strcat (szNames, (nName > 0) ? "＋" : "");
+		strcat (szNames, JanRoleName (D.aRole[r]));
+		nName ++;
+	}
+	wsprintf (szPt, " %d点", (int)D.St.wWinPoint);
+	if (nName == 0) {
+		strncpy (pszOut, szPt + 1, nOutSize - 1);		/* 役表の組がない上がり：点数だけ */
+		pszOut[nOutSize - 1] = '\0';
+		return;
+	}
+	JanFitText (hDC, szNames, max (20, nMaxW - 40), szFit, sizeof (szFit));
+	wsprintf (pszOut, "%s%s", szFit, szPt);
+}
+
 /* 卓 1 つ。sx, sy は画面上の卓の左上。nMyX, nMyY は自分のマス（座る場所の案内用） */
 static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int nMyY, BOOL bTop)
 {
@@ -2253,7 +2303,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 			BOOL bGap = (!bIdle && !bRecruit && (St.byLogicPhase == JANJAN_PHASE_DISCARD) && (St.byTurn == s) && (nHand % 3 == 0)) ? TRUE : FALSE;
 			BOOL bTurn = (!bIdle && !bRecruit && !bOver && !bDeal && (St.byTurn == s) && (St.byLogicPhase != JANJAN_PHASE_END)) ? TRUE : FALSE;
 			JANWINARR Arr;
-			BOOL bArr = (bOver && (St.byResult == JANJAN_RESULT_WIN) && (D.nStageMs >= JANJAN_DECL_MS) && (St.byWinner == s)) ? JanWinArrange (St, s, &Arr) : FALSE;	/* 上がった席は公開のあと 3 組に並べ直す */
+			BOOL bArr = (bOver && (St.byResult == JANJAN_RESULT_WIN) && (D.nStageMs >= JANJAN_DECL_MS) && (St.byWinner == s)) ? JanWinArrange (D, s, &Arr) : FALSE;	/* 上がった席は公開のあと 3 組に並べ直す */
 			BOOL bWinSeat = (bOver && (St.byResult == JANJAN_RESULT_WIN) && (St.byWinner == s)) ? TRUE : FALSE;
 
 			/* 川の箱の縁（手番の席は黄色で強調） */
@@ -2414,16 +2464,14 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 
 		/* 真ん中の帯：山の残りと手番（待機中は案内） */
 		if (bIdle) {
-			const char *pszHelp = (St.byMySeat < JANJAN_SEATS) ? "？(S)で遊び方" : "Sで遊び方";		/* 座っている時は？(S)、立っている時・観戦は S で */
-			/* 座る場所に立っている時は、下の「TICKET／道具→チケット」の点滅と同じ帯を使うので、重ならないよう
-			   点滅の消えている間だけ「SBOじゃん／？(S)で遊び方」を出す（立っていない時は「空き卓」と交互） */
-			if ((St.byIdle & JANIDLE_SEAT) == 0) {
-				PuzText (hDC, nBandCX, nBandY, (LPSTR)"SBOじゃん", RGB (255, 240, 150), 14, TRUE);
-				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)((((dwNow / 1600) & 1) == 0) ? "空き卓" : pszHelp), RGB (210, 230, 210), 14, TRUE);
-				g_bDraw = TRUE;		/* 交互に出すので描き続ける */
-			} else if (!bBlink) {
-				PuzText (hDC, nBandCX, nBandY, (LPSTR)"SBOじゃん", RGB (255, 240, 150), 14, TRUE);
-				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)pszHelp, RGB (210, 230, 210), 14, TRUE);
+			/* 「SBOじゃん」は常に 1 行目に出し、案内は 2 行目に 1 つだけ（交互には出さない）。
+			   座る場所に立っている時は「PUSH START（Sキー）」「TICKET 道具→チケット」、それ以外は「空き卓」と遊び方 */
+			PuzText (hDC, nBandCX, nBandY, (LPSTR)"SBOじゃん", RGB (255, 240, 150), 14, TRUE);
+			if (St.byIdle & JANIDLE_SEAT) {
+				BOOL bFree = (St.byIdle & JANIDLE_FREE) ? TRUE : FALSE;
+				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)(bFree ? "PUSH START（Sキー）" : "TICKET 道具→チケット"), RGB (255, 235, 120), 14, TRUE);
+			} else {
+				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)((St.byMySeat < JANJAN_SEATS) ? "空き卓 ？(S)で遊び方" : "空き卓 Sで遊び方"), RGB (210, 230, 210), 14, TRUE);
 			}
 		} else if (bRecruit) {
 			/* 参加募集中：残り時間（座れる席の座る場所に立っている人には、下で案内を点滅させる） */
@@ -2463,7 +2511,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 					JanEdge (hDC, nX2 + 2, nY2 + 2, 28, 28, RGB (255, 245, 90));
 				}
 			}
-			if (bBlink) {
+			if (bBlink && bRecruit) {		/* 空卓（待機中）は上の帯に常に出しているので、募集中だけ点滅で重ねる */
 				BOOL bFree = (St.byIdle & JANIDLE_FREE) ? TRUE : FALSE;
 				PuzText (hDC, nBandCX, nBandY, (LPSTR)(bFree ? "PUSH START" : "TICKET"), RGB (255, 235, 120), 14, TRUE);
 				PuzText (hDC, nBandCX, nBandY + 14, (LPSTR)(bFree ? "（Sキー）" : "道具→チケット"), RGB (255, 255, 255), 14, TRUE);
@@ -2475,7 +2523,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 			int bw = 190, bh = 22, bxx = nBandCX - bw / 2, byy = nBandY + nBandH / 2 - bh / 2;
 
 			JanFitText (hDC, D.aszName[D.nCallSeat], bw - 14 - 90, szFit, sizeof (szFit));
-			wsprintf (szTmp, "%sさん %s！", szFit, (D.nCallKind == JANJAN_MELD_SOROI) ? "そろい" : "組そろい");
+			wsprintf (szTmp, "%sさん %s！", szFit, JanKindName (D.nCallKind));
 			JanRect (hDC, bxx, byy, bw, bh, RGB (20, 16, 12), 225);
 			JanEdge (hDC, bxx, byy, bw, bh, JanKindColor (D.nCallKind));
 			JanEdge (hDC, bxx + 1, byy + 1, bw - 2, bh - 2, s_aclJanSeat[D.nCallSeat]);
@@ -2484,9 +2532,19 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 
 		/* 上がりの宣言（局が終わってから JANJAN_DECL_MS）：「○○さん ツモ！／ロン！」を盤の真ん中に大きく。上がり牌は卓の上で点滅（手牌・川）。そのあとで手牌と組を公開 */
 		if (JanInDecl (D) && (St.byWinner < JANJAN_SEATS)) {
-			int bw = 206, bh = 56, bxx = nBandCX - bw / 2, byy = nBandY + nBandH / 2 - bh / 2;
+			char szRoleTxt[JAN_NAME_LEN * 3 + 32];
+			BOOL bRoleRow = FALSE;
+			int bw = 206, bh = 56, bxx = nBandCX - bw / 2, byy = 0;
 			int nWinTile = (St.byWinHow == JANJAN_HOW_RON) ? (int)St.byLastTile : -1, nTextCX = bxx + 56 + (bw - 56) / 2;
 			COLORREF clBlink = bBlink ? RGB (255, 225, 60) : RGB (255, 255, 255);
+
+			/* 役表の卓は、宣言の下に上がった役の名前と点数の行を足す（役表のない卓は今まで通り） */
+			JanWinRoleText (hDC, D, bw - 20, szRoleTxt, sizeof (szRoleTxt));
+			bRoleRow = (szRoleTxt[0] != '\0') ? TRUE : FALSE;
+			if (bRoleRow) {
+				bh += 18;
+			}
+			byy = nBandY + nBandH / 2 - bh / 2;
 
 			if (nWinTile < 0) {
 				const JANSEATWIRE &WS = St.aSeat[St.byWinner];
@@ -2496,27 +2554,40 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 			JanEdge (hDC, bxx, byy, bw, bh, clBlink);
 			JanEdge (hDC, bxx + 1, byy + 1, bw - 2, bh - 2, s_aclJanSeat[St.byWinner]);
 			/* 上がり牌を大きく（枠を点滅）。川や手牌の上がり牌は箱に隠れても、ここで何で上がったか分かる */
-			JanTileBig (hDC, bxx + 12, byy + (bh - JAN_BIG_H) / 2, nWinTile);
-			JanEdge (hDC, bxx + 11, byy + (bh - JAN_BIG_H) / 2 - 1, JAN_BIG + 2, JAN_BIG_H + 2, clBlink);
-			JanEdge (hDC, bxx + 10, byy + (bh - JAN_BIG_H) / 2 - 2, JAN_BIG + 4, JAN_BIG_H + 4, bBlink ? RGB (255, 150, 40) : RGB (255, 225, 60));
+			JanTileBig (hDC, bxx + 12, byy + (56 - JAN_BIG_H) / 2, nWinTile);
+			JanEdge (hDC, bxx + 11, byy + (56 - JAN_BIG_H) / 2 - 1, JAN_BIG + 2, JAN_BIG_H + 2, clBlink);
+			JanEdge (hDC, bxx + 10, byy + (56 - JAN_BIG_H) / 2 - 2, JAN_BIG + 4, JAN_BIG_H + 4, bBlink ? RGB (255, 150, 40) : RGB (255, 225, 60));
 			JanFitText (hDC, D.aszName[St.byWinner], bw - 56 - 14 - 28, szFit, sizeof (szFit));
 			wsprintf (szTmp, "%sさん", szFit);
 			PuzText (hDC, nTextCX, byy + 4, szTmp, RGB (255, 255, 255), 14, TRUE);
 			SelectObject (hDC, g_hFont32);
 			PuzText (hDC, nTextCX, byy + 19, (LPSTR)((St.byWinHow == JANJAN_HOW_RON) ? "ロン！" : "ツモ！"), RGB (255, 225, 60), 32, TRUE);
 			SelectObject (hDC, g_hFont14);
+			if (bRoleRow) {
+				PuzText (hDC, nBandCX, byy + 56, szRoleTxt, RGB (255, 235, 130), 14, TRUE);
+			}
 			g_bDraw = TRUE;
 		} else
 		/* 終局：「上がり！」「流局」を卓の上（真ん中）に出す */
 		if (bOver && ((St.byResult == JANJAN_RESULT_WIN) || (St.byResult == JANJAN_RESULT_DRAW))) {
 			BOOL bWin = (St.byResult == JANJAN_RESULT_WIN) ? TRUE : FALSE;
 			BOOL bBan = (s_aJanImg[JIMG_BANNER].pRgba != NULL) ? TRUE : FALSE;
-			int bw = 160, bh = bWin ? 54 : 40, bxx = nBandCX - bw / 2, byy = nBandY + nBandH / 2 - bh / 2;
+			char szRoleTxt[JAN_NAME_LEN * 3 + 32];
+			int bw = 160, bh = bWin ? 54 : 40, bxx = nBandCX - bw / 2, byy = 0;
 
+			/* 役表の卓：上がった役の名前と点数の行を足す（役表のない卓は今まで通り） */
+			szRoleTxt[0] = '\0';
+			if (bWin) {
+				JanWinRoleText (hDC, D, 200 - 20, szRoleTxt, sizeof (szRoleTxt));
+			}
+			if (szRoleTxt[0]) {
+				bh += 18;
+			}
+			byy = nBandY + nBandH / 2 - bh / 2;
 			if (bBan) {
 				/* 帯の素材（200×48。中の明るい面は 28 の高さ）の上に大きな字。名前の行は帯の下に暗く敷いて出す */
 				bw = 200;
-				bh = bWin ? 48 + 16 + 17 : 48;
+				bh = (bWin ? 48 + 16 + 17 : 48) + (szRoleTxt[0] ? 18 : 0);
 				byy = nBandY + nBandH / 2 - bh / 2;
 				bxx = nBandCX - bw / 2;
 				JanArt (JIMG_BANNER, bxx, byy, JAN_NOTINT, 0, 255);
@@ -2532,7 +2603,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 					/* 3 組の組み合わせ（隠した牌の組→鳴いた組の順。並びは上がった席の手牌の行と同じ） */
 					{
 						JANWINARR Arr;
-						if (JanWinArrange (St, St.byWinner, &Arr)) {
+						if (JanWinArrange (D, St.byWinner, &Arr)) {
 							const JANSEATWIRE &WS = St.aSeat[St.byWinner];
 							int nMeld = min ((int)WS.byMeldNum, JAN_MELD_WIRE);
 
@@ -2540,11 +2611,16 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 							for (i = 0; i < Arr.nSet + nMeld; i ++) {
 								int nKind = (i < Arr.nSet) ? Arr.aKind[i] : WS.aMeld[i - Arr.nSet].byKind;
 								strcat (szTmp, (i > 0) ? "＋" : "");
-								strcat (szTmp, (nKind == JANJAN_MELD_SOROI) ? "そろい" : "組そろい");
+								strcat (szTmp, JanKindName (nKind));
 							}
 							JanRect (hDC, nBandCX - 100, byy + 63, 200, 17, RGB (30, 22, 20), 215);
 							JanEdge (hDC, nBandCX - 100, byy + 63, 200, 17, RGB (255, 225, 60));
 							PuzText (hDC, nBandCX, byy + 64, szTmp, RGB (255, 245, 150), 14, TRUE);
+						}
+						if (szRoleTxt[0]) {
+							JanRect (hDC, nBandCX - 100, byy + 81, 200, 17, RGB (60, 40, 10), 225);
+							JanEdge (hDC, nBandCX - 100, byy + 81, 200, 17, JanKindColor (JANJAN_MELD_ROLE));
+							PuzText (hDC, nBandCX, byy + 82, szRoleTxt, RGB (255, 235, 130), 14, TRUE);
 						}
 					}
 				}
@@ -2557,6 +2633,9 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 					JanFitText (hDC, D.aszName[St.byWinner], bw - 50, szFit, sizeof (szFit));
 					wsprintf (szTmp, "%s（%s）", szFit, (St.byWinHow == JANJAN_HOW_RON) ? "ロン" : "ツモ");
 					PuzText (hDC, nBandCX, byy + 37, szTmp, s_aclJanSeat[St.byWinner], 14, TRUE);
+					if (szRoleTxt[0]) {
+						PuzText (hDC, nBandCX, byy + 54, szRoleTxt, RGB (255, 235, 130), 14, TRUE);
+					}
 				}
 			}
 		}
@@ -2779,7 +2858,7 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 
 	/* 手牌の行（牌 32 ドット。引いた牌は少し離す。鳴いた組は右に公開）。配牌の間は裏→表。上がった時は公開のあと 3 組に並べ直して組の色の縁を付ける */
 	JANWINARR Arr;
-	BOOL bArr = ((St.byPhase == JANPHASE_OVER) && (St.byResult == JANJAN_RESULT_WIN) && (D.nStageMs >= JANJAN_DECL_MS) && (St.byWinner == St.byMySeat)) ? JanWinArrange (St, St.byMySeat, &Arr) : FALSE;
+	BOOL bArr = ((St.byPhase == JANPHASE_OVER) && (St.byResult == JANJAN_RESULT_WIN) && (D.nStageMs >= JANJAN_DECL_MS) && (St.byWinner == St.byMySeat)) ? JanWinArrange (D, St.byMySeat, &Arr) : FALSE;
 	BOOL bWinSeat = ((St.byPhase == JANPHASE_OVER) && (St.byResult == JANJAN_RESULT_WIN) && (St.byWinner == St.byMySeat)) ? TRUE : FALSE;
 	if (bArr) {
 		nLen = JanSetLayout (Arr.nSet, nMeld, JAN_BIG_STEP, 10, aHandOff, aMeldOff);
@@ -2859,6 +2938,77 @@ static void DrawJanHelp(HDC hDC, int nX, int nY)
 	PuzText (hDC, x + 10, y + 6, (LPSTR)"SBOじゃんの遊び方", RGB (255, 240, 150), 14, FALSE);
 	PuzText (hDC, x + nW - 10 - 160, y + 6, (LPSTR)"？／S／ESCで閉じる", RGB (190, 205, 190), 14, FALSE);
 	PuzText (hDC, x + 10, y + 28, (LPSTR)"手牌が3組（3枚ずつ）に分かれたら上がり！", RGB (255, 255, 255), 14, FALSE);
+
+	/* 役表（サブゲーム情報の「特別な3つ組」）がある卓：上がり例を省いて詰め、役表の行（名前・牌 3 つ・点数・鳴ける相手）を出す。
+	   出し切れない時は上位（点数が高い順）の 3 行＋「ほか N 件」。役表のない卓は下の今まで通りの並び */
+	{
+		JANJANROLE aRole[JANJAN_ROLE_MAX];
+		int nRole = GetJanHelpRoles (aRole), aOrder[JANJAN_ROLE_MAX], nShow, k, m;
+		static const char *s_apszRuleRole[] = {
+			"ツモ：自分の番に引いて上がる／ロン：他の人の捨て牌で上がる",
+			"鳴き：捨て牌をもらって組を見せる（2回まで）",
+			"　そろい＝だれの捨て牌でも／組そろい＝左隣の人の捨て牌だけ",
+			"強さ：ロン ＞ そろい ＞ 組そろい。山が尽きたら流局",
+		};
+		static const char *s_apszMeld[] = { "鳴き：だれの捨て牌でも", "鳴き：左隣の人だけ", "鳴き：不可（手の中だけ）" };
+
+		if (nRole > 0) {
+			cy = y + 54;
+			PuzText (hDC, x + 10, cy + 3, (LPSTR)"そろい", JanKindColor (JANJAN_MELD_SOROI), 14, FALSE);
+			for (i = 0; i < 3; i ++) {
+				JanTileSmall (hDC, x + 74 + i * nGap, cy, 12, JanKindColor (JANJAN_MELD_SOROI), TRUE);
+			}
+			PuzText (hDC, x + 74 + 3 * nGap + 10, cy + 3, (LPSTR)"同じ絵が3枚", RGB (255, 255, 255), 14, FALSE);
+			cy += 26;
+			PuzText (hDC, x + 10, cy + 3, (LPSTR)"組そろい", RGB (110, 160, 255), 14, FALSE);
+			for (i = 0; i < 3; i ++) {
+				JanTileSmall (hDC, x + 74 + i * nGap, cy, i, JanKindColor (JANJAN_MELD_GUMI), TRUE);
+			}
+			PuzText (hDC, x + 74 + 3 * nGap + 10, cy + 3, (LPSTR)"同じ仲間で、違う絵が3枚", RGB (255, 255, 255), 14, FALSE);
+			cy += 26;
+			PuzText (hDC, x + 10, cy + 3, (LPSTR)"仲間は4組", RGB (255, 255, 255), 14, FALSE);
+			for (g = 0; g < 4; g ++) {
+				for (i = 0; i < 4; i ++) {
+					JanTileSmall (hDC, x + 90 + g * (4 * nGap + 10) + i * nGap, cy, g * 4 + i, RGB (150, 150, 150));
+				}
+			}
+			/* 役表（点数が高い順。同点は表の順） */
+			for (k = 0; k < nRole; k ++) {
+				for (m = k; m > 0 && aRole[aOrder[m - 1]].byPoint < aRole[k].byPoint; m --) {
+					aOrder[m] = aOrder[m - 1];
+				}
+				aOrder[m] = k;
+			}
+			nShow = (nRole > 4) ? 3 : nRole;
+			cy += 28;
+			PuzText (hDC, x + 10, cy, (LPSTR)"特別な組（役表）：上がりの組の役の点を足す。なければ1点", RGB (255, 225, 60), 14, FALSE);
+			cy += 18;
+			for (k = 0; k < nShow; k ++) {
+				const JANJANROLE &R = aRole[aOrder[k]];
+				char szFit[JANJAN_ROLE_NAME + 4], szPt[16];
+
+				JanFitText (hDC, JanRoleName (R), 112, szFit, sizeof (szFit));
+				PuzText (hDC, x + 10, cy + 3, szFit, RGB (255, 240, 170), 14, FALSE);
+				for (i = 0; i < 3; i ++) {
+					JanTileSmall (hDC, x + 130 + i * nGap, cy, R.abyTile[i], JanKindColor (JANJAN_MELD_ROLE), TRUE);
+				}
+				wsprintf (szPt, "%d点", (int)R.byPoint);
+				PuzText (hDC, x + 130 + 3 * nGap + 8, cy + 3, szPt, RGB (255, 255, 255), 14, FALSE);
+				PuzText (hDC, x + 130 + 3 * nGap + 56, cy + 3, (LPSTR)s_apszMeld[min ((int)R.byMeld, 2)], RGB (190, 205, 190), 14, FALSE);
+				cy += 22;
+			}
+			if (nRole > nShow) {
+				char szMore[32];
+
+				wsprintf (szMore, "ほか%d件", nRole - nShow);
+				PuzText (hDC, x + 10, cy + 3, szMore, RGB (190, 205, 190), 14, FALSE);
+			}
+			for (i = 0; i < (int)(sizeof (s_apszRuleRole) / sizeof (s_apszRuleRole[0])); i ++) {
+				PuzText (hDC, x + 10, y + nH - 8 - 16 * 4 + i * 16, (LPSTR)s_apszRuleRole[i], RGB (235, 240, 230), 14, FALSE);
+			}
+			return;
+		}
+	}
 
 	/* 組の 2 種類 */
 	cy = y + 54;
@@ -3670,6 +3820,17 @@ static void DrawMaze(int nX, int nY, BOOL bTop)
 /*		 素材（land_cells.png のコマ絵・land_ui.png の枠・旗・ポインタ・サイコロ）が読めていれば		 */
 /*		 コマの背景に絵、帯HUD に 9 スライス枠・ポインタ・サイコロの目を描く。読めない時は単色と文字だけ	 */
 /* ========================================================================= */
+/* 文字列の幅（ドット） */
+static int LandTextWidth(HDC hDC, LPSTR pszText)
+{
+	SIZE size;
+
+	size.cx = 0;
+	size.cy = 0;
+	GetTextExtentPoint32 (hDC, pszText, strlen (pszText), &size);
+	return (int)size.cx;
+}
+
 /* 上段（土地名・値段）の暗い帯の濃さ（0〜255）。ドット絵と anime2（g_bLandArtStyle。細かい絵なので文字が埋もれやすい）で別々に決める */
 static const int s_nLandTopAlphaDot = 140;
 static const int s_nLandTopAlphaArt = 165;
@@ -3730,6 +3891,10 @@ static BOOL LandCellScreen(const CMDPARA_LANDSTATE &St, PCHARINFO pChar, int i, 
 	return !((*psx + nCell <= nX) || (*psx >= nX + SCRSIZEX) || (*psy + nCell <= nY) || (*psy >= nY + SCRSIZEY));
 }
 
+static BOOL s_bLandHintLive = FALSE;			/* 遊びの状態を見ている間 TRUE（始まった瞬間を見つけるため） */
+static DWORD s_dwLandHintStart = 0;				/* 遊びの状態を最初に見た時刻（遊び方のヒントを出す期間の始まり） */
+#define LAND_HINT_MS	(20000)					/* 開始のヒント（帯の下の遊び方）を出し続ける時間。最初のサイコロが振られたら消す */
+
 static void DrawLand(int nX, int nY, BOOL bTop)
 {
 	CMDPARA_LANDSTATE St;
@@ -3747,6 +3912,7 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 	BOOL bMyTurn, bIdle;
 
 	if ((g_nMyCharID < 0) || (g_nMyCharID >= g_aCharInfo.GetSize ()) || !GetLandState (&St, &dwRecv)) {
+		s_bLandHintLive = FALSE;
 		return;
 	}
 	pChar = g_aCharInfo[g_nMyCharID];
@@ -3856,10 +4022,11 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 				pszName = (LPSTR)C.szShort;
 			}
 			if (bTown) {
-				PuzText (hDC, sx + nCell / 2, sy + 3, pszName, RGB (255, 255, 255), 12, TRUE);
+				/* 文字はコマの中の決まった位置（上段 y=3・17）に描く。画面の端にかかる時は、画面に入る字だけが出る（位置は動かさない） */
+				PuzTextClipChars (hDC, sx + (nCell - LandTextWidth (hDC, pszName)) / 2, sy + 3, pszName, RGB (255, 255, 255), 12);
 				_snprintf (szTmp, sizeof (szTmp) - 1, "%dG", (int)C.wPrice);
 				szTmp[sizeof (szTmp) - 1] = 0;
-				PuzText (hDC, sx + nCell / 2, sy + 17, szTmp, bOwned ? RGB (255, 255, 160) : RGB (180, 255, 180), 12, TRUE);
+				PuzTextClipChars (hDC, sx + (nCell - LandTextWidth (hDC, szTmp)) / 2, sy + 17, szTmp, bOwned ? RGB (255, 255, 160) : RGB (180, 255, 180), 12);
 				/* 下段：開発段階の場所（段階 1 は未開発。3 段階ぶんの空の枠を薄く出す）。
 				   素材がある時は旗（持ち主の目印）を左下の角に出すので、枠は 16×16（宿・店・城のアイコンと同じ大きさ）で右寄せ */
 				for (nDx = 0; nDx < 3; nDx ++) {
@@ -3877,37 +4044,16 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 					}
 				}
 			} else {
-				/* 四隅のコマ：駒（四隅と中央に立つ。絵は立つマスの上に 10 ドットほどはみ出し、名前札も下に出る）が名前に重ならないよう、
-				   名前は 3 段のうち駒の立つマスが一番少ない段に出す（誰もいない段があればそこ。同数なら 中段→下段→上段）。
-				   段ごとの字の高さは、上段 y=3・中段 y=38（上の段の駒の名前札の下）・下段 y=70（中央の駒の名前札の下） */
-				int aRow[3] = {0, 0, 0}, nBest = 1, nTx, nTy, k;
-				static const int s_anRowY[3] = {3, 38, 70};
+				/* 四隅のコマの名前も、コマの中の決まった位置（上段 y=3）に描く。以前は駒の立つマスが少ない段へ動かしていたため、
+				   歩くたびに名前が上下に動いて見えた。駒に重なっても読めるよう、名前の行だけ暗い帯を敷く（絵の有無にかかわらず） */
+				int nTx = sx + (nCell - LandTextWidth (hDC, pszName)) / 2, nTy = sy + 3;
 
-				LandCellOffset (i, &nDx, &nDy);
-				for (k = 0; k < g_aCharInfo.GetSize (); k ++) {
-					PCHARINFO pOther = g_aCharInfo[k];
-					int tx = (int)pOther->dwX - ((int)St.wOriginX + nDx * LAND_CELL_TILES);
-					int ty = (int)pOther->dwY - ((int)St.wOriginY + nDy * LAND_CELL_TILES);
-
-					if ((pOther->dwMapID == pChar->dwMapID) && (tx >= 0) && (tx < LAND_CELL_TILES) && (ty >= 0) && (ty < LAND_CELL_TILES)) {
-						aRow[ty] ++;
+				for (yy = -2; yy < 15; yy ++) {
+					if ((nTy + yy >= nY) && (nTy + yy < nY + SCRSIZEY)) {
+						PuzSpan (hDC, sx, nTy + yy, nCell, RGB (0, 0, 0), bArt ? 140 : 100);
 					}
 				}
-				if (aRow[2] < aRow[nBest]) {
-					nBest = 2;
-				}
-				if (aRow[0] < aRow[nBest]) {
-					nBest = 0;
-				}
-				nTx = sx + nCell / 2;
-				nTy = sy + s_anRowY[nBest];
-				if (bArt) {
-					/* 絵の上でも名前が読めるよう、名前の行だけ暗い帯を敷く */
-					for (yy = -2; yy < 15; yy ++) {
-						PuzSpan (hDC, sx, nTy + yy, nCell, RGB (0, 0, 0), 140);
-					}
-				}
-				PuzText (hDC, nTx, nTy, pszName, RGB (255, 220, 120), 12, TRUE);
+				PuzTextClipChars (hDC, nTx, nTy, pszName, RGB (255, 220, 120), 12);
 			}
 		}
 		/* CPU の駒：実キャラがいないので、いるコマの中段に人の色の丸と「C」・名前を描く（簡易マーカー）。
@@ -3915,7 +4061,9 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 		for (i = 0; i < (int)St.byPlayers; i ++) {
 			const CMDPARA_LANDSTATE_PLAYER &P = St.aPlayer[i];
 			int nOrder = 0, j;
+			MAZEPIECE Pc;
 
+			ZeroMemory (&Pc, sizeof (Pc));
 			if (!P.byCpu || !P.byAlive || (P.byPos >= LAND_CELLS) || (i >= LAND_MAX_PLAYERS) || !LandCellScreen (St, pChar, P.byPos, nX, nY, &sx, &sy)) {
 				continue;
 			}
@@ -3924,9 +4072,15 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 					nOrder ++;
 				}
 			}
-			MazeCircle (hDC, sx + 24 + nOrder * 24, sy + 46, 9, s_aclLandPlayer[i], RGB (40, 30, 20), 255);
-			PuzText (hDC, sx + 24 + nOrder * 24, sy + 40, (LPSTR)"C", RGB (40, 30, 20), 12, TRUE);
-			PuzText (hDC, sx + 24 + nOrder * 24, sy + 57, (LPSTR)P.szName, RGB (255, 255, 255), 12, TRUE);
+			if (P.wCpuGrpID && MazeGrpSource (P.wCpuGrpID, CHARGRP_MAIN_NORMAL, 0, 1, &Pc)) {
+				/* NPC と同じキャラ画像（下向きの立ち絵）を、いるコマの中段のマス（駒の代表位置）に重ねる。名前札はその下 */
+				MazeBltPiece (sx + 16 + nOrder * 24, sy + 32, Pc);
+				PuzText (hDC, sx + 32 + nOrder * 24, sy + 66, (LPSTR)P.szName, RGB (255, 255, 255), 12, TRUE);
+			} else {
+				MazeCircle (hDC, sx + 24 + nOrder * 24, sy + 46, 9, s_aclLandPlayer[i], RGB (40, 30, 20), 255);
+				PuzText (hDC, sx + 24 + nOrder * 24, sy + 40, (LPSTR)"C", RGB (40, 30, 20), 12, TRUE);
+				PuzText (hDC, sx + 24 + nOrder * 24, sy + 57, (LPSTR)P.szName, RGB (255, 255, 255), 12, TRUE);
+			}
 		}
 	} else {
 		/* 帯HUD：1 行目に題・手番・残り時間・出目、その下に各自の所持金・周回・土地数（位置・大きさは上で決めてある） */
@@ -4049,6 +4203,28 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 				g_bDraw = TRUE;
 			}
 			s_nLandSec = nSec;
+		}
+		/* 開始のヒント：始まって最初の約 20 秒（最初のサイコロが振られるまで）、帯の下に遊び方を 2 行で出し続ける。
+		   開始のメッセージ（左下のログ）は短くてすぐ消えるので、読めなかった人のため。途中から見始めた人（観戦）には出さない */
+		if (bIdle) {
+			s_bLandHintLive = FALSE;
+		} else {
+			if (!s_bLandHintLive) {
+				s_bLandHintLive = TRUE;
+				s_dwLandHintStart = dwNow;
+			}
+			if ((St.byDice1 == 0) && (St.byPhase != LANDPHASE_OVER) && (St.wRound <= 1) && ((dwNow - s_dwLandHintStart) < LAND_HINT_MS)) {
+				const int nHintH = 40;
+
+				PuzFrame (hDC, x0, y0 + nHeight + 4, nWidth, nHintH, RGB (230, 200, 120), 150);
+				_snprintf (szTmp, sizeof (szTmp) - 1, "サイコロで進み、空き地は買って土地を増やそう（所持金%dG）", LAND_START_GOLD);
+				szTmp[sizeof (szTmp) - 1] = 0;
+				PuzText (hDC, x0 + 8, y0 + nHeight + 8, szTmp, RGB (255, 255, 255), 14, FALSE);
+				_snprintf (szTmp, sizeof (szTmp) - 1, "他人の土地は通行料。払えないと脱落。%d周で総資産が多い人の勝ち", (int)St.wMaxLaps);
+				szTmp[sizeof (szTmp) - 1] = 0;
+				PuzText (hDC, x0 + 8, y0 + nHeight + 24, szTmp, RGB (255, 235, 120), 14, FALSE);
+				g_bDraw = TRUE;		/* 時間で消えるので描き直し続ける */
+			}
 		}
 	}
 	SelectObject (hDC, hFontOld);

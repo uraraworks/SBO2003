@@ -25753,6 +25753,27 @@ static void JanRig(JanjanGame *g, const int *a0, const int *a1, const int *a2, c
 	if (nDraw >= 0) g->aPile[g->nPileTop] = nDraw;
 }
 
+/* その人が最後に受けた、卓 dwNpc の役表（JANSTATE_ROLES。無ければ FALSE）と、受けた数 */
+static BOOL JanLastRoles(int nConn, DWORD dwNpc, CMDPARA_JANROLES *pOut, int *pnCount = NULL)
+{
+	std::vector<std::vector<BYTE> > aP;
+	BOOL bRet = FALSE;
+	int nCount = 0;
+	JanPackets(nConn, aP);
+	ZeroMemory(pOut, sizeof(*pOut));
+	for (size_t i = 0; i < aP.size(); i ++) {
+		CMDPARA_JANROLES Tmp;
+		if (aP[i].size() != sizeof(CMDPARA_JANROLES)) continue;
+		memcpy(&Tmp, &aP[i][0], sizeof(Tmp));
+		if (Tmp.dwNpc != dwNpc || Tmp.byKind != JANSTATE_ROLES) continue;
+		*pOut = Tmp;
+		bRet = TRUE;
+		nCount ++;
+	}
+	if (pnCount) *pnCount = nCount;
+	return bRet;
+}
+
 /* 参加募集の待ち時間（サブゲーム情報の既定 60 秒）。この時間たつと開始する */
 #define JAN_TEST_WAIT_MS	(JANJAN_WAIT_DEFAULT * 1000)
 
@@ -25854,7 +25875,7 @@ static void TestJan(const std::vector<int> &aLogin)
 		JanSitCoin(pA, pT, 2, wCoin);
 		printf("jan short seated=%d coin=%d msg=%d\n", JanIsSeated(pA), PuzzleCoinCount(pA, wCoin), MockHasText(anConn[0], CMD_SYSMSG, "チケットがありません"));
 	}
-	/* 2 枚で座る（席 2＝中心の上 4 マス）。2 枚減って、状態が届く */
+	/* 2 枚で座る（席 2＝中心の上 4 マス）。2 枚減って、状態が届く。「チケットを使いました」の通知は出ない（used=0） */
 	JanSetCoins(pA, wCoin, 2);
 	int nItem0 = MockCmdCount(anConn[0], CMD_CHARITEM), nA0 = JanCount(anConn[0]);
 	JanSitCoin(pA, pT, 2, wCoin);
@@ -26024,7 +26045,7 @@ static void TestJan(const std::vector<int> &aLogin)
 		PuzzlePlace(pA, pT, dwCx + 1, dwCy);
 		PuzzleAnswerSend(pA, pT, TRUE);
 		printf("jan ticket moved seated=%d coin=%d\n", JanIsSeated(pA), PuzzleCoinCount(pA, wCoin));
-		/* (e) 29 秒以内の「はい」：座って 2 枚取り上げる（持ち物も本人に送る） */
+		/* (e) 29 秒以内の「はい」：座って 2 枚取り上げる（持ち物も本人に送る。「使いました」の通知は出さない＝used=0） */
 		int nItem0 = MockCmdCount(anConn[0], CMD_CHARITEM);
 		JanSitCoin(pA, pT, 2, wCoin, -1);
 		JanTick(JAN_ASK_TIMEOUT_MS - 1000);
@@ -26736,6 +26757,183 @@ static void TestJan(const std::vector<int> &aLogin)
 		#undef JAN_MULTI_HANDS
 	}
 
+	/* 役表（特別な 3 つ組。docs/janjan.md「役表」）：データ API（足す・不正は断って中身を変えない・絵柄は昇順で返る）→ 保存して読み直す（古い保存には役表の列が無い）→
+	   台に効く（卓の近くの人へ JANSTATE_ROLES が 1 回だけ届く・局に入る）→ 役の組で上がると点数と役名が結果に出る → 役の組で鳴く */
+	{
+		JanKeySend(pA, JAN_ACT_LEAVE);
+		JanKeySend(pB, JAN_ACT_LEAVE);
+		JanTick(JAN_OVER_MS + 300);
+		int nSubRole = g_aSubaGameInfo.GetSize();
+		std::string strRes = FlagGroupApi("subGame", nSubRole,
+			"{\"byType\":8,\"detail\":{\"roles\":[{\"name\":\"ひみつの組\",\"tiles\":[10,0,5],\"point\":5},{\"name\":\"左隣の組\",\"tiles\":[1,6,1],\"point\":3,\"meld\":1},{\"tiles\":[2,7,12],\"point\":7,\"meld\":2}]}}");
+		PSUBGAMEINFO pSubR = (g_aSubaGameInfo.GetSize() == nSubRole + 1) ? g_aSubaGameInfo[nSubRole] : NULL;
+		PSUBGAME_JANJANINFO pR = (pSubR && pSubR->byType == SUBGAMEID_JANJAN) ? (PSUBGAME_JANJANINFO)pSubR->pInfo : NULL;
+		printf("jan role add ok=%d count=%d row0=%s,%d,%d,%d,p%d,m%d row1=%d,%d,%d,p%d,m%d row2=%d,%d,%d,p%d,m%d name2=[%s]\n", strRes.find("\"ok\":true") != std::string::npos, pR ? pR->byRoleCount : -1,
+			pR ? pR->aRole[0].szName : "", pR ? pR->aRole[0].abyTile[0] : -1, pR ? pR->aRole[0].abyTile[1] : -1, pR ? pR->aRole[0].abyTile[2] : -1, pR ? pR->aRole[0].byPoint : -1, pR ? pR->aRole[0].byMeld : -1,
+			pR ? pR->aRole[1].abyTile[0] : -1, pR ? pR->aRole[1].abyTile[1] : -1, pR ? pR->aRole[1].abyTile[2] : -1, pR ? pR->aRole[1].byPoint : -1, pR ? pR->aRole[1].byMeld : -1,
+			pR ? pR->aRole[2].abyTile[0] : -1, pR ? pR->aRole[2].abyTile[1] : -1, pR ? pR->aRole[2].abyTile[2] : -1, pR ? pR->aRole[2].byPoint : -1, pR ? pR->aRole[2].byMeld : -1, pR ? pR->aRole[2].szName : "");
+		/* 取り出し（SboWebDataGet）：絵柄は昇順・meld 省略は 0・名前省略は空 */
+		{
+			std::string strGet = SboWebDataGet("subGame", nSubRole);
+			printf("jan role get row0=%d row1=%d row2=%d\n", strGet.find("{\"name\":\"ひみつの組\",\"tiles\":[0,5,10],\"point\":5,\"meld\":0}") != std::string::npos,
+				strGet.find("{\"name\":\"左隣の組\",\"tiles\":[1,1,6],\"point\":3,\"meld\":1}") != std::string::npos,
+				strGet.find("{\"name\":\"\",\"tiles\":[2,7,12],\"point\":7,\"meld\":2}") != std::string::npos);
+		}
+		/* 不正は断って、今の役表を変えない（絵柄の範囲外・点数 0／100・知らない項目・絵柄が 3 つでない・名前が長すぎる・17 行・配列でない） */
+		{
+			static const char *s_apszNg[] = {
+				"{\"detail\":{\"roles\":[{\"tiles\":[0,1,16],\"point\":1}]}}",
+				"{\"detail\":{\"roles\":[{\"tiles\":[0,1,2],\"point\":0}]}}",
+				"{\"detail\":{\"roles\":[{\"tiles\":[0,1,2],\"point\":100}]}}",
+				"{\"detail\":{\"roles\":[{\"tiles\":[0,1,2],\"point\":1,\"x\":1}]}}",
+				"{\"detail\":{\"roles\":[{\"tiles\":[0,1],\"point\":1}]}}",
+				"{\"detail\":{\"roles\":[{\"name\":\"あいうえおかきくけ\",\"tiles\":[0,1,2],\"point\":1}]}}",
+				"{\"detail\":{\"roles\":[{\"tiles\":[0,1,2],\"point\":1,\"meld\":3}]}}",
+				"{\"detail\":{\"roles\":{}}}",
+				"{\"detail\":{\"roles\":[{\"tiles\":[0,1,2]}]}}",
+			};
+			int nNg = 0, nAll = (int)(sizeof(s_apszNg) / sizeof(s_apszNg[0]));
+			for (int k = 0; k < nAll; k ++) {
+				std::string strNg = FlagGroupApi("subGame", nSubRole, s_apszNg[k]);
+				nNg += (strNg.find("\"ok\":false") != std::string::npos) ? 1 : 0;
+			}
+			std::string strMany = "{\"detail\":{\"roles\":[";
+			for (int k = 0; k < JANJAN_ROLE_MAX + 1; k ++) strMany += std::string(k ? "," : "") + "{\"tiles\":[0,1,2],\"point\":1}";
+			strMany += "]}}";
+			std::string strNgMany = FlagGroupApi("subGame", nSubRole, strMany.c_str());
+			std::string strMax = "{\"detail\":{\"wWaitSec\":20,\"roles\":[";		/* 16 行ちょうどは通る（あとで戻す） */
+			for (int k = 0; k < JANJAN_ROLE_MAX; k ++) strMax += std::string(k ? "," : "") + "{\"tiles\":[0,1,2],\"point\":1}";
+			strMax += "]}}";
+			std::string strOkMax = FlagGroupApi("subGame", nSubRole, strMax.c_str());
+			printf("jan role ng=%d/%d many=%d max ok=%d count=%d wait=%d\n", nNg, nAll, strNgMany.find("\"ok\":false") != std::string::npos,
+				strOkMax.find("\"ok\":true") != std::string::npos, pR ? pR->byRoleCount : -1, pR ? pR->wWaitSec : -1);
+			FlagGroupApi("subGame", nSubRole, "{\"detail\":{\"wWaitSec\":0,\"roles\":[{\"name\":\"ひみつの組\",\"tiles\":[10,0,5],\"point\":5},{\"name\":\"左隣の組\",\"tiles\":[1,6,1],\"point\":3,\"meld\":1},{\"tiles\":[2,7,12],\"point\":7,\"meld\":2}]}}");
+			std::string strOmit = FlagGroupApi("subGame", nSubRole, "{\"detail\":{\"byTicketNum\":0}}");		/* roles を省くと今のまま */
+			printf("jan role omit ok=%d count=%d row0=%s\n", strOmit.find("\"ok\":true") != std::string::npos, pR ? pR->byRoleCount : -1, pR ? pR->aRole[0].szName : "");
+		}
+		/* 保存して読み直しても同じ。古い保存（役表の列が無い）は役表なしで読める */
+		{
+			SaveSubGameInfo();
+			std::vector<PSUBGAMEINFO> aOrig;
+			for (int k = 0; k < g_aSubaGameInfo.GetSize(); k ++) aOrig.push_back(g_aSubaGameInfo[k]);
+			int nBase = (int)aOrig.size();
+			for (int pass = 0; pass < 2; pass ++) {
+				if (pass == 1) {
+					/* 古い保存の再現：役表の 2 列の名前を別の名前に書き換える（読み手は知らない列として読み飛ばす＝列が無いのと同じ） */
+					FILE *fp = fopen("SBODATA/SboDataSubGameInfo.dat", "rb");
+					std::string strFile;
+					char szBuf[4096];
+					size_t nRead;
+					while (fp && (nRead = fread(szBuf, 1, sizeof(szBuf), fp)) > 0) strFile.append(szBuf, nRead);
+					if (fp) fclose(fp);
+					int nPatched = 0;
+					static const char s_szFrom1[] = "byRoleCount", s_szTo1[] = "byRoleCounX", s_szFrom2[] = "aRole", s_szTo2[] = "aRolX";
+					for (size_t at = 0; (at = strFile.find(std::string(s_szFrom1, sizeof(s_szFrom1)), at)) != std::string::npos; at += sizeof(s_szFrom1)) { strFile.replace(at, sizeof(s_szTo1), std::string(s_szTo1, sizeof(s_szTo1))); nPatched ++; }
+					for (size_t at = 0; (at = strFile.find(std::string(s_szFrom2, sizeof(s_szFrom2)), at)) != std::string::npos; at += sizeof(s_szFrom2)) { strFile.replace(at, sizeof(s_szTo2), std::string(s_szTo2, sizeof(s_szTo2))); nPatched ++; }
+					fp = fopen("SBODATA/SboDataSubGameInfo.dat", "wb");
+					if (fp) { fwrite(strFile.data(), 1, strFile.size(), fp); fclose(fp); }
+					printf("jan role oldfile patched=%d\n", nPatched > 0);
+				}
+				g_aSubaGameInfo.RemoveAll();
+				LoadSubGameInfo();
+				PSUBGAMEINFO pLoad = (g_aSubaGameInfo.GetSize() == nBase) ? g_aSubaGameInfo[nBase - 1] : NULL;
+				PSUBGAME_JANJANINFO pL = (pLoad && pLoad->byType == SUBGAMEID_JANJAN) ? (PSUBGAME_JANJANINFO)pLoad->pInfo : NULL;
+				printf("jan role load%s ok=%d count=%d row0=%s,%d,%d,%d,p%d,m%d row2=%d,%d,%d,p%d,m%d wait=%d\n", pass ? " old" : "", pL != NULL, pL ? pL->byRoleCount : -1,
+					pL ? pL->aRole[0].szName : "", pL ? pL->aRole[0].abyTile[0] : -1, pL ? pL->aRole[0].abyTile[1] : -1, pL ? pL->aRole[0].abyTile[2] : -1, pL ? pL->aRole[0].byPoint : -1, pL ? pL->aRole[0].byMeld : -1,
+					pL ? pL->aRole[2].abyTile[0] : -1, pL ? pL->aRole[2].abyTile[1] : -1, pL ? pL->aRole[2].abyTile[2] : -1, pL ? pL->aRole[2].byPoint : -1, pL ? pL->aRole[2].byMeld : -1, pL ? pL->wWaitSec : -1);
+				for (int k = 0; k < g_aSubaGameInfo.GetSize(); k ++) {
+					PSUBGAMEINFO pDel = g_aSubaGameInfo[k];
+					SAFE_DELETE_ARRAY(pDel->pInfo);
+					delete pDel;
+				}
+				g_aSubaGameInfo.RemoveAll();
+				if (pass == 1) {
+					/* 元の表に戻す（役表つきの今の情報も戻る） */
+					for (int k = 0; k < nBase; k ++) g_aSubaGameInfo.Add(aOrig[k]);
+				} else {
+					/* 次の回は読み直しの前に、今の表を作り直せるよう元の表を戻して保存し直す */
+					for (int k = 0; k < nBase; k ++) g_aSubaGameInfo.Add(aOrig[k]);
+					SaveSubGameInfo();
+					g_aSubaGameInfo.RemoveAll();
+				}
+			}
+			pSubR = (g_aSubaGameInfo.GetSize() == nSubRole + 1) ? g_aSubaGameInfo[nSubRole] : NULL;
+			pR = pSubR ? (PSUBGAME_JANJANINFO)pSubR->pInfo : NULL;
+			SaveSubGameInfo();
+		}
+		/* 台：この役表の台にする（台詞を "@j<番号>" に替える。卓は空なので、次に座る人が募集を始める時に設定を読む） */
+		char szSpeechR[16];
+		sprintf(szSpeechR, "@j%d", nSubRole);
+		delete [] pF->pszNpcSpeech;
+		pF->pszNpcSpeech = new char[strlen(szSpeechR) + 1];
+		strcpy(pF->pszNpcSpeech, szSpeechR);
+		PuzzlePlace(pC, pF, dwCx, dwCy);
+		JanTick(300);
+		JanjanGame *g = JanDeal(pA, pF, 1);
+		CMDPARA_JANROLES RolesA, RolesC;
+		int nRolesA = 0, nRolesC = 0;
+		BOOL bRolesA = JanLastRoles(anConn[0], pF->dwTblID, &RolesA, &nRolesA);
+		BOOL bRolesC = JanLastRoles(anConn[2], pF->dwTblID, &RolesC, &nRolesC);
+		printf("jan role sent A=%d/%d C=%d/%d num=%d row0=%s,%d,%d,%d,p%d,m%d row2=%d,%d,%d,p%d,m%d game=%d\n", bRolesA, nRolesA, bRolesC, nRolesC, RolesA.byRoleNum,
+			RolesA.aRole[0].szName, RolesA.aRole[0].abyTile[0], RolesA.aRole[0].abyTile[1], RolesA.aRole[0].abyTile[2], RolesA.aRole[0].byPoint, RolesA.aRole[0].byMeld,
+			RolesA.aRole[2].abyTile[0], RolesA.aRole[2].abyTile[1], RolesA.aRole[2].abyTile[2], RolesA.aRole[2].byPoint, RolesA.aRole[2].byMeld, g ? g->Roles.nNum : -1);
+		/* 役表の組で上がる：席 1（A）は 0,5 と 8,8,8・12,13,14 を持って 10 待ち。席 0 が 10 を捨てるとロン（役の組 5 点） */
+		const int aRoleSeat0[8] = { 1, 1, 1, 4, 4, 4, 12, 13 };		/* 引く牌 10 は孤立牌なので捨てる */
+		const int aRoleA[8]     = { 0, 5, 8, 8, 8, 12, 13, 14 };
+		const int aRoleN2[8]    = { 3, 3, 9, 9, 11, 14, 14, 15 };
+		const int aRoleN3[8]    = { 2, 2, 3, 6, 6, 7, 14, 14 };
+		JanRig(g, aRoleSeat0, aRoleA, aRoleN2, aRoleN3, 10);
+		JanTick(JAN_CPU_MS);									/* 席 0 が引く */
+		JanTick(JAN_CPU_MS);									/* 席 0 が 10 を捨てる→人間が待たれる */
+		JanLast(anConn[0], pF->dwTblID, &st);
+		printf("jan role ron wait can=0x%x last=%d/%d\n", st.byCanAct, st.byLastSeat, st.byLastTile);
+		JanKeySend(pA, JAN_ACT_RON);
+		JanLast(anConn[0], pF->dwTblID, &st);
+		JanLast(anConn[2], pF->dwTblID, &stC);
+		char szMsgR[160];
+		sprintf(szMsgR, "%sの上がり！（ひみつの組 5点）", pA->szName);
+		printf("jan role ron result=%d winner=%d point=%d role=%d,%d,%d score=%d watcher point=%d msg=%d\n", st.byResult, st.byWinner, st.wWinPoint,
+			st.abyWinRole[0], st.abyWinRole[1], st.abyWinRole[2], st.aSeat[1].sScore, stC.wWinPoint, MockHasText(anConn[0], CMD_SYSMSG, szMsgR));
+		JanTick(JAN_OVER_MS + 300);
+		JanKeySend(pA, JAN_ACT_LEAVE);
+		/* 役の組で鳴く：席 1（A）は席 0 の左隣。席 0 が 6 を捨てると、1,1（役 [1,1,6]・左隣だけ）で鳴ける（組そろいの選び方に出る）。席 2 は鳴けない */
+		g = JanDeal(pA, pF, 1);
+		const int aCallSeat0[8] = { 8, 8, 8, 9, 9, 9, 13, 13 };		/* 引く牌 6 は孤立牌（役にも組にも関わらない）なので捨てる */
+		const int aCallA[8]     = { 1, 1, 9, 9, 10, 11, 14, 15 };
+		const int aCallN3[8]    = { 2, 2, 3, 5, 7, 7, 14, 14 };		/* 6 を持たない（そろいで先に鳴かれない） */
+		JanRig(g, aCallSeat0, aCallA, aRoleN2, aCallN3, 6);
+		JanTick(JAN_CPU_MS);
+		JanTick(JAN_CPU_MS);
+		JanLast(anConn[0], pF->dwTblID, &st);
+		printf("jan role call wait can=0x%x gumi=%d:%d,%d last=%d\n", st.byCanAct, st.byGumiNum, st.abyGumi[0][0], st.abyGumi[0][1], st.byLastTile);
+		JanKeySend(pA, JAN_ACT_GUMI, 0);
+		JanLast(anConn[0], pF->dwTblID, &st);
+		printf("jan role call meld n=%d kind=%d tiles=%d,%d,%d turn=%d\n", st.aSeat[1].byMeldNum, st.aSeat[1].aMeld[0].byKind, st.aSeat[1].aMeld[0].abyTile[0], st.aSeat[1].aMeld[0].abyTile[1], st.aSeat[1].aMeld[0].abyTile[2], st.byTurn);
+		JanKeySend(pA, JAN_ACT_LEAVE);
+		JanTick(JAN_OVER_MS + 300);
+		/* 台の設定の役表が空の台は、役表を送らない・ルールは今まで通り */
+		FlagGroupApi("subGame", nSubRole, "{\"detail\":{\"roles\":[]}}");
+		JanTick(300);
+		int nRolesC0 = 0;
+		JanLastRoles(anConn[2], pF->dwTblID, &RolesC, &nRolesC0);
+		g = JanDeal(pA, pF, 1);
+		JanLastRoles(anConn[2], pF->dwTblID, &RolesC, &nRolesC);
+		printf("jan role cleared count=%d game=%d spectator roles packets +%d num=%d\n", pR ? pR->byRoleCount : -1, g ? g->Roles.nNum : -1, nRolesC - nRolesC0, RolesC.byRoleNum);
+		JanKeySend(pA, JAN_ACT_LEAVE);
+		JanTick(JAN_OVER_MS + 300);
+		/* 足したサブゲーム情報を消す */
+		if (g_aSubaGameInfo.GetSize() == nSubRole + 1) {
+			PSUBGAMEINFO pDel = g_aSubaGameInfo[nSubRole];
+			SAFE_DELETE_ARRAY(pDel->pInfo);
+			delete pDel;
+			g_aSubaGameInfo.RemoveAt(nSubRole);
+		}
+		delete [] pF->pszNpcSpeech;
+		pF->pszNpcSpeech = new char[3];
+		strcpy(pF->pszNpcSpeech, "@j");
+		SaveSubGameInfo();
+	}
+
 	/* 片付け */
 	MockTrace(0);
 	g_dwJanSeedOverride = 0;
@@ -27260,10 +27458,11 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	DWORD nID = g_aSubaGameInfo.Add(pInfo);
 	DWORD dwOriginX = Ev.byX, dwOriginY = Ev.byY;
 	sgenrand(4357);
+	pSg->byLandLaps = 7;										/* 台ごとの周回数（0=既定 6。範囲外も既定）。待機中の盤の帯・始まる時に使われる */
 
 	/* 参加（A・B）と、始まる前の観戦（C は途中から入る確認のため、あとで） */
 	PCHARINFO apPC[2] = { pA, pB };
-	int nJoinA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nJoinB0 = MockCmdCount(nConnB, CMD_LANDSTATE);
+	int nFade0 = MockCmdCount(nConnA, CMD_FADEINOUT), nJoinA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nJoinB0 = MockCmdCount(nConnB, CMD_LANDSTATE);
 	for (int i = 0; i < 2; i ++) {
 		PSUBSTATUS_SUGOROKU pSub = (PSUBSTATUS_SUGOROKU)apPC[i]->abySubStatus;
 		ZeroMemory(pSub, sizeof(SUBSTATUS_SUGOROKU));
@@ -27272,7 +27471,7 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 		pSub->byState = SUBGAME_SUGOROKU_STATE_JOINMODE;
 		LandSend(apPC[i], CMDSUBSUGOROKU_JOINMODE, 0);
 	}
-	printf("land join players=%d state=%d\n", pSg->adwPlayerTblID.GetSize(), pSg->byState);
+	printf("land join players=%d state=%d fade+%d\n", pSg->adwPlayerTblID.GetSize(), pSg->byState, MockCmdCount(nConnA, CMD_FADEINOUT) - nFade0);		/* 暗転しない（盤の絵が消えない） */
 	/* 参加した直後に、参加者へ待機中の盤（募集の状況つき）が届く（A は A の参加と B の参加で 2 通・B は自分の参加で 1 通）。盤の絵と帯がすぐ出る */
 	{
 		CMDPARA_LANDSTATE StA, StB;
@@ -27329,6 +27528,7 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 	int nStateA0 = MockCmdCount(nConnA, CMD_LANDSTATE), nStateC0 = MockCmdCount(nConnC, CMD_LANDSTATE);
 	LandAdvance(nID, 20000, 2);
 	LandGame *pG = SubLand_GetGame(pSg);
+	CMDPARA_LANDSTATE StLaps;
 	printf("land start land=%d state=%d turn=%d phase=%d players=%d gold=%d,%d\n", pG ? 1 : 0, pSg->byState, pG ? pG->nTurn : -1, pG ? pG->nPhase : -1,
 		pG ? pG->nPlayers : -1, pG ? pG->aPlayer[0].nGold : -1, pG ? pG->aPlayer[1].nGold : -1);
 	if (pG == NULL) {
@@ -27336,6 +27536,7 @@ static void TestLandSugoroku(const std::vector<int> &aLogin)
 		return;
 	}
 	/* 開始：全員がスタートのコマ（盤の左上の 3×3 マス）に立つ。同じコマなので四隅に分かれる */
+	printf("land start laps=%d state laps=%d fade+%d\n", pG->nMaxLaps, (int)(LandLastState(nConnA, &StLaps) ? StLaps.wMaxLaps : 0), MockCmdCount(nConnA, CMD_FADEINOUT) - nFade0);
 	printf("land start corners A=%d,%d B=%d,%d\n", (int)(pA->dwX - dwOriginX), (int)(pA->dwY - dwOriginY), (int)(pB->dwX - dwOriginX), (int)(pB->dwY - dwOriginY));
 	printf("land start msg=%d turnmsg=%d stateA=%d\n", MockHasText(nConnA, CMD_SYSMSG, "土地取りすごろく"), MockHasText(nConnA, CMD_SYSMSG, "の番です"),
 		MockCmdCount(nConnA, CMD_LANDSTATE) - nStateA0);
@@ -27641,7 +27842,7 @@ static void TestLandCpu(const std::vector<int> &aLogin)
 	Join(pA, 3);
 	/* CPU を選んだら、募集の時間切れを待たずに決定ですぐ始まる（時間を進めていないのに開始・CPU の席が足される） */
 	printf("cpu join players=%d wanted=%d state=%d msg=%d\n", pSg->adwPlayerTblID.GetSize(), SubLand_CpuWanted(pSg), pSg->byState,
-		MockHasText(nConnA, CMD_SYSMSG, "CPU2人が加わるので、募集を待たずにすぐ開始します。"));
+		MockHasText(nConnA, CMD_SYSMSG, "CPU2人が加わるので、すぐ開始します。"));
 	LandAdvance(nID, 100, 1);
 	LandGame *pG = SubLand_GetGame(pSg);
 	printf("cpu start land=%d players=%d cpu=%d,%d,%d human=%d wanted=%d state=%d\n", pG ? 1 : 0, pG ? pG->nPlayers : -1,
@@ -27654,6 +27855,7 @@ static void TestLandCpu(const std::vector<int> &aLogin)
 	{
 		CMDPARA_LANDSTATE St;
 		BOOL bGot = LandLastState(nConnA, &St);
+		printf("cpu grp=%d,%d,%d laps=%d\n", (int)St.aPlayer[0].wCpuGrpID, (int)St.aPlayer[1].wCpuGrpID, (int)St.aPlayer[2].wCpuGrpID, pG->nMaxLaps);
 		printf("cpu state got=%d players=%d me=%d byCpu=%d%d%d name1=%s name2=%s\n", (int)bGot, (int)St.byPlayers, (int)St.byMe,
 			(int)St.aPlayer[0].byCpu, (int)St.aPlayer[1].byCpu, (int)St.aPlayer[2].byCpu, St.aPlayer[1].szName, St.aPlayer[2].szName);
 	}
@@ -27757,7 +27959,7 @@ static void TestLandCpu(const std::vector<int> &aLogin)
 	Join(pB, 0);
 	pG = SubLand_GetGame(pSg);
 	printf("cpu human full start state=%d land=%d players=%d cpu=%d msg=%d\n", pSg->byState, pG ? 1 : 0, pG ? pG->nPlayers : -1, pG ? pG->IsCpu(0) + pG->IsCpu(1) : -1,
-		MockHasText(nConnA, CMD_SYSMSG, "2人そろったので、募集を打ち切ってすぐ開始します。"));
+		MockHasText(nConnA, CMD_SYSMSG, "2人そろったので、すぐ開始します。"));
 	pSg->byMaxCount = 4;
 	SubSugoroku_RemoveAndMove(pSg, pA->dwTblID);
 	SubSugoroku_RemoveAndMove(pSg, pB->dwTblID);

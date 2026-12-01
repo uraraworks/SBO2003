@@ -57,9 +57,13 @@ typedef struct _JANDRAW {
 	int			nCallSeat;				/* 直前に鳴いた席（0〜3。出す時間が過ぎたら -1。「○○さん そろい」の表示用） */
 	int			nCallKind;				/* その鳴き（JANJAN_MELD_*） */
 	int			nCallMs;				/* 鳴いてからの経過(ms) */
+	BYTE		byRoleCount;			/* この卓の役表の行の数（JANSTATE_ROLES で届いたもの。0=役表なし）。common/Janjan.h の JanjanRolesFromInfo がそのまま読める並び */
+	BYTE		byRolePad;
+	JANJANROLE	aRole[JANJAN_ROLE_MAX];
 } JANDRAW;
 extern BOOL		IsJanSeated				(void);														/* SBOじゃんの席に座っているか */
 extern BOOL		GetJanState				(int nIdx, JANDRAW *pOut);									/* SBOじゃんの重ね描きの状態（nIdx は 0〜15。見えている卓だけ TRUE） */
+extern int		GetJanHelpRoles			(JANJANROLE *pOut);											/* 役の一覧（遊び方）に出す役表（座っている卓、なければ見えている卓の最初の役表のある卓）。行数を返す（0=なし） */
 extern BOOL		JanHelpCanOpen			(void);														/* 役の一覧（遊び方）を開ける（座っている・近くに卓がある）か */
 extern BOOL		IsJanHelpOpen			(void);														/* 役の一覧を開いているか（開いている間はキーをここで受ける。座っていなければ FALSE に戻る） */
 extern void		JanHelpToggle			(void);														/* 役の一覧の開閉（？・H・スマホの「遊び方」） */

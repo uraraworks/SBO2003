@@ -98,6 +98,7 @@ static void LandPump(PLANDSVR pL, DWORD dwTime);
 static BOOL LandCpuReady(PLANDSVR pL, DWORD dwTime);										/* CPU が動く時刻になったか（最初に呼ぶと 1〜2 秒後の時刻を決め、TRUE を返す時に待ちを閉じる） */
 static void LandBeginLeg(PLANDSVR pL, int nTurn, DWORD dwTime);								/* 次のコマへの 3 歩を予定に入れる */											/* 歩く予定のマスを、時刻が来た人から 1 歩ずつ進める */
 static void LandBuildState(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nMe, CMDPARA_LANDSTATE *pSt);	/* 通信の構造体を作る */
+static int LandLapsOf(PSUBGAME_SUGOROKUINFO pSugoroku);										/* この台の終了する周回数（台の設定。0・範囲外は既定） */
 static void LandBuildIdle(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwOriginX, DWORD dwOriginY, CMDPARA_LANDSTATE *pSt);	/* 開始前（待機中）の盤の状態を作る（募集中なら募集の状況も載せる） */
 static void LandBroadcast(PSUBGAME_SUGOROKUINFO pSugoroku);									/* 遊んでいる人・観戦者・盤の近くの人全員へ盤の状態を送る */
 static void LandWalkTile(PLANDSVR pL, int nIdx, int nX, int nY);							/* 駒を隣のマップのマスへ 1 歩歩かせる */
@@ -339,6 +340,17 @@ static void LandBuildState(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nMe
 		P.byLands = (BYTE)G.OwnedCount (i);
 		P.byPos = (BYTE)G.aPlayer[i].nPos;
 		P.byCpu = G.IsCpu (i) ? 1 : 0;
+		if (P.byCpu) {
+			static const WORD s_awCpuGrp[] = LAND_CPU_GRP_IDS;
+			int nCpuNo = 0, k;
+
+			for (k = 0; k < i; k ++) {
+				if (G.IsCpu (k)) {
+					nCpuNo ++;
+				}
+			}
+			P.wCpuGrpID = s_awCpuGrp[nCpuNo % (int)(sizeof (s_awCpuGrp) / sizeof (s_awCpuGrp[0]))];
+		}
 	}
 	for (i = 0; i < LAND_CELLS; i ++) {
 		const LandCellDef &C = G.Board.aCell[i];
@@ -478,6 +490,16 @@ static void LandBroadcast(PSUBGAME_SUGOROKUINFO pSugoroku)
 /* 関数名：LandBuildIdle													 */
 /* 内容：開始前（待機中）の盤の状態を作る（全部未購入・参加者 0。土地表は差し替えファイルも読む）	 */
 /* ========================================================================= */
+static int LandLapsOf(PSUBGAME_SUGOROKUINFO pSugoroku)
+{
+	int nRet = LAND_LAPS;
+
+	if ((pSugoroku->byLandLaps >= LAND_LAPS_MIN) && (pSugoroku->byLandLaps <= LAND_LAPS_MAX)) {
+		nRet = (int)pSugoroku->byLandLaps;
+	}
+	return nRet;
+}
+
 static int LandRecruitSig(PSUBGAME_SUGOROKUINFO pSugoroku)
 {
 	int nRet = 0;
@@ -501,7 +523,7 @@ static void LandBuildIdle(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwOriginX, DWOR
 	pSt->byMe = LANDSTATE_ME_VIEWER;
 	pSt->wOriginX = (WORD)dwOriginX;
 	pSt->wOriginY = (WORD)dwOriginY;
-	pSt->wMaxLaps = (WORD)LAND_LAPS;
+	pSt->wMaxLaps = (WORD)LandLapsOf (pSugoroku);
 	/* 募集中なら、何を待っているかを載せる（wRound=参加した人数・byTurn=選ばれた CPU の数・wSecLeft=募集の残り秒。募集中でなければ全部 0） */
 	if (pSugoroku->byState == SUBGAME_SUGOROKU_STATE_JOIN) {
 		int nSec = SUBSUGOROKU_WAITTIME_JOIN - (int)((timeGetTime () - pSugoroku->dwFirstTimeProc) / 1000);
@@ -734,7 +756,7 @@ static void LandJump(PLANDSVR pL, int nIdx, int nCell, int nSlot)
 	if (pChar == NULL) {
 		return;
 	}
-	SendCmdFADEINOUT (pChar->pID, 0);
+	/* 暗転しない（盤の絵と帯が一瞬消えるため。盤は同じマップの中なので、そのまま駒を移す） */
 	pChar->byDirectionBack2 = pChar->byDirection;
 	pChar->byDirectionBack = pChar->byDirection;
 	CharTargetCancelPC (pChar);
@@ -744,7 +766,6 @@ static void LandJump(PLANDSVR pL, int nIdx, int nCell, int nSlot)
 	pChar->dwYBack = pChar->dwY;
 	SendCmdCHARINFO (pChar->pID, -1);
 	SendCmdCHARPOS (pChar->pID, pChar->dwTblID, 1, 2);
-	SendCmdFADEINOUT (pChar->pID, 1);
 }
 
 /* ========================================================================= */
@@ -883,6 +904,7 @@ void SubLand_Start(PSUBGAME_SUGOROKUINFO pSugoroku)
 	}
 	LandLoadBoard (&pL->Game.Board);
 	pL->Game.Start (nCount, dwTime);
+	pL->Game.nMaxLaps = LandLapsOf (pSugoroku);
 	for (i = nHuman; i < nCount; i ++) {
 		pL->Game.SetCpu (i);
 	}
@@ -894,12 +916,9 @@ void SubLand_Start(PSUBGAME_SUGOROKUINFO pSugoroku)
 		LandJump (pL, i, 0, i);
 	}
 
-	/* 誰と遊ぶかを最初に知らせる（CPU の席は何人か分かるように） */
-	wsprintf (szMsg, "参加者は人間%d人・CPU%d人の計%d人です。", nHuman, nCpu, nCount);
-	SubSugoroku_Msg (pSugoroku, szMsg);
-	wsprintf (szMsg, "土地取りすごろく！お金は%dG。空き地を買って、他人の土地では通行料を払います。", LAND_START_GOLD);
-	SubSugoroku_Msg (pSugoroku, szMsg);
-	wsprintf (szMsg, "%d周で総資産（現金＋土地）が一番多い人の勝ち。通行料が払えないと脱落です。", pL->Game.nMaxLaps);
+	/* 説明は 1 行にまとめる（長いと読み切る前にログが消える。お金・脱落などの細かい遊び方は帯の下のヒントに出す）。
+	   このあとに「○○の番です」が別のメッセージで続く */
+	wsprintf (szMsg, "土地取りすごろく！%d周で総資産が多い人の勝ち。空き地は買って、他人の土地では通行料。", pL->Game.nMaxLaps);
 	SubSugoroku_Msg (pSugoroku, szMsg);
 
 	LandDrain (pSugoroku, dwTime);

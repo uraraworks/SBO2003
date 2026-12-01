@@ -26,6 +26,7 @@
 #define IDD_ETC_SUBGAME_EDIT_SUGOROKU   216
 #define IDD_ETC_SUBGAME                 217
 #define IDD_ETC_SUBGAME_EDIT_PINBALL    246
+#define IDD_ETC_SUBGAME_EDIT_PINBALL_BOARD 261
 #define IDD_ETC_SUBGAME_EDIT_JANJAN     247
 #define IDD_SUGOROKU_PARTS              223
 #define IDD_SUGOROKU_PARTS_EDIT         224
@@ -649,14 +650,41 @@
 #define IDC_MT_TICKETNUM                   1621
 #define IDC_TE_GIVEGOLD                    1622
 #define IDC_TE_GIVEEXP                     1623
+#define IDC_PB_BOARDEDIT                   1624
+#define IDC_PBB_VIEW                       1625
+#define IDC_PBB_BOARD                      1626
+#define IDC_PBB_SCROLL                     1627
+#define IDC_PBB_LIST                       1628
+#define IDC_PBB_NAME                       1629
+#define IDC_PBB_LBLX1                      1630
+#define IDC_PBB_LBLX2                      1631
+#define IDC_PBB_X1                         1632
+#define IDC_PBB_X2                         1633
+#define IDC_PBB_Y                          1634
+#define IDC_PBB_APPLY                      1635
+#define IDC_PBB_DEFAULT                    1636
+#define IDC_PBB_HELP                       1637
+#define IDC_PBB_STATUS                     1638
+#define IDC_PBB_WARN                       1639
+#define IDC_JJ_ROLEINFO                    1640
+#define IDC_JJ_ROLELIST                    1641
+#define IDC_JJ_ROLEADD                     1642
+#define IDC_JJ_ROLEDEL                     1643
+#define IDC_JJ_ROLESET                     1644
+#define IDC_JJ_ROLENAME                    1645
+#define IDC_JJ_ROLEPT                      1646
+#define IDC_JJ_ROLET1                      1647
+#define IDC_JJ_ROLET2                      1648
+#define IDC_JJ_ROLET3                      1649
+#define IDC_JJ_ROLEMELD                    1650
 
 // Next default values for new objects
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        261
+#define _APS_NEXT_RESOURCE_VALUE        262
 #define _APS_NEXT_COMMAND_VALUE         40038
-#define _APS_NEXT_CONTROL_VALUE         1624
+#define _APS_NEXT_CONTROL_VALUE         1651
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif
