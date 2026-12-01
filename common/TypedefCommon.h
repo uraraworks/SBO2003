@@ -1806,7 +1806,7 @@ typedef struct _SUBGAME_SUGOROKUINFOSAVE {
  *   既定値・範囲の丸めは common/PinballInfo.h。0 のままでも遊べるよう、サーバーは範囲に丸めて使う。
  *   項目を足す時は、末尾の abyReserved から切り出すか、この構造体の最後に足す（保存は項目名つきの列なので、
  *   足した項目は SboSvrSaveLoadSubGameInfo.cpp の s_aPinballField に 1 行足すだけ。前の版のサーバーはその項目を読み飛ばす） */
-#define PINBALLINFO_VERSION		(6)								/* 保存の版（項目を足したら上げる。読む側は未知の項目を読み飛ばすので、上げなくても壊れない） */
+#define PINBALLINFO_VERSION		(7)								/* 保存の版（項目を足したら上げる。読む側は未知の項目を読み飛ばすので、上げなくても壊れない） */
 #define PINBALLINFO_BOARDS		(8)								/* 選べる盤の最大件数（版 4） */
 #define PINBALLINFO_BOARDNAME	(32)							/* 盤の名前の欄のバイト数（終端含む。全角 8 文字＝24 バイト程度。UTF-8） */
 #define PINBALLINFO_RESERVED	(13)							/* 将来の項目用に空けてある保存領域（バイト） */
@@ -1863,6 +1863,8 @@ typedef struct _SUBGAME_PINBALLINFO {
 	WORD		awRampOy[2];										/* 同 y（20〜388。既定 [250,250]） */
 	short		asRampVx[2];										/* 出口から出る球の横の速さ（1/120 秒あたりの 1/256 ドット。-900〜900。右向きが正。既定 [60,-60]） */
 	short		asRampVy[2];										/* 同 縦の速さ（-900〜900。負が上向き。既定 [-420,-420]） */
+	/* ここから版 7 で追加（使わない部品。保存データに無い古いデータは 0＝全部使う） */
+	DWORD		dwPartsOff;											/* 使わない部品のビット（common/Pinball.h の PB_OFF_*。bit 0〜8=バンパー 0〜8・bit 9〜14=ターゲット 0〜5・bit 15〜16=狙い的 0〜1・bit 17〜18=ランプ 0〜1。立てた部品は判定せず描かない。範囲外のビットは丸めて落とす。既定 0。「シンプルな台」は (1<<8)|(3<<15)|(3<<17)） */
 } SUBGAME_PINBALLINFO, *PSUBGAME_PINBALLINFO;
 
 /* サブゲーム：ピンボール情報(保存データ。管理者ウィンドウとの通信にも使う。INFO と同じ並び) */
@@ -1918,6 +1920,8 @@ typedef struct _SUBGAME_PINBALLINFOSAVE {
 	WORD		awRampOy[2];
 	short		asRampVx[2];
 	short		asRampVy[2];
+	/* ここから版 7（INFO と同じ並び） */
+	DWORD		dwPartsOff;											/* 使わない部品のビット */
 } SUBGAME_PINBALLINFOSAVE, *PSUBGAME_PINBALLINFOSAVE;
 
 /* サブゲーム：SBOじゃんの台の情報（台1つぶんの設定。台NPCの台詞 "@j<サブゲーム情報の番号>" がこの情報を指す）
@@ -4956,9 +4960,16 @@ typedef struct _CMDPARA_PINBALLSHAPE {
 	WORD		awRampOy[2];
 	short		asRampVx[2];										/* 出口から出る球の速度 */
 	short		asRampVy[2];
+	/* ここから使わない部品（物理の版は変えない。ランプまでの並びは今までと同じなので、古いクライアントは今までどおり読んで、使わない部品の指定だけ知らない＝全部描いて全部判定する）。
+	   新しいクライアントは、パケットの大きさが PINBALLSHAPE_RAMP_SIZE ちょうどの形（使わない部品を知らないサーバー）なら 0（全部使う）にして読む */
+	DWORD		dwOff;												/* 使わない部品のビット（SUBGAME_PINBALLINFO の dwPartsOff と同じ。範囲に丸めた値） */
 } CMDPARA_PINBALLSHAPE, *PCMDPARA_PINBALLSHAPE;
 #define PINBALLSHAPE_BASE_SIZE	((DWORD)offsetof (CMDPARA_PINBALLSHAPE, awAimX1))	/* 狙い的を足す前の CMDPARA_PINBALLSHAPE の大きさ */
 #define PINBALLSHAPE_AIM_SIZE	((DWORD)offsetof (CMDPARA_PINBALLSHAPE, awRampX1))	/* 狙い的まで入っていて、ランプを足す前の CMDPARA_PINBALLSHAPE の大きさ */
+#define PINBALLSHAPE_RAMP_SIZE	((DWORD)offsetof (CMDPARA_PINBALLSHAPE, dwOff))		/* ランプまで入っていて、使わない部品を足す前の CMDPARA_PINBALLSHAPE の大きさ */
+
+/* 古いクライアント・古いサーバーとの互換：狙い的・ランプまでの大きさ（各版の CMDPARA_PINBALLSHAPE ちょうど）を変えない（尾に足しただけ） */
+static_assert (PINBALLSHAPE_BASE_SIZE == 94 && PINBALLSHAPE_AIM_SIZE == 106 && PINBALLSHAPE_RAMP_SIZE == 134 && sizeof (CMDPARA_PINBALLSHAPE) == 138, "CMDPARA_PINBALLSHAPE");
 
 /* リプレイ再生中の台（byIdle に PINBALLIDLE_REPLAY が付いている時だけ）の、パケットの一番末尾に付ける再生の情報。
    CMDPARA_PINBALLSTATE ［＋ CMDPARA_PINBALLSHAPE（既定と違う盤の時だけ）］ ＋ これ。

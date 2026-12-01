@@ -253,7 +253,7 @@ static void Rebase(PBVIEW *pView, DWORD dwNow)
 static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
 {
 	PinballShape S;
-	int nArt = 0, i;
+	int nArt = 0;
 
 	S.SetDefault ();
 	if (dwDataSize >= sizeof (CMDPARA_PINBALLSTATE) + PINBALLSHAPE_BASE_SIZE) {		/* リプレイの情報が末尾に付く時は、その分を引いた大きさで渡される */
@@ -263,39 +263,7 @@ static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
 		ZeroMemory (&Sh, sizeof (Sh));
 		memcpy (&Sh, pData + sizeof (CMDPARA_PINBALLSTATE), (dwShapeSize < sizeof (Sh)) ? dwShapeSize : sizeof (Sh));
 		if (Sh.byVersion == PINBALLSHAPE_VERSION) {
-			S.nGravity = Sh.wGravity;		S.nEWall = Sh.wEWall;		S.nEArch = Sh.wEArch;
-			S.nETarget = Sh.wETarget;		S.nEBumper = Sh.wEBumper;	S.nEFlipper = Sh.wEFlipper;
-			S.nBumperKick = Sh.wBumperKick;	S.nFlipPower = Sh.wFlipPower;	S.nLaunchPct = Sh.wLaunchPct;
-			S.nVMax = Sh.wVMax;
-			for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
-				S.aBumperX[i] = Sh.awBumperX[i];
-				S.aBumperY[i] = Sh.awBumperY[i];
-			}
-			for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
-				S.aTargetX1[i] = Sh.awTargetX1[i];
-				S.aTargetX2[i] = Sh.awTargetX2[i];
-				S.aTargetY[i] = Sh.awTargetY[i];
-			}
-			/* 狙い的（古いサーバーの形には付いていない。その時は既定の位置のまま） */
-			if (dwShapeSize >= PINBALLSHAPE_AIM_SIZE) {
-				for (i = 0; i < PB_SHAPE_AIMS; i ++) {
-					S.aAimX1[i] = Sh.awAimX1[i];
-					S.aAimX2[i] = Sh.awAimX2[i];
-					S.aAimY[i] = Sh.awAimY[i];
-				}
-			}
-			/* ランプ（狙い的までのサーバーの形には付いていない。その時は既定の値のまま） */
-			if (dwShapeSize >= sizeof (CMDPARA_PINBALLSHAPE)) {
-				for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
-					S.aRampX1[i] = Sh.awRampX1[i];
-					S.aRampX2[i] = Sh.awRampX2[i];
-					S.aRampY[i] = Sh.awRampY[i];
-					S.aRampOx[i] = Sh.awRampOx[i];
-					S.aRampOy[i] = Sh.awRampOy[i];
-					S.aRampVx[i] = Sh.asRampVx[i];
-					S.aRampVy[i] = Sh.asRampVy[i];
-				}
-			}
+			PinballShapeFromWire (Sh, dwShapeSize, PINBALLSHAPE_AIM_SIZE, PINBALLSHAPE_RAMP_SIZE, (DWORD)sizeof (CMDPARA_PINBALLSHAPE), &S);
 			nArt = PbiClampInt (Sh.byArt, 0, PBI_ART_MAX);
 		}
 	}

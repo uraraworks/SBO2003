@@ -6,7 +6,7 @@
 /* ========================================================================= */
 /*
  * INFO と INFOSAVE は同じ並びの別の構造体なので、どちらにも使えるようテンプレートにしてある。
- * 盤の形（バンパー・ターゲットの配置と物理）と絵のセット番号は版 3 で足した。狙い的（中段の的 2 つ）の配置は版 5、ランプ（入口・出口・出口の速さ 2 組）は版 6 で足した（保存データに無い古いデータは既定の値）。既定値・範囲は common/Pinball.h の PinballShape（既定は今までの定数・配置）。
+ * 盤の形（バンパー・ターゲットの配置と物理）と絵のセット番号は版 3 で足した。狙い的（中段の的 2 つ）の配置は版 5、ランプ（入口・出口・出口の速さ 2 組）は版 6、使わない部品のビットマスク（dwPartsOff。PB_OFF_*）は版 7 で足した（保存データに無い古いデータは既定の値＝0＝全部使う）。既定値・範囲は common/Pinball.h の PinballShape（既定は今までの定数・配置）。
  * 既定値は、サブゲーム情報にする前のピンボールの定数と同じ（球 3・ボールセーブ 8 秒・100/300/1000 点・コンボ 2 秒・盤 -2,-6・席 0,+1・帯は右・無料）。
  */
 
@@ -56,6 +56,7 @@ template<class T> static inline void PinballInfoToShape(const T *p, PinballShape
 		pS->aRampVx[i] = p->asRampVx[i];
 		pS->aRampVy[i] = p->asRampVy[i];
 	}
+	pS->dwOff = p->dwPartsOff;		/* 使わない部品（範囲外・この盤に無い部品のビットは Clamp が落とす） */
 	pS->Clamp ();
 }
 /* 盤の形を INFO・INFOSAVE に書く */
@@ -90,6 +91,7 @@ template<class T> static inline void PinballInfoFromShape(T *p, const PinballSha
 		p->asRampVx[i] = (short)S.aRampVx[i];
 		p->asRampVy[i] = (short)S.aRampVy[i];
 	}
+	p->dwPartsOff = S.dwOff;
 }
 
 /* 既定値に戻す（新しく作る時・管理者ウィンドウで種別をピンボールにした時） */
@@ -221,6 +223,86 @@ template<class T> static inline void PinballInfoToConfig(const T *p, PinballConf
 	pCfg->nScoreTarget	= p->wScoreTarget;
 	pCfg->nScoreBonus	= p->wScoreBonus;
 	pCfg->Clamp ();
+}
+
+/* 通信の盤の形（CMDPARA_PINBALLSHAPE。T は同じ項目名の構造体）に書く（byVersion・byArt は呼ぶ側が入れる）。サーバーとテストが同じものを使う */
+template<class T> static inline void PinballShapeToWire(const PinballShape &S, T *pSh)
+{
+	int i;
+
+	pSh->wGravity	= (unsigned short)S.nGravity;		pSh->wEWall		= (unsigned short)S.nEWall;		pSh->wEArch		= (unsigned short)S.nEArch;
+	pSh->wETarget	= (unsigned short)S.nETarget;		pSh->wEBumper	= (unsigned short)S.nEBumper;	pSh->wEFlipper	= (unsigned short)S.nEFlipper;
+	pSh->wBumperKick = (unsigned short)S.nBumperKick;	pSh->wFlipPower	= (unsigned short)S.nFlipPower;	pSh->wLaunchPct	= (unsigned short)S.nLaunchPct;
+	pSh->wVMax		= (unsigned short)S.nVMax;
+	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+		pSh->awBumperX[i] = (unsigned short)S.aBumperX[i];
+		pSh->awBumperY[i] = (unsigned short)S.aBumperY[i];
+	}
+	for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
+		pSh->awTargetX1[i] = (unsigned short)S.aTargetX1[i];
+		pSh->awTargetX2[i] = (unsigned short)S.aTargetX2[i];
+		pSh->awTargetY[i] = (unsigned short)S.aTargetY[i];
+	}
+	for (i = 0; i < PB_SHAPE_AIMS; i ++) {
+		pSh->awAimX1[i] = (unsigned short)S.aAimX1[i];
+		pSh->awAimX2[i] = (unsigned short)S.aAimX2[i];
+		pSh->awAimY[i] = (unsigned short)S.aAimY[i];
+	}
+	for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
+		pSh->awRampX1[i] = (unsigned short)S.aRampX1[i];
+		pSh->awRampX2[i] = (unsigned short)S.aRampX2[i];
+		pSh->awRampY[i] = (unsigned short)S.aRampY[i];
+		pSh->awRampOx[i] = (unsigned short)S.aRampOx[i];
+		pSh->awRampOy[i] = (unsigned short)S.aRampOy[i];
+		pSh->asRampVx[i] = (short)S.aRampVx[i];
+		pSh->asRampVy[i] = (short)S.aRampVy[i];
+	}
+	pSh->dwOff = S.dwOff;
+}
+/* 通信の盤の形から PinballShape にする。*pS は先に SetDefault しておく（届いた大きさに無い項目は既定のまま）。
+   dwShapeSize は届いた形の大きさ、dwAimSize・dwRampSize・dwFullSize は PINBALLSHAPE_AIM_SIZE・PINBALLSHAPE_RAMP_SIZE・sizeof (CMDPARA_PINBALLSHAPE)。
+   狙い的は dwAimSize 以上、ランプは dwRampSize 以上、使わない部品は dwFullSize 以上の時だけ読む（古いサーバーの形には無い）。範囲には丸めない（呼ぶ側が Clamp する） */
+template<class T> static inline void PinballShapeFromWire(const T &Sh, unsigned int dwShapeSize, unsigned int dwAimSize, unsigned int dwRampSize, unsigned int dwFullSize, PinballShape *pS)
+{
+	int i;
+
+	pS->nGravity = Sh.wGravity;		pS->nEWall = Sh.wEWall;		pS->nEArch = Sh.wEArch;
+	pS->nETarget = Sh.wETarget;		pS->nEBumper = Sh.wEBumper;	pS->nEFlipper = Sh.wEFlipper;
+	pS->nBumperKick = Sh.wBumperKick;	pS->nFlipPower = Sh.wFlipPower;	pS->nLaunchPct = Sh.wLaunchPct;
+	pS->nVMax = Sh.wVMax;
+	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+		pS->aBumperX[i] = Sh.awBumperX[i];
+		pS->aBumperY[i] = Sh.awBumperY[i];
+	}
+	for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
+		pS->aTargetX1[i] = Sh.awTargetX1[i];
+		pS->aTargetX2[i] = Sh.awTargetX2[i];
+		pS->aTargetY[i] = Sh.awTargetY[i];
+	}
+	/* 狙い的（古いサーバーの形には付いていない。その時は既定の位置のまま） */
+	if (dwShapeSize >= dwAimSize) {
+		for (i = 0; i < PB_SHAPE_AIMS; i ++) {
+			pS->aAimX1[i] = Sh.awAimX1[i];
+			pS->aAimX2[i] = Sh.awAimX2[i];
+			pS->aAimY[i] = Sh.awAimY[i];
+		}
+	}
+	/* ランプ（狙い的までのサーバーの形には付いていない。その時は既定の値のまま） */
+	if (dwShapeSize >= dwRampSize) {
+		for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
+			pS->aRampX1[i] = Sh.awRampX1[i];
+			pS->aRampX2[i] = Sh.awRampX2[i];
+			pS->aRampY[i] = Sh.awRampY[i];
+			pS->aRampOx[i] = Sh.awRampOx[i];
+			pS->aRampOy[i] = Sh.awRampOy[i];
+			pS->aRampVx[i] = Sh.asRampVx[i];
+			pS->aRampVy[i] = Sh.asRampVy[i];
+		}
+	}
+	/* 使わない部品（ランプまでのサーバーの形には付いていない。その時は 0＝全部使う） */
+	if (dwShapeSize >= dwFullSize) {
+		pS->dwOff = Sh.dwOff;
+	}
 }
 
 /* 盤の形が既定と同じか（同じなら通信で盤の形を付けない。既定のままの台は今までと同じ大きさのパケット） */

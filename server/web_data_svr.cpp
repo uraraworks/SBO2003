@@ -2426,6 +2426,7 @@ static const DATAFIELD s_aFieldSgPinball[] = {
 	FLDA(SUBGAME_PINBALLINFO, awRampOy,		"ランプの出口のy",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。出口の盤の上端からのドット。20〜388。既定 [250,250]。狙い的（既定 y=224）の少し下"),
 	FLDA(SUBGAME_PINBALLINFO, asRampVx,		"ランプの出口の横の速さ",	FT_S16ARR, short, 0, "2 個（必ず全部指定。省くと 0）。出口から出る球の横の速さ（1/120 秒あたりの 1/256 ドット。右向きが正）。-900〜900 に丸める。既定 [60,-60]（わずかに盤の真ん中向き）"),
 	FLDA(SUBGAME_PINBALLINFO, asRampVy,		"ランプの出口の縦の速さ",	FT_S16ARR, short, 0, "2 個（必ず全部指定。省くと 0＝出口で落ちる）。出口から出る球の縦の速さ（負が上向き）。-900〜900 に丸める。既定 [-420,-420]（約 69 ドット上がる。真上の狙い的に当たる）"),
+	FLD (SUBGAME_PINBALLINFO, dwPartsOff,	"使わない部品",			FT_U32, 0, "使わない部品のビットマスク（0〜524287。省くと既定の 0＝全部使う。使わない部品は判定せず、盤にも描かない）。bit 0〜8=バンパー 0〜8（8=フリッパーの上の真ん中）・bit 9〜14=ターゲット 0〜5・bit 15〜16=狙い的 0〜1・bit 17〜18=ランプ 0〜1（1 を立てた部品が使わない）。19 ビット目以降は断られる。盤が低い設定（PB_H）で存在しない部品のビットは無視する。ターゲット全部のボーナスは、使わないターゲットを除いた全部で判定する（使うターゲットが 0 個ならボーナスなし）。「シンプルな台」（バンパー 8・狙い的 2 つ・ランプ 2 つを使わない）は (1<<8)|(3<<15)|(3<<17)＝491776。物理の版は変わらない（0 なら今までと完全に同じ）。保存の版 7"),
 	FLD (SUBGAME_PINBALLINFO, byBoardCount,	"選べる盤の件数",		FT_U8, 0, "0〜8。0=今まで通り（メニューなし・この台自身の形・絵で始まる）。1=その盤の形・絵で始まる（メニューなし）。2 以上=座る時（コインを使う時・無料なら S キー）に盤のメニューが出て、選んだ盤の形・物理・絵でその 1 ゲームを始める（球数・得点・コイン・盤の位置などはこの台のまま）。メニューは「はい・いいえ」を順に聞く形（いいえで次の盤。最後でいいえなら座らない）。件数ぶんの awBoardInfo と szBoardName1〜8 を指定する"),
 	FLDA(SUBGAME_PINBALLINFO, awBoardInfo,	"盤の設定のサブゲーム情報の番号",	FT_U16ARR, WORD, 0, "8 個（必ず全部指定。使わない欄は 0）。盤の形・物理・絵が入っている subGame の番号（byType 6 のもの。この台自身の番号も可）。byBoardCount 件ぶんは、ピンボールの subGame の番号であること。同じ盤を選んだ 2 人（ペアの台）だけが乱入・対戦できる"),
 	{ "szBoardName1", "盤1の名前", FT_STR, offsetof(SUBGAME_PINBALLINFO, aszBoardName) + 0 * PINBALLINFO_BOARDNAME, PINBALLINFO_BOARDNAME, 0, "メニューに出す名前。全角 8 文字ほど（UTF-8 で最大 31 バイト）。空なら「盤1」" },
@@ -5111,6 +5112,11 @@ static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, int nSelf, std::str
 	}
 	if (p->byArt > PBI_ART_MAX) {
 		strErr = "detail.byArt は 0〜" + JsonNum(PBI_ART_MAX) + " にしてください";
+		return false;
+	}
+	/* 使わない部品のビット：19 ビット（PB_OFF_BITS）の範囲の外は断る（この盤に存在しない部品のビットは無視するだけ） */
+	if (p->dwPartsOff >> PB_OFF_BITS) {
+		strErr = "detail.dwPartsOff は 0〜" + JsonNum((1LL << PB_OFF_BITS) - 1) + " にしてください（bit 0〜8=バンパー・bit 9〜14=ターゲット・bit 15〜16=狙い的・bit 17〜18=ランプ）";
 		return false;
 	}
 	/* 盤の形（物理・配置）。範囲に丸めた値と違えば範囲外 */
