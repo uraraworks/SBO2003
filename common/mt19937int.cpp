@@ -88,6 +88,28 @@ lsgenrand(unsigned long seed_array[])
     mti=N;
 }
 
+/* 乱数の状態の退避・戻し（サッカーの「試せるページ」が、ゲームの乱数を使わせずに済ませるため。
+   pMt は N（624）個、*pnMti は mti。戻すと、退避した時点の続きから同じ列が出る） */
+void
+genrand_get_state(unsigned long *pMt, int *pnMti)
+{
+    int i;
+
+    for (i=0;i<N;i++)
+        pMt[i] = mt[i];
+    *pnMti = mti;
+}
+
+void
+genrand_set_state(const unsigned long *pMt, int nMti)
+{
+    int i;
+
+    for (i=0;i<N;i++)
+        mt[i] = pMt[i];
+    mti = nMti;
+}
+
 long 
 genrand()
 {

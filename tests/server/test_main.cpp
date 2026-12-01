@@ -76,8 +76,9 @@
 /* 固定の時刻																 */
 /* ------------------------------------------------------------------------- */
 static DWORD s_dwFakeNow = 1000000;
-extern "C" DWORD __wrap__Z11timeGetTimev(void)		{ return s_dwFakeNow; }
-extern "C" DWORD __wrap__Z12GetTickCountv(void)		{ return s_dwFakeNow; }
+/* 試せるページ（SoccerSimRun）が時計を上書きしている間は、その時刻を返す（上書きがなければ従来どおり偽の時計） */
+extern "C" DWORD __wrap__Z11timeGetTimev(void)		{ DWORD d; return W32GetTimeOverride(&d) ? d : s_dwFakeNow; }
+extern "C" DWORD __wrap__Z12GetTickCountv(void)		{ DWORD d; return W32GetTimeOverride(&d) ? d : s_dwFakeNow; }
 
 /* ------------------------------------------------------------------------- */
 /* mock_net.js との連絡														 */
@@ -3625,6 +3626,179 @@ static void TestSoccerNew(void);
 static void TestSoccerBoard(void);
 static void TestSoccerFlow(void);
 
+
+/* ===== 試せるページ（SoccerSimRun：偽のコートで素早く進めて記録を返す） ===== */
+extern void genrand_get_state(unsigned long *pMt, int *pnMti);
+
+/* JSON 文字列の中に入れる文字列にする（改行・引用符・バックスラッシュ） */
+static std::string TestSimEsc(const char *psz)
+{
+	std::string str;
+	for (; *psz; psz ++) {
+		if (*psz == '\n') str += "\\n";
+		else if (*psz == '"' || *psz == '\\') { str += '\\'; str += *psz; }
+		else str += *psz;
+	}
+	return str;
+}
+
+/* 本番の側の状態（試せるページが何も変えないことの確認用） */
+struct TestSimSnap {
+	int nChar, nMap, nState, nScoreL, nScoreR;
+	DWORD dwTime, dwNow;
+	int anReturn[3], anBoard[3];
+	DWORD dwStartReception;
+	std::string strTalk;
+	unsigned long aMt[624];
+	int nMti;
+	TestSimSnap() : nChar(0), nMap(0), nState(0), nScoreL(0), nScoreR(0), dwTime(0), dwNow(0), dwStartReception(0), nMti(0) {}
+};
+static void TestSimTake(TestSimSnap &S)
+{
+	S.nChar = g_aCharInfo.GetSize();
+	S.nMap = g_aMapInfo.GetSize();
+	S.nState = SoccerMatchGetState();
+	S.nScoreL = SoccerMatchGetScore(0);
+	S.nScoreR = SoccerMatchGetScore(1);
+	S.dwTime = g_dwTime;
+	S.dwNow = timeGetTime();
+	for (int i = 0; i < 3; i ++) { S.anReturn[i] = SoccerMatchGetReturnCount(i); S.anBoard[i] = SoccerMatchGetBoardCount(i); }
+	genrand_get_state(S.aMt, &S.nMti);
+}
+static bool TestSimSame(const TestSimSnap &A, const TestSimSnap &B)
+{
+	if (A.nChar != B.nChar || A.nMap != B.nMap || A.nState != B.nState || A.nScoreL != B.nScoreL || A.nScoreR != B.nScoreR) return false;
+	if (A.dwTime != B.dwTime || A.dwNow != B.dwNow || A.nMti != B.nMti) return false;
+	for (int i = 0; i < 3; i ++) if (A.anReturn[i] != B.anReturn[i] || A.anBoard[i] != B.anBoard[i]) return false;
+	return memcmp(A.aMt, B.aMt, sizeof(A.aMt)) == 0;
+}
+
+static std::string TestSimReq(const char *pszL, const char *pszR, int nSeed)
+{
+	return std::string("{\"left\":") + pszL + ",\"right\":" + pszR + ",\"seed\":" + std::to_string(nSeed) + "}";
+}
+
+static void TestSoccerSim(void)
+{
+	printf("== SOCCER SIM ==\n");
+	TestSoccerRealEnv R;
+	TestSoccerRealBegin(R, 34, 61);
+	const char *pszBase1 = "{\"kind\":\"base\",\"id\":1}";
+	const char *pszBase2 = "{\"kind\":\"base\",\"id\":2}";
+
+	/* ① 同じ seed なら同じ記録・違う seed なら違う記録。実行の前後で本番の状態が変わらない（本番の試合の最中でも） */
+	TestSimSnap S0, S1, S2;
+	TestSimTake(S0);
+	clock_t tClk = clock();
+	std::string strA = SoccerSimRunJson(TestSimReq(pszBase1, pszBase2, 7).c_str());
+	if (getenv("SOCCER_SIM_TIME")) fprintf(stderr, "sim time %d ms size %d\n", (int)((clock() - tClk) * 1000 / CLOCKS_PER_SEC), (int)strA.size());
+	TestSimTake(S1);
+	std::string strB = SoccerSimRunJson(TestSimReq(pszBase1, pszBase2, 7).c_str());
+	std::string strC = SoccerSimRunJson(TestSimReq(pszBase1, pszBase2, 8).c_str());
+	TestSimTake(S2);
+	bool bOk = strA.find("\"frames\":[[") != std::string::npos && strA.find("\"finished\":true") != std::string::npos;
+	size_t nPos = strA.find("\"score\":");
+	printf("sim run ok=%d finished=%d score=%s arrays=%d events=%d\n", bOk, strA.find("\"finished\":true") != std::string::npos,
+		nPos != std::string::npos ? strA.substr(nPos + 8, strA.find(']', nPos) - nPos - 7).c_str() : "-",
+		(int)std::count(strA.begin(), strA.end(), '['), strA.find("\"events\":[]") == std::string::npos);
+	printf("sim determinism same=%d other-seed-differs=%d\n", strA == strB, strA != strC);
+	printf("sim untouched idle=%d chars=%d maps=%d\n", TestSimSame(S0, S1) && TestSimSame(S1, S2), S2.nChar == S0.nChar, S2.nMap == S0.nMap);
+	if (!bOk || strA != strB || strA == strC || !TestSimSame(S0, S2)) abort();
+
+	/* ② 本番の試合の最中に走らせても、本番の試合は進まず・壊れず、終わったあとも続きができる */
+	{
+		SoccerTeam Def0 = SoccerTeamDefault(0), Def1 = SoccerTeamDefault(1);
+		TestSoccerAddHuman(R.E, 46, 70);
+		int r = SoccerMatchStart(Def0, Def1);
+		for (int i = 0; i < 40; i ++) TestSoccerTick(500);
+		TestSimSnap L0, L1;
+		TestSimTake(L0);
+		std::string strLive = SoccerSimRunJson(TestSimReq(pszBase1, pszBase2, 7).c_str());
+		TestSimTake(L1);
+		int nSame = TestSimSame(L0, L1), nSameRec = strLive == strA;
+		for (int i = 0; i < 20; i ++) TestSoccerTick(500);
+		printf("sim during-match start=%d state-before=%d same=%d record-same-as-idle=%d state-after-ticks=%d\n", r, L0.nState, nSame, nSameRec, SoccerMatchGetState());
+		if (r != 0 || !nSame || !nSameRec || SoccerMatchGetState() == SOCCERSTATE_IDLE) abort();
+		SoccerMatchAbort();
+		for (int i = 0; i < 600 && SoccerMatchGetState() != SOCCERSTATE_IDLE; i ++) TestSoccerTick(500);
+	}
+
+	/* ③ 時間の上限：simMaxSec=60 なら試合時間が長くても 60 秒で終える（capped）。確かめたら既定へ戻す */
+	{
+		TestSoccerTuneSet("\"timeSec\":300,\"simMaxSec\":60", NULL);
+		std::string str = SoccerSimRunJson(TestSimReq(pszBase1, pszBase2, 3).c_str());
+		bool bCap = str.find("\"capped\":true") != std::string::npos, bLim = str.find("\"limitSec\":60") != std::string::npos, bFin = str.find("\"finished\":true") != std::string::npos;
+		TestSoccerTuneSet("\"timeSec\":300,\"simMaxSec\":1800", NULL);
+		clock_t tLong = clock();
+		std::string strLong = SoccerSimRunJson(TestSimReq(pszBase1, pszBase2, 3).c_str());
+		if (getenv("SOCCER_SIM_TIME")) fprintf(stderr, "sim long time %d ms size %d\n", (int)((clock() - tLong) * 1000 / CLOCKS_PER_SEC), (int)strLong.size());
+		bool bNoCap = strLong.find("\"capped\":false") != std::string::npos, bLim300 = strLong.find("\"limitSec\":300") != std::string::npos;
+		TestSoccerTuneClear(NULL);
+		printf("sim cap capped=%d limit60=%d finished=%d long-not-capped=%d limit300=%d\n", bCap, bLim, bFin, bNoCap, bLim300);
+		if (!bCap || !bLim || !bFin || !bNoCap || !bLim300) abort();
+	}
+
+	/* ④ 同じ作戦を両方に置ける（同じ名前・同じ表）。選手は 6 人・ボールがあって記録が取れる */
+	{
+		std::string str = SoccerSimRunJson(TestSimReq(pszBase1, pszBase1, 5).c_str());
+		bool bOk2 = str.find("\"frames\":[[") != std::string::npos && str.find("\"finished\":true") != std::string::npos;
+		size_t a = str.find("\"players\":[");
+		int nPl = 0;
+		if (a != std::string::npos) {
+			size_t b = str.find(']', a);
+			nPl = (int)std::count(str.begin() + a, str.begin() + b, ',') + 1;		/* 名前は文字列の配列（名前に , は入らない） */
+		}
+		printf("sim same-sheet ok=%d players=%d\n", bOk2, nPl);
+		if (!bOk2 || nPl != 6) abort();
+	}
+
+	/* ⑤ 指示書のスクリプトを直接渡せる／書き間違いは行・桁・理由で返る（試合は始めない） */
+	{
+		std::string strGood = std::string(TEST_SCRIPT_HEAD) + "ルール r\n  いつでも\n    a は 待つ\n";
+		std::string strLeft = std::string("{\"kind\":\"script\",\"name\":\"ためし\",\"script\":\"") + TestSimEsc(strGood.c_str()) + "\"}";
+		std::string str = SoccerSimRunJson(TestSimReq(strLeft.c_str(), pszBase2, 2).c_str());
+		bool bScript = str.find("\"frames\":[[") != std::string::npos && str.find("ためし") != std::string::npos;
+		std::string strBad = std::string("{\"kind\":\"script\",\"script\":\"") + TestSimEsc((std::string(TEST_SCRIPT_HEAD) + "ルール r\n  いつでも\n    a は とぶ\n").c_str()) + "\"}";
+		TestSimSnap B0, B1;
+		TestSimTake(B0);
+		std::string strErr = SoccerSimRunJson(TestSimReq(strBad.c_str(), pszBase2, 2).c_str());
+		TestSimTake(B1);
+		bool bErr = strErr.find("\"ok\":false") != std::string::npos && strErr.find("\"line\":") != std::string::npos && strErr.find("\"reason\":") != std::string::npos;
+		std::string strNone = SoccerSimRunJson(TestSimReq("{\"kind\":\"base\",\"name\":\"ない作戦\"}", pszBase2, 2).c_str());
+		std::string strBadSeed = SoccerSimRunJson("{\"left\":{\"kind\":\"base\",\"id\":1},\"right\":{\"kind\":\"base\",\"id\":1},\"seed\":-1}");
+		std::string strGarbage = SoccerSimRunJson("{");
+		bool bNone = strNone.find("\"ok\":false") != std::string::npos, bSeed = strBadSeed.find("\"ok\":false") != std::string::npos, bGar = strGarbage.find("\"ok\":false") != std::string::npos;
+		printf("sim script ok=%d error=%d untouched=%d no-base=%d bad-seed=%d garbage=%d\n", bScript, bErr, TestSimSame(B0, B1), bNone, bSeed, bGar);
+		if (!bScript || !bErr || !TestSimSame(B0, B1) || !bNone || !bSeed || !bGar) abort();
+	}
+
+	/* ⑥ 点が入らない試合（両方とも待つだけ）：本番と同じ安全装置（仕切り直しが続いたら打ち切る）で強制的に終わり、記録に forced が残る。
+	      上限（コマ数・時間）の中に収まり、途中の切り捨て（truncated）にはならない */
+	{
+		std::string strWait = std::string(TEST_SCRIPT_HEAD) + "ルール r\n  いつでも\n    a は 待つ\n    b は 待つ\n    c は 待つ\n";
+		std::string strSide = std::string("{\"kind\":\"script\",\"name\":\"まつ\",\"script\":\"") + TestSimEsc(strWait.c_str()) + "\"}";
+		clock_t tW = clock();
+		std::string str = SoccerSimRunJson(TestSimReq(strSide.c_str(), strSide.c_str(), 9).c_str());
+		if (getenv("SOCCER_SIM_TIME")) fprintf(stderr, "sim wait-only time %d ms size %d\n", (int)((clock() - tW) * 1000 / CLOCKS_PER_SEC), (int)str.size());
+		bool bForced = str.find("\"forced\":2") != std::string::npos, bNoTr = str.find("\"truncated\":false") != std::string::npos, bNoFin = str.find("\"finished\":false") != std::string::npos;
+		bool bRestart = str.find("\"kind\":\"restart\"") != std::string::npos, bFEv = str.find("\"kind\":\"forced\"") != std::string::npos;
+		printf("sim wait-only forced=%d truncated=%d finished=%d restart-event=%d forced-event=%d size-ok=%d\n", bForced, !bNoTr, !bNoFin, bRestart, bFEv, str.size() < 2000000);
+		if (!bForced || !bNoTr || !bNoFin || !bRestart || !bFEv || str.size() >= 2000000) abort();
+	}
+
+	/* ⑦ 基本の作戦の一覧 */
+	{
+		std::string strList = SoccerSimBaseListJson();
+		printf("sim bases json=%d count=%d\n", strList.find("\"name\"") != std::string::npos, (int)std::count(strList.begin(), strList.end(), '{'));
+	}
+
+	if (getenv("SOCCER_SIM_DUMP")) {
+		FILE *fp = fopen(getenv("SOCCER_SIM_DUMP"), "wb");
+		if (fp) { fwrite(strA.data(), 1, strA.size(), fp); fclose(fp); }
+	}
+	TestSoccerRealEnd(R);
+}
+
 static void TestSoccerReal(void)
 {
 	printf("== SOCCER REAL MAP ==\n");
@@ -3655,6 +3829,7 @@ static void TestSoccerReal(void)
 	}
 	TestSoccerNew();
 	TestSoccerBoard();
+	TestSoccerSim();
 	s_dwFakeNow = dwNowBack;
 	g_dwTime = dwTimeBack;
 	g_nProcChar = nProcCharBack;

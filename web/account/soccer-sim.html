@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>試合で試す｜スクラップブックオンライン</title>
+<!--
+	サッカーの試せるページ（/soccer-sim）。
+	・左右の作戦（基本の作戦・自分の指示書・みんなの公開指示書・貼り付けたスクリプト）を選んで「試合を始める」と、サーバーが本番とは別の
+	  作り物のコートで試合を最後まで素早く進めて、その記録（250ms ごとの位置・向き・得点・出来事）を返す。ここはそれを再生して見るだけ
+	  （再生・一時停止・倍速・シークバー・出来事の一覧・試合後の数字）。本番の試合・選手・ボールには何も触らない
+	・ゲームの中では、受付の「指示書登録」のポップアップ（iframe。?popup=1）の中から開く。指示書の編集画面の「この指示書で試す」からも開ける。単独のタブでも開ける
+	・本人確認は、ゲームにログインした時にこの端末へ覚えた端末トークン（localStorage の sbo_device_token。soccer-sheet と同じ）
+	・API は server/node/sbosvr_soccer_sheet.js の /api/soccer/sim/*（1 分に 5 回まで）。記録の形は docs/soccer.md の「試せるページ（シミュレーション）」
+	・画面の動きは soccer-sim.js
+-->
+<style>
+	:root {
+		--bg: #1d1f24;
+		--fg: #e8e8e8;
+		--sub: #9aa0a6;
+		--panel: #272b33;
+		--field: #0f1217;
+		--border: #3a404a;
+		--accent: #f0b84a;
+		--accent-ink: #1d1f24;
+		--ok: #8fe07a;
+		--ng: #ff9b8a;
+		--ng-bg: #3a2420;
+		--team0: #e5534b;
+		--team1: #4c8dff;
+	}
+	* {
+		box-sizing: border-box;
+	}
+	[hidden] {
+		display: none !important;
+	}
+	html, body {
+		margin: 0;
+		padding: 0;
+		background: var(--bg);
+		color: var(--fg);
+		font: 14px/1.6 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;
+		-webkit-text-size-adjust: 100%;
+	}
+	body {
+		min-height: 100vh;
+	}
+	header {
+		position: sticky;
+		top: 0;
+		z-index: 5;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 8px 16px;
+		background: #14161a;
+		border-bottom: 1px solid var(--border);
+	}
+	header h1 {
+		margin: 0;
+		font-size: 16px;
+	}
+	header .nav {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+	header a, #close {
+		background: none;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		color: var(--fg);
+		font: inherit;
+		padding: 4px 12px;
+		cursor: pointer;
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	#close {
+		display: none;
+	}
+	body.popup #close {
+		display: inline-block;
+	}
+	main {
+		max-width: 860px;
+		margin: 0 auto;
+		padding: 12px 16px 40px;
+	}
+	.lead {
+		margin: 0 0 12px;
+		color: var(--sub);
+		font-size: 13px;
+	}
+	.sides {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 10px;
+	}
+	.side {
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-top: 4px solid var(--border);
+		border-radius: 10px;
+		padding: 8px 12px 10px;
+		min-width: 0;
+	}
+	#side-0 {
+		border-top-color: var(--team0);
+	}
+	#side-1 {
+		border-top-color: var(--team1);
+	}
+	.side h2 {
+		margin: 0 0 4px;
+		font-size: 15px;
+	}
+	#side-0 h2 {
+		color: var(--team0);
+	}
+	#side-1 h2 {
+		color: var(--team1);
+	}
+	label.f {
+		display: block;
+		margin: 6px 0 2px;
+		font-size: 12px;
+		color: var(--sub);
+	}
+	input[type=text], input[type=number], textarea, select {
+		display: block;
+		width: 100%;
+		background: var(--field);
+		color: var(--fg);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		padding: 6px 8px;
+		font: 16px/1.4 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;	/* 16px 未満だと iPhone で拡大される */
+	}
+	textarea {
+		min-height: 150px;
+		resize: vertical;
+		white-space: pre;
+		overflow: auto;
+	}
+	.side .desc {
+		margin: 4px 0 0;
+		font-size: 12px;
+		color: var(--sub);
+		word-break: break-all;
+	}
+	.row {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+		align-items: center;
+		margin: 10px 0;
+	}
+	button.b {
+		background: var(--panel);
+		color: var(--fg);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		font: inherit;
+		padding: 8px 14px;
+		cursor: pointer;
+	}
+	button.b.main {
+		background: var(--accent);
+		color: var(--accent-ink);
+		border-color: var(--accent);
+		font-weight: bold;
+	}
+	button.b.small {
+		padding: 4px 10px;
+		font-size: 13px;
+	}
+	button.b.on {
+		background: var(--accent);
+		color: var(--accent-ink);
+		border-color: var(--accent);
+		font-weight: bold;
+	}
+	button.b:disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+	.seed {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13px;
+		color: var(--sub);
+	}
+	.seed input {
+		width: 9em;
+	}
+	.msg {
+		white-space: pre-wrap;
+		word-break: break-all;
+		padding: 8px 12px;
+		border-radius: 8px;
+		margin: 8px 0;
+		border: 1px solid var(--border);
+	}
+	.msg.ok {
+		color: var(--ok);
+	}
+	.msg.ng {
+		color: var(--ng);
+		background: var(--ng-bg);
+		border-color: #5a342e;
+	}
+	.msg.info {
+		color: var(--sub);
+	}
+	.scripterr .where {
+		font-weight: bold;
+	}
+	.scripterr pre.src {
+		margin: 6px 0 0;
+		padding: 6px 8px;
+		background: var(--field);
+		border-radius: 6px;
+		white-space: pre-wrap;
+		word-break: break-all;
+		color: var(--fg);
+	}
+	.scripterr pre.src .ln {
+		display: inline-block;
+		min-width: 3em;
+		color: var(--sub);
+		user-select: none;
+	}
+	.scripterr pre.src mark {
+		background: #a33a2c;
+		color: #fff;
+	}
+	#replay {
+		display: none;
+		margin-top: 14px;
+	}
+	#replay.on {
+		display: block;
+	}
+	.scorebar {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 12px;
+		font-size: 18px;
+		font-weight: bold;
+		flex-wrap: wrap;
+	}
+	.scorebar .t0 {
+		color: var(--team0);
+	}
+	.scorebar .t1 {
+		color: var(--team1);
+	}
+	.scorebar .num {
+		font-size: 26px;
+		min-width: 1.2em;
+		text-align: center;
+	}
+	.scorebar .st {
+		font-size: 12px;
+		font-weight: normal;
+		color: var(--sub);
+		border: 1px solid var(--border);
+		border-radius: 10px;
+		padding: 0 8px;
+	}
+	#banner {
+		min-height: 1.7em;
+		text-align: center;
+		color: var(--accent);
+		font-size: 14px;
+		word-break: break-all;
+	}
+	.courtwrap {
+		display: flex;
+		justify-content: center;
+		background: #14161a;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		overflow: hidden;
+	}
+	#court {
+		display: block;
+		width: 100%;
+		height: auto;
+	}
+	.legend {
+		display: flex;
+		gap: 4px 16px;
+		flex-wrap: wrap;
+		font-size: 12px;
+		color: var(--sub);
+		margin-top: 4px;
+	}
+	.legend .dot {
+		display: inline-block;
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		margin-right: 4px;
+	}
+	.controls {
+		display: flex;
+		gap: 6px;
+		align-items: center;
+		flex-wrap: wrap;
+		margin: 8px 0 0;
+	}
+	.controls .speeds {
+		display: flex;
+		gap: 4px;
+	}
+	#seek {
+		width: 100%;
+		margin: 6px 0 0;
+		accent-color: var(--accent);
+	}
+	#time {
+		font-variant-numeric: tabular-nums;
+		color: var(--sub);
+		font-size: 13px;
+	}
+	h3 {
+		margin: 16px 0 4px;
+		font-size: 15px;
+	}
+	ul#events {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		max-height: 180px;
+		overflow-y: auto;
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+	}
+	ul#events li {
+		display: flex;
+		gap: 10px;
+		padding: 4px 10px;
+		border-bottom: 1px solid var(--border);
+		cursor: pointer;
+		font-size: 13px;
+	}
+	ul#events li:last-child {
+		border-bottom: 0;
+	}
+	ul#events li .at {
+		color: var(--sub);
+		font-variant-numeric: tabular-nums;
+		flex: none;
+	}
+	ul#events li.cur {
+		background: #343a45;
+	}
+	ul#events li.ev-goal .tx {
+		color: var(--accent);
+		font-weight: bold;
+	}
+	table.stats {
+		width: 100%;
+		border-collapse: collapse;
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		font-size: 13px;
+	}
+	table.stats th, table.stats td {
+		padding: 4px 8px;
+		border-bottom: 1px solid var(--border);
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+	}
+	table.stats th:first-child, table.stats td:first-child {
+		text-align: left;
+	}
+	table.stats thead th.t0 {
+		color: var(--team0);
+	}
+	table.stats thead th.t1 {
+		color: var(--team1);
+	}
+	table.stats tr.sub td:first-child {
+		padding-left: 22px;
+		color: var(--sub);
+	}
+	.note {
+		margin: 4px 0 0;
+		font-size: 12px;
+		color: var(--sub);
+	}
+	.empty {
+		color: var(--sub);
+	}
+	@media (max-width: 600px) {
+		main {
+			padding: 10px 12px 40px;
+		}
+		.sides {
+			grid-template-columns: 1fr;
+		}
+		header {
+			padding: 8px 12px;
+		}
+		textarea {
+			min-height: 120px;
+		}
+		button.b {
+			padding: 8px 10px;
+		}
+	}
+</style>
+</head>
+<body>
+<header>
+	<h1>試合で試す</h1>
+	<div class="nav">
+		<a id="back" href="soccer-sheet.html">指示書の登録へ</a>
+		<button id="close" type="button">閉じる</button>
+	</div>
+</header>
+<main>
+	<p class="lead">左右の作戦を選んで「試合を始める」を押すと、本番とは別の作り物のコートで、試合を最後まで素早く進めて見せます（本番の試合・選手には何も届きません）。乱数の種が同じなら、同じ試合になります。</p>
+	<div id="form">
+		<div class="sides">
+			<section class="side" id="side-0">
+				<h2>左チーム（あか）</h2>
+				<label class="f" for="kind-0">作戦の選び方</label>
+				<select id="kind-0"></select>
+				<label class="f" for="item-0" id="item-label-0">作戦</label>
+				<select id="item-0"></select>
+				<p class="desc" id="desc-0"></p>
+				<div id="scriptbox-0" hidden>
+					<label class="f" for="sname-0">名前（省くと「試し」。スクリプトの「作戦」の行があればそれ）</label>
+					<input type="text" id="sname-0" maxlength="31" autocomplete="off">
+					<label class="f" for="script-0">スクリプト（書き方は docs/soccer-script.md。保存しなくても試せます）</label>
+					<textarea id="script-0" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
+				</div>
+			</section>
+			<section class="side" id="side-1">
+				<h2>右チーム（あお）</h2>
+				<label class="f" for="kind-1">作戦の選び方</label>
+				<select id="kind-1"></select>
+				<label class="f" for="item-1" id="item-label-1">作戦</label>
+				<select id="item-1"></select>
+				<p class="desc" id="desc-1"></p>
+				<div id="scriptbox-1" hidden>
+					<label class="f" for="sname-1">名前（省くと「試し」。スクリプトの「作戦」の行があればそれ）</label>
+					<input type="text" id="sname-1" maxlength="31" autocomplete="off">
+					<label class="f" for="script-1">スクリプト（書き方は docs/soccer-script.md。保存しなくても試せます）</label>
+					<textarea id="script-1" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
+				</div>
+			</section>
+		</div>
+		<div class="row">
+			<button class="b main" id="start" type="button">試合を始める</button>
+			<button class="b small" id="copy-left" type="button">右を左と同じにする</button>
+			<button class="b small" id="swap" type="button">左右を入れ替える</button>
+			<label class="seed" for="seed">乱数の種 <input type="number" id="seed" min="0" max="4294967295" step="1" placeholder="おまかせ" inputmode="numeric"></label>
+		</div>
+	</div>
+	<div id="msg" role="status"></div>
+	<section id="replay" aria-label="試合の再生">
+		<div class="scorebar">
+			<span class="t0" id="name-0">あか</span><span class="num t0" id="score-0">0</span>
+			<span>-</span>
+			<span class="num t1" id="score-1">0</span><span class="t1" id="name-1">あお</span>
+			<span class="st" id="state">待機</span>
+		</div>
+		<div id="banner" aria-live="polite"></div>
+		<div class="courtwrap"><canvas id="court" width="630" height="360"></canvas></div>
+		<div class="legend" id="legend"></div>
+		<div class="controls">
+			<button class="b main" id="play" type="button">一時停止</button>
+			<span class="speeds" id="speeds"></span>
+			<span id="time">0:00 / 0:00</span>
+		</div>
+		<input type="range" id="seek" min="0" max="0" value="0" step="1" aria-label="再生位置">
+		<h3>出来事</h3>
+		<ul id="events"></ul>
+		<h3>試合のあとの数字</h3>
+		<div id="stats"></div>
+	</section>
+</main>
+<script src="soccer-sim.js"></script>
+</body>
+</html>

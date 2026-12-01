@@ -63,7 +63,8 @@ const TuneDef s_aTuneDef[SOCCERTUNE_MAX] = {
 	{"scoreboardPushMs",	400,	200,	2000,	0},				/* 歩いて書き換える時の「押す」の間隔のミリ秒 */
 	{"scoreboardMaxSec",	30,		0,		120,	1},				/* 歩いて書き換える動きの上限の秒数（超えたら自動書き換えに退避。0=最初から自動）。保存は 1〜121 */
 	{"stepMs",				280,	200,	1000,	0},				/* 選手の 1 歩の間隔のミリ秒。クライアントは 1 マスを約 253ms（歩き始めを 27ms 先に進めるので 280−27）で歩き終えるので、280ms なら止まらず次の 1 歩になる（これより短いと、前の歩きの途中で次の位置が届いて飛ぶ） */
-	{"endReturnBall",		1,		0,		1,		1}				/* 試合が終わったあと、ボールが中央になければ、選手が押して中央へ戻してから退場するか（0=従来どおり退場の始まりでワープ・1=押し戻す。上限秒数は ballReturnSec）。保存は 1 or 2 */
+	{"endReturnBall",		1,		0,		1,		1},				/* 試合が終わったあと、ボールが中央になければ、選手が押して中央へ戻してから退場するか（0=従来どおり退場の始まりでワープ・1=押し戻す。上限秒数は ballReturnSec）。保存は 1 or 2 */
+	{"simMaxSec",			600,	60,		1800,	0}				/* 試せるページ（シミュレーション）で進める試合時間の上限の秒数。試合時間（rules の timeSec）がこれより長い試合は、この秒数で終える（実時間は使わず進めるので、サーバーを長く止めない上限） */
 };
 static_assert (sizeof (s_aTuneDef) / sizeof (s_aTuneDef[0]) == SOCCERTUNE_MAX, "調整値の表と SOCCERTUNE_* の数が合っていない");
 static_assert (SOCCERTUNE_MAX <= SOCCERCFG_TUNE_MAX, "調整値の保存の枠（SOCCERCFG_TUNE_MAX）が足りない。増やすと保存の形が変わる");
@@ -173,10 +174,22 @@ void InfoToCourt(const SUBGAME_SOCCERINFO *p, SOCCERCOURT &C, SOCCERENTRY &E)
 
 } /* namespace */
 
+/* 試せるページ（シミュレーション）の間だけ、コートのマップを作り物のマップへ差し替える（座標・ゴール・得点板の行は今のコートのまま） */
+static bool			s_bSimMap = false;
+static SOCCERCOURT	s_CourtSim;
+
+void SoccerConfigSimMap(BOOL bOn, DWORD dwMapID)
+{
+	Init ();
+	s_bSimMap = (bOn != FALSE);
+	s_CourtSim = s_Court;
+	s_CourtSim.dwMapID = dwMapID;
+}
+
 const SOCCERCOURT &SoccerGetCourt(void)
 {
 	Init ();
-	return s_Court;
+	return s_bSimMap ? s_CourtSim : s_Court;
 }
 
 const SOCCERENTRY &SoccerGetEntry(void)
@@ -972,7 +985,7 @@ BOOL ApplyRules(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 {
 	static const char *const apszKey[] = { "byWinScore", "timeSec", "noticeFive", "noticeOne",
 		"judgeMs", "enterSec", "lineupSec", "leaveSec", "stallSec", "stalemateSec", "stalemateRange", "stalemateRestartSec",
-		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", "ballReturnSec", "greetJitterMs", "kickoffWaitMs", "whistleWaitMs", "scoreboardMode", "scoreboardPushMs", "scoreboardMaxSec", "stepMs", "endReturnBall", NULL };
+		"yieldBeats", "restartMax", "matchExtraSec", "resetAfterSec", "hearRange", "helperMode", "helperLeaveSec", "ballReturnSec", "greetJitterMs", "kickoffWaitMs", "whistleWaitMs", "scoreboardMode", "scoreboardPushMs", "scoreboardMaxSec", "stepMs", "endReturnBall", "simMaxSec", NULL };
 	int k;
 	const JVal *p;
 	int n;
@@ -1907,4 +1920,184 @@ BOOL SoccerSheetIsOthersPrivate(const char *pszName, const char *pszAcc)
 		}
 	}
 	return FALSE;
+}
+
+/* ------------------------------------------------------------------------- */
+/* 試せるページ（シミュレーション）の入口										 */
+/* ------------------------------------------------------------------------- */
+
+namespace {
+
+#define SOCCERSIM_REQ_MAX	(262144)								/* 受け取る要求の大きさの上限（バイト。作戦表 2 つ＋スクリプトに十分） */
+
+/* 失敗の JSON */
+std::string SimErrJson(const std::string &strMsg, const char *pszSide, const SboScript::Error *pErr)
+{
+	JVal o = MakeObj ();
+
+	Add (o, "ok", MakeBool (false));
+	Add (o, "error", MakeStr (strMsg));
+	if (pszSide) {
+		Add (o, "side", MakeStr (pszSide));
+	}
+	if (pErr) {
+		Add (o, "line", MakeNum (pErr->nLine));
+		Add (o, "col", MakeNum (pErr->nCol));
+		Add (o, "reason", MakeStr (pErr->strReason));
+		Add (o, "hint", MakeStr (pErr->strHint));
+	}
+	std::string str;
+	DungeonGen::WriteJson (o, str);
+	return str;
+}
+
+/* 片側の指定（{kind, name?, id?, tactic?, script?}）を読む。だめなら FALSE で strOut に失敗の JSON */
+BOOL SimReadSide(const JVal *pSide, const char *pszSide, SoccerSimSide &Out, std::string &strOut)
+{
+	const JVal *pKind, *pName, *pID, *pTactic, *pScript;
+	std::string strKind, strName, strWhy;
+	const char *pszWord = (strcmp (pszSide, "left") == 0) ? "左" : "右";
+
+	if ((pSide == NULL) || (pSide->t != JVal::OBJ)) {
+		strOut = SimErrJson(std::string (pszWord) + "チームの作戦が指定されていません", pszSide, NULL);
+		return FALSE;
+	}
+	pKind = pSide->Get ("kind");
+	pName = pSide->Get ("name");
+	pID = pSide->Get ("id");
+	pTactic = pSide->Get ("tactic");
+	pScript = pSide->Get ("script");
+	strKind = (pKind && (pKind->t == JVal::STR)) ? pKind->s : "";
+	if (pName && (pName->t != JVal::STR)) {
+		strOut = SimErrJson(std::string (pszWord) + "チームの name は文字列で指定してください", pszSide, NULL);
+		return FALSE;
+	}
+	strName = pName ? pName->s : "";
+	if (strName.size () > (size_t)SOCCERCFG_NAME_MAX) {
+		strName.resize (SOCCERCFG_NAME_MAX);
+		while (!strName.empty () && (((unsigned char)strName[strName.size () - 1] & 0xC0) == 0x80)) {
+			strName.resize (strName.size () - 1);					/* 文字の途中で切らない */
+		}
+		if (!strName.empty () && ((unsigned char)strName[strName.size () - 1] >= 0xC0)) {
+			strName.resize (strName.size () - 1);
+		}
+	}
+	if (strKind == "base") {
+		const SOCCERTACTIC *pT = NULL;
+
+		if (pID && (pID->t == JVal::NUM)) {
+			pT = SoccerTacticGet ((int)pID->n);
+		} else if (!strName.empty ()) {
+			pT = SoccerTacticFindByName (strName.c_str ());
+		}
+		if (pT == NULL) {
+			strOut = SimErrJson(std::string (pszWord) + "チームの基本の作戦「" + strName + "」はありません", pszSide, NULL);
+			return FALSE;
+		}
+		Out.nKind = 0;
+		Out.nTacticID = pT->nID;
+		Out.strLabel = pT->strName;
+		return TRUE;
+	}
+	if (strKind == "tactic") {
+		JVal Tactic;
+		std::string strNormal;
+		SOCCERTACTIC T;
+
+		if ((pTactic == NULL) || (pTactic->t != JVal::OBJ)) {
+			strOut = SimErrJson(std::string (pszWord) + "チームの tactic（作戦表）はオブジェクトで指定してください", pszSide, NULL);
+			return FALSE;
+		}
+		if (strName.empty ()) {
+			strName = "無題";
+		}
+		if (!ReadSheetTactic (*pTactic, strName, NULL, T, strNormal, strWhy)) {
+			strOut = SimErrJson(std::string (pszWord) + "チームの作戦表が使えません：" + strWhy, pszSide, NULL);
+			return FALSE;
+		}
+		Out.nKind = 1;
+		Out.Tactic = T;
+		Out.strLabel = strName;
+		return TRUE;
+	}
+	if (strKind == "script") {
+		std::string strTactic, strNameOut, strDescOut;
+		SboScript::Error Err;
+		JVal Tactic;
+		SOCCERTACTIC T;
+		std::string strNormal;
+
+		if ((pScript == NULL) || (pScript->t != JVal::STR)) {
+			strOut = SimErrJson(std::string (pszWord) + "チームの script（スクリプト）は文字列で指定してください", pszSide, NULL);
+			return FALSE;
+		}
+		if (strName.empty ()) {
+			strName = "試し";
+		}
+		if (!SoccerScriptCompile (pScript->s.c_str (), strName.c_str (), "", strTactic, strNameOut, strDescOut, Err)) {
+			strOut = SimErrJson(std::string (pszWord) + "チームのスクリプト " + SboScript::FormatError (Err), pszSide, &Err);
+			return FALSE;
+		}
+		if (!DungeonGen::ParseJson (strTactic.c_str (), Tactic) || !ReadSheetTactic (Tactic, strNameOut, &strDescOut, T, strNormal, strWhy)) {
+			strOut = SimErrJson(std::string (pszWord) + "チームのスクリプトを作戦表にできませんでした：" + strWhy, pszSide, NULL);
+			return FALSE;
+		}
+		Out.nKind = 1;
+		Out.Tactic = T;
+		Out.strLabel = strNameOut;
+		return TRUE;
+	}
+	strOut = SimErrJson(std::string (pszWord) + "チームの kind は base・tactic・script のどれかで指定してください", pszSide, NULL);
+	return FALSE;
+}
+
+} /* namespace */
+
+std::string SoccerSimRunJson(const char *pszRequest)
+{
+	JVal v;
+	SoccerSimSide Side[2];
+	std::string strOut, strErr;
+	const JVal *pSeed;
+	DWORD dwSeed = 1;
+
+	if ((pszRequest == NULL) || (strlen (pszRequest) > (size_t)SOCCERSIM_REQ_MAX) || !DungeonGen::ParseJson (pszRequest, v) || (v.t != JVal::OBJ)) {
+		return SimErrJson ("試合の指定が JSON として読めないか、大きすぎます", NULL, NULL);
+	}
+	if (!SimReadSide (v.Get ("left"), "left", Side[0], strOut) || !SimReadSide (v.Get ("right"), "right", Side[1], strOut)) {
+		return strOut;
+	}
+	pSeed = v.Get ("seed");
+	if (pSeed) {
+		if ((pSeed->t != JVal::NUM) || (pSeed->n < 0) || (pSeed->n > 4294967295.0) || (pSeed->n != floor (pSeed->n))) {
+			return SimErrJson ("seed は 0〜4294967295 の整数で指定してください", NULL, NULL);
+		}
+		dwSeed = (DWORD)pSeed->n;
+	}
+	if (!SoccerSimRun (Side[0], Side[1], dwSeed, strOut, strErr)) {
+		return SimErrJson (strErr, NULL, NULL);
+	}
+	return strOut;
+}
+
+std::string SoccerSimBaseListJson(void)
+{
+	JVal a = MakeArr ();
+	int i, nCount = SoccerTacticCount ();
+	std::string str;
+
+	for (i = 0; i < nCount; i ++) {
+		const SOCCERTACTIC *pT = SoccerTacticAt (i);
+		JVal o = MakeObj ();
+
+		if (pT == NULL) {
+			continue;
+		}
+		Add (o, "id", MakeNum (pT->nID));
+		Add (o, "name", MakeStr (pT->strName));
+		Add (o, "desc", MakeStr (pT->strDesc));
+		a.a.push_back (o);
+	}
+	DungeonGen::WriteJson (a, str);
+	return str;
 }

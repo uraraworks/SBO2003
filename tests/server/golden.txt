@@ -677,6 +677,16 @@ board reception team0-npc=0 at-goal=2 final=1 seq=[3,4,5,0,1] pushes=5 walked=1 
 board finish at-goal=0 state=7 board=1,0 busy=0 walked=0
 board finish leave state=0 board=0,0
 board abort mid-walk away=1 state=0 board=0,0 (before-abort=0) reception=34,61 busy=0
+== SOCCER SIM ==
+sim run ok=1 finished=1 score=[1,5] arrays=289 events=1
+sim determinism same=1 other-seed-differs=1
+sim untouched idle=1 chars=1 maps=1
+sim during-match start=0 state-before=11 same=1 record-same-as-idle=1 state-after-ticks=3
+sim cap capped=1 limit60=1 finished=1 long-not-capped=1 limit300=1
+sim same-sheet ok=1 players=6
+sim script ok=1 error=1 untouched=1 no-base=1 bad-seed=1 garbage=1
+sim wait-only forced=1 truncated=0 finished=0 restart-event=1 forced-event=1 size-ok=1
+sim bases json=1 count=2
 == SOCCER END (ball is pushed back to the center before the players leave) ==
 end goal kind=0 ball-at-finish=42,65 finish-ms=3010 endreturn-ms=6010 home-ms=7500 leave-ms=7510 idle-ms=16490 ball-moves=5 unpushed=0 jump=0 warp-with-players=0 players-at-home=6 leave-before-home=0 pushed=1 warp=0 roll=0 player-jump=0 idle=1 ball-home=1 players-left=0
 end goal kind=1 ball-at-finish=32,65 finish-ms=3010 endreturn-ms=6010 home-ms=7220 leave-ms=7230 idle-ms=15650 ball-moves=5 unpushed=0 jump=0 warp-with-players=0 players-at-home=6 leave-before-home=0 pushed=1 warp=0 roll=0 player-jump=0 idle=1 ball-home=1 players-left=0

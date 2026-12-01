@@ -56,7 +56,8 @@ enum {
 	SOCCERTUNE_SCOREBOARD_PUSH_MS,								/* scoreboardPushMs：歩いて書き換える時の「押す」の間隔（ミリ秒。既定 400） */
 	SOCCERTUNE_SCOREBOARD_MAX_SEC,								/* scoreboardMaxSec：歩いて書き換える動きの上限の秒数（超えたら従来の自動書き換えに退避。0=最初から自動。既定 30） */
 	SOCCERTUNE_STEP_MS,											/* stepMs：選手の 1 歩の間隔（ミリ秒。選手ごとに前の 1 歩から数える。クライアントが 1 マスを歩ききる約 280ms に合わせる。既定 280） */
-	SOCCERTUNE_END_RETURN_BALL,									/* endReturnBall：試合が終わったあと、ボールが中央になければ、選手が押して中央へ戻してから退場するか（0=従来どおり退場の始まりでワープ・1=押し戻す。既定 1。上限は ballReturnSec。調整値の枠 SOCCERCFG_TUNE_MAX の最後の 1 つ） */
+	SOCCERTUNE_END_RETURN_BALL,									/* endReturnBall：試合が終わったあと、ボールが中央になければ、選手が押して中央へ戻してから退場するか（0=従来どおり退場の始まりでワープ・1=押し戻す。既定 1。上限は ballReturnSec） */
+	SOCCERTUNE_SIM_MAX_SEC,										/* simMaxSec：試せるページ（シミュレーション）で進める試合時間の上限の秒数（試合時間がこれより長くても、この秒数で打ち切る。既定 600。調整値の枠 SOCCERCFG_TUNE_MAX の最後の 1 つ） */
 	SOCCERTUNE_MAX
 };
 extern DWORD SoccerConfigTune(int nIndex);																			/* 調整値の今の値（範囲外の番号は 0） */
@@ -72,6 +73,7 @@ extern void SoccerConfigRefresh(void);																			/* 実行側へ反映�
 extern int  SoccerConfigGetTeamCount(void);																		/* 設定のチームの数（0 = 設定なし） */
 extern SoccerTeam SoccerConfigGetTeam(int nIndex);																/* 設定のチーム（範囲外は既定のチーム） */
 extern void SoccerConfigGetRules(int *pnWinScore, DWORD *pdwTimeLimitMs, BOOL *pbNoticeFive, BOOL *pbNoticeOne);	/* 勝ちの点数・試合時間（ミリ秒）・5分/1分の案内 */
+extern void SoccerConfigSimMap(BOOL bOn, DWORD dwMapID);														/* 試せるページの間だけ、コートのマップを作り物のマップへ差し替える（bOn=FALSE で元に戻す。SboSvrSoccer.cpp の SoccerSimRun が使う） */
 extern void SoccerConfigCommitPending(void);																		/* 保留中のコート・登場場所を今の値にする（試合が始まる時） */
 extern BOOL SoccerConfigIsActive(void);																			/* サブゲーム情報のサッカー設定を使っているか */
 
@@ -119,3 +121,21 @@ extern BOOL SoccerScriptToTacticJson(const char *pszScript, std::string &strJson
 extern BOOL SoccerScriptFromTacticJson(const char *pszTacticJson, BOOL bMeta, std::string &strScript, std::string &strErr);
 extern BOOL SoccerTacticNormalizeJson(const char *pszTacticJson, std::string &strOut, std::string &strErr);	/* 作戦表（JSON。id が無ければ 0）を検証して、正規化した JSON にする（往復テストの比べる基準） */
 extern std::string SoccerTacticToJson(const SOCCERTACTIC &T);												/* 作戦表 1 つの正規化した JSON */
+
+/* 試せるページ（シミュレーション。docs/soccer.md「試せるページ」。本体は SboSvrSoccer.cpp の SoccerSimRun）
+ *   作り物のコート（本物のマップの地形を写した別のマップ）で、2 つの作戦の試合を実時間を使わず最後まで進め、動きの記録を JSON で返す。
+ *   本番の試合・選手・ボール・マップには触らない（試合の状態と時計・乱数は取り分けて、終わったら戻す）。
+ *   ・SoccerSimRun      ：左右の作戦（基本の作戦の番号か、作戦表）と seed を渡して進める。TRUE で strOut に記録（JSON）、FALSE で strErr に理由
+ *   ・SoccerSimRunJson  ：Node（SboWebSoccerSimRun）の入口。{left:{kind,…}, right:{…}, seed?}。kind は base（name か id）・tactic（tactic と name）・script（script と name）。
+ *                         スクリプト・作戦表は検証（SoccerScriptCompile・既存の作戦表の検証）を必ず通し、だめなら {ok:false, error, side, line?, col?, reason?, hint?}
+ *   ・SoccerSimBaseListJson：基本の作戦の一覧（[{id,name,desc}]。今の作戦の表から） */
+struct SoccerSimSide {
+	int				nKind;											/* 0=基本の作戦（nTacticID）・1=作戦表（Tactic） */
+	int				nTacticID;
+	SOCCERTACTIC	Tactic;
+	std::string		strLabel;										/* 記録に載せる作戦の名前 */
+	SoccerSimSide() : nKind (0), nTacticID (1) {}
+};
+extern BOOL SoccerSimRun(const SoccerSimSide &SideL, const SoccerSimSide &SideR, DWORD dwSeed, std::string &strOut, std::string &strErr);
+extern std::string SoccerSimRunJson(const char *pszRequest);
+extern std::string SoccerSimBaseListJson(void);

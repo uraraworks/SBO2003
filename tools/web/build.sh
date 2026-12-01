@@ -198,6 +198,7 @@ fi
 # キャラ名の変更ページ（/rename。プレイヤー用）
 # ご意見箱（/feedback。プレイヤー用。サーバーの /api/feedback/* を使う）
 # サッカーの指示書の登録ページ（/soccer-sheet。ゲーム内のポップアップでも開く。サーバーの /api/soccer/sheets/* を使う）
+# サッカーの試せるページ（/soccer-sim。同じくポップアップでも開く。サーバーの /api/soccer/sim/* を使う）
 # ドット絵工房（/kobo・/kobo-draw。プレイヤー用。管理ページのタブは admin-kobo.js。サーバーの /api/kobo/*・/api/admin/kobo/* を使う）
 # recover-admin.html は前の URL を /admin#recover へ送るだけ
 cp "$ROOT/web/account/admin.html" \
@@ -215,6 +216,8 @@ cp "$ROOT/web/account/admin.html" \
 	"$ROOT/web/account/soccer-sheet.html" \
 	"$ROOT/web/account/soccer-sheet.js" \
 	"$ROOT/web/account/soccer-sheet-base.js" \
+	"$ROOT/web/account/soccer-sim.html" \
+	"$ROOT/web/account/soccer-sim.js" \
 	"$ROOT/web/account/recover-admin.html" \
 	"$DIST/"
 # ドット絵工房のページ（kobo.html・kobo.js・kobo-draw.html・kobo-draw.js ほか kobo*）
