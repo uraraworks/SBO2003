@@ -126,7 +126,7 @@ extern std::string SoccerTacticToJson(const SOCCERTACTIC &T);												/* 作�
  *   作り物のコート（本物のマップの地形を写した別のマップ）で、2 つの作戦の試合を実時間を使わず最後まで進め、動きの記録を JSON で返す。
  *   本番の試合・選手・ボール・マップには触らない（試合の状態と時計・乱数は取り分けて、終わったら戻す）。
  *   ・SoccerSimRun      ：左右の作戦（基本の作戦の番号か、作戦表）と seed を渡して進める。TRUE で strOut に記録（JSON）、FALSE で strErr に理由
- *   ・SoccerSimRunJson  ：Node（SboWebSoccerSimRun）の入口。{left:{kind,…}, right:{…}, seed?}。kind は base（name か id）・tactic（tactic と name）・script（script と name）。
+ *   ・SoccerSimRunJson  ：Node（SboWebSoccerSimRun）の入口。{left:{kind,…}, right:{…}, seed?, maxSec?}。kind は base（name か id）・tactic（tactic と name）・script（script と name）。
  *                         スクリプト・作戦表は検証（SoccerScriptCompile・既存の作戦表の検証）を必ず通し、だめなら {ok:false, error, side, line?, col?, reason?, hint?}
  *   ・SoccerSimBaseListJson：基本の作戦の一覧（[{id,name,desc}]。今の作戦の表から） */
 struct SoccerSimSide {
@@ -136,6 +136,7 @@ struct SoccerSimSide {
 	std::string		strLabel;										/* 記録に載せる作戦の名前 */
 	SoccerSimSide() : nKind (0), nTacticID (1) {}
 };
-extern BOOL SoccerSimRun(const SoccerSimSide &SideL, const SoccerSimSide &SideR, DWORD dwSeed, std::string &strOut, std::string &strErr);
+extern BOOL SoccerSimRun(const SoccerSimSide &SideL, const SoccerSimSide &SideR, DWORD dwSeed, std::string &strOut, std::string &strErr, DWORD dwMaxSec = 0);	/* dwMaxSec が 0 でなければ、simMaxSec とこの秒数の小さいほうで試合時間を打ち切る（ログイン不要の試し場が使う） */
 extern std::string SoccerSimRunJson(const char *pszRequest);
 extern std::string SoccerSimBaseListJson(void);
+extern std::string SoccerBaseScriptJson(int nID, const char *pszName);		/* 基本の作戦（番号か名前）をスクリプトに書き出す。{"ok":true,"id","name","script"} か {"ok":false,"error"}（ログイン不要の試し場の「元のスクリプト」用） */

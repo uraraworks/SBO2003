@@ -2075,8 +2075,8 @@ std::string SoccerSimRunJson(const char *pszRequest)
 	JVal v;
 	SoccerSimSide Side[2];
 	std::string strOut, strErr;
-	const JVal *pSeed;
-	DWORD dwSeed = 1;
+	const JVal *pSeed, *pMaxSec;
+	DWORD dwSeed = 1, dwMaxSec = 0;
 
 	if ((pszRequest == NULL) || (strlen (pszRequest) > (size_t)SOCCERSIM_REQ_MAX) || !DungeonGen::ParseJson (pszRequest, v) || (v.t != JVal::OBJ)) {
 		return SimErrJson ("試合の指定が JSON として読めないか、大きすぎます", NULL, NULL);
@@ -2091,7 +2091,14 @@ std::string SoccerSimRunJson(const char *pszRequest)
 		}
 		dwSeed = (DWORD)pSeed->n;
 	}
-	if (!SoccerSimRun (Side[0], Side[1], dwSeed, strOut, strErr)) {
+	pMaxSec = v.Get ("maxSec");
+	if (pMaxSec) {
+		if ((pMaxSec->t != JVal::NUM) || (pMaxSec->n < 10) || (pMaxSec->n > 86400) || (pMaxSec->n != floor (pMaxSec->n))) {
+			return SimErrJson("maxSec は 10〜86400 の整数（秒）で指定してください", NULL, NULL);
+		}
+		dwMaxSec = (DWORD)pMaxSec->n;
+	}
+	if (!SoccerSimRun (Side[0], Side[1], dwSeed, strOut, strErr, dwMaxSec)) {
 		return SimErrJson (strErr, NULL, NULL);
 	}
 	return strOut;
@@ -2116,5 +2123,34 @@ std::string SoccerSimBaseListJson(void)
 		a.a.push_back (o);
 	}
 	DungeonGen::WriteJson (a, str);
+	return str;
+}
+
+/* 基本の作戦（番号か名前）をスクリプトに書き出す */
+std::string SoccerBaseScriptJson(int nID, const char *pszName)
+{
+	const SOCCERTACTIC *pT = NULL;
+	std::string strScript, strErr;
+	JVal o = MakeObj ();
+
+	if (nID > 0) {
+		pT = SoccerTacticGet (nID);
+	} else if ((pszName != NULL) && (pszName[0] != 0)) {
+		pT = SoccerTacticFindByName (pszName);
+	}
+	if (pT == NULL) {
+		Add (o, "ok", MakeBool (false));
+		Add (o, "error", MakeStr ("その基本の作戦はありません"));
+	} else if (!SoccerScriptFromTacticJson (SoccerTacticToJson (*pT).c_str (), TRUE, strScript, strErr)) {
+		Add (o, "ok", MakeBool (false));
+		Add (o, "error", MakeStr (strErr));
+	} else {
+		Add (o, "ok", MakeBool (true));
+		Add (o, "id", MakeNum (pT->nID));
+		Add (o, "name", MakeStr (pT->strName));
+		Add (o, "script", MakeStr (strScript));
+	}
+	std::string str;
+	DungeonGen::WriteJson (o, str);
 	return str;
 }

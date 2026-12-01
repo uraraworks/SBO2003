@@ -6,6 +6,8 @@
  *   名前と説明の優先順位・変換エラーの行番号つきの返し方・確かめるだけの /check・書き出しの /export・C 側が使えない時の 503。
  *   試せるページ（/api/soccer/sim/*）：選べる作戦の一覧・base/mine/public/script の指定・他人の非公開を断る・seed と書き間違い・
  *   1 分 5 回の制限（人ごと）・同時に 1 試合と順番待ちのあふれ（busy）・C 側が無い時の 503。試合そのものは C 側（test_main.cpp の "sim" の行）。
+ *   ログイン不要の試し場（/api/soccer/lab/*）：token なしで通る・結果サマリの項目・全体の同時上限（既定 5）で 503・管理者 API で上限を変えると境目が動く・
+ *   接続元ごとの回数と同時数・X-Forwarded-For は信頼できるプロキシからだけ・スクリプト不正のエラー行・保存と再起動後も残る。
  *   作戦表の検証そのものは C 側（SboWebSoccerSheetCheck）の仕事で、tests/server/test_main.cpp の "sheet check" が確かめる。
  *   スクリプトの変換そのもの（書式・エラーの行・往復）も C 側（SboWebSoccerScriptCompile・Export）の仕事で、同じ test_main.cpp の "script" の行が確かめる。
  *   ここの C 側は、名前と役割・ルールの形だけを見る代わりの部品（API が検証を必ず通すこと・理由を返すことを確かめるため）。
@@ -39,6 +41,8 @@ Limiter.prototype.fail = function (key) {
 Module['sboAccount'] = {
 	tokenInfo: function (t) { return TOKENS[t] || null; },
 	reply: function (res, status, obj) { res.status = status; res.body = obj; res.done(); },
+	isAdminSession: function (t) { return t === 'admin-ok'; },
+	withAdminCookie: function () {},
 	Limiter: Limiter
 };
 
@@ -55,6 +59,26 @@ var aScriptCalls = [];
 var aExported = [];
 var aSimCalls = [];
 var nSimIn = 0, nSimMax = 0;
+/* 集計の確かめ用の記録：ボールが 6 コマ（1.5 秒）止まる・左チームが 7 秒に得点・ルールと行動の記録つき */
+function richRecord(req) {
+	var frames = [];
+	for (var i = 0; i < 20; i++) {
+		var still = i >= 4 && i <= 9;
+		var bx = still ? 36 : 34 + (i % 5);
+		frames.push([3, i >= 12 ? 1 : 0, 0, 0, 0, bx, 65, 34, 64, 3, 35, 65, 3, 33, 66, 3, 40, 64, 2, 41, 65, 2, 39, 66, 2 + (i % 2)]);
+	}
+	return {
+		ok: true, seed: req.seed == null ? 1 : req.seed, frameMs: 250, maxSecEcho: req.maxSec, frames: frames,
+		court: { x1: 32, y1: 63, x2: 42, y2: 67 }, players: ['あかA', 'あかB', 'あかC', 'あおA', 'あおB', 'あおC'],
+		teams: [{ name: 'あか', label: '自作', kind: 'tactic', roles: ['追い手', '受け手', '守り'] }, { name: 'あお', label: '押し継ぎ型', kind: 'base', roles: ['p', 'q', 'r'] }],
+		events: [
+			{ t: 1000, kind: 'rule', team: 0, idx: -1, text: '通常' }, { t: 1000, kind: 'act', team: 0, idx: 0, text: 'pushAround' },
+			{ t: 3000, kind: 'rule', team: 0, idx: -1, text: '押し手を引く' }, { t: 3000, kind: 'goal', team: 0, idx: 0, text: 'ゴール！' }
+		],
+		result: { score: [1, 0], winner: 0, finished: true, truncated: false, forced: 0, capped: false, playStartMs: 0, finishMs: 5000, durationMs: 5000, limitSec: 600, configLimitSec: 600 },
+		stats: { push: [4, 2], possessionMs: [3000, 1000], stalemate: 0, restarts: 0, ballMoves: 9, steps: [[10, 5, 0], [7, 7, 7]], acts: [{ act: 'pushAround', counts: [6, 2] }, { act: 'hold', counts: [0, 3] }] }
+	};
+}
 function install() {
 	global._SboWebSoccerSheetCheck = function (pName, pDesc, pTactic) {
 		var name = aMem[pName], desc = aMem[pDesc], t;
@@ -101,10 +125,16 @@ function install() {
 		try {
 			var bad = [req.left, req.right].filter(function (x) { return x.kind === 'script' && x.script.indexOf('ここがだめ') >= 0; })[0];
 			if (bad) { return ret({ ok: false, error: '左チームのスクリプト 3行目 5文字目：テストの理由（テストのヒント）', side: 'left', line: 3, col: 5, reason: 'テストの理由', hint: 'テストのヒント' }); }
+			if ([req.left, req.right].some(function (x) { return x.kind === 'script' && x.script.indexOf('RICH') >= 0; })) { return ret(richRecord(req)); }
 			return ret({ ok: true, seed: req.seed == null ? 1 : req.seed, frameMs: 250, frames: [[1, 0, 0, 0, 0, 37, 65]], events: [], result: { score: [0, 0], finished: true } });
 		} finally {
 			nSimIn--;
 		}
+	};
+	global._SboWebSoccerBaseScript = function (nId, pName) {
+		var name = aMem[pName];
+		if (nId === 1 || name === '押し継ぎ型') { return ret({ ok: true, id: 1, name: '押し継ぎ型', script: '作戦 押し継ぎ型\n役割 a b c\n' }); }
+		return ret({ ok: false, error: 'その基本の作戦はありません' });
 	};
 	global._SboWebSoccerSimBases = function () {
 		return ret([{ id: 1, name: '押し継ぎ型', desc: 'あ' }, { id: 2, name: '守り重視型', desc: 'い' }]);
@@ -127,12 +157,14 @@ function eq(a, b, msg) {
 	nOk++;
 }
 
-function call(url, body, method) {
+function call(url, body, method, opt) {
 	return new Promise(function (resolve) {
 		var req = new EventEmitter();
 		req.method = method || 'POST';
-		req.headers = {};
-		var res = { done: function () { resolve(res); } };
+		req.headers = (opt && opt.headers) || {};
+		req.url = url + ((opt && opt.query) || '');
+		req.socket = { remoteAddress: (opt && opt.ip) || '203.0.113.1' };
+		var res = { headers: {}, setHeader: function (k, v) { res.headers[k] = v; }, writeHead: function (st, h) { res.status = st; Object.assign(res.headers, h || {}); }, end: function () { res.done(); }, done: function () { resolve(res); } };
 		var handled = sh.handleHttp(req, res, url);
 		if (!handled) {
 			resolve(null);
@@ -462,6 +494,122 @@ var U = '/api/soccer/sheets/';
 	eq((await call(U + 'delete', { token: 'tok-a', id: idSimMine })).status, 200);
 	eq((await call(U + 'delete', { token: 'tok-b', id: idSimPub })).status, 200);
 	eq((await call(U + 'delete', { token: 'tok-b', id: idSimPriv })).status, 200);
+
+	/* ログイン不要の試し場：/api/soccer/lab/* と、管理ページからの制限値の変更 */
+	var W = '/api/soccer/lab/';
+	var ipn = 10, newIp = function () { return '198.51.100.' + (ipn++); };
+	var LAB_RUN = { script: SCRIPT1 };
+	r = await call(W + 'info', null, 'GET', { ip: newIp() });
+	eq([r.status, r.body.ok, r.body.limits.maxInflight, r.body.limits.ipPerMin, r.body.limits.ipInflight, r.body.limits.maxSec, r.body.bases.length, r.headers['Access-Control-Allow-Origin']], [200, true, 5, 6, 1, 600, 2, '*'], 'lab/info：ログイン不要（token なし）・既定は全体 5 件・CORS');
+	r = await call(W + 'base-script', null, 'GET', { ip: newIp(), query: '?id=1' });
+	eq([r.status, r.body.name, r.body.script.indexOf('作戦') === 0], [200, '押し継ぎ型', true], 'lab/base-script：既定の作戦の元のスクリプト（GET）');
+	eq((await call(W + 'base-script', null, 'GET', { ip: newIp(), query: '?id=99' })).status, 404, 'lab/base-script：無い作戦は 404');
+	eq((await call(W + 'run', {}, 'OPTIONS', { ip: newIp() })) === null, false, 'OPTIONS は受け持つ');
+	/* check：ログイン不要・通る・書き間違いは行つきの 400・入力の不備・GET は断る */
+	r = await call(W + 'check', { script: SCRIPT1 }, 'POST', { ip: newIp() });
+	eq([r.status, r.body.ok, r.body.roles.length > 0, typeof r.body.name], [200, true, true, 'string'], 'lab/check：token なしで通る');
+	r = await call(W + 'check', { script: SCRIPT1 + 'ここがだめ' }, 'POST', { ip: newIp() });
+	eq([r.status, r.body.error, r.body.line, r.body.col, r.body.reason, r.body.hint], [400, 'invalid', 3, 5, 'テストの理由', 'テストのヒント'], 'lab/check：スクリプト不正は行・桁・理由・ヒントつき');
+	eq((await call(W + 'check', {}, 'POST', { ip: newIp() })).body.error, 'invalid', 'lab/check：script が無い');
+	eq((await call(W + 'check', { script: SCRIPT1 }, 'GET', { ip: newIp() })).status, 405, 'lab/check：GET は断る');
+	eq((await call(W + 'check', '壊れ', 'POST', { ip: newIp() })).body.error, 'json', 'lab/check：壊れた JSON');
+	var ipC = newIp(), nC429 = 0;
+	for (var kk = 0; kk < 32; kk++) { if ((await call(W + 'check', { script: SCRIPT1 }, 'POST', { ip: ipC })).status === 429) { nC429++; } }
+	eq(nC429, 2, 'lab/check：接続元ごとに 1 分 30 回まで');
+	/* run：サマリの項目 */
+	nCalls = aSimCalls.length;
+	r = await call(W + 'run', { script: SCRIPT1 + '\n# RICH', opponent: { kind: 'base', name: '押し継ぎ型' }, seed: 9 }, 'POST', { ip: newIp() });
+	eq(r.status, 200, 'lab/run：token なしで試合できる');
+	var sm = r.body.summary;
+	eq([sm.score, sm.winner, sm.mySide, sm.seed, sm.durationSec, sm.finished], [{ left: 1, right: 0, self: 1, opponent: 0 }, 'self', 'left', 9, 5, true], 'サマリ：得点・勝敗・試合時間');
+	eq([sm.teams[0].possessionPct, sm.teams[1].possessionPct, sm.teams[0].push, sm.teams[0].steps, sm.teams[0].who, sm.teams[1].who], [75, 25, 4, 15, 'self', 'opponent'], 'サマリ：ボール保持割合・押した回数・歩数');
+	eq(sm.goals.map(function (g) { return [g.tSec, g.team, g.scorer]; }), [[3, 0, 'あかA']], 'サマリ：ゴール時刻と得点者');
+	eq([sm.stall.longestSec, sm.stall.fromSec], [1.25, 1], 'サマリ：ボールが動かない最長秒数');
+	eq([sm.decisions.hasRecord, sm.teams[0].ruleSwitches, sm.teams[0].actSwitches, sm.teams[0].acts], [true, { '通常': 1, '押し手を引く': 1 }, { pushAround: 1 }, [{ act: 'pushAround', count: 6 }]], 'サマリ：作戦の判断の回数（rule・act）');
+	eq([sm.players.length, sm.players[0].role, sm.players[0].steps, typeof sm.players[0].idlePct], [6, '追い手', 10, 'number'], 'サマリ：選手別の歩数・止まっていた割合');
+	eq([sm.teams[0].ballZonePct !== null, typeof r.body.text, r.body.text.indexOf('1 - 0') > 0 || r.body.text.indexOf('1 - 0') === -1], [true, 'string', true], '日本語の要約文');
+	assert(r.body.text.indexOf('自チーム') >= 0 && r.body.text.indexOf('勝ち') >= 0); nOk++;
+	eq(['events' in r.body, 'frames' in r.body], [false, false], 'events・frames は既定で省く');
+	eq([aSimCalls[nCalls].maxSec, aSimCalls[nCalls].left.kind, aSimCalls[nCalls].right.name], [600, 'script', '押し継ぎ型'], 'C 側へ渡す：maxSec は既定 600・相手は基本の作戦');
+	r = await call(W + 'run', { script: SCRIPT1 + '\n# RICH', include: ['events', 'frames'], frameStep: 2, maxSec: 120, mySide: 'right' }, 'POST', { ip: newIp() });
+	eq([r.status, r.body.events.length, r.body.frames.length, r.body.frameMs, r.body.summary.mySide, r.body.summary.winner], [200, 4, 10, 500, 'right', 'opponent'], 'include で events・frames を返す（frameStep・mySide）');
+	eq([aSimCalls[aSimCalls.length - 1].maxSec, aSimCalls[aSimCalls.length - 1].right.kind], [120, 'script'], 'maxSec を短くできる・mySide=right なら自チームは右');
+	r = await call(W + 'run', { script: SCRIPT1, maxSec: 99999 }, 'POST', { ip: newIp() });
+	eq(aSimCalls[aSimCalls.length - 1].maxSec, 600, 'maxSec は上限（設定）に丸める');
+	eq(aSimCalls[aSimCalls.length - 1].right.kind, 'base', '相手を省くと基本の作戦');
+	/* 入力の不備・アカウントの持ち物は使えない・GET */
+	nCalls = aSimCalls.length;
+	eq((await call(W + 'run', {}, 'POST', { ip: newIp() })).body.error, 'invalid', 'script が無い');
+	eq((await call(W + 'run', { script: SCRIPT1, opponent: { kind: 'mine', id: 'x' } }, 'POST', { ip: newIp() })).status, 400, 'mine は試し場では使えない');
+	eq((await call(W + 'run', { script: SCRIPT1, opponent: { kind: 'public', id: 'x' } }, 'POST', { ip: newIp() })).status, 400, 'public も使えない');
+	eq((await call(W + 'run', { script: SCRIPT1, seed: -1 }, 'POST', { ip: newIp() })).status, 400, 'seed が不正');
+	eq((await call(W + 'run', { script: SCRIPT1, mySide: 'x' }, 'POST', { ip: newIp() })).status, 400, 'mySide が不正');
+	eq((await call(W + 'run', { script: SCRIPT1 }, 'GET', { ip: newIp() })).status, 405, 'run の GET は断る');
+	eq(aSimCalls.length, nCalls, '断った時は C 側へ渡さない');
+	/* スクリプトの書き間違いはエラーの行つき */
+	r = await call(W + 'run', { script: SCRIPT1 + 'ここがだめ' }, 'POST', { ip: newIp() });
+	eq([r.status, r.body.error, r.body.line, r.body.col, r.body.reason, r.body.hint, r.body.side], [400, 'invalid', 3, 5, 'テストの理由', 'テストのヒント', 'left'], 'lab/run：スクリプト不正はエラー行を返す');
+	/* 全体の同時上限（既定 5）：6 件同時に出すと 5 件が通り 1 件が 503 busy（retryAfterSec・Retry-After つき） */
+	var par = await Promise.all([0, 1, 2, 3, 4, 5].map(function () { return call(W + 'run', LAB_RUN, 'POST', { ip: newIp() }); }));
+	var st503 = par.filter(function (x) { return x.status === 503; });
+	eq([par.filter(function (x) { return x.status === 200; }).length, st503.length], [5, 1], '同時 5 件まで・6 件目は 503');
+	eq([st503[0].body.error, st503[0].body.retryAfterSec > 0, st503[0].headers['Retry-After'] > 0], ['busy', true, true], '503 busy は待ち時間の目安つき');
+	/* 管理者の変更：ログインが要る・範囲外は断る・変えると 503 の境目が動く・保存して再起動後も残る */
+	eq((await call('/api/admin/soccer-lab/get', { session: 'x' })).status, 401, '管理 API：ログインが要る（get）');
+	eq((await call('/api/admin/soccer-lab/set', { session: 'x', limits: { maxInflight: 9 } })).status, 401, '管理 API：ログインが要る（set）');
+	r = await call('/api/admin/soccer-lab/get', { session: 'admin-ok' });
+	eq([r.status, r.body.limits, r.body.ranges.maxInflight, r.body.status.inflight, typeof r.body.status.recentRejects.busy], [200, { maxInflight: 5, ipPerMin: 6, ipInflight: 1, maxSec: 600 }, [1, 50], 0, 'number'], '管理 API：いまの値・範囲・利用状況');
+	assert(r.body.status.recentRejects.busy >= 1 && r.body.status.total.runs >= 5); nOk++;
+	for (var badLim of [{ maxInflight: 0 }, { maxInflight: 51 }, { maxInflight: 2.5 }, { maxInflight: '5' }, { ipPerMin: 0 }, { ipInflight: 11 }, { maxSec: 5 }, { maxSec: 1801 }, { nazo: 1 }, { maxInflight: 3, ipPerMin: 999 }]) {
+		r = await call('/api/admin/soccer-lab/set', { session: 'admin-ok', limits: badLim });
+		eq([r.status, r.body.error], [400, 'invalid'], '範囲外は断る: ' + JSON.stringify(badLim));
+	}
+	eq((await call('/api/admin/soccer-lab/get', { session: 'admin-ok' })).body.limits.maxInflight, 5, '断った時は 1 つも変わらない');
+	r = await call('/api/admin/soccer-lab/set', { session: 'admin-ok', limits: { maxInflight: 2 } });
+	eq([r.status, r.body.limits.maxInflight, r.body.limits.ipPerMin], [200, 2, 6], '全体を 2 に変える（ほかの項目はそのまま）');
+	par = await Promise.all([0, 1, 2, 3].map(function () { return call(W + 'run', LAB_RUN, 'POST', { ip: newIp() }); }));
+	eq([par.filter(function (x) { return x.status === 200; }).length, par.filter(function (x) { return x.status === 503; }).length], [2, 2], '全体 2 にすると 3 件目から 503（境目が動く）');
+	r = await call('/api/admin/soccer-lab/set', { session: 'admin-ok', limits: { maxInflight: 8, maxSec: 90 } });
+	eq([r.status, r.body.limits.maxInflight, r.body.limits.maxSec], [200, 8, 90], '全体 8・最大時間 90 に変える');
+	par = await Promise.all([0, 1, 2, 3, 4, 5, 6, 7, 8].map(function () { return call(W + 'run', LAB_RUN, 'POST', { ip: newIp() }); }));
+	eq([par.filter(function (x) { return x.status === 200; }).length, par.filter(function (x) { return x.status === 503; }).length], [8, 1], '全体 8 にすると 9 件目が 503');
+	await call(W + 'run', { script: SCRIPT1, maxSec: 300 }, 'POST', { ip: newIp() });
+	eq(aSimCalls[aSimCalls.length - 1].maxSec, 90, '最大時間を 90 にすると、300 を頼んでも 90');
+	var labFile = path.join(strDir, 'SBODATA', 'SboWebSoccerLab.json');
+	eq(JSON.parse(fs.readFileSync(labFile, 'utf8')).limits.maxInflight, 8, 'SBODATA に保存される');
+	/* 接続元ごとの制限：同時 1 件・1 分の回数・X-Forwarded-For は信頼できるプロキシからの時だけ */
+	await call('/api/admin/soccer-lab/set', { session: 'admin-ok', limits: { maxInflight: 50, ipPerMin: 3, ipInflight: 1 } });
+	var ipSame = newIp();
+	par = await Promise.all([0, 1].map(function () { return call(W + 'run', LAB_RUN, 'POST', { ip: ipSame }); }));
+	eq([par.map(function (x) { return x.status; }).sort(), par.filter(function (x) { return x.status === 429; })[0].body.retryAfterSec > 0], [[200, 429], true], '同じ接続元から同時 2 件目は 429（同時 1 件）');
+	var ipRate = newIp(), aRate = [];
+	for (var q2 = 0; q2 < 4; q2++) { aRate.push((await call(W + 'run', LAB_RUN, 'POST', { ip: ipRate })).status); }
+	eq(aRate, [200, 200, 200, 429], '同じ接続元は 1 分 3 回まで（4 回目は 429）');
+	r = await call(W + 'run', LAB_RUN, 'POST', { ip: ipRate });
+	eq([r.body.error, r.body.retryAfterSec > 0 && r.body.retryAfterSec <= 60, r.headers['Retry-After'] > 0], ['too_many_requests', true, true], '429 は retryAfterSec つき');
+	eq((await call(W + 'run', LAB_RUN, 'POST', { ip: newIp() })).status, 200, '別の接続元は別に数える');
+	/* 信頼できるプロキシ（127.0.0.1）の時だけ X-Forwarded-For を読む。右から見て、信頼するプロキシでない最初のアドレス */
+	var xip = '203.0.113.77', aX = [];
+	for (var q3 = 0; q3 < 4; q3++) { aX.push((await call(W + 'run', LAB_RUN, 'POST', { ip: '127.0.0.1', headers: { 'x-forwarded-for': '1.1.1.' + q3 + ', ' + xip } })).status); }
+	eq(aX, [200, 200, 200, 429], 'プロキシ経由：先頭を書き換えても逃れられない（右から見た接続元で数える）');
+	eq((await call(W + 'run', LAB_RUN, 'POST', { ip: '127.0.0.1', headers: { 'x-forwarded-for': '9.9.9.9' } })).status, 200, 'プロキシ経由：別の接続元は通る');
+	var aD = [];
+	for (var q4 = 0; q4 < 4; q4++) { aD.push((await call(W + 'run', LAB_RUN, 'POST', { ip: '203.0.113.200', headers: { 'x-forwarded-for': '7.7.7.' + q4 } })).status); }
+	eq(aD, [200, 200, 200, 429], '信頼できない相手が直接つないで書いた X-Forwarded-For は無視する');
+	/* 制限を既定に戻す・C 側が無い間は 503 not_ready */
+	r = await call('/api/admin/soccer-lab/set', { session: 'admin-ok', reset: true });
+	eq(r.body.limits, { maxInflight: 5, ipPerMin: 6, ipInflight: 1, maxSec: 600 }, 'reset で既定に戻る');
+	var fnSim2 = global._SboWebSoccerSimRun;
+	delete global._SboWebSoccerSimRun;
+	eq((await call(W + 'run', LAB_RUN, 'POST', { ip: newIp() })).body.error, 'not_ready', 'C 側が無い間は not_ready');
+	global._SboWebSoccerSimRun = fnSim2;
+	/* 再起動しても制限値が残る */
+	await call('/api/admin/soccer-lab/set', { session: 'admin-ok', limits: { maxInflight: 7 } });
+	delete require.cache[require.resolve('../../server/node/sbosvr_soccer_sheet.js')];
+	require('../../server/node/sbosvr_soccer_sheet.js');
+	sh = Module['sboSoccerSheet'];
+	eq((await call('/api/admin/soccer-lab/get', { session: 'admin-ok' })).body.limits.maxInflight, 7, '再起動の後も制限値が残る');
+	await call('/api/admin/soccer-lab/set', { session: 'admin-ok', reset: true });
 
 	/* 1 人 10 件まで */
 	r = await call(U + 'mine', { token: 'tok-a' });

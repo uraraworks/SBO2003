@@ -18,6 +18,12 @@
 
 	var OPEN_KEY = 'sbo_soccer_ref_open';
 	var REF = window.SBO_SOCCER_REF;
+	/* 依頼文の中の試し場のアドレス（{{LAB_ORIGIN}}）を、いま開いているサーバーのアドレスにする（本番・ステージングで同じ文章を使えるように） */
+	function promptText() {
+		var origin = '';
+		try { origin = window.location.origin; } catch (e) { origin = ''; }
+		return String(REF.aiPrompt || '').split('{{LAB_ORIGIN}}').join(origin || 'https://（サーバーのアドレス）');
+	}
 
 	function lsGet(k) {
 		try { return window.localStorage.getItem(k); } catch (e) { return null; }
@@ -202,5 +208,46 @@
 		});
 		filter();
 		return panel;
+	};
+
+	/* 「AIに頼む用の文章をコピー」：REF.aiPrompt（make-sheet-ref.py が docs から作った依頼文）を、
+	 * navigator.clipboard でコピーする。使えない・失敗した時は、依頼文の欄を開いて全部選ぶ（スマホは長押しでコピーできる）。
+	 * 依頼文の欄は、見て・書き換えられる（「作りたい動き」はここに書いてからコピーしてもよい）。コピーするのは欄の今の中身。 */
+	window.sboSoccerAiPanel = function () {
+		var status = h('p', { class: 'hint', id: 'ai-status', role: 'status' });
+		var ta = h('textarea', { class: 'json', id: 'ai-prompt', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', 'aria-label': 'AIに頼む用の文章' });
+		ta.value = promptText();
+		var box = h('details', { class: 'refpanel', id: 'ai-details' }, [
+			h('summary', { text: '依頼文を見る・書き換える' }),
+			h('p', { class: 'hint', text: 'いちばん下の「【作りたい動き】」の「ここに書いてください」を、作りたい動きに書き換えてからコピーすると、そのままAIに渡せます。' }),
+			ta,
+			h('button', { type: 'button', class: 'b small', id: 'ai-reset', text: '元の依頼文に戻す', onclick: function () {
+				ta.value = promptText();
+			} })
+		]);
+		function fallback() {
+			box.open = true;
+			ta.focus();
+			ta.select();
+			try { ta.setSelectionRange(0, ta.value.length); } catch (e) { /* なし */ }
+			status.textContent = 'コピーできませんでした。下の欄の文章を全部選んであります。コピーしてAIに貼り付けてください（スマホは長押し）。';
+		}
+		function copy() {
+			var text = ta.value;
+			status.textContent = '';
+			if (navigator.clipboard && navigator.clipboard.writeText) {
+				navigator.clipboard.writeText(text).then(function () {
+					status.textContent = 'コピーしました（' + text.length + ' 文字）。AIに貼り付けて、「【作りたい動き】」を書き足して送ってください。返ってきたスクリプトを下の欄へ貼り付け、「変換して確かめる」を押します。';
+				}, fallback);
+			} else {
+				fallback();
+			}
+		}
+		return h('div', { class: 'sec', id: 'ai-box' }, [
+			h('p', { class: 'hint', text: 'AIでスクリプトを作る手順：①「AIに頼む用の文章をコピー」→ ②ChatGPT・Claude などに貼り付け、「【作りたい動き】」に作りたい動きを書いて送る → ③返ってきたスクリプトを下の欄に貼り付ける → ④「変換して確かめる」で間違いを確かめる。（サーバーではAIは使いません。あなたのAIに頼みます）' }),
+			h('div', { class: 'row', style: 'margin:6px 0' }, [h('button', { type: 'button', class: 'b main', id: 'ai-copy', text: 'AIに頼む用の文章をコピー', onclick: copy })]),
+			status,
+			box
+		]);
 	};
 })();

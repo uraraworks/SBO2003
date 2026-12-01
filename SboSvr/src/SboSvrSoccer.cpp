@@ -3620,7 +3620,7 @@ void SimFrame(std::string &strFrames, int nFrame, DWORD dwBoard0, DWORD dwBoard1
 
 } /* namespace */
 
-BOOL SoccerSimRun(const SoccerSimSide &SideL, const SoccerSimSide &SideR, DWORD dwSeed, std::string &strOut, std::string &strErr)
+BOOL SoccerSimRun(const SoccerSimSide &SideL, const SoccerSimSide &SideR, DWORD dwSeed, std::string &strOut, std::string &strErr, DWORD dwMaxSec)
 {
 	SimScope Scope;
 	const SoccerSimSide *apSide[2] = { &SideL, &SideR };
@@ -3741,6 +3741,9 @@ BOOL SoccerSimRun(const SoccerSimSide &SideL, const SoccerSimSide &SideR, DWORD 
 	MakeLineup ();												/* 整列の位置は作戦の持ち場で決まる。作戦表を持たせたので作り直す（まだ誰も歩いていない） */
 	dwCfgLimitMs = g_Match.dwTimeLimitMs;
 	dwSimMax = SoccerConfigTune (SOCCERTUNE_SIM_MAX_SEC) * 1000;
+	if ((dwMaxSec > 0) && ((DWORD)dwMaxSec * 1000 < dwSimMax)) {
+		dwSimMax = (DWORD)dwMaxSec * 1000;						/* 呼び出し側（試し場）の上限のほうが短い */
+	}
 	dwLimitMs = (dwCfgLimitMs > dwSimMax) ? dwSimMax : dwCfgLimitMs;
 	bCapped = (dwCfgLimitMs > dwSimMax);
 	g_Match.dwTimeLimitMs = dwLimitMs;

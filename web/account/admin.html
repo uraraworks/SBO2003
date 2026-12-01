@@ -11,6 +11,7 @@
 	  ・プレイヤー   … 「取得」を押した時にログイン中のプレイヤーのキャラ名と、今いるマップ（ID：名前）を一覧する
 	  ・復旧の承認   … アカウント復旧の申請を承認・却下する（前の recover-admin.html と同じ）
 	  ・ご意見箱     … /feedback に届いた投稿を全部見て、返事・対応済み・隠す・消すをする
+	  ・試し場       … ログイン不要のサッカー作戦の試し場（/api/soccer/lab/*）の制限値（全体の同時上限・接続元ごとの回数と同時数・1 試合の最大時間）を再起動なしで変える。実行中・待ち・直近の拒否数も見る（API は server/node/sbosvr_soccer_sheet.js の /api/admin/soccer-lab/*。仕様は docs/soccer-script.md「AIで改善ループを回す」）
 	  ・更新履歴     … /changes に出す「何が変わったか」を足す・直す・公開/非公開・消す（API は server/node/sbosvr_changes.js）
 	  ・取引所       … 取引所（委託販売）の出品（出品中・期限切れ）と、アカウントごとの出品数・受付に貯まっている売上を見る（読むだけ。API は /api/admin/data/market。仕様は docs/market.md）
 	  ・リサイクル   … リサイクルボックス（マップに置いた共有の箱）の中身と、誰がいつ何を入れた・もらったかの記録を見る（読むだけ。API は /api/admin/data/recycle。仕様は docs/recycle.md）
@@ -602,6 +603,7 @@
 		<button type="button" data-tab="recover">復旧の承認<span class="badge" id="pending-count" hidden></span></button>
 		<button type="button" data-tab="feedback">ご意見箱<span class="badge" id="feedback-count" hidden></span></button>
 		<button type="button" data-tab="changes">更新履歴</button>
+		<button type="button" data-tab="lab">試し場</button>
 		<button type="button" data-tab="ai">AI連携</button>
 		<button type="button" data-tab="mapdoc">マップ資料</button>
 		<button type="button" data-tab="parts">パーツ図鑑</button>
@@ -742,6 +744,27 @@
 			<span class="sub-text" id="ch-count"></span>
 		</div>
 		<div id="ch-list" style="margin-top:8px"></div>
+	</section>
+
+	<!-- 試し場（ログイン不要のサッカー作戦の試し場の制限） -->
+	<section id="tab-lab" hidden>
+		<p class="sub-text">
+			外の人のAIが、ログインなしでサッカーの作戦（スクリプト）を試合で試せる口（<code>/api/soccer/lab/*</code>）の制限です。
+			変えるとすぐ効きます（再起動は要りません。サーバーの <code>SBODATA/SboWebSoccerLab.json</code> に残るので、再起動しても保たれます）。
+			数が範囲の外だと、何も変えずに断られます。
+		</p>
+		<div class="card" id="lab-status">
+			<div class="name">いまの利用状況</div>
+			<div class="message" id="lab-status-text">読み込み中…</div>
+		</div>
+		<div class="card">
+			<div class="name">制限</div>
+			<div id="lab-fields"></div>
+			<div class="msg" id="lab-msg"></div>
+			<button type="button" id="lab-save">この値にする</button>
+			<button type="button" class="sub" id="lab-reset">既定に戻す</button>
+			<button type="button" class="sub" id="lab-reload">読み直す</button>
+		</div>
 	</section>
 
 	<!-- AI連携 -->
@@ -1447,6 +1470,7 @@
 		$('tab-recover').hidden = true;
 		$('tab-feedback').hidden = true;
 		$('tab-changes').hidden = true;
+		$('tab-lab').hidden = true;
 		$('tab-ai').hidden = true;
 		$('tab-mapdoc').hidden = true;
 		$('tab-parts').hidden = true;
@@ -1465,7 +1489,7 @@
 		$('logout').hidden = false;
 		$('devices').hidden = false;
 		selectTab(location.hash === '#online' ? 'online' : location.hash === '#recover' ? 'recover' : location.hash === '#feedback' ? 'feedback' :
-			location.hash === '#changes' ? 'changes' : location.hash === '#ai' ? 'ai' : location.hash === '#mapdoc' ? 'mapdoc' :
+			location.hash === '#changes' ? 'changes' : location.hash === '#lab' ? 'lab' : location.hash === '#ai' ? 'ai' : location.hash === '#mapdoc' ? 'mapdoc' :
 			location.hash === '#parts' ? 'parts' : location.hash === '#plans' ? 'plans' :
 			(location.hash === '#mapview' || location.hash === '#npcroute') ? 'mapview' : location.hash === '#recipe' ? 'recipe' : location.hash === '#dungeon' ? 'dungeon' : location.hash === '#affix' ? 'affix' : location.hash === '#recycle' ? 'recycle' : location.hash === '#market' ? 'market' : location.hash === '#dot' ? 'dot' :
 			location.hash === '#kobo' ? 'kobo' : 'search');
@@ -1473,6 +1497,8 @@
 			loadEnvStats();
 		} else if (location.hash === '#changes') {
 			loadChanges();
+		} else if (location.hash === '#lab') {
+			loadLab();
 		} else if (location.hash === '#ai') {
 			loadAi();
 		} else if (location.hash === '#mapdoc') {
@@ -1588,6 +1614,7 @@
 		$('tab-recover').hidden = name !== 'recover';
 		$('tab-feedback').hidden = name !== 'feedback';
 		$('tab-changes').hidden = name !== 'changes';
+		$('tab-lab').hidden = name !== 'lab';
 		$('tab-ai').hidden = name !== 'ai';
 		$('tab-mapdoc').hidden = name !== 'mapdoc';
 		$('tab-parts').hidden = name !== 'parts';
@@ -1621,6 +1648,8 @@
 				loadFeedback();
 			} else if (b.dataset.tab === 'changes') {
 				loadChanges();
+			} else if (b.dataset.tab === 'lab') {
+				loadLab();
 			} else if (b.dataset.tab === 'ai') {
 				loadAi();
 			} else if (b.dataset.tab === 'mapdoc') {
@@ -2227,6 +2256,71 @@
 	$('fb-next').addEventListener('click', function () {
 		nFbPage++;
 		loadFeedback();
+	});
+
+	/* ---- 試し場（ログイン不要のサッカー作戦の試し場の制限） ---- */
+	var labData = null;
+	function renderLab(data) {
+		labData = data;
+		var box = $('lab-fields');
+		box.textContent = '';
+		Object.keys(data.limits).forEach(function (k) {
+			var lab = el('label', '', data.labels[k] + '（' + data.ranges[k][0] + '〜' + data.ranges[k][1] + '。既定 ' + data.defaults[k] + '）');
+			lab.setAttribute('for', 'lab-' + k);
+			var inp = el('input');
+			inp.type = 'number';
+			inp.id = 'lab-' + k;
+			inp.min = data.ranges[k][0];
+			inp.max = data.ranges[k][1];
+			inp.step = 1;
+			inp.inputMode = 'numeric';
+			inp.value = data.limits[k];
+			box.appendChild(lab);
+			box.appendChild(inp);
+		});
+		var st = data.status, rr = st.recentRejects;
+		$('lab-status-text').textContent =
+			'実行中 ' + st.running + ' 件・順番待ち ' + st.waiting + ' 件（全体の上限 ' + data.limits.maxInflight + ' 件）\n' +
+			'直近 ' + Math.round(rr.windowSec / 60) + ' 分の断った数：全体が満員 ' + rr.busy + '・接続元の同時数 ' + rr.ipBusy + '・接続元の回数 ' + rr.rate + '（計 ' + rr.total + '）\n' +
+			'起動してから：試合 ' + st.total.runs + ' 回・書式チェック ' + st.total.checks + ' 回・断った数（満員 ' + st.total.busy + '・同時数 ' + st.total.ip_busy + '・回数 ' + st.total.rate + '）\n' +
+			'1 試合の実行時間の目安 ' + st.avgRunMs + 'ms（書式チェックは接続元ごとに 1 分 ' + data.checkPerMin + ' 回まで。ここでは変えられません）';
+		$('lab-status-text').style.whiteSpace = 'pre-wrap';
+	}
+	function loadLab() {
+		api('/api/admin/soccer-lab/get', { session: session }).then(function (data) {
+			if (data.ok) {
+				renderLab(data);
+			}
+		}).catch(function () {
+			setMsg($('lab-msg'), 'サーバーにつながりませんでした。');
+		});
+	}
+	function saveLab(param) {
+		param.session = session;
+		return api('/api/admin/soccer-lab/set', param).then(function (data) {
+			if (data.ok) {
+				renderLab(data);
+				setMsg($('lab-msg'), '変えました（すぐ効きます）。', true);
+			} else if (data.httpStatus !== 401) {
+				setMsg($('lab-msg'), data.error === 'invalid' ? (data.message || '範囲の外の値があります。') : 'できませんでした（' + (data.error || data.httpStatus) + '）');
+			}
+		}).catch(function () {
+			setMsg($('lab-msg'), 'サーバーにつながりませんでした。');
+		});
+	}
+	$('lab-save').addEventListener('click', function () {
+		var limits = {};
+		Object.keys(labData ? labData.limits : {}).forEach(function (k) {
+			limits[k] = Number($('lab-' + k).value);
+		});
+		saveLab({ limits: limits });
+	});
+	$('lab-reset').addEventListener('click', function () {
+		saveLab({ reset: true });
+	});
+	$('lab-reload').addEventListener('click', function () {
+		setMsg($('lab-msg'), '');
+		loadLab();
 	});
 
 	/* ---- 更新履歴（/changes） ---- */
