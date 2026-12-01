@@ -3291,9 +3291,9 @@ typedef struct _MAZEPIECE {
 	int			cx, cy;											/* 転送する大きさ（32×32 のキャラ以外は大きい） */
 } MAZEPIECE;
 
-/* キャラの絵（通常・横16縦32・戦場ゲーム・横32縦32・横48縦48）から、向き nDir（0=上・1=下）・アニメ 0 コマ目の転送元を求める。
+/* キャラの絵（通常・横16縦32・戦場ゲーム・横32縦32・横48縦48）から、向き nDir（0=上・1=下・2=左・3=右）・アニメのコマ nAnime（0=立ち・1=歩き）の転送元を求める。
    DrawCharLine がキャラを描く時と同じ絵の探し方。描けない種類・範囲外なら FALSE */
-static BOOL MazeGrpSource(WORD wGrpID, WORD wGrpMain, WORD wGrpSub, int nDir, MAZEPIECE *pOut)
+static BOOL MazeGrpSource(WORD wGrpID, WORD wGrpMain, WORD wGrpSub, int nDir, int nAnime, MAZEPIECE *pOut)
 {
 	int no;
 
@@ -3304,7 +3304,7 @@ static BOOL MazeGrpSource(WORD wGrpID, WORD wGrpMain, WORD wGrpSub, int nDir, MA
 			return FALSE;
 		}
 		pOut->pDib = g_apDibChar[no];
-		pOut->xx = nDir * 64;
+		pOut->xx = nDir * 64 + nAnime * 32;
 		pOut->yy = 32 * (wGrpID % 16);
 		pOut->cx = 32;
 		pOut->cy = 32;
@@ -3315,7 +3315,7 @@ static BOOL MazeGrpSource(WORD wGrpID, WORD wGrpMain, WORD wGrpSub, int nDir, MA
 			return FALSE;
 		}
 		pOut->pDib = g_apDibChar1632[no];
-		pOut->xx = nDir * 64;
+		pOut->xx = nDir * 64 + nAnime * 32;
 		pOut->yy = 64 * (wGrpID % 16);
 		pOut->cx = 32;
 		pOut->cy = 64;
@@ -3325,7 +3325,7 @@ static BOOL MazeGrpSource(WORD wGrpID, WORD wGrpMain, WORD wGrpSub, int nDir, MA
 			return FALSE;
 		}
 		pOut->pDib = g_pDibWChar;
-		pOut->xx = wGrpSub * 64;
+		pOut->xx = wGrpSub * 64 + nAnime * 32;
 		pOut->yy = wGrpID * 32;
 		pOut->cx = 32;
 		pOut->cy = 32;
@@ -3336,7 +3336,7 @@ static BOOL MazeGrpSource(WORD wGrpID, WORD wGrpMain, WORD wGrpSub, int nDir, MA
 			return FALSE;
 		}
 		pOut->pDib = g_apDibChar3232[no];
-		pOut->xx = nDir * 128;
+		pOut->xx = nDir * 128 + nAnime * 64;
 		pOut->yy = 64 * (wGrpID % 16);
 		pOut->cx = 64;
 		pOut->cy = 64;
@@ -3347,7 +3347,7 @@ static BOOL MazeGrpSource(WORD wGrpID, WORD wGrpMain, WORD wGrpSub, int nDir, MA
 			return FALSE;
 		}
 		pOut->pDib = g_apDibChar4848[no];
-		pOut->xx = nDir * 192;
+		pOut->xx = nDir * 192 + nAnime * 96;
 		pOut->yy = 96 * (wGrpID % 16);
 		pOut->cx = 96;
 		pOut->cy = 96;
@@ -3356,8 +3356,8 @@ static BOOL MazeGrpSource(WORD wGrpID, WORD wGrpMain, WORD wGrpSub, int nDir, MA
 	return FALSE;
 }
 
-/* コマの絵：座っているキャラの、その人が普段描かれる絵（変身中は変身後の絵。特殊なグラフィックも含む）。向きは、下側スタートのプレイヤー 0 が上向き・上側スタートのプレイヤー 1 が下向き。描けなければ FALSE */
-static BOOL MazePieceImage(PCHARINFO pChar, int nPlayer, MAZEPIECE *pOut)
+/* コマの絵：座っているキャラの、その人が普段描かれる絵（変身中は変身後の絵。特殊なグラフィックも含む）。向きは nDir・アニメのコマは nAnime（歩いている間は 1 コマ目と交互）。描けなければ FALSE */
+static BOOL MazePieceImage(PCHARINFO pChar, int nDir, int nAnime, MAZEPIECE *pOut)
 {
 	WORD wGrpID = pChar->wGrpID, wGrpMain = pChar->wGrpMain, wGrpSub = pChar->wGrpSub;
 
@@ -3366,16 +3366,16 @@ static BOOL MazePieceImage(PCHARINFO pChar, int nPlayer, MAZEPIECE *pOut)
 		wGrpMain = pChar->wGrpTmpMain;
 		wGrpSub = pChar->wGrpTmpSub;
 	}
-	return MazeGrpSource (wGrpID, wGrpMain, wGrpSub, (nPlayer == 0) ? 0 : 1, pOut);
+	return MazeGrpSource (wGrpID, wGrpMain, wGrpSub, nDir, nAnime, pOut);
 }
 
-/* CPUのコマの絵：台の設定のキャラ画像（wCpuGrpID。NPC と同じ通常グラフィック）。向きは盤の進行方向（人と同じ）。0 や範囲外なら FALSE（色付きの丸） */
-static BOOL MazeCpuImage(const CMDPARA_MAZESTATE &St, int nPlayer, MAZEPIECE *pOut)
+/* CPUのコマの絵：台の設定のキャラ画像（wCpuGrpID。NPC と同じ通常グラフィック）。向きは進行方向（人と同じ）。0 や範囲外なら FALSE（色付きの丸） */
+static BOOL MazeCpuImage(const CMDPARA_MAZESTATE &St, int nDir, int nAnime, MAZEPIECE *pOut)
 {
 	if (St.wCpuGrpID == 0) {
 		return FALSE;
 	}
-	return MazeGrpSource (St.wCpuGrpID, CHARGRP_MAIN_NORMAL, 0, (nPlayer == 0) ? 0 : 1, pOut);
+	return MazeGrpSource (St.wCpuGrpID, CHARGRP_MAIN_NORMAL, 0, nDir, nAnime, pOut);
 }
 
 /* コマの絵を、マス (x, y)（左上）を基準に描く。32×32 より大きい絵は、マスの中央・足元をマスの下端に合わせる。切り取り範囲（s_nPz*）にかかる所は切る */
@@ -3413,7 +3413,7 @@ static void MazeCpuName(const CMDPARA_MAZESTATE &St, char *pszOut, int nSize)
 }
 
 /* コマ（台NPCのマスに盤の下の行が重なるので、キャラより前に描く） */
-static void DrawMazePieces(const CMDPARA_MAZESTATE &St, int sx, int sy)
+static void DrawMazePieces(int nIdx, const CMDPARA_MAZESTATE &St, int sx, int sy)
 {
 	const COLORREF clPiece[2] = { RGB (255, 210, 70), RGB (110, 190, 255) };
 	int x, y, p;
@@ -3421,6 +3421,17 @@ static void DrawMazePieces(const CMDPARA_MAZESTATE &St, int sx, int sy)
 	HFONT hFontOld;
 	MAZEPIECE aPiece[2];
 	BOOL abPiece[2] = { FALSE, FALSE };		/* 絵で描くコマか */
+	int anOfsX[2], anOfsY[2], anDir[2], anAnime[2];		/* 歩いている間のずれ（ドット）・向き・アニメ */
+	BOOL bWalk = FALSE;
+
+	for (p = 0; p < 2; p ++) {
+		if (GetMazePieceWalk (nIdx, p, &anOfsX[p], &anOfsY[p], &anDir[p], &anAnime[p])) {
+			bWalk = TRUE;
+		}
+	}
+	if (bWalk) {
+		g_bDraw = TRUE;		/* 歩き終わるまで描き続ける */
+	}
 
 	s_nPzL = s_nMazeL;
 	s_nPzT = s_nMazeT;
@@ -3431,8 +3442,8 @@ static void DrawMazePieces(const CMDPARA_MAZESTATE &St, int sx, int sy)
 	SetBkMode (hDC, TRANSPARENT);
 	/* コマ（絵が使えない時と不在の側は色付きの丸） */
 	for (p = 0; p < 2; p ++) {
-		int cx = sx + (int)St.byPosX[p] * MAZE_PITCH_DOT + MAZE_CELL_DOT / 2;
-		int cy = sy + (int)St.byPosY[p] * MAZE_PITCH_DOT + MAZE_CELL_DOT / 2;
+		int cx = sx + (int)St.byPosX[p] * MAZE_PITCH_DOT + MAZE_CELL_DOT / 2 + anOfsX[p];
+		int cy = sy + (int)St.byPosY[p] * MAZE_PITCH_DOT + MAZE_CELL_DOT / 2 + anOfsY[p];
 		BOOL bHave = (St.dwChar[p] != MAZE_NOCHAR);
 		BOOL bCpu = (!bHave && (St.byState & MAZESTATE_CPU)) ? TRUE : FALSE;		/* CPU対戦中の、人のいない側＝CPU */
 		int nNo = bHave ? GetCharNo2 (St.dwChar[p]) : -1;
@@ -3442,7 +3453,7 @@ static void DrawMazePieces(const CMDPARA_MAZESTATE &St, int sx, int sy)
 		if (bCpu) {
 			/* CPU：キャラ画像の指定があればその絵（名前は絵の後に描く）。無ければ色付きの丸と名前 */
 			char szCpu[64];
-			if (MazeCpuImage (St, p, &aPiece[p])) {
+			if (MazeCpuImage (St, anDir[p], anAnime[p], &aPiece[p])) {
 				abPiece[p] = TRUE;
 				continue;
 			}
@@ -3452,7 +3463,7 @@ static void DrawMazePieces(const CMDPARA_MAZESTATE &St, int sx, int sy)
 			PuzText (hDC, cx, cy + 12, szCpu, RGB (255, 255, 255), 14, TRUE);
 			continue;
 		}
-		if ((nNo >= 0) && MazePieceImage (g_aCharInfo[nNo], p, &aPiece[p])) {
+		if ((nNo >= 0) && MazePieceImage (g_aCharInfo[nNo], anDir[p], anAnime[p], &aPiece[p])) {
 			abPiece[p] = TRUE;
 			continue;		/* 絵は下の層を閉じてから描く */
 		}
@@ -3476,8 +3487,8 @@ static void DrawMazePieces(const CMDPARA_MAZESTATE &St, int sx, int sy)
 		if (!abPiece[p] || (St.byPosX[p] >= MAZE_SIZE) || (St.byPosY[p] >= MAZE_SIZE)) {
 			continue;
 		}
-		x = sx + (int)St.byPosX[p] * MAZE_PITCH_DOT;		/* マスの左上から（32 ドット四方のキャラはずらさない） */
-		y = sy + (int)St.byPosY[p] * MAZE_PITCH_DOT;
+		x = sx + (int)St.byPosX[p] * MAZE_PITCH_DOT + anOfsX[p];		/* マスの左上から（32 ドット四方のキャラはずらさない） */
+		y = sy + (int)St.byPosY[p] * MAZE_PITCH_DOT + anOfsY[p];
 		MazeBltPiece (x, y, aPiece[p]);
 	}
 
@@ -3499,8 +3510,8 @@ static void DrawMazePieces(const CMDPARA_MAZESTATE &St, int sx, int sy)
 					continue;
 				}
 				MazeCpuName (St, szCpu, sizeof (szCpu));
-				PuzText (hDC, sx + (int)St.byPosX[p] * MAZE_PITCH_DOT + MAZE_CELL_DOT / 2,
-					sy + (int)St.byPosY[p] * MAZE_PITCH_DOT + MAZE_CELL_DOT + 1, szCpu, RGB (255, 255, 255), 14, TRUE);
+				PuzText (hDC, sx + (int)St.byPosX[p] * MAZE_PITCH_DOT + MAZE_CELL_DOT / 2 + anOfsX[p],
+					sy + (int)St.byPosY[p] * MAZE_PITCH_DOT + MAZE_CELL_DOT + 1 + anOfsY[p], szCpu, RGB (255, 255, 255), 14, TRUE);
 			}
 			SelectObject (hDC, hFontOld);
 			g_pDibDrawMap->Unlock ();
@@ -3510,8 +3521,8 @@ static void DrawMazePieces(const CMDPARA_MAZESTATE &St, int sx, int sy)
 	/* 手番の側のコマにだけ、頭の上で点滅する小さな三角（2 人対戦中。カウントダウン・勝ち表示中は出さない） */
 	if ((St.byState & MAZESTATE_VS) && !(St.byState & (MAZESTATE_COUNT | MAZESTATE_WIN)) && (St.byTurn < 2) &&
 		(St.byPosX[St.byTurn] < MAZE_SIZE) && (St.byPosY[St.byTurn] < MAZE_SIZE) && ((timeGetTime () / 350) % 2)) {
-		int cx = sx + (int)St.byPosX[St.byTurn] * MAZE_PITCH_DOT + MAZE_CELL_DOT / 2;
-		int cy = sy + (int)St.byPosY[St.byTurn] * MAZE_PITCH_DOT - 7;		/* マスの上の縁の少し上（盤の隙間にかかる） */
+		int cx = sx + (int)St.byPosX[St.byTurn] * MAZE_PITCH_DOT + MAZE_CELL_DOT / 2 + anOfsX[St.byTurn];
+		int cy = sy + (int)St.byPosY[St.byTurn] * MAZE_PITCH_DOT - 7 + anOfsY[St.byTurn];		/* マスの上の縁の少し上（盤の隙間にかかる） */
 		hDC = g_pDibDrawMap->Lock ();
 		for (y = 0; y < 7; y ++) {
 			PuzSpan (hDC, cx - 6 + y, cy + y - 6, 13 - y * 2, RGB (255, 235, 60), 255);
@@ -3801,7 +3812,7 @@ static void DrawMaze(int nX, int nY, BOOL bTop)
 		s_nMazeR = nX + SCRSIZEX;
 		s_nMazeB = nY + SCRSIZEY;
 		if (bTop) {
-			DrawMazePieces (St, sx, sy);
+			DrawMazePieces (i, St, sx, sy);
 		}
 		DrawMazeOne (St, sx, sy, bTop);
 	}
@@ -4072,7 +4083,7 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 					nOrder ++;
 				}
 			}
-			if (P.wCpuGrpID && MazeGrpSource (P.wCpuGrpID, CHARGRP_MAIN_NORMAL, 0, 1, &Pc)) {
+			if (P.wCpuGrpID && MazeGrpSource (P.wCpuGrpID, CHARGRP_MAIN_NORMAL, 0, 1, 0, &Pc)) {
 				/* NPC と同じキャラ画像（下向きの立ち絵）を、いるコマの中段のマス（駒の代表位置）に重ねる。名前札はその下 */
 				MazeBltPiece (sx + 16 + nOrder * 24, sy + 32, Pc);
 				PuzText (hDC, sx + 32 + nOrder * 24, sy + 66, (LPSTR)P.szName, RGB (255, 255, 255), 12, TRUE);
@@ -6389,7 +6400,7 @@ void DrawChar3(void)
 
 		/* 落ち物パズルの台NPC（台詞が @p。サーバーが byGhost=CHARGHOST_NAMEONLY で送ってくる）は体も名前も描かない（見えない台） */
 		BOOL bPuzzleTable = (pChar->byGhost == CHARGHOST_NAMEONLY) && (pChar->byNpcType != NPCTYPE_INIT) && pChar->pszNpcSpeech &&
-				(pChar->pszNpcSpeech[0] == '@') && ((pChar->pszNpcSpeech[1] == 'p') || (pChar->pszNpcSpeech[1] == 'i') || (pChar->pszNpcSpeech[1] == 'j'));
+				(pChar->pszNpcSpeech[0] == '@') && ((pChar->pszNpcSpeech[1] == 'p') || (pChar->pszNpcSpeech[1] == 'i') || (pChar->pszNpcSpeech[1] == 'j') || (pChar->pszNpcSpeech[1] == 'k'));
 		if (!bPuzzleTable && ((g_byViewMode == 1) || (g_byViewMode == 3))) {
 			cl = RGB(255, 255, 255);
 			if (pChar->clName) {

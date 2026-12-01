@@ -25127,6 +25127,9 @@ static void TestMaze(const std::vector<int> &aLogin)
 			MazeIsTableNpc(s_aNearNpc[s_aNearNpc.size() - nNpc + 2]), MazeIsTableNpc(s_aNearNpc[s_aNearNpc.size() - nNpc + 3]),
 			MazeIsTableNpc(s_aNearNpc[s_aNearNpc.size() - nNpc + 4]), MazeIsTableNpc(s_aNearNpc[s_aNearNpc.size() - nNpc + 5]),
 			MazeIsTableNpc(s_aNearNpc[s_aNearNpc.size() - nNpc + 6]), MazeIsTableNpc(pQuest), MazeIsTableNpc(pQuestK));
+		/* 迷路対戦の台NPCも落ち物と同じく体を描かない（byGhost を CHARGHOST_NAMEONLY で送る）。台でない NPC（番号なし）はそのまま */
+		printf("maze ghost table=%d none=%d\n", PuzzleGhostSent(pA, s_aNearNpc[s_aNearNpc.size() - nNpc]),
+			PuzzleGhostSent(pA, s_aNearNpc[s_aNearNpc.size() - nNpc + 1]));
 		/* 台でない NPC に話しかけて座る場所に立っても座れない（落ちない） */
 		PCHARINFO pNot = s_aNearNpc[s_aNearNpc.size() - nNpc + 3];
 		PuzzlePlace(pA, pNot, pNot->dwX, pNot->dwY + 1);
