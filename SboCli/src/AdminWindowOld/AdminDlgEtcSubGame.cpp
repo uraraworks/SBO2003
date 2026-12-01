@@ -358,10 +358,12 @@ static void MakeInfo(LPSTR pszInfo)
 					"チケット:%d x%d\n"
 					"CPU:%s\n"
 					"募集:%d秒\n"
+					"役表:%d行\n"
 					"台詞:@j%d\n",
 					pInfo->wTicketItemID, pInfo->byTicketNum,
 					apszLevel[(pInfo->byCpuLevel > 3) ? 3 : pInfo->byCpuLevel],
 					pInfo->wWaitSec,
+					(int)pInfo->byRoleCount,
 					g_nSelectSubGameID);
 		}
 		break;

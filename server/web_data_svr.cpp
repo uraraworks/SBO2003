@@ -302,6 +302,7 @@ enum {
 	FT_U8ARR,		/* BYTE の配列（nSize は要素数） */
 	FT_U16ARR,		/* WORD の配列（nSize は要素数） */
 	FT_S16ARR,		/* short の配列（-32768〜32767。nSize は要素数） */
+	FT_JANROLES,	/* SBOじゃんの役表（nOffset は SUBGAME_JANJANINFO の byRoleCount。{BYTE 件数, BYTE 詰め物, JANJANROLE[nSize]} の並び。JSON は [{name,tiles,point,meld}]） */
 };
 
 #define FF_READONLY		(0x01)		/* 読むだけ */
@@ -774,6 +775,7 @@ static const char *TypeName(int nType)
 	case FT_U8ARR:	return "u8[]";
 	case FT_U16ARR:	return "u16[]";
 	case FT_S16ARR:	return "s16[]";
+	case FT_JANROLES:	return "roles";
 	}
 	return "?";
 }
@@ -818,6 +820,22 @@ static std::string FieldValueJson(const BYTE *pBase, const DATAFIELD &f)
 		}
 		out += "]";
 		return out;
+	case FT_JANROLES:
+		{
+			int nNum = (p[0] > (int)f.nSize) ? (int)f.nSize : p[0];
+			const JANJANROLE *pRole = (const JANJANROLE *)(p + 2);
+			out = "[";
+			for (int r = 0; r < nNum; r ++) {
+				std::string strName(pRole[r].szName, strnlen(pRole[r].szName, JANJAN_ROLE_NAME));
+				if (r) {
+					out += ",";
+				}
+				out += "{\"name\":" + JsonStr(strName.c_str()) + ",\"tiles\":[" + JsonNum(pRole[r].abyTile[0]) + "," + JsonNum(pRole[r].abyTile[1]) + "," +
+						JsonNum(pRole[r].abyTile[2]) + "],\"point\":" + JsonNum(pRole[r].byPoint) + ",\"meld\":" + JsonNum(pRole[r].byMeld) + "}";
+			}
+			out += "]";
+			return out;
+		}
 	}
 	return "null";
 }
@@ -931,6 +949,73 @@ static bool SetField(BYTE *pBase, const DATAFIELD &f, const JVal &v, std::string
 			}
 		}
 		return true;
+	case FT_JANROLES:
+		{
+			/* 役表は丸ごと置き換える（[{name,tiles:[3 つ],point,meld}]。名前は省いてよい・meld を省くと 0=誰の捨て牌でも） */
+			JANJANROLE aNew[JANJAN_ROLE_MAX];
+			if (v.t != JVal::ARR) {
+				strErr = strName + " は {name,tiles,point,meld} の配列で指定してください";
+				return false;
+			}
+			if (v.a.size() > f.nSize) {
+				strErr = strName + " は " + JsonNum((long long)f.nSize) + " 行までです";
+				return false;
+			}
+			memset(aNew, 0, sizeof(aNew));
+			for (size_t r = 0; r < v.a.size(); r ++) {
+				const JVal &row = v.a[r];
+				std::string strRow = strName + "[" + JsonNum((long long)r) + "]";
+				if (row.t != JVal::OBJ) {
+					strErr = strRow + " は {name,tiles,point,meld} のオブジェクトで指定してください";
+					return false;
+				}
+				for (size_t k = 0; k < row.o.size(); k ++) {
+					const std::string &key = row.o[k].first;
+					if (key != "name" && key != "tiles" && key != "point" && key != "meld") {
+						strErr = strRow + " に知らない項目があります: " + key;
+						return false;
+					}
+				}
+				const JVal *pName = row.Get("name");
+				const JVal *pTiles = row.Get("tiles");
+				const JVal *pPoint = row.Get("point");
+				const JVal *pMeld = row.Get("meld");
+				if (pName) {
+					if (pName->t != JVal::STR) {
+						strErr = strRow + ".name は文字列で指定してください";
+						return false;
+					}
+					if (!CheckText(pName->s, JANJAN_ROLE_NAME, false, strErr, strRow + ".name")) return false;
+					memcpy(aNew[r].szName, pName->s.data(), pName->s.size());
+				}
+				if (!pTiles || pTiles->t != JVal::ARR || pTiles->a.size() != 3) {
+					strErr = strRow + ".tiles は絵柄（0〜" + JsonNum(JANJAN_KINDS - 1) + "）3 つの配列で指定してください";
+					return false;
+				}
+				int aT[3];
+				for (int j = 0; j < 3; j ++) {
+					if (!GetInt(pTiles->a[j], 0, JANJAN_KINDS - 1, n, strErr, strRow + ".tiles[" + JsonNum(j) + "]")) return false;
+					aT[j] = (int)n;
+				}
+				JanjanSort3(aT);
+				for (int j = 0; j < 3; j ++) {
+					aNew[r].abyTile[j] = (BYTE)aT[j];
+				}
+				if (!pPoint) {
+					strErr = strRow + ".point（点数 1〜" + JsonNum(JANJAN_ROLE_POINT_MAX) + "）を指定してください";
+					return false;
+				}
+				if (!GetInt(*pPoint, 1, JANJAN_ROLE_POINT_MAX, n, strErr, strRow + ".point")) return false;
+				aNew[r].byPoint = (BYTE)n;
+				n = JANJAN_ROLEMELD_ANY;
+				if (pMeld && !GetInt(*pMeld, JANJAN_ROLEMELD_ANY, JANJAN_ROLEMELD_NONE, n, strErr, strRow + ".meld")) return false;
+				aNew[r].byMeld = (BYTE)n;
+			}
+			p[0] = (BYTE)v.a.size();
+			p[1] = 0;
+			memcpy(p + 2, aNew, sizeof(aNew));
+			return true;
+		}
 	}
 	strErr = strName + " は変えられません";
 	return false;
@@ -965,7 +1050,7 @@ static std::string FieldSchemaJson(const DATAFIELD *paField, int nCount)
 		} else {
 			out += ",\"min\":" + JsonNum(nMin) + ",\"max\":" + JsonNum(nMax);
 		}
-		if (f.nType == FT_U8ARR || f.nType == FT_U16ARR || f.nType == FT_S16ARR) {
+		if (f.nType == FT_U8ARR || f.nType == FT_U16ARR || f.nType == FT_S16ARR || f.nType == FT_JANROLES) {
 			out += ",\"count\":" + JsonNum((long long)f.nSize);
 		}
 		if (f.nFlags & FF_READONLY) {
@@ -2279,6 +2364,7 @@ static const DATAFIELD s_aFieldSgSugoroku[] = {
 	FLD (SUBGAME_SUGOROKUINFO, byY,		"参加受付Y",			FT_U8, 0, NULL),
 	FLD (SUBGAME_SUGOROKUINFO, byRule,	"ルール",				FT_U8, 0, NULL),
 	FLD (SUBGAME_SUGOROKUINFO, byMaxCount,"最大参加人数",		FT_U8, 0, NULL),
+	FLD (SUBGAME_SUGOROKUINFO, byLandLaps,"土地取りの周回数",	FT_U8, 0, "ルールが土地取り（byRule 2）の時の終了する周回数。0=既定（6周）。2〜30"),
 };
 static const DATAFIELD s_aFieldSgMazeTable[] = {
 	FLDS(SUBGAME_MAZETABLEINFO, szName,	"台の名前",				FT_STR, 0, "管理用の呼び名（ゲーム中は使わない）"),
@@ -2357,6 +2443,9 @@ static const DATAFIELD s_aFieldSgJanjan[] = {
 	FLD (SUBGAME_JANJANINFO, byTicketNum,	"必要なチケットの枚数",		FT_U8, 0, "0〜99。0=無料（S キーで始まる）"),
 	FLD (SUBGAME_JANJANINFO, byCpuLevel,	"CPUの強さ",				FT_U8, 0, "1=よわい 2=ふつう 3=つよい。0=既定の 2"),
 	FLD (SUBGAME_JANJANINFO, wWaitSec,		"参加募集の待ち時間(秒)",	FT_U16, 0, "最初の人が座ってから開始までの秒数（その間に別の人が空いている席に座れる。空き席は CPU が埋める）。5〜600。0=既定の 60"),
+	{ "roles", "役表（特別な3つ組）", FT_JANROLES, offsetof(SUBGAME_JANJANINFO, byRoleCount), JANJAN_ROLE_MAX, 0,
+		"配列（最大 16 行。省くと今のまま・[] で空＝役表なし＝今まで通りそろい・組そろいだけ）。丸ごと置き換える。1 行＝{name:役の名前（UTF-8 で 24 バイトまで・全角 8 文字ほど。省略可）, tiles:絵柄 3 つ（各 0〜15。順不同の集合・同じ絵が重なってもよい。例 [0,5,10]）, point:点数（1〜99）, meld:鳴ける相手（0=誰の捨て牌でも 1=左隣だけ 2=鳴き不可＝手の中だけ。省略は 0）}。"
+		"そろい（同じ絵 3 枚）・組そろい（同じ仲間の違う絵 3 枚）は組み込みで、役表は特別な 3 つ組を足す。点数は上がりの 3 組のうち役表の組の点数の合計（役表の組が無ければ 1 点）" },
 };
 
 static const char *s_apszSubGameName[] = { "なし", "爆弾ゲーム", "迷路", "ダンジョン", "戦場ゲーム", "すごろく", "ピンボール", "迷路対戦の台", "SBOじゃん", "サッカー" };
@@ -5266,6 +5355,13 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 			bLandEv = true;
 		}
 	}
+	if (nTypeNew == SUBGAMEID_SUGOROKU && pDetail) {
+		BYTE byLaps = ((const SUBGAME_SUGOROKUINFO *)&aWork[0])->byLandLaps;
+		if ((byLaps != 0) && ((byLaps < LAND_LAPS_MIN) || (byLaps > LAND_LAPS_MAX))) {
+			strErr = "detail.byLandLaps（土地取りの周回数）は 0（既定）か 2〜30 で指定してください";
+			return false;
+		}
+	}
 	if (nTypeNew == SUBGAMEID_MAZE && pDetail && !CheckMazeDetail((const SUBGAME_MAZEINFO *)&aWork[0], strErr)) {
 		return false;
 	}
@@ -5349,6 +5445,7 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 			case FT_U8ARR:	n = paField[i].nSize;				break;
 			case FT_U16ARR:	n = paField[i].nSize * sizeof(WORD);	break;
 			case FT_S16ARR:	n = paField[i].nSize * sizeof(short);	break;
+			case FT_JANROLES:	n = 2 + paField[i].nSize * sizeof(JANJANROLE);	break;
 			default:		n = 1;								break;
 			}
 			CopyMemory(pDst + paField[i].nOffset, &aWork[paField[i].nOffset], n);

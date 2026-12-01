@@ -259,6 +259,11 @@ EM_JS(void, W32JsHtmlFocus, (int nID), {
 		el.focus();
 		return;
 	}
+	/* キーを受ける自前のウィンドウ（WS_TABSTOP の子。w32_popup_js.inc） */
+	if (el && el.tagName === 'DIV' && el.tabIndex === 0 && el.w32Type === 0) {
+		el.focus();
+		return;
+	}
 	var active = document.activeElement;
 	if (active && active.dataset && active.dataset.w32Id) {
 		active.blur();

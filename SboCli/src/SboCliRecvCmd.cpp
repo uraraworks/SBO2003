@@ -7947,6 +7947,7 @@ void RecvDataProcSUBGAMEINFO(BYTE *pData, DWORD dwDataSize)
 
 		case SUBGAMEID_PINBALL:		/* ピンボール */
 			CopyMemory (g_pSubGameInfo->pInfo, pRecv + 1, sizeof (SUBGAME_PINBALLINFOSAVE));
+			break;
 		case SUBGAMEID_JANJAN:		/* SBOじゃん */
 			CopyMemory (g_pSubGameInfo->pInfo, pRecv + 1, sizeof (SUBGAME_JANJANINFOSAVE));
 			break;
@@ -7973,6 +7974,7 @@ void RecvDataProcSUBGAMEINFO(BYTE *pData, DWORD dwDataSize)
 				pInfo->byX = pInfoRecv->byX;
 				pInfo->byY = pInfoRecv->byY;
 				pInfo->byMaxCount = pInfoRecv->byMaxCount;
+				pInfo->byLandLaps = pInfoRecv->byLandLaps;
 
 				pTmp = (PBYTE)(pInfoRecv + 1);
 
@@ -9444,7 +9446,8 @@ void GetPuzzleReplay(int nIdx, PPUZZLEREPLAYDRAW pOut, BOOL *pbOver)
 /* ========================================================================= */
 #define JAN_VIEW_MAX		(16)
 #define JAN_CALL_SHOW_MS	(1500)		/* 鳴いた時の「○○さん そろい」を出す時間(ms) */
-static_assert (sizeof (CMDPARA_JANSTATE) == 385, "CMDPARA_JANSTATE");
+static_assert (sizeof (CMDPARA_JANSTATE) == 392, "CMDPARA_JANSTATE");
+static_assert (sizeof (CMDPARA_JANROLES) == 487, "CMDPARA_JANROLES");
 typedef struct _JANVIEW {
 	BOOL			bUse;
 	DWORD			dwRecv;				/* 最後に受け取った時刻（待ち残りを減らす・古い順に捨てる） */
@@ -9565,6 +9568,36 @@ void RecvDataProcJANSTATE(PBYTE pData, DWORD dwDataSize)
 	BOOL bOld, bChanged;
 	int i, nOldHand = 0, nHand = 0;
 
+	/* 役表（別の長さの通信。卓の状態を受け取った後で届く。状態がまだ無い卓の役表は覚えない） */
+	if ((dwDataSize == sizeof (CMDPARA_JANROLES)) && (((PCMDPARA_JANROLES)pData)->byKind == JANSTATE_ROLES)) {
+		PCMDPARA_JANROLES pRoles = (PCMDPARA_JANROLES)pData;
+		int nNum = min ((int)pRoles->byRoleNum, JANJAN_ROLE_MAX), nOut = 0, j;
+
+		pView = JanViewFind (pRoles->dwNpc, FALSE);
+		if (pView) {
+			ZeroMemory (pView->Draw.aRole, sizeof (pView->Draw.aRole));
+			for (i = 0; i < nNum; i ++) {
+				BOOL bOk = TRUE;
+				for (j = 0; j < 3; j ++) {
+					if (pRoles->aRole[i].abyTile[j] >= JANJAN_KINDS) {
+						bOk = FALSE;		/* 範囲外の絵柄の行は覚えない（描く側が牌の絵の表を越えて読まない） */
+					}
+				}
+				if (!bOk) {
+					continue;
+				}
+				pView->Draw.aRole[nOut] = pRoles->aRole[i];
+				pView->Draw.aRole[nOut].szName[JANJAN_ROLE_NAME - 1] = '\0';
+				if (pView->Draw.aRole[nOut].byMeld > JANJAN_ROLEMELD_NONE) {
+					pView->Draw.aRole[nOut].byMeld = JANJAN_ROLEMELD_ANY;
+				}
+				nOut ++;
+			}
+			pView->Draw.byRoleCount = (BYTE)nOut;
+			g_bDraw = TRUE;
+		}
+		return;
+	}
 	if (dwDataSize != sizeof (CMDPARA_JANSTATE)) {
 		return;
 	}
@@ -9650,6 +9683,28 @@ void RecvDataProcJANSTATE(PBYTE pData, DWORD dwDataSize)
 	}
 	pView->Draw.nCursor = max (0, min (pView->Draw.nCursor, nHand - 1));
 	g_bDraw = TRUE;
+}
+
+/* 役の一覧（遊び方）に出す役表。座っている卓を先に、なければ見えている卓のうち役表のある最初のもの */
+int GetJanHelpRoles(JANJANROLE *pOut)
+{
+	JANVIEW *pView = JanViewMine ();
+	int i;
+
+	if ((pView == NULL) || (pView->Draw.byRoleCount == 0)) {
+		pView = NULL;
+		for (i = 0; i < JAN_VIEW_MAX; i ++) {
+			if (s_aJanView[i].bUse && (s_aJanView[i].Draw.byRoleCount > 0)) {
+				pView = &s_aJanView[i];
+				break;
+			}
+		}
+	}
+	if (pView == NULL) {
+		return 0;
+	}
+	memcpy (pOut, pView->Draw.aRole, sizeof (JANJANROLE) * JANJAN_ROLE_MAX);
+	return pView->Draw.byRoleCount;
 }
 
 /* 席に座っているか（座っている間は歩かず、キーはゲーム側へ送る） */
