@@ -594,6 +594,16 @@ script export meta=1 no-meta=1
 script doc-example 1 same-as-file=1
 script doc-example 2 same-as-file=1
 script doc-examples blocks=4 ok=4 prompt=1
+script default-scripts blocks=4 builtin=2 base-json=1 base-count=4
+script round builtin-押し継ぎ型 norm=1 write=1 read=1 same=1 stable=1
+script default-scripts builtin-押し継ぎ型 same=1 plain-same=1 comment-lines=41 body-lines=38 bare=0 round=1 base-script=1
+script round builtin-守り重視型 norm=1 write=1 read=1 same=1 stable=1
+script default-scripts builtin-守り重視型 same=1 plain-same=1 comment-lines=46 body-lines=43 bare=0 round=1 base-script=1
+script round sample-押し継ぎ型・先読み norm=1 write=1 read=1 same=1 stable=1
+script default-scripts sample-押し継ぎ型・先読み same=1 plain-same=1 comment-lines=51 body-lines=48 bare=0 round=1 base-script=1
+script round sample-ニダディフェンス norm=1 write=1 read=1 same=1 stable=1
+script default-scripts sample-ニダディフェンス same=1 plain-same=1 comment-lines=60 body-lines=57 bare=0 round=1 base-script=1
+script default-scripts all=4 comment=4 base=4 link=1 no-relative-link=1
 env restored chars=1 save=1
 == SOCCER REAL MAP ==
 real enter reception-on-path start=0 ticks=33 state=2 via-gate=1 on-reception=0 natural=1

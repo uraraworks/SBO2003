@@ -2523,6 +2523,85 @@ static void TestSoccerScript(void)
 		if (nBlocks < 4 || nOk != nBlocks || strDoc.find("AI に書かせる") == std::string::npos) abort();
 		(void)TestScriptCountSub;
 	}
+
+	/* 8. 既定の動きのスクリプト（docs/soccer-default-scripts.md）：コメントつきのスクリプト → 作戦表 が、元の作戦表と一致する
+	 *    （組み込みの既定 2 種＝SoccerTacticDefaults、サンプル 2 種＝docs/soccer-sample-tactics.json）。コメントは変換結果に影響しない。
+	 *    登録ページの初期テキスト（web/account/soccer-sheet-base.js の script）も、同じ作戦表になる */
+	{
+		std::string strDefScripts = TestScriptReadFile("docs/soccer-default-scripts.md"), strBase = TestScriptReadFile("web/account/soccer-sheet-base.js");
+		std::vector<std::string> astrBlock;
+		for (size_t p = strDefScripts.find("```script\n"); p != std::string::npos; p = strDefScripts.find("```script\n", p + 1)) {
+			size_t nEnd = strDefScripts.find("\n```", p + 10);
+			astrBlock.push_back(strDefScripts.substr(p + 10, nEnd - p - 10) + "\n");
+		}
+		std::vector<SOCCERTACTIC> aBuiltin;
+		SoccerTacticDefaults(aBuiltin);
+		std::string astrWant[4];									/* 組み込み 2 種・サンプル 2 種の元の作戦表（正規化した JSON） */
+		{
+			std::string strErr;
+			for (size_t i = 0; i < 2 && i < aBuiltin.size(); i ++) SoccerTacticNormalizeJson(SoccerTacticToJson(aBuiltin[i]).c_str(), astrWant[i], strErr);
+			astrWant[2] = astrNormFile[2];
+			astrWant[3] = astrNormFile[3];
+		}
+		/* 登録ページの初期テキスト：「const …= [ … ];」の配列を JSON として読む */
+		DungeonGen::JVal Base;
+		size_t nBeg = strBase.find('['), nFin = strBase.rfind(';');
+		bool bBaseJson = nBeg != std::string::npos && nFin != std::string::npos && DungeonGen::ParseJson(strBase.substr(nBeg, nFin - nBeg).c_str(), Base);
+		printf("script default-scripts blocks=%d builtin=%d base-json=%d base-count=%d\n", (int)astrBlock.size(), (int)aBuiltin.size(), bBaseJson, bBaseJson ? (int)Base.a.size() : -1);
+		if (astrBlock.size() != 4 || aBuiltin.size() != 2 || !bBaseJson || Base.a.size() != 4) abort();
+		const char *apszLabel[4] = { "builtin-押し継ぎ型", "builtin-守り重視型", "sample-押し継ぎ型・先読み", "sample-ニダディフェンス" };
+		int nSameAll = 0, nCommentOk = 0, nBaseOk = 0;
+		for (int i = 0; i < 4; i ++) {
+			SboScript::Error Err;
+			std::string strBack, strJson;
+			bool bSame = SoccerScriptToTacticJson(astrBlock[i].c_str(), strBack, Err) && strBack == astrWant[i];
+			/* コメント（# から行の終わり。行ごと・行の後ろ）を全部取ったスクリプトも、同じ作戦表になる（コメントは変換結果に影響しない） */
+			std::string strPlain, strBack2;
+			int nComment = 0, nBody = 0, nBare = 0;
+			std::string strPrev;
+			for (size_t p = 0; p < astrBlock[i].size();) {
+				size_t q = astrBlock[i].find('\n', p);
+				if (q == std::string::npos) q = astrBlock[i].size();
+				std::string strLine = astrBlock[i].substr(p, q - p);
+				p = q + 1;
+				size_t h = strLine.find('#');
+				std::string strCode = (h == std::string::npos) ? strLine : strLine.substr(0, h);
+				if (h != std::string::npos) nComment ++;
+				size_t k = strCode.find_first_not_of(" ");
+				if (k != std::string::npos) {
+					nBody ++;
+					/* 1 行ずつ意味が分かる：中身の行は、行の後ろか直前の行にコメントがある */
+					if (h == std::string::npos && (strPrev.empty() || strPrev[0] != '#')) nBare ++;
+				}
+				strPlain += (k == std::string::npos ? std::string() : strCode) + "\n";
+				strPrev = strLine;
+			}
+			bool bPlain = SoccerScriptToTacticJson(strPlain.c_str(), strBack2, Err) && strBack2 == astrWant[i];
+			bool bCommentOk = nComment >= nBody && nBare == 0 && astrBlock[i].find('#') != std::string::npos;
+			nCommentOk += bCommentOk;
+			/* 書き出しを通した往復（スクリプト → 作戦表 → 書き出し → 作戦表）も一致 */
+			std::string strRound;
+			bool bRound = TestScriptRound(apszLabel[i], strBack, &strRound, NULL);
+			/* 登録ページの初期テキスト（名前・説明・番号の行は別の欄にあるので無い）：作戦表の中身が元と同じ（id は 0、名前と説明は引数のとおり） */
+			const DungeonGen::JVal &B = Base.a[i];
+			const DungeonGen::JVal *pS = B.Get("script"), *pN = B.Get("name"), *pD = B.Get("desc");
+			std::string strBaseScript = pS ? pS->s : "", strBaseName = pN ? pN->s : "", strBaseDesc = pD ? pD->s : "", strTactic, strN, strD, strFull, strFN, strFD;
+			bool bBaseC = TestScriptCompile(strBaseScript, strTactic, Err, strBaseName.c_str(), strBaseDesc.c_str());
+			bool bFullC = SoccerScriptCompile(astrBlock[i].c_str(), "", "", strFull, strFN, strFD, Err) != FALSE;
+			bool bBase = bBaseC && bFullC && strTactic == strFull && strBaseScript.find("作戦 ") != 0 && strBaseScript.find("\n作戦 ") == std::string::npos && strBaseScript.find('#') != std::string::npos && strBaseName == strFN;
+			nBaseOk += bBase;
+			printf("script default-scripts %s same=%d plain-same=%d comment-lines=%d body-lines=%d bare=%d round=%d base-script=%d\n", apszLabel[i], bSame, bPlain, nComment, nBody, nBare, bRound, bBase);
+			if (!bSame || !bPlain || !bCommentOk || !bRound || !bBase) {
+				printf("  %s\n  want=%s\n  got =%s\n", SboScript::FormatError(Err).c_str(), astrWant[i].c_str(), strBack.c_str());
+				abort();
+			}
+			nSameAll ++;
+		}
+		/* 文書「スクリプト」から、この文書へのリンク（文章）がある。相対リンクは無い（Wiki にそのまま貼る） */
+		bool bLink = strDoc.find("soccer-default-scripts.md") != std::string::npos, bNoRel = strDefScripts.find("](") == std::string::npos;
+		printf("script default-scripts all=%d comment=%d base=%d link=%d no-relative-link=%d\n", nSameAll, nCommentOk, nBaseOk, bLink, bNoRel);
+		if (nSameAll != 4 || nCommentOk != 4 || nBaseOk != 4 || !bLink || !bNoRel) abort();
+	}
 }
 
 /* ========================================================================= */

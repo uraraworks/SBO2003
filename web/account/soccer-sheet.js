@@ -9,6 +9,7 @@
  *   ・編集…名前・説明・公開・作戦表の中身。作戦表は「かんたん」（ルールを 1 行ずつのフォームで足す・並べ替える・消す）と
  *     「JSON で直接編集」（上級者）と「スクリプトで書く」（日本語に近い簡易テキスト。docs/soccer-script.md）の 3 つの編集方法を行き来できる。
  *     新しく作る時は、基本の作戦（既定の 2 種＋サンプル）からコピーして始める
+ *     基本の作戦は作戦表とコメントつきスクリプトの両方を持つ（web/account/soccer-sheet-base.js。tools/soccer/make-sheet-bases.py が docs の JSON と docs/soccer-default-scripts.md から作る）
  *   ・「スクリプトで書く」…外の AI で書いたスクリプトを貼り付けて保存できる。保存・「変換して確かめる」で、書き間違いは
  *     行番号・文字・理由・ヒントを行ごとに出す。「作戦表から書き出す」で、いまのフォーム／JSON の中身をスクリプトにする。
  *     スクリプトで保存したものは元の文章を残し（直す時に戻る）、フォーム／JSON で保存し直すとスクリプトは書き出し直しになる。
@@ -506,13 +507,13 @@
 		S.view = 'edit';
 		render();
 	}
-	/* スクリプトで書く：基本の作戦をスクリプトに書き出した文章から始める（貼り付けで全部置き換えられる） */
+	/* スクリプトで書く：基本の作戦のコメントつきスクリプトから始める（貼り付けで全部置き換えられる） */
 	function startNewScript() {
 		setMsg();
 		S.ed = { id: null, name: '', desc: '', public: false, tactic: null, mode: 'simple', json: '', script: null, scriptKey: '', scriptErr: null, from: -1 };
 		pickBase(0);
 		S.view = 'edit';
-		exportToScript(function () { render(); });
+		enterScript(function () { render(); });		/* 基本の作戦のコメントつきスクリプトが入る（無ければ作戦表から書き出す） */
 	}
 	/* 基本の作戦 i をコピーして始める（名前が空なら作戦の名前を入れる） */
 	function pickBase(i) {
@@ -532,6 +533,15 @@
 			S.ed.descFromBase = true;
 		}
 		S.ed.json = JSON.stringify(S.ed.tactic, null, 2);
+		/* スクリプトも、コメントつきの元の文章をそのまま入れる（作戦表を直すまでは、これが「スクリプトで書く」の初期テキスト） */
+		if (typeof b.script === 'string') {
+			S.ed.script = b.script;
+			S.ed.scriptKey = tacticKey(S.ed.tactic);
+			S.ed.scriptDirty = false;
+			S.ed.scriptErr = null;
+		} else {
+			S.ed.script = null;
+		}
 	}
 	function startEdit(id) {
 		api('get', { id: id }).then(function (r) {
@@ -583,7 +593,6 @@
 				var go = function () {
 					pickBase(Number(sel.value));
 					if (ed.mode === 'script') {
-						ed.script = null;
 						enterScript(function () { render(); });
 					} else {
 						render();
