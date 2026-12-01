@@ -706,6 +706,9 @@
 #define IDC_PBB_PHTITLE            1677
 #define IDC_PB_FLIPPOW                     1678
 #define IDC_PB_EFLIPPER                    1679
+#define IDC_PBB_TRIAL                      1680
+#define IDC_PBB_TRIRESET                   1681
+#define IDC_PBB_TRILAUNCH                  1682
 
 // Next default values for new objects
 // 
@@ -713,7 +716,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        262
 #define _APS_NEXT_COMMAND_VALUE         40038
-#define _APS_NEXT_CONTROL_VALUE         1680
+#define _APS_NEXT_CONTROL_VALUE         1683
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif
