@@ -1383,7 +1383,7 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 	}
 	/* 盤の選択モード（本人が座って、左右で盤を選んでいる間）：画面の下に「台を選んでください」と、盤の名前・◀▶・Xで開始を出す。
 	   盤の形・絵は、左右で切り替えるたびにサーバーが送ってくる状態（盤の形）で、上の盤がそのまま変わる */
-	if (D.bSelect && St.byMine) {
+	if (D.bSelect && St.byMine && !D.bSelRep) {
 		const int nBarW = min (s_nPzR - s_nPzL - 8, 330), nBarH = 62;
 		int bx = (s_nPzL + s_nPzR) / 2 - nBarW / 2, by = s_nPzB - nBarH - 6, cx = (s_nPzL + s_nPzR) / 2;
 		char szLine[128];
@@ -1393,6 +1393,33 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 		wsprintf (szLine, "◀  %s%s  ▶  (%d/%d)", D.szSelName, D.bSelMark ? "（遊んでいる盤）" : "", D.nSelIndex + 1, D.nSelCount);
 		PuzText (hDC, cx, by + 23, szLine, RGB (255, 255, 255), 16, TRUE);
 		PuzText (hDC, cx, by + 42, (LPSTR)"←→で選ぶ　Xで開始　ESCで席を立つ", RGB (200, 220, 255), 14, TRUE);
+	}
+	/* リプレイの流し方の選択（座っていない人が台の近くで ←→ で選んでいる間）：画面の下に案内と、今選んでいる項目・どうなるかを出す。
+	   盤は台の今の様子のまま（待機中・リプレイ再生中）。「N位 ○○さん 日時」は、選んでいる順位のリプレイ */
+	if (D.bSelRep) {
+		const int nBarW = min (s_nPzR - s_nPzL - 8, 330), nBarH = 80;
+		int bx = (s_nPzL + s_nPzR) / 2 - nBarW / 2, by = s_nPzB - nBarH - 6, cx = (s_nPzL + s_nPzR) / 2;
+		char szLine[160], szKind[32], szDetail[160];
+
+		if (D.nSelKind == 2) {
+			wsprintf (szKind, "順位 %d位", D.nSelRank);
+			wsprintf (szDetail, "%d位 %sさん %s", D.nSelRank, D.szSelName, D.szSelDate);
+		} else if (D.nSelKind == 1) {
+			lstrcpy (szKind, "ランダム");
+			lstrcpy (szDetail, "ランダムに流す");
+		} else if (D.nSelKind == 3) {
+			lstrcpy (szKind, "停止");
+			lstrcpy (szDetail, "流さない");
+		} else {
+			lstrcpy (szKind, "順番");
+			lstrcpy (szDetail, "上位から順に流す");
+		}
+		PuzFrame (hDC, bx, by, nBarW, nBarH, RGB (240, 200, 60), 190);
+		PuzText (hDC, cx, by + 4, (LPSTR)"リプレイを選んでください", RGB (255, 235, 120), 16, TRUE);
+		wsprintf (szLine, "◀  %d/%d %s  ▶", D.nSelIndex + 1, D.nSelCount, szKind);
+		PuzText (hDC, cx, by + 23, szLine, RGB (255, 255, 255), 16, TRUE);
+		PuzText (hDC, cx, by + 42, szDetail, RGB (170, 255, 190), 14, TRUE);
+		PuzText (hDC, cx, by + 60, (LPSTR)"←→ 切り替え　X 決定　ESC やめる", RGB (200, 220, 255), 14, TRUE);
 	}
 }
 

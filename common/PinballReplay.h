@@ -193,6 +193,36 @@ enum {
 	PBREPLAY_MODE_STOP,				/* 停止（デモしない） */
 };
 
+/* リプレイの流し方の選択項目（座っていない人が ←→ で切り替える。nPlay は再生できるリプレイの件数）。
+   並びは 0=順番・1=ランダム・2〜nPlay+1=順位指定（再生できる一覧の 1 件ずつ。添字 nIdx-2）・nPlay+2=停止。0 件なら項目なし（0 件）。
+   PinballReplaySelMode は項目の流し方（PBREPLAY_MODE_*）を返す。順位指定なら *pnSlot に再生できる一覧の添字（それ以外は -1）。範囲外は -1 */
+static inline int PinballReplaySelCount(int nPlay)
+{
+	return (nPlay <= 0) ? 0 : (nPlay + 3);
+}
+static inline int PinballReplaySelMode(int nIdx, int nPlay, int *pnSlot)
+{
+	if (pnSlot) {
+		*pnSlot = -1;
+	}
+	if ((nPlay <= 0) || (nIdx < 0) || (nIdx >= nPlay + 3)) {
+		return -1;
+	}
+	if (nIdx == 0) {
+		return PBREPLAY_MODE_ORDER;
+	}
+	if (nIdx == 1) {
+		return PBREPLAY_MODE_RANDOM;
+	}
+	if (nIdx == nPlay + 2) {
+		return PBREPLAY_MODE_STOP;
+	}
+	if (pnSlot) {
+		*pnSlot = nIdx - 2;
+	}
+	return PBREPLAY_MODE_RANK;
+}
+
 /* 再生できる一覧（得点順。panRank[i] はリプレイ内の順位）n 件から、次に流すものの添字を選ぶ。選べない（0 件・停止・指定の順位が無い）時は -1。
    順番は *pnCursor（次に流す添字。最後まで行ったら 0 へ戻る）を進める。ランダムは uRand（乱数）を件数で割った余り */
 static inline int PinballReplayChoose(int nMode, int nRank, int *pnCursor, const int *panRank, int n, unsigned int uRand)

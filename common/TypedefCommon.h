@@ -4879,6 +4879,7 @@ enum {
 #define PINBALLIDLE_SEAT	(0x02)									/* 受け取った本人が座る場所のマスに立っている */
 #define PINBALLIDLE_FREE	(0x04)									/* この台は必要な枚数が 0（SEAT と一緒に付く） */
 #define PINBALLIDLE_REPLAY	(0x08)									/* リプレイ再生中の台（ON と一緒に付く。パケットの末尾に CMDPARA_PINBALLREPLAY が付く。盤は遊んでいる台と同じに描く） */
+#define PINBALLIDLE_REPSEL	(0x20)									/* リプレイの流し方の選択中（受け取った本人が台の近くに立って、←→で流し方を選んでいる間。ON・REPLAY は台の今の状態のまま付く。パケットの一番末尾に CMDPARA_PINBALLSELECT（byFlag に PINBALLSELECT_REPLAY）が付く。本人は座っていない（byMine は 0）が、キーはサーバーへ送る） */
 #define PINBALLIDLE_SELECT	(0x10)									/* 盤の選択モード（受け取った本人が座って盤を選んでいる間。ON は付かない。パケットの一番末尾に CMDPARA_PINBALLSELECT が付く。本人以外には ON の待機中の台として送る） */
 #pragma pack(push, 1)
 typedef struct _CMDPARA_PINBALLSTATE {
@@ -4998,6 +4999,9 @@ typedef struct _CMDPARA_PINBALLREPLAY {
    新しいクライアントは SELECT の印がある時だけ末尾からこれを読み、残りの大きさで盤の形の有無を決める */
 #define PINBALLSELECT_VERSION	(1)
 #define PINBALLSELECT_NAME		(32)								/* 盤の名前の欄（終端込み。PINBALLINFO_BOARDNAME と同じ） */
+#define PINBALLSELECT_REPLAY	(0x02)								/* byFlag：リプレイの流し方の選択（盤の選択ではない。PINBALLIDLE_REPSEL と一緒。byIndex・byCount は項目の番号と件数。盤の選択の MARK は付かない） */
+#define PINBALLSELECT_KIND_SHIFT	(2)								/* byFlag の bit2〜3：選んでいる項目の流し方（PBREPLAY_MODE_*。0=順番・1=ランダム・2=順位指定・3=停止） */
+#define PINBALLSELECT_RANK_SHIFT	(4)								/* byFlag の bit4〜7：順位指定の項目の順位（1〜10）。この時 szName は「日時（年を除く）」「終端の 0」「名前」の並び（名前は切れていることがある） */
 #define PINBALLSELECT_MARK		(0x01)								/* byFlag：ペアの台で、先に遊んでいる人がこの盤で遊んでいる（「遊んでいる盤」の目印） */
 #pragma pack(push, 1)
 typedef struct _CMDPARA_PINBALLSELECT {

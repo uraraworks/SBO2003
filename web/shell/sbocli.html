@@ -5530,7 +5530,7 @@
 				sLabel.textContent = (state & 1024) ? 'やめる' : ((state & 512) ? '遊び方' : ((state & 128) ? '回す' : ((state & 8) ? '話す' : '調べる')));
 			}
 			if (xLabel) {
-				xLabel.textContent = (state & 1024) ? ((state & 2048) ? 'おく' : 'かべ') : ((state & 4096) ? '開始' : ((state & 256) ? '右（フリッパー）' : ((state & 128) ? '右回し' : (battle ? '攻撃' : '決定'))));
+				xLabel.textContent = (state & 1024) ? ((state & 2048) ? 'おく' : 'かべ') : ((state & 4096) ? ((state & 8192) ? '決定' : '開始') : ((state & 256) ? '右（フリッパー）' : ((state & 128) ? '右回し' : (battle ? '攻撃' : '決定'))));
 			}
 			if (zBtn) {
 				zBtn.classList.toggle('sbo-pad-off', (state & 256) !== 0 && (state & 4096) === 0);

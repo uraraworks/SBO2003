@@ -32,7 +32,11 @@ typedef struct _PINBALLDRAW {
 	BOOL		bSelect;							/* 盤の選択モード（本人が座って盤を選んでいる間。帯は出さず、画面の下に「台を選んでください」と盤の名前・◀▶・Xで開始を出す） */
 	int			nSelIndex, nSelCount;				/* 選んでいる盤の番号（0 から）と選べる盤の件数 */
 	BOOL		bSelMark;							/* 選んでいる盤は、ペアの台の先に遊んでいる人が遊んでいる盤 */
-	char		szSelName[PINBALLSELECT_NAME];		/* 選んでいる盤の名前（UTF-8） */
+	char		szSelName[PINBALLSELECT_NAME];		/* 選んでいる盤の名前（UTF-8）。リプレイの選択（bSelRep）で順位指定の項目の時は、記録したプレイヤー名 */
+	BOOL		bSelRep;							/* bSelect と一緒に付く：リプレイの流し方の選択（座っていない人が台の近くで選んでいる間。盤は台の今の様子のまま、画面の下に項目を出す） */
+	int			nSelKind;							/* bSelRep の時：選んでいる項目の流し方（PBREPLAY_MODE_* と同じ値。0=順番・1=ランダム・2=順位指定・3=停止） */
+	int			nSelRank;							/* bSelRep で順位指定の時：リプレイの順位 */
+	char		szSelDate[PINBALLSELECT_NAME];		/* bSelRep で順位指定の時：記録した日時（年を除く） */
 	int			nCamY;								/* 窓（高さ PB_VIEW_H）の上端が、盤の上端から何ドット下か（0〜PB_YOFS。待機中・打ち出し前は下端 PB_YOFS）。クライアントだけで決める */
 } PINBALLDRAW, *PPINBALLDRAW;
 
@@ -78,7 +82,8 @@ extern BOOL PinballArtHasSpring(int nArt);							/* 部品シートにバネの�
 
 extern void RecvDataProcPINBALLSTATE(PBYTE pData, DWORD dwDataSize);	/* 受信データ処理(ピンボールの状態) */
 extern int PinballSeatNpcHere(PCHARINFO pChar);					/* 今立っているマスが台の座る場所（台NPCのマス＋サーバーが送ってきた座る場所）の台NPCのキャラ番号（無ければ -1。S キーで座る） */
-extern BOOL IsPinballSelecting(void);							/* 盤の選択モード中か（座って左右で盤を選ぶ間。スマホの仮想パッドが決定を → ではなく X のまま送るための印） */
+extern BOOL IsPinballSelecting(void);							/* 盤の選択モード・リプレイの流し方の選択中か（座って左右で盤を選ぶ間と、台の近くで左右で流し方を選ぶ間。スマホの仮想パッドが決定を → ではなく X のまま送るための印） */
+extern BOOL IsPinballReplaySelecting(void);					/* リプレイの流し方を選んでいるか（座っていない。IsPinballSelecting・IsPinballSeated も TRUE になる。スマホの仮想パッドの決定ボタンの表示を「決定」にする印） */
 extern BOOL IsPinballSeated(void);								/* ピンボールの席に座って遊んでいるか（ゲームオーバー直後の少しの間も TRUE） */
 extern void PinballKeyPoll(const BYTE *abyKeyState);			/* 座っている間のキー処理（KeyProc から毎回。押した時・離した時だけ送る） */
 extern BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut);		/* 重ね描きの状態（nIdx は 0〜PINBALL_VIEW_MAX-1。見えている台だけ TRUE） */

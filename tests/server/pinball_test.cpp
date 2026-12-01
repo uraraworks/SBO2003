@@ -1265,6 +1265,39 @@ int main()
 		}
 		CHECK (PinballSelectTimedOut (1000, 1000, 30000) == 0 && PinballSelectTimedOut (30999, 1000, 30000) == 0 && PinballSelectTimedOut (31000, 1000, 30000) == 1);
 		CHECK (PinballSelectTimedOut (500, 0xFFFFFF00u, 30000) == 0 && PinballSelectTimedOut (30000, 0xFFFFFF00u, 30000) == 1);		/* 32 ビットの回り込み */
+		/* リプレイの流し方の選択（座っていない人が ←→ で切り替える）：項目は 順番・ランダム・順位指定（1 件ずつ）・停止。0 件なら項目なし */
+		CHECK (PinballReplaySelCount (0) == 0 && PinballReplaySelCount (-1) == 0 && PinballReplaySelCount (1) == 4 && PinballReplaySelCount (10) == 13);
+		{
+			int nSlot = 99, nPlay, nIdx;
+
+			CHECK (PinballReplaySelMode (0, 0, &nSlot) == -1 && nSlot == -1);		/* 0 件は選べない */
+			CHECK (PinballReplaySelMode (0, 3, &nSlot) == PBREPLAY_MODE_ORDER && nSlot == -1);
+			CHECK (PinballReplaySelMode (1, 3, &nSlot) == PBREPLAY_MODE_RANDOM && nSlot == -1);
+			CHECK (PinballReplaySelMode (2, 3, &nSlot) == PBREPLAY_MODE_RANK && nSlot == 0);		/* 順位指定は再生できる一覧の先頭から */
+			CHECK (PinballReplaySelMode (4, 3, &nSlot) == PBREPLAY_MODE_RANK && nSlot == 2);
+			CHECK (PinballReplaySelMode (5, 3, &nSlot) == PBREPLAY_MODE_STOP && nSlot == -1);		/* 最後は停止 */
+			CHECK (PinballReplaySelMode (6, 3, &nSlot) == -1 && PinballReplaySelMode (-1, 3, NULL) == -1);
+			/* どの件数でも、右へ項目数ぶん回ると元に戻り、順番→…→停止の順に並ぶ（順位指定は件数ぶん） */
+			for (nPlay = 1; nPlay <= PBR_KEEP_MAX; nPlay ++) {
+				int nCount = PinballReplaySelCount (nPlay), nRank = 0, nStop = 0;
+
+				nIdx = 0;
+				for (int k = 0; k < nCount; k ++) {
+					int nMode = PinballReplaySelMode (nIdx, nPlay, &nSlot);
+
+					CHECK (nMode >= 0);
+					if (nMode == PBREPLAY_MODE_RANK) {
+						CHECK (nSlot == nRank);
+						nRank ++;
+					} else if (nMode == PBREPLAY_MODE_STOP) {
+						nStop ++;
+					}
+					nIdx = PinballSelectStep (nIdx, nCount, 1);
+				}
+				CHECK (nIdx == 0 && nRank == nPlay && nStop == 1);
+				CHECK (PinballSelectStep (0, nCount, -1) == nCount - 1 && PinballReplaySelMode (nCount - 1, nPlay, NULL) == PBREPLAY_MODE_STOP);		/* 先頭の左は停止 */
+			}
+		}
 	}
 
 	/* ===== 狙い的（ランプの出口の真上の的） ===== */
