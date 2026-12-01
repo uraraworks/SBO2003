@@ -389,7 +389,7 @@ soccercfg reuse ok=1 info=1 win=5 teams=0 tactic1=1
 soccercfg doc-default-tactics same=1
 soccercfg reuse stop type=0 active=0
 soccercfg cleanup count-same=1
-soccerhear default count=32 same=1 empty=0 cmd=作戦/試合/終了/リセット toss=コイントス 裏 あおが先攻です greet=よろしくお願いします/ありがとうございました reply=あかの作戦を守り重視型に変えました。 unknown-key=[]
+soccerhear default count=34 same=1 empty=0 cmd=作戦/試合/終了/リセット toss=コイントス 裏 あおが先攻です greet=よろしくお願いします/ありがとうございました reply=あかの作戦を守り重視型に変えました。 unknown-key=[]
 soccerhear explain-raw-vars-removed=1
 soccerhear parse [あか作戦守り重視型] -> tactic team=あか tactic=守り重視型 id=2
 soccerhear parse [あお作戦押し継ぎ型。] -> tactic team=あお tactic=押し継ぎ型 id=1
@@ -408,6 +408,12 @@ soccerhear parse [こんにちは] -> none team= tactic= id=-1
 soccerhear parse [作戦守り重視型] -> none team= tactic= id=-1
 soccerhear parse [] -> none team= tactic= id=-1
 soccerhear parse [あか試合を始めて] -> none team= tactic= id=-1
+soccerhear parse-register [指示書登録] -> register team= tactic= id=-1
+soccerhear parse-register [ 指示書登録。] -> register team= tactic= id=-1
+soccerhear parse-register [あか指示書登録] -> sheet team=あか tactic=登録 id=-1
+soccerhear parse-register [指示書] -> none team= tactic= id=-1
+soccerhear parse-register [指示書登録して] -> none team= tactic= id=-1
+soccerhear parse-register [あか指示書ほし] -> sheet team=あか tactic=ほし id=-1
 soccerhear bad unknown-key ng=1 reason=1
 soccerhear bad unknown-var ng=1 reason=1
 soccerhear bad unclosed-var ng=1 reason=1
@@ -415,10 +421,11 @@ soccerhear bad word-brace ng=1 reason=1
 soccerhear bad word-long ng=1 reason=1
 soccerhear bad not-string ng=1 reason=1
 soccerhear bad same-word ng=1 reason=1
+soccerhear bad same-register ng=1 reason=1
 soccerhear bad not-object ng=1 reason=1
 soccerhear bad array-nonempty ng=1 reason=1
 soccerhear bad hear-range ng=1 reason=1
-soccerhear bad total ng=10 reason=10 count-same=1
+soccerhear bad total ng=11 reason=11 count-same=1
 soccerhear add ok=1 info=1 range=8 start=キックオフ tactic=の戦法 reply-default-kept=1 json-texts=1
 soccerhear parse-custom none,none,start,start,none,end,none,end,
 soccerhear reset one-ok=1 start-default=1 end-kept=1 all-ok=1 all-default=1 range-kept=8
@@ -426,7 +433,9 @@ soccerhear json-roundtrip apply=1 same=1
 soccerhear idle heard=1 reply=いまは試合中ではありません。
 soccerhear ignore 00000 silent=1
 soccerhear range near(8)=1 far(9)=0 far-silent=1
+soccerhear register heard=1 count=0->1 to-speaker=1 reply=指示書の登録ページを開きます。 far=0 far-count=1 far-silent=1 state=0
 soccerhear start heard=1 state=1 reply=キックオフしますよ！ coin=1 kickoff=1 teams=あか/あお
+soccerhear register-in-match heard=1 count=1->2 state=1 reply=指示書の登録ページを開きます。
 soccerhear in-match busy=1[いまは試合中です。] tactic-b=1[あおの作戦を押し継ぎ型に変えました。] tactic-a=1 tactics=2/1 none=1[あかにはほげという作戦はありません。（押し継ぎ型・守り重視型）] other-team=0 silent=1
 soccerhear greet ticks=27 state=2 toss=[うらが出ました。あおから] p00=[あか、いきます！] p12=[あお、いきます！]
 soccerhear end early=1[いまは中断できません。コートに人がいなくなって、しばらくすると中断できます。] state=1 late=1 state-before=9 reply=[試合を中断しました。] state-after=0 forced=3
@@ -506,6 +515,85 @@ sheet hear reload kept=A私 new=A私2 after-delete=A私2/A私 gone-reply=あか�
 sheet hear after-abort name0=[] desc1=[]
 sheet same-vs-same same=1 played=1 out=0 act0>0=1 act1>0=1
 sheet cleanup count=0
+script files default=1 sample=1 doc=1
+script files tactics=4
+script round file-0-id1 norm=1 write=1 read=1 same=1 stable=1
+script round file-1-id2 norm=1 write=1 read=1 same=1 stable=1
+script round file-2-id3 norm=1 write=1 read=1 same=1 stable=1
+script round file-3-id4 norm=1 write=1 read=1 same=1 stable=1
+script round builtin-0 norm=1 write=1 read=1 same=1 stable=1
+script round builtin-1 norm=1 write=1 read=1 same=1 stable=1
+script round all-parts norm=1 write=1 read=1 same=1 stable=1
+script vocab cond-types=17 act-words=13 item-words=10 dir-words=6 cond-forms=25 seen cond=17 act=13
+script doc-vocab missing=0
+script round total=7 ok=7 script-lines=269
+script syntax base=1 mixed=1 alias=1 deep=1 split=1 same-mixed=1 same-alias=1 same-deep=1 same-split=1
+script not-forms spaced=1 attached=1 same=1 not-flag=1
+script do-short=1 do-gap-filled=1
+script meta from-script=1,スクリプト名,スクリプトの説明 id-forced0=1 arg-wins=1,引数の名前,引数の説明 no-name-ng=1 reason=1 hint=1 same-as-check=1 tojson-keeps-id=1
+script meta bad-name arg-ng=1 line=0 script-ng=1 line=1
+script err empty ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err comment-only ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err no-roles ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err roles-missing-end ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err unknown-head ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err unknown-cond ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err unknown-cond-far ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cond-bad-arg ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cond-no-unit ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cond-missing-arg ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cond-range ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cond-range2 ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cond-tol-range ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cond-and-empty ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err missing-nara ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err nara-extra ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cond-empty-if ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err two-if ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err nearest-role ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err role-line-unknown ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err role-line-no-wa ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err role-line-no-act ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err act-unknown ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err act-near ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err act-too-many ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err act-dup ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err stand-no-param ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err stand-no-cell ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err pushdir-no-dir ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err pushdir-own ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err ballat-no-cell ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err ballat-one-axis ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cell-unknown-item ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cell-no-value ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cell-not-number ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cell-gx-range ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cell-dir-word ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cell-dup ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err cell-name-long ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err num-bad ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err roles-twice ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err roles-dup ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err roles-4 ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err roles-none ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err id-bad ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err name-twice ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err quote-open ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err orphan-indent ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err indent-under-cell ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err rules-33 ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err conds-9 ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err ctrl-char ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err rule-name-long ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err role-name-long ng=1 line=1 col=1 reason=1 hint=1 text=1
+script err total ng=54 line=54 col=54 reason=54 hint=54 text=54 of=54
+script format [3行目 5文字目：理由です（ヒントです）] [全体の理由]
+script limit big-ng=1 reason=1 lines-ng=1 reason=1 json-big-ng=1 reason=1 script-small=1 fits-ok=1 fits-bytes=2091 max=8192
+script bad-input null-ng=1 export-broken-ng=1 export-no-roles-ng=1 export-array-ng=1 export-null-ng=1
+script export meta=1 no-meta=1
+script doc-example 1 same-as-file=1
+script doc-example 2 same-as-file=1
+script doc-examples blocks=4 ok=4 prompt=1
 env restored chars=1 save=1
 == SOCCER REAL MAP ==
 real enter reception-on-path start=0 ticks=33 state=2 via-gate=1 on-reception=0 natural=1

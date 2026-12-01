@@ -132,7 +132,8 @@ enum {
 	SOCCERCMD_TACTIC,											/* 「<チーム名>作戦<作戦名>」：そのチームの作戦を切り替える（試合中だけ） */
 	SOCCERCMD_START,											/* 「試合」「<チーム名>試合」：試合を始める（試合が無い時だけ。チーム名ありはそのチームを左に） */
 	SOCCERCMD_END,												/* 「終了」「リセット」：試合を中断する（受付に話しかけてのリセットと同じ条件） */
-	SOCCERCMD_SHEET												/* 「<チーム名>指示書<名前>」：そのチームの作戦をプレイヤーの指示書（SboSvrSoccerConfig.h の SoccerSheet）か基本の作戦の名前に切り替える（試合中だけ。strTactic が名前） */
+	SOCCERCMD_SHEET,											/* 「<チーム名>指示書<名前>」：そのチームの作戦をプレイヤーの指示書（SboSvrSoccerConfig.h の SoccerSheet）か基本の作戦の名前に切り替える（試合中だけ。strTactic が名前） */
+	SOCCERCMD_REGISTER											/* 「指示書登録」（コマンド語 cmdRegister。チーム名なし）：話した人のクライアントに、指示書の登録ページ（ゲーム内のポップアップ）を開かせる（試合中でも試合が無くても） */
 };
 struct SoccerCommand {
 	int			nKind;											/* SOCCERCMD_* */
@@ -142,6 +143,7 @@ struct SoccerCommand {
 	SoccerCommand() : nKind (SOCCERCMD_NONE), nTacticID (-1) {}
 };
 extern int  SoccerReceptionParseCommand(const char *pszSpeech, const std::vector<std::string> &aTeam, SoccerCommand &Cmd);	/* 発言を読む（SOCCERCMD_* を返す）。aTeam は指示の対象にできるチーム名。前後の空白・末尾の句読点は無視、全体が一致した時だけコマンド */
+extern int  SoccerSheetOpenCount(DWORD *pdwLastID);											/* テスト用：「指示書登録」で登録ページを開かせた回数と、最後の相手のプレイヤー ID */
 extern BOOL SoccerReceptionHear(PCHARINFO pChar, const char *pszSpeech);					/* 人間の通常の発言を、近く（rules.hearRange マス以内）の受付が聞き取る（コマンドを実行して返事したら TRUE。受信処理から呼ぶ） */
 extern BOOL SoccerReceptionParse(const char *pszSpeech, int *pnTeam0, int *pnTeam1);	/* 台詞を読む（"@s" だけ=FALSE・番号は -1。"@s1,2"=TRUE・番号） */
 

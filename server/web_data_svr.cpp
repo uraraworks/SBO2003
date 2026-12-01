@@ -2543,6 +2543,39 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSheetCheck(const char *p
 	return s_strResult.c_str();
 }
 
+/* 指示書スクリプト（docs/soccer-script.md）→ 保存する作戦表。pszName・pszDesc が空ならスクリプトの「作戦」「説明」の行を使う。
+ * 通れば {"ok":true,"tactic":{正規化した作戦表},"name":名前,"desc":説明}、だめなら {"ok":false,"error":"3行目 5文字目：理由（ヒント）","line":行,"col":桁,"reason":理由,"hint":ヒント}
+ * （line・col は 0 ＝特定できない。変換のあと既存の作戦表の検証も通す） */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerScriptCompile(const char *pszScript, const char *pszName, const char *pszDesc)
+{
+	std::string strTactic, strName, strDesc;
+	SboScript::Error Err;
+
+	if (SoccerScriptCompile(pszScript, pszName, pszDesc, strTactic, strName, strDesc, Err)) {
+		s_strResult = "{\"ok\":true,\"tactic\":" + strTactic + ",\"name\":" + JsonStr(strName.c_str()) + ",\"desc\":" + JsonStr(strDesc.c_str()) + "}";
+	} else {
+		char sz[64];
+
+		snprintf(sz, sizeof(sz), ",\"line\":%d,\"col\":%d", Err.nLine, Err.nCol);
+		s_strResult = "{\"ok\":false,\"error\":" + JsonStr(SboScript::FormatError(Err).c_str()) + sz +
+			",\"reason\":" + JsonStr(Err.strReason.c_str()) + ",\"hint\":" + JsonStr(Err.strHint.c_str()) + "}";
+	}
+	return s_strResult.c_str();
+}
+
+/* 作戦表（JSON）→ 指示書スクリプト（書き出し）。bMeta が 0 なら「作戦」「説明」「番号」の行を書かない。{"ok":true,"script":"…"} か {"ok":false,"error":"理由"} */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerScriptExport(const char *pszTacticJson, int nMeta)
+{
+	std::string strScript, strErr;
+
+	if (SoccerScriptFromTacticJson(pszTacticJson, nMeta != 0, strScript, strErr)) {
+		s_strResult = "{\"ok\":true,\"script\":" + JsonStr(strScript.c_str()) + "}";
+	} else {
+		s_strResult = "{\"ok\":false,\"error\":" + JsonStr(strErr.c_str()) + "}";
+	}
+	return s_strResult.c_str();
+}
+
 /* 登録されている指示書の全部を試合側へ渡す（丸ごと入れ替え。再起動は要らない）。{"ok":true,"count":読めた数} か {"ok":false,"error":"理由"} */
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSheetsLoad(const char *pszJson)
 {
@@ -2727,7 +2760,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 			out += ",\"9\":[{\"name\":\"court\",\"type\":\"object\",\"label\":\"コート\",\"note\":\"mapId・x1,y1,x2,y2（床の範囲）・goalY1,goalY2・ballX,ballY・gateX,gateY（入口）・spawnY,spawnX0,spawnX1（登場場所）・scoreY（得点板NPCの行）。変えたい項目だけでよい\"}"
 					",{\"name\":\"rules\",\"type\":\"object\",\"label\":\"ルール\",\"note\":\"byWinScore（先取点 1〜99）・timeSec（試合時間 30〜3600）・noticeFive・noticeOne（残り5分・1分の案内 0/1）。調整値（省くと既定）judgeMs・enterSec・lineupSec・leaveSec・stallSec・stalemateSec・stalemateRange・stalemateRestartSec・yieldBeats・restartMax・matchExtraSec・resetAfterSec・hearRange（受付が発言を聞き取る距離 1〜20。既定 5。範囲は docs/soccer.md）\"}"
 					",{\"name\":\"teams\",\"type\":\"object[]\",\"label\":\"チーム（2〜4）\",\"note\":\"name・wGrpID・tacticId。配列で丸ごと置き換え。[] で既定の 2 チーム（あか・あお）\"}"
-					",{\"name\":\"texts\",\"type\":\"object\",\"label\":\"受付・選手の台詞\",\"note\":\"コマンド語 cmdTactic・cmdSheet・cmdStart・cmdEnd・cmdReset、返事 replyTactic・replyTacticNone・replySheet・replySheetNone・replySheetPrivate・replyIdle・replyStart・replyBusy・replyStartFail・replyEnd・replyEndNg、説明 talkExplain、あいさつ greetPlayer・greetEnd、コイントス coinHeads・coinTails・coinToss。書いた項目だけ変わる（空文字でその項目を既定に戻す・[] で全部既定）。文の {team} {tactic} {tactics} {teams} {coin} {first} {range} {cmdTactic} {cmdSheet} などは試合の中身に置き換わる（docs/soccer.md）\"},{\"name\":\"tactics\",\"type\":\"object[]\",\"label\":\"作戦の表（最大8）\",\"note\":\"id・name・desc・roles・params・rules（ルールは最大32個。条件・行動の名前は docs/soccer.md の一覧のものだけ）。配列で丸ごと置き換え。[] で既定の 2 種\"}]";
+					",{\"name\":\"texts\",\"type\":\"object\",\"label\":\"受付・選手の台詞\",\"note\":\"コマンド語 cmdTactic・cmdSheet・cmdRegister・cmdStart・cmdEnd・cmdReset、返事 replyTactic・replyTacticNone・replySheet・replySheetNone・replySheetPrivate・replyRegister・replyIdle・replyStart・replyBusy・replyStartFail・replyEnd・replyEndNg、説明 talkExplain、あいさつ greetPlayer・greetEnd、コイントス coinHeads・coinTails・coinToss。書いた項目だけ変わる（空文字でその項目を既定に戻す・[] で全部既定）。文の {team} {tactic} {tactics} {teams} {coin} {first} {range} {cmdTactic} {cmdSheet} などは試合の中身に置き換わる（docs/soccer.md）\"},{\"name\":\"tactics\",\"type\":\"object[]\",\"label\":\"作戦の表（最大8）\",\"note\":\"id・name・desc・roles・params・rules（ルールは最大32個。条件・行動の名前は docs/soccer.md の一覧のものだけ）。配列で丸ごと置き換え。[] で既定の 2 種\"}]";
 			out += "}";
 			break;
 		}

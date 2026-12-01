@@ -328,6 +328,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | --- | --- |
 | `<チーム名>作戦<作戦名>`（例「あか作戦守り重視型」） | **試合中だけ**。そのチーム（今の試合のチームか設定のチームの名前）の作戦を、作戦の表の `name` が一致する作戦に切り替えます。選手は判断のたびに表を引くので、次の判断（0.5 秒以内）から変わります。チーム名で指示するチームを区別するので、2 チームとも別の作戦にできます（CPU 対 CPU でも使えます）。試合に出ていないチーム名・コマンドの形でない発言は聞こえなかったことになり、作戦名が表に無い時は「無い」と返事します。チーム名が別のチーム名の前半になっていても、長い名前から先に照合します |
 | `<チーム名>指示書<名前>`（例「あか指示書ほし」） | **試合中だけ**。そのチームの作戦を、**プレイヤーの指示書**（下の「プレイヤーの指示書」）か基本の作戦の名前に切り替えます。名前は、話した本人の指示書（公開・非公開どちらも）→ 基本の作戦（作戦の表の `name`）→ 公開された他人の指示書、の順に探します。他人の非公開の指示書は使えず（`replySheetPrivate`）、見つからなければ「無い」と返事します（`replySheetNone`）。試合に出ていないチーム名の発言は聞こえなかったことになります |
+| `指示書登録` | **いつでも**（試合中でも試合が無くても）。話した人の画面に、**指示書の登録ページ**（ゲーム内のポップアップ。下の「指示書の登録ページ」）を開かせます。返事は `replyRegister`。チーム名は付けません（「<チーム名>指示書登録」は、名前が「登録」の指示書を指す `指示書` コマンドとして読みます） |
 | `試合`・`<チーム名>試合` | 試合を始めます（試合が無い時だけ。**試合中は作戦の切り替えだけ**が有効で、開始は「試合中です」と返します）。チーム名を付けると、そのチームが左（チーム 0）になり、相手は受付の組み合わせ（台詞 `@s<左>,<右>`、無ければ最初の 2 件）のもう一方（そのチームが組み合わせに含まれていなければ、元の左のチーム）です。付けなければ、話しかけた時と同じ組み合わせです。始められない時（片側に 4 人以上・入口がふさがっている など）は「始められません」と返します。コートの床に人間がいれば練習試合になります（下の「練習試合」） |
 | `終了`・`リセット` | 試合を中断して片付けます。**受付に話しかけてのリセットと同じ条件**（試合が `resetAfterSec` 以上続いていて、コートの床に人間がいない時）だけで、そうでなければ「まだ中断できません」と返します。誰でも途中で止められてしまわないようにするためです |
 
@@ -342,6 +343,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | --- | --- | --- |
 | `cmdTactic` | 作戦 | 「<チーム名>**作戦**<作戦名>」の語（31 バイトまで） |
 | `cmdSheet` | 指示書 | 「<チーム名>**指示書**<名前>」の語（31 バイトまで。`cmdTactic` とは別の語にする） |
+| `cmdRegister` | 指示書登録 | 指示書の登録ページを開く語（31 バイトまで。チーム名なしの全体一致。`cmdStart`・`cmdEnd`・`cmdReset` とは別の語にする） |
 | `cmdStart` | 試合 | 試合を始める語（31 バイトまで） |
 | `cmdEnd`・`cmdReset` | 終了・リセット | 試合を中断する語（どちらも同じ意味。`cmdStart` とは別の語にする） |
 | `replyTactic` | {team}の作戦を{tactic}に変えました。 | 作戦を変えた返事 |
@@ -349,6 +351,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | `replySheet` | {team}の作戦を指示書「{tactic}」に変えました。 | 指示書（または基本の作戦）に変えた返事（`{tactic}` は名前） |
 | `replySheetNone` | {team}には「{tactic}」という指示書はありません。（基本：{tactics}） | 指示書の名前が見つからない返事 |
 | `replySheetPrivate` | 「{tactic}」は他の人の非公開の指示書なので使えません。 | 他人の非公開の指示書を指定された返事 |
+| `replyRegister` | 指示書の登録ページを開きます。 | 「指示書登録」と話した人に、受付が返す文（このあと、その人の画面にだけ登録ページが開く） |
 | `replyIdle` | いまは試合中ではありません。 | 試合が無いのに作戦・中断を頼まれた返事 |
 | `replyStart` | 試合を始めます。コートから離れて見ていてください。 | 試合を始めた返事 |
 | `replyBusy` | いまは試合中です。 | 試合中に開始を頼まれた返事 |
@@ -368,8 +371,8 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | `replyTooMany` | 練習試合は片側3人までです。コートの人数を減らしてください。 | 片側に 4 人以上いて始められなかった返事 |
 | `practiceLeave` | コートに人がいなくなったので、練習試合を終わります。 | 人間が全員コートから出て、練習試合を打ち切った時のお知らせ（システムメッセージ） |
 
-- 返事・あいさつ・コイントスは 200 バイトまで。文の中の `{名前}` は、その場の中身に置き換わります：`{team}`（チーム名。あいさつでは選手のチーム）・`{tactic}`（作戦名）・`{teams}`（設定のチームの一覧）・`{tactics}`（作戦の一覧）・`{coin}`（コインの目）・`{first}`（先攻のチーム名）・`{range}`（聞き取りの距離）・`{cmdTactic}`・`{cmdSheet}`・`{cmdStart}`・`{cmdEnd}`・`{cmdReset}`（今のコマンド語）・`{helperMark}`（今の目印）。練習試合の返事では、さらに `{left}`・`{right}`（左右のチーム名）・`{leftHumans}`・`{rightHumans}`（人間の数）・`{leftNpc}`・`{rightNpc}`（選手 NPC の数）・`{helperNote}`（人数不足の説明）。その場で意味の無い名前は空になります。
-- **検証**（下見の時点で断ります）：知らない項目名・文字列でない値（`cheerBalloon`・`sadBalloon`・`kickoffBalloon`・`whistleBalloon` は数または数字の文字列で、0〜99 の整数のみ）・長さの超過・制御文字・知らない `{名前}`・閉じていない `{`・コマンド語（`cmd*`・`coin*`）に `{ }` や前後の空白・`cmdStart` が `cmdEnd`/`cmdReset` と同じ語・`cmdSheet` が `cmdTactic` と同じ語・`texts` 全体が JSON で 4095 バイトを超える、など。
+- 返事・あいさつ・コイントスは 200 バイトまで。文の中の `{名前}` は、その場の中身に置き換わります：`{team}`（チーム名。あいさつでは選手のチーム）・`{tactic}`（作戦名）・`{teams}`（設定のチームの一覧）・`{tactics}`（作戦の一覧）・`{coin}`（コインの目）・`{first}`（先攻のチーム名）・`{range}`（聞き取りの距離）・`{cmdTactic}`・`{cmdSheet}`・`{cmdRegister}`・`{cmdStart}`・`{cmdEnd}`・`{cmdReset}`（今のコマンド語）・`{helperMark}`（今の目印）。練習試合の返事では、さらに `{left}`・`{right}`（左右のチーム名）・`{leftHumans}`・`{rightHumans}`（人間の数）・`{leftNpc}`・`{rightNpc}`（選手 NPC の数）・`{helperNote}`（人数不足の説明）。その場で意味の無い名前は空になります。
+- **検証**（下見の時点で断ります）：知らない項目名・文字列でない値（`cheerBalloon`・`sadBalloon`・`kickoffBalloon`・`whistleBalloon` は数または数字の文字列で、0〜99 の整数のみ）・長さの超過・制御文字・知らない `{名前}`・閉じていない `{`・コマンド語（`cmd*`・`coin*`）に `{ }` や前後の空白・`cmdStart` が `cmdEnd`/`cmdReset` と同じ語・`cmdRegister` が `cmdStart`/`cmdEnd`/`cmdReset` と同じ語・`cmdSheet` が `cmdTactic` と同じ語・`texts` 全体が JSON で 4095 バイトを超える、など。
 - 書き方：`texts` に **書いた項目だけ** 変わります。空文字 `""` を書くとその項目が既定に戻り、`"texts": []` で全部が既定に戻ります。
 - 例：`{"texts": {"cmdStart": "キックオフ", "replyStart": "{cmdStart}しますよ！", "coinToss": "{coin}が出ました。{first}から"}}`
 
@@ -396,7 +399,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 ## プレイヤーの指示書（段階3-d の 1 段目）
 
 プレイヤーが自分の作戦表を **指示書** として保存し、試合で自分のチームの作戦に使えます。基本の作戦（サブゲーム情報の `tactics`）とは別の入れ物で、プレイヤーごとに複数持てます。
-この段階は **保存・選択・チーム割り当てまで**です（API とコマンド）。登録用のゲーム内ポップアップと、日本語から作戦表への AI 変換は次の段階で、今は作戦表の JSON を API に直接渡します（`server/node/sbosvr_soccer_sheet.js` の `applyTacticSource` の前に、変換を足せる作りにしてあります）。
+この段階は **保存・選択・チーム割り当てまで**です（API とコマンド）。登録用のゲーム内ポップアップは次の「指示書の登録ページ」（段階3-d の 2 段目）で、日本語から作戦表への AI 変換は次の段階です（今は作戦表の JSON を API に渡します。`server/node/sbosvr_soccer_sheet.js` の `applyTacticSource` の前に、変換を足せる作りにしてあります）。
 
 **中身**：指示書 ＝ 作戦表（`tactics` の 1 件と同じ形式。`roles`・`params`・`rules`、`id`・`name`・`desc` は省いてよい）＋メタ（持ち主のアカウント・名前・説明・公開の旗・作成と更新の日時）。保存する作戦表は検証後の正規形で、`id` は 0、`name`・`desc` はメタのものになります。
 
@@ -433,6 +436,53 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 - **再起動は要りません**：指示書を登録・更新・削除するたびに、Node が登録の全部を C 側（`SboWebSoccerSheetsLoad` → `SoccerSheetLoad`）へ丸ごと渡し、サーバーの起動後にも 1 回渡します。C 側に渡った登録は検証し直され、決まりが変わって検証に通らなくなった指示書は使われません（ログに件数の差が出ます）。
 - 練習試合の埋め NPC も、そのチームの作戦（指示書を含む）で動きます。
 
+## 指示書の登録ページ（段階3-d の 2 段目）
+
+指示書を作る・直す・消す・公開された他人の指示書をコピーする **画面**です（ページは `web/account/soccer-sheet.html`・`soccer-sheet.js`・`soccer-sheet-base.js`。API は上の `/api/soccer/sheets/*` をそのまま使います）。**まだ AI は使いません**（「AIで日本語から作る」はボタンだけで、押すと「準備中」と出ます）。
+
+**開き方**
+
+- ゲームの中で、受付の近く（`hearRange` マス以内）で **「指示書登録」** と話すと（コマンド語は `texts.cmdRegister`。試合中でも試合が無くても効く）、受付が返事（`replyRegister`）をして、**話した人の画面にだけ**登録ページが開きます。
+- 開くのは **ゲーム画面の上のポップアップ**（シェルの `#sbo-sheet-pop`。中身は `/soccer-sheet.html?popup=1` の iframe）で、別のタブには移りません。スマホで別タブへ移るとゲームが切れてしまうためで、ゲームは動いたままです。閉じるのはページの「閉じる」・Esc キー・ポップアップの外側のタップ（`window.sboCloseSoccerSheet()` でも閉じられる）。
+- 仕組み：サーバーが既存の `CMD_WEBACCOUNT`（ブラウザ版のアカウント関係）に足したサブコマンド `WEBACC_OPENSHEET`（サーバー→クライアント。中身は無し）を、話した人の接続へだけ送ります（`SboSvrSoccer.cpp` の `SoccerReceptionHear` の `SOCCERCMD_REGISTER` → `SendCmdWEBACCOUNT`）。クライアント（`SboCliRecvCmd.cpp` の `RecvDataProcWEBACCOUNT`）が `WebAccOpenSheet`（`web/replace/SboCliWebAccount_web.cpp`）で、シェルの `window.sboOpenSoccerSheet()` を呼びます。ブラウザ版のクライアントだけが処理し、ほかの版は知らないサブコマンドとして何もしません。新しい通信コマンドは足していません。
+- 単独のタブでも `/soccer-sheet` で開けます（確認用。この時は閉じるボタンが出ません）。
+- 本人確認は、ゲームにログインした時にこの端末へ覚えた **端末トークン**（`localStorage` の `sbo_device_token`。ご意見箱などと同じ）。記憶が無い・無効な時は、ゲームにログインし直すよう案内します（ポップアップは同じ origin の iframe なので、ゲームと同じ `localStorage` を読みます）。
+- ゲーム内のメニュー（「その他」）に項目は足していません（メニューはゲーム側の描画で、項目を足すとウィンドウの大きさ・カーソルの範囲も変わるため）。スマホでも受付の近くで「指示書登録」と話せば開けます。
+
+**画面**
+
+| 場所 | できること |
+| --- | --- |
+| 自分の指示書 | 一覧（名前・説明・公開／非公開・更新日。タブに `件数/上限`）。「新しく作る」（上限の 10 件では押せない）・編集・削除（確認の窓つき）・「スクリプトで書く」（スクリプトの欄で新しく作る。下の「指示書のスクリプト」） |
+| 新しく作る・編集 | 名前（31 バイトまで。使ったバイト数を表示）・説明（200 バイトまで）・「公開する」のチェック・作戦表の中身。新しく作る時は、**はじめの作戦**を選んでコピーして始める（基本の作戦＝既定の 2 種と、サンプルの 2 種。元は [soccer-default-tactics.json](soccer-default-tactics.json)・[soccer-sample-tactics.json](soccer-sample-tactics.json) で、`python3 tools/soccer/make-sheet-bases.py` で `soccer-sheet-base.js` を作り直す） |
+| 作戦表：かんたん | ルールを 1 行ずつのフォームで **足す・上下に並べ替える・削除**。1 ルールは、名前・条件（最大 8 個。種類・役割・持ち場の名前・数・「ではない時」）・行動（役割ごとに部品と持ち場の名前）。持ち場・数値（`params`）も足す・直す・消せる。役割（`roles`）はフォームでは直せない（JSON で） |
+| 作戦表：JSON で直接編集 | 作戦表を JSON のまま直す（上級者）。「かんたん」へ戻す時に JSON として読めなければ、理由を出して JSON のまま残る。保存に失敗しても JSON の欄に居たまま、打った文字は変えない |
+| 作戦表：スクリプトで書く | 三つ目の編集方法。日本語に近い簡易テキスト（[soccer-script.md](soccer-script.md)）を貼り付け・編集して保存できる。「変換して確かめる」「作戦表から書き出す」・エラーの行表示つき。下の「指示書のスクリプト」 |
+| みんなの公開指示書 | ほかの人の公開された指示書の一覧（名前・説明・更新日。持ち主は出ない）と **「コピーして自分の指示書にする」**。コピーは非公開で、同じ名前が自分にあれば名前の後ろに番号（「名前2」…）を付ける。上限の 10 件なら断る |
+
+- **保存時の検証**：サーバー（C 側の作戦表の検証）の結果をそのまま画面に出します（400 の `message`。例「保存できませんでした：tactic.rules[7].do[0] の「stand」には持ち場の名前（param）が必要です」）。エラーでも編集の中身は残ります。ログインが無効（401）・通信できない・回数の制限（429）・起動直後（503）は、それぞれの文を出します。
+- **制限**：上の「プレイヤーの指示書」の制限（10 件・名前 31 バイト・説明 200 バイト・作戦表 8,192 バイト・書き込み 1 時間に 60 回）がそのまま効きます。画面に独自の上限はありません。
+- **テスト**：`node tests/server/test_soccer_sheet_ui.js`（Playwright。本物の API を、ログインと C 側の検証の代わりの部品つきで動かし、一覧・作成・検証エラー・並べ替え・JSON・削除・公開コピー・ポップアップの閉じる通知・スマホ幅を確かめ、写真を撮る）。受付の発言 → ポップアップ要求は `tests/server/test_main.cpp` の `soccerhear register`・`parse-register` の行。
+
+## 指示書のスクリプト（段階3-d の 3 段目）
+
+プレイヤーが自分のアルゴリズムを外の AI でテキストに起こして貼り付けられるよう、**作戦の表と同じ能力を、日本語に近い簡易テキスト（スクリプト）で書ける**ようにしました。任意のプログラムは実行しません（語彙表で作戦表のデータに直すだけ。結果は決定的）。書式・命令一覧・例・エラーの読み方・AI に渡すプロンプトのひな形・制限は **[soccer-script.md](soccer-script.md)**（GitHub Wiki にそのまま貼れる体裁）に書いています。
+
+```text
+役割 追い手 守り
+持ち場 追い手 距離 4 行 65
+ルール 自陣で敵に押されている
+  もし ボールが自陣 かつ 押したのは敵 なら
+    追い手 は 回り込んで押す
+    守り は ボールに付いていく 守り
+```
+
+- **層の分け方**（傭兵・ミニゲーム CPU・敵 NPC にも流用できる）：①汎用層 `SboSvrScript.{h,cpp}`（字句・字下げのブロック・「もし 条件 かつ 条件 なら」の分解・書式の当てはめ・行番号つきエラー。サッカーを知らない）／②サッカーの語彙表と変換 `SboSvrSoccerScript.{h,cpp}`（条件 17 種・行動 13 種・持ち場の項目 10 種・向きの語 6 種の日本語名 ↔ 内部名。表は先頭に 1 か所）。
+- **変換と検証は C 側**：`SoccerScriptCompile`（`SboSvrSoccerConfig.cpp`）が、スクリプト → 作戦表（JVal）→ **既存の作戦表の検証（`ReadTactic`）を必ず通す** → サイズの上限（`SOCCERCFG_SHEET_JSON_MAX`）。Node へは `SboWebSoccerScriptCompile`・`SboWebSoccerScriptExport`（`web_data_svr.cpp`。`SboWebSoccerSheetCheck` と同じ作り）。エラーは「何行目・何文字目・理由・直し方のヒント」（日本語。`{ok:false, error, line, col, reason, hint}`）。検証（`ReadTactic`）で見つかったものも、元の行に結び付けて返します。
+- **書き出し（作戦表 → スクリプト）**：`SoccerScriptFromTacticJson`。読み直すと同じ作戦表になる（往復で一致）。基本の作戦・サンプル作戦の全部でテストしています。
+- **保存 API**（`server/node/sbosvr_soccer_sheet.js`）：`create`・`update` が `script`（テキスト）を受け取れる（作戦表 JSON を直接渡す従来の経路も同じ）。スクリプトで保存すると元の文章を `script` に残し（`get` で返る＝編集で戻る）、`tactic` は変換結果。作戦表で更新すると `script` は消える。`/api/soccer/sheets/check`（変換して確かめるだけ）・`/api/soccer/sheets/export`（作戦表 → スクリプト）も追加。
+- **テスト**：`tests/server/test_main.cpp` の `TestSoccerScript`（`script` の行。往復・書式・エラーの行番号・上限・不正語・文書の例）、`node tests/server/test_soccer_sheet.js`（script 保存の経路）、`node tests/server/test_soccer_sheet_ui.js`（スクリプトの画面）。
+
 ## ステージングで試す手順
 
 1. ステージングのコート（マップ 7）の受付 NPC（`@s`）の前に立てる状態にする（コートの外に人がいること）。
@@ -454,4 +504,6 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 - 終了後のボールの押し戻し（`endReturnBall`）：`SboSvrSoccer.cpp` の `EndReturnWanted`・`BeginEndReturn`・`EndReturnWarp`（状態 `SOCCERSTATE_ENDRETURN`）。押す処理はゴール後の `ProcReturn` と共通（状態で終わり方だけ分ける）。強制的な終わりの印は `Match::bEndForced`。テスト：`tests/server/test_main.cpp` の `TestSoccerEndFlow`・`TestSoccerEndRun`（`end` で始まる行。先取点の口・時間切れの隅・退避・時間の上限・`endReturnBall` 0・強制終了）。`TestSoccerEndRun` の `bTrace` を true にすると、終了の表示から片付けまでのボール・選手の動きを 10ms 単位で出せる。
 - 練習試合（段階3-c）：`SboSvrSoccer.cpp` の `MatchStart`（`SoccerMatchStart` が practice なし・`SoccerMatchStartPractice` が受付用）・左右の人数 `CountHumanSides`・途中退場の見張り `WatchPracticeHumans`。目印・説明などの文と `helperMode`・`helperLeaveSec` は `SboSvrSoccerConfig.cpp`（`helperMode` は 0 が有効な値なので、保存は 1 を足した値で持つ。保存が 0＝未設定は既定の 1）。テスト：`TestSoccerPractice`（`practice` の行。人間 1/2/3 人・両側・中央の列・4 人・0 人・`helperMode` 0/1・目印・途中退場と戻り・最後までの進行・受付の返事と作戦の切り替え）。
 - テスト：`tests/server/test_main.cpp` の `TestSoccerConfig`（`soccercfg` の行。不正な部品名・33 ルールの拒否・次の試合から新しい設定・設定を消すと既定に戻る・保存と読み直し）。
+- 指示書の登録ページ（段階3-d の 2 段目）：ページは `web/account/soccer-sheet.{html,js}`（`/soccer-sheet`。`sbosvr_net.js` が `/soccer-sheet.html` へ回す。`tools/web/build.sh` が配信フォルダへ写す）。ゲーム内のポップアップは `web/shell/sbocli.html` の `#sbo-sheet-pop`・`sboOpenSoccerSheet`。通知は `WEBACC_OPENSHEET`（`common/TypedefCommon.h`）・サーバー側 `SendCmdWEBACCOUNT`（`SboSvrSendCmd.cpp`）・`SoccerReceptionHear` の `SOCCERCMD_REGISTER`・クライアント側 `WebAccOpenSheet`。
+- 指示書のスクリプト（段階3-d の 3 段目）：汎用層は `SboSvrScript.{h,cpp}`、語彙表と変換・書き出しは `SboSvrSoccerScript.{h,cpp}`、検証つきの入口は `SboSvrSoccerConfig.cpp` の `SoccerScriptCompile`・`SoccerScriptToTacticJson`・`SoccerScriptFromTacticJson`（Node への入口は `web_data_svr.cpp` の `SboWebSoccerScriptCompile`・`SboWebSoccerScriptExport`）。詳細は上の「指示書のスクリプト」と [soccer-script.md](soccer-script.md)。
 - プレイヤーの指示書（段階3-d）：保存と API は `server/node/sbosvr_soccer_sheet.js`（`/api/soccer/sheets/*`）。検証・登録の写し・探し方は `SboSvrSoccerConfig.cpp` の `SoccerSheetCheck`・`SoccerSheetLoad`・`SoccerSheetFindMine`・`SoccerSheetFindPublic`・`SoccerSheetIsOthersPrivate`（`web_data_svr.cpp` の `SboWebSoccerSheetCheck`・`SboWebSoccerSheetsLoad` が Node から呼ばれる入口）。試合側は `SboSvrSoccer.cpp` の `Match::abSheet`・`aSheet`（作戦表の写し）・`TeamTactic`（チームの今の作戦表）・`SoccerReceptionHear` の `SOCCERCMD_SHEET`。テスト：`tests/server/test_main.cpp` の `TestSoccerSheet`（`sheet` の行。検証・登録の読み込み・解析・権限・再読み込み・同じ指示書同士の対戦）と、API の `node tests/server/test_soccer_sheet.js`。

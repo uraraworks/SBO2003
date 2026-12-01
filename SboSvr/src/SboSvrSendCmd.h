@@ -18,6 +18,7 @@ extern void SendCmdSubGame				(BYTE, DWORD, LPBYTE, DWORD);					/* 指定サブ�
 extern void CheckCharPosSend			(PCHARINFO);									/* 画面内にキャラが見えたら送信 */
 extern void SendCmdInsideMap			(DWORD, LPBYTE, DWORD, BYTE);					/* 指定マップ内のプレイヤーにコマンド送信 */
 extern void SendCmdCONNECT				(DWORD, BYTE);									/* コマンド送信(接続応答) */
+extern void SendCmdWEBACCOUNT			(DWORD, BYTE);									/* コマンド送信(ブラウザ版のアカウント関係。サブコマンドだけの通知。WEBACC_OPENSHEET など) */
 extern void SendCmdLOGINRES				(DWORD, DWORD, BYTE);							/* コマンド送信(ログイン応答) */
 extern void SendCmdCHGSTATE				(DWORD, DWORD, BYTE);							/* コマンド送信(状態遷移) */
 extern void SendCmdMAPINFO				(DWORD, DWORD);									/* コマンド送信(マップ情報通知) */

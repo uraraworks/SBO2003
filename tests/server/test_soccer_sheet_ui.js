@@ -1,0 +1,559 @@
+/* サッカーの指示書の登録ページ（web/account/soccer-sheet.html・soccer-sheet.js）の画面テスト
+ *   実行: node tests/server/test_soccer_sheet_ui.js    （「全部 OK」と出れば成功。playwright と Chromium が要る）
+ *   本物の API（server/node/sbosvr_soccer_sheet.js）を、ログインと C 側の検証の代わりの部品をつけて動かし、
+ *   ページを実際のブラウザで開いて、一覧・新規作成（基本の作戦からコピー）・検証エラーの表示・ルールの追加と並べ替え・
+ *   JSON 編集・削除（確認つき）・公開された他人の指示書のコピー・「スクリプトで書く」（貼り付け・保存・行つきエラー・
+ *   「作戦表から書き出す」・かんたん／JSON／スクリプトの行き来・保存した文章が編集で戻る）・
+ *   ゲーム内ポップアップ（?popup=1）の閉じる通知を確かめる。
+ *   画面の写真は SHOT_DIR（既定 /mnt/project-files/_work/sbo2003-soccer-sheet-ui/）に、スクリプトの画面の写真は
+ *   SCRIPT_SHOT_DIR（既定 /mnt/project-files/_work/sbo2003-soccer-script/）に PC 幅・スマホ幅で置く（deviceScaleFactor 1）。
+ *   ここの C 側は、条件・行動の名前と必須の持ち場だけを見る代わりの部品（本物の検証は tests/server/test_main.cpp の "sheet check"）。
+ *   スクリプトの変換・書き出しの C 側も代わりの部品：基本の「押し継ぎ型」のスクリプト（本物の書き出しの結果をそのまま写したもの）は
+ *   基本の作戦表に、「ボールが近い」の行は行番号つきのエラーに、それ以外は「役割」の行だけを読む。
+ *   本物の変換（書式・エラーの行・往復）は tests/server/test_main.cpp の "script" の行が確かめる。
+ */
+var assert = require('assert');
+var fs = require('fs');
+var os = require('os');
+var path = require('path');
+var http = require('http');
+
+var strDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sbosheetui-'));
+fs.mkdirSync(path.join(strDir, 'SBODATA'));
+global.FS = { cwd: function () { return strDir; } };
+global.Module = {};
+var strShotDir = process.env.SHOT_DIR || '/mnt/project-files/_work/sbo2003-soccer-sheet-ui';
+var strScriptShotDir = process.env.SCRIPT_SHOT_DIR || '/mnt/project-files/_work/sbo2003-soccer-script';
+try { fs.mkdirSync(strShotDir, { recursive: true }); } catch (e) { /* 無ければ写真は撮らない */ }
+try { fs.mkdirSync(strScriptShotDir, { recursive: true }); } catch (e) { /* 無ければ写真は撮らない */ }
+
+/* ---- ログインの代わり ---- */
+var TOK_A = 'a'.repeat(64), TOK_B = 'b'.repeat(64);
+var TOKENS = {};
+TOKENS[TOK_A] = { account: 'acc-a', name: 'char-a' };
+TOKENS[TOK_B] = { account: 'acc-b', name: 'char-b' };
+Module['sboAccount'] = {
+	tokenInfo: function (t) { return TOKENS[t] || null; },
+	reply: function (res, status, obj) {
+		res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+		res.end(JSON.stringify(obj));
+	},
+	Limiter: function () { this.check = function () { return 0; }; this.fail = function () {}; }
+};
+
+/* ---- C 側の代わり ---- */
+var COND = ['ballOwn', 'ballEnemy', 'ballWall', 'ballCenter', 'pusherOwn', 'pusherEnemy', 'pusherNone', 'nearest', 'remainLe', 'remainGe',
+	'diffGe', 'diffLe', 'stalemate', 'ballAt', 'enemyAt', 'mateAt', 'pushFailed'];
+var ACT = ['wait', 'pushAround', 'tap', 'receive', 'switchPush', 'waitReturn', 'hold', 'cutBack', 'sidePush', 'stand', 'pushDir', 'follow', 'waitAt'];
+var ACT_NEED_PARAM = ['stand', 'pushDir', 'follow', 'waitAt'];
+var aMem = [];
+global.stringToNewUTF8 = function (s) { aMem.push(s); return aMem.length - 1; };
+global.UTF8ToString = function (p) { return aMem[p]; };
+global._free = function () {};
+function ret(o) { return global.stringToNewUTF8(JSON.stringify(o)); }
+global._SboWebSoccerSheetCheck = function (pName, pDesc, pTactic) {
+	var name = aMem[pName], desc = aMem[pDesc], t;
+	if (!name) { return ret({ ok: false, error: '名前は空にできません' }); }
+	if (Buffer.byteLength(name) > 31) { return ret({ ok: false, error: '名前は 31 バイト以内にしてください' }); }
+	try { t = JSON.parse(aMem[pTactic]); } catch (e) { return ret({ ok: false, error: 'JSON として読めません' }); }
+	if (!Array.isArray(t.roles) || !t.roles.length || !Array.isArray(t.rules)) {
+		return ret({ ok: false, error: 'tactic.roles と tactic.rules を指定してください' });
+	}
+	if (t.rules.length > 32) { return ret({ ok: false, error: 'tactic.rules は 32 個までです' }); }
+	for (var i = 0; i < t.rules.length; i++) {
+		var r = t.rules[i];
+		for (var j = 0; j < (r.when || []).length; j++) {
+			if (COND.indexOf(r.when[j].type) < 0) {
+				return ret({ ok: false, error: 'tactic.rules[' + i + '].when[' + j + '] の「' + r.when[j].type + '」は知らない条件です（使えるのは ' + COND.join('・') + '）' });
+			}
+		}
+		for (var k = 0; k < (r.do || []).length; k++) {
+			var a = r.do[k], act = typeof a === 'string' ? a : a.act;
+			if (ACT.indexOf(act) < 0) {
+				return ret({ ok: false, error: 'tactic.rules[' + i + '].do[' + k + '] の「' + act + '」は知らない行動です（使えるのは ' + ACT.join('・') + '）' });
+			}
+			if (ACT_NEED_PARAM.indexOf(act) >= 0 && !(a && a.param)) {
+				return ret({ ok: false, error: 'tactic.rules[' + i + '].do[' + k + '] の「' + act + '」には持ち場の名前（param）が必要です' });
+			}
+		}
+	}
+	return ret({ ok: true, tactic: { id: 0, name: name, desc: desc, roles: t.roles, params: t.params || {}, rules: t.rules } });
+};
+global._SboWebSoccerSheetsLoad = function (pJson) { return ret({ ok: true, count: JSON.parse(aMem[pJson]).length }); };
+
+/* ---- スクリプトの変換・書き出しの代わり ---- */
+var BASES = (function () {
+	var win = {};
+	new Function('window', fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'account', 'soccer-sheet-base.js'), 'utf8'))(win);
+	return win.SBO_SHEET_BASES;
+})();
+/* 基本の「押し継ぎ型」を、本物の書き出し（作戦表→スクリプト。名前・説明の行なし）にしたもの */
+var CANNED_SCRIPT = [
+	'役割 chaser relay keeper', '',
+	'持ち場 back 距離 3 行 66', '持ち場 chaser 距離 4 行 65', '持ち場 keeper 距離 1 行 65 先 -3 横ずれ 0 上限 5 余裕 1', '持ち場 relay 距離 6 行 64', '',
+	'ルール 膠着で押し手を引く', '  もし 膠着 引く側 なら', '    chaser は 待つ', '    relay は 持ち場に残る', '    keeper は 持ち場に残る', '',
+	'ルール 膠着で横へ逃がす', '  もし 膠着 逃がす側 なら', '    chaser は 横へ逃がす', '    relay は 持ち場に残る', '    keeper は 持ち場に残る', '',
+	'ルール 敵が押している自陣', '  もし 押したのは敵 かつ ボールが自陣 なら', '    chaser は 回り込んで押す', '    relay は 戻り球を待つ back', '    keeper は ボールに付いていく keeper', '',
+	'ルール 敵陣の壁際で押し継ぎ', '  もし ボールが敵陣 かつ ボールが壁際 1マス以内 かつ 押したのは味方 なら', '    chaser は 回り込んで押す', '    relay は 先回り', '    keeper は ボールに付いていく keeper', '',
+	'ルール 受け手が近い', '  もし ボールに一番近いのは relay かつ ボールが敵陣 なら', '    chaser は ちょん押し', '    relay は 回り込んで押す', '    keeper は ボールに付いていく keeper', '',
+	'ルール 通常', '  いつでも', '    chaser は 回り込んで押す', '    relay は 先回り', '    keeper は ボールに付いていく keeper', ''
+].join('\n');
+global._SboWebSoccerScriptCompile = function (pScript, pName, pDesc) {
+	var script = aMem[pScript], name = aMem[pName], desc = aMem[pDesc];
+	function ng(line, col, reason, hint) {
+		var o = { ok: false, line: line, col: col, reason: reason, hint: hint };
+		o.error = (line ? line + '行目' + (col ? ' ' + col + '文字目' : '') + '：' : '') + reason + (hint ? '（' + hint + '）' : '');
+		return ret(o);
+	}
+	var lines = script.split('\n');
+	for (var i = 0; i < lines.length; i++) {
+		var c = lines[i].indexOf('ボールが近い');
+		if (c >= 0) {
+			return ng(i + 1, c + 1, '「ボールが近い」は使えない条件です', '近い書き方：ボールが自陣 / ボールが敵陣 / ボールが壁際 / ボールが壁際 ○マス以内。全部の条件は、文書「サッカーの指示書スクリプト」の命令一覧を見てください');
+		}
+	}
+	var nm = name || ((/^作戦 (.*)$/m.exec(script) || [])[1] || '');
+	if (!nm) { return ng(0, 0, '名前が決まっていません', '名前の欄に書くか、スクリプトの先頭に「作戦 名前」の行を書いてください'); }
+	var tactic;
+	if (script === CANNED_SCRIPT) {
+		tactic = JSON.parse(JSON.stringify(BASES[0].tactic));
+	} else {
+		var m = /^役割 (.*)$/m.exec(script);
+		if (!m) { return ng(0, 0, '「役割」の行がありません', '例：役割 追い手 受け手 守り。選手 1・2・3 の順に書きます'); }
+		tactic = { roles: m[1].split(/\s+/), params: {}, rules: [{ name: '通常', when: [], do: [{ act: 'wait' }] }] };
+	}
+	tactic.id = 0; tactic.name = nm; tactic.desc = desc;
+	return ret({ ok: true, tactic: tactic, name: nm, desc: desc });
+};
+global._SboWebSoccerScriptExport = function (pTactic, nMeta) {
+	var t = JSON.parse(aMem[pTactic]);
+	if (!Array.isArray(t.roles) || !t.roles.length) { return ret({ ok: false, error: 'tactic.roles を指定してください' }); }
+	if (JSON.stringify(t.roles) === JSON.stringify(BASES[0].tactic.roles) && t.rules.length === 6 && t.rules[0].name === '膠着で押し手を引く') {
+		return ret({ ok: true, script: CANNED_SCRIPT });
+	}
+	var out = '役割 ' + t.roles.join(' ') + '\n';
+	t.rules.forEach(function (rule) {
+		out += '\nルール ' + (rule.name || '') + '\n  いつでも\n' + t.roles.map(function (ro) { return '    ' + ro + ' は 待つ\n'; }).join('');
+	});
+	return ret({ ok: true, script: out });
+};
+var log = console.log;
+console.log = function () {};
+require('../../server/node/sbosvr_soccer_sheet.js');
+var sh = Module['sboSoccerSheet'];
+
+/* ---- 小さなサーバー：ページ（web/account/）と API ---- */
+var strWeb = path.join(__dirname, '..', '..', 'web', 'account');
+var MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
+var server = http.createServer(function (req, res) {
+	var url = decodeURIComponent(String(req.url).split('?')[0]);
+	if (sh.handleHttp(req, res, url)) {
+		return;
+	}
+	if (url === '/soccer-sheet') { url = '/soccer-sheet.html'; }
+	if (url === '/parent.html') {
+		/* ゲーム画面（sbocli.html）の代わり：ポップアップと同じ作りで iframe を重ねる */
+		res.writeHead(200, { 'Content-Type': MIME['.html'] });
+		res.end('<!doctype html><meta charset="utf-8"><body style="margin:0;background:#222"><p id="st">open</p>' +
+			'<iframe id="fr" src="/soccer-sheet.html?popup=1" style="width:100%;height:600px;border:0"></iframe>' +
+			'<script>window.addEventListener("message",function(e){if(e.origin===location.origin&&e.data&&e.data.sboSoccerSheet==="close"){document.getElementById("st").textContent="closed";}});</script>');
+		return;
+	}
+	var file = path.join(strWeb, path.basename(url));
+	fs.readFile(file, function (err, data) {
+		if (err) { res.writeHead(404); res.end(); return; }
+		res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+		res.end(data);
+	});
+});
+
+var nOk = 0;
+function eq(a, b, msg) {
+	assert.deepStrictEqual(a, b, msg);
+	nOk++;
+}
+
+function post(port, url, body) {
+	return new Promise(function (resolve, reject) {
+		var req = http.request({ port: port, path: url, method: 'POST', headers: { 'Content-Type': 'application/json' } }, function (res) {
+			var s = '';
+			res.on('data', function (c) { s += c; });
+			res.on('end', function () { resolve({ status: res.statusCode, body: JSON.parse(s || '{}') }); });
+		});
+		req.on('error', reject);
+		req.end(JSON.stringify(body));
+	});
+}
+
+server.listen(0, '127.0.0.1', async function () {
+	var port = server.address().port, base = 'http://127.0.0.1:' + port;
+	var pw = require('playwright');
+	var browser = await pw.chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1243/chrome-linux64/chrome', args: ['--no-sandbox'] });
+	var nShot = 0;
+	async function shot(page, name) {
+		nShot++;
+		await page.screenshot({ path: path.join(strShotDir, name + '.png'), fullPage: false });
+	}
+	try {
+		/* 他の人（B）の公開・非公開の指示書を先に作っておく */
+		var tB = { roles: ['a', 'b', 'c'], params: { aX: 4, aY: 65 }, rules: [{ name: '通常', when: [], do: [{ act: 'pushAround' }, { act: 'wait' }, { act: 'wait' }] }] };
+		var rb1 = await post(port, '/api/soccer/sheets/create', { token: TOK_B, name: 'みんなの型', desc: '公開の説明', public: true, tactic: tB });
+		var rb2 = await post(port, '/api/soccer/sheets/create', { token: TOK_B, name: 'ひみつ', public: false, tactic: tB });
+		eq(rb1.status, 200); eq(rb2.status, 200);
+
+		/* ================= PC 幅 ================= */
+		var ctx = await browser.newContext({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: 1 });
+		await ctx.addInitScript(function (t) { try { localStorage.setItem('sbo_device_token', t); } catch (e) { /* なし */ } }, TOK_A);
+		var page = await ctx.newPage();
+		var errors = [];
+		page.on('pageerror', function (e) { errors.push(String(e)); });
+		await page.goto(base + '/soccer-sheet.html');
+		await page.waitForSelector('#new');
+
+		/* 一覧：最初は空・0/10・「AIで日本語から作る」は「スクリプトで書く」に置き換わった */
+		eq(await page.locator('.tabs button.on').innerText(), '自分の指示書（0/10）');
+		eq(await page.locator('#ai').count(), 0, '「AIで日本語から作る」のボタンは無い');
+		eq(await page.locator('#script-new').innerText(), 'スクリプトで書く', '「スクリプトで書く」のボタン');
+		await shot(page, '01-pc-list-empty');
+
+		/* 新規作成：基本の作戦からコピーして始める */
+		await page.click('#new');
+		await page.waitForSelector('#name');
+		eq(await page.inputValue('#name'), '押し継ぎ型', '最初は基本の作戦の名前が入る');
+		eq(await page.locator('.rule').count(), 6, '押し継ぎ型のルールは 6 個');
+		var baseOptions = await page.locator('#base option').allInnerTexts();
+		eq(baseOptions, ['[基本] 押し継ぎ型', '[基本] 守り重視型', '[サンプル] 押し継ぎ型・先読み', '[サンプル] ニダディフェンス']);
+		await page.selectOption('#base', '1');
+		eq(await page.inputValue('#name'), '守り重視型', '基本を選び直すと名前も変わる（まだ自分で変えていない時）');
+		await page.fill('#name', 'ほし');
+		await page.fill('#desc', 'テストの指示書');
+		await page.check('#public');
+		await shot(page, '02-pc-edit-new');
+		await page.click('#save');
+		await page.waitForSelector('.card');
+		eq(await page.locator('.msg.ok').innerText(), '「ほし」を保存しました。');
+		eq(await page.locator('.tabs button.on').innerText(), '自分の指示書（1/10）');
+		eq(await page.locator('.card h3').first().innerText().then(function (s) { return s.replace(/\s+/g, ' '); }), 'ほし公開');
+		await shot(page, '03-pc-list-one');
+
+		/* 編集：ルールを足して「立つ」にして持ち場を空のまま保存 → API の理由がそのまま出る */
+		await page.click('.card >> text=編集');
+		await page.waitForSelector('#add-rule');
+		var nRules = await page.locator('.rule').count();
+		await page.click('#add-rule');
+		eq(await page.locator('.rule').count(), nRules + 1);
+		var newRule = page.locator('.rule').last();
+		await newRule.locator('input[aria-label="ルールの名前"]').fill('立つテスト');
+		await newRule.locator('select[aria-label$="の行動"]').first().selectOption('stand');
+		await page.click('#save');
+		await page.waitForSelector('.msg.ng');
+		var ng = await page.locator('.msg.ng').innerText();
+		eq(ng.indexOf('保存できませんでした：') === 0 && ng.indexOf('「stand」には持ち場の名前（param）が必要です') >= 0, true, 'API の検証結果をそのまま出す: ' + ng);
+		eq(await page.locator('.rule').count(), nRules + 1, 'エラーでも編集の中身は残る');
+		await shot(page, '04-pc-edit-error');
+
+		/* 持ち場を入れて直す。条件を足す・ルールを上へ・もう 1 つ足して削除 */
+		await newRule.locator('input[aria-label="持ち場の名前"]').first().fill('keeper');
+		await newRule.locator('text=＋ 条件を足す').click();
+		var cond = newRule.locator('.line').first();
+		await cond.locator('select[aria-label="条件"]').selectOption('remainLe');
+		await newRule.locator('input.num').first().fill('30');
+		await page.click('.rule:last-of-type .rule-head button[title="上へ"]');
+		eq(await page.locator('.rule').nth(nRules - 1).locator('input[aria-label="ルールの名前"]').inputValue(), '立つテスト', '↑で 1 つ上へ');
+		await page.click('#add-rule');
+		await page.locator('.rule').last().locator('button:has-text("削除")').first().click();
+		eq(await page.locator('.rule').count(), nRules + 1, '足したルールを削除');
+		await page.click('#save');
+		await page.waitForSelector('.msg.ok');
+		var mine = (await post(port, '/api/soccer/sheets/mine', { token: TOK_A })).body.sheets;
+		var got = (await post(port, '/api/soccer/sheets/get', { token: TOK_A, id: mine[0].id })).body.sheet;
+		eq(got.tactic.rules[nRules - 1].name, '立つテスト');
+		eq(got.tactic.rules[nRules - 1].when, [{ type: 'remainLe', value: 30 }]);
+		eq(got.tactic.rules[nRules - 1].do[0], { act: 'stand', param: 'keeper' });
+		eq(got.public, true, '公開の旗は残る');
+
+		/* JSON 編集：知らない行動を書くと理由が出る → 直して切り替えるとフォームに反映 */
+		await page.click('.card >> text=編集');
+		await page.waitForSelector('#mode-json');
+		await page.click('#mode-json');
+		var json = await page.inputValue('#json');
+		var t = JSON.parse(json);
+		t.rules[0].do[0] = { act: 'fly' };
+		await page.fill('#json', JSON.stringify(t, null, 2));
+		await shot(page, '05-pc-edit-json');
+		await page.click('#save');
+		await page.waitForSelector('.msg.ng');
+		ng = await page.locator('.msg.ng').innerText();
+		eq(ng.indexOf('「fly」は知らない行動です') >= 0, true, 'JSON でも検証の理由が出る: ' + ng);
+		await page.fill('#json', '{こわれ');
+		await page.click('#mode-simple');
+		eq((await page.locator('.msg.ng').innerText()).indexOf('JSON として読めません') === 0, true, '壊れた JSON は切り替えられない');
+		await page.fill('#json', JSON.stringify(t, null, 2).replace('fly', 'wait'));
+		await page.click('#mode-simple');
+		await page.waitForSelector('.rule');
+		eq(await page.locator('.rule').first().locator('select[aria-label$="の行動"]').first().inputValue(), 'wait', 'JSON の直しがフォームに反映');
+		await page.click('#save');
+		await page.waitForSelector('.msg.ok');
+
+		/* 同じ名前の作成は理由が出る */
+		await page.click('#new');
+		await page.fill('#name', 'ほし');
+		await page.click('#save');
+		await page.waitForSelector('.msg.ng');
+		eq((await page.locator('.msg.ng').innerText()).length > 10, true, '同じ名前は理由つきで断られる: ' + await page.locator('.msg.ng').innerText());
+		await page.fill('#name', 'ふたつめ');
+		await page.click('#save');
+		await page.waitForSelector('.msg.ok');
+		eq(await page.locator('.card').count(), 2);
+
+		/* 公開された他人の指示書：非公開は出ない・コピー・同じ名前は番号つき */
+		await page.click('.tabs button >> text=みんなの公開指示書');
+		await page.waitForSelector('.card');
+		eq(await page.locator('.card').count(), 1, '他人の非公開は出ない');
+		eq(await page.locator('.card h3').innerText(), 'みんなの型');
+		await shot(page, '06-pc-public');
+		await page.click('button:has-text("コピーして自分の指示書にする")');
+		await page.waitForSelector('.msg.ok');
+		eq((await page.locator('.msg.ok').innerText()).indexOf('「みんなの型」としてコピーしました') === 0, true);
+		await page.click('.tabs button >> text=みんなの公開指示書');
+		await page.waitForSelector('button:has-text("コピーして自分の指示書にする")');
+		await page.click('button:has-text("コピーして自分の指示書にする")');
+		await page.waitForSelector('.msg.ok');
+		eq((await page.locator('.msg.ok').innerText()).indexOf('「みんなの型2」としてコピーしました') === 0, true, '同じ名前なら番号をつける');
+		mine = (await post(port, '/api/soccer/sheets/mine', { token: TOK_A })).body.sheets;
+		eq(mine.map(function (s) { return s.name + ':' + s.public; }).sort(), ['ふたつめ:false', 'ほし:true', 'みんなの型2:false', 'みんなの型:false'].sort(), 'コピーは非公開');
+		await shot(page, '07-pc-list-copied');
+
+		/* 削除：確認でやめる → 残る。確認して削除 → 消える */
+		await page.click('.card:has-text("ふたつめ") >> text=削除');
+		await page.waitForSelector('#modal.on');
+		eq((await page.locator('#modal-text').innerText()).indexOf('指示書「ふたつめ」を削除します') === 0, true);
+		await shot(page, '08-pc-delete-confirm');
+		await page.click('#modal-btns >> text=やめる');
+		eq(await page.locator('.card').count(), 4, 'やめると残る');
+		await page.click('.card:has-text("ふたつめ") >> text=削除');
+		await page.click('#modal-btns >> text=削除する');
+		await page.waitForFunction(function () { return document.querySelectorAll('.card').length === 3; });
+		eq(await page.locator('.card').count(), 3);
+		eq((await post(port, '/api/soccer/sheets/mine', { token: TOK_A })).body.sheets.length, 3);
+
+		/* 上限：10 件作ると「新しく作る」が押せない */
+		for (var i = 0; i < 7; i++) {
+			var rc = await post(port, '/api/soccer/sheets/create', { token: TOK_A, name: 'x' + i, tactic: tB });
+			eq(rc.status, 200);
+		}
+		await page.click('.tabs button >> text=みんなの公開指示書');
+		await page.click('.tabs button >> text=自分の指示書');
+		await page.waitForFunction(function () { return document.querySelector('.tabs button.on').textContent.indexOf('10/10') >= 0; });
+		eq(await page.locator('#new').isDisabled(), true, '10 件で新規作成は押せない');
+		eq(await page.locator('.tabs button.on').innerText(), '自分の指示書（10/10）');
+		await shot(page, '09-pc-list-full');
+		eq(errors, [], 'ページのエラーなし');
+		await ctx.close();
+
+		/* ================= ログインの記憶が無い ================= */
+		var ctx2 = await browser.newContext({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: 1 });
+		var p2 = await ctx2.newPage();
+		await p2.goto(base + '/soccer-sheet.html');
+		await p2.waitForSelector('.msg.ng');
+		eq((await p2.locator('.msg.ng').innerText()).indexOf('ログインの記憶がありません') >= 0, true);
+		await ctx2.close();
+		var ctx3 = await browser.newContext({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: 1 });
+		await ctx3.addInitScript(function () { try { localStorage.setItem('sbo_device_token', 'c'.repeat(64)); } catch (e) { /* なし */ } });
+		var p3 = await ctx3.newPage();
+		await p3.goto(base + '/soccer-sheet.html');
+		await p3.waitForSelector('.msg.ng');
+		eq((await p3.locator('.msg.ng').innerText()).indexOf('ログインの記憶が無効です') >= 0, true, '無効なトークンは 401 の文');
+		await ctx3.close();
+
+		/* ================= ゲーム内ポップアップ（iframe）：閉じる通知 ================= */
+		var ctx4 = await browser.newContext({ viewport: { width: 1100, height: 700 }, deviceScaleFactor: 1 });
+		await ctx4.addInitScript(function (t) { try { localStorage.setItem('sbo_device_token', t); } catch (e) { /* なし */ } }, TOK_B);
+		var p4 = await ctx4.newPage();
+		await p4.goto(base + '/parent.html');
+		var fr = p4.frameLocator('#fr');
+		await fr.locator('#new').waitFor();
+		eq(await fr.locator('#close').isVisible(), true, 'ポップアップでは閉じるボタンが出る');
+		await fr.locator('#close').click();
+		await p4.waitForFunction(function () { return document.getElementById('st').textContent === 'closed'; });
+		await p4.goto(base + '/parent.html');
+		await fr.locator('#new').waitFor();
+		await fr.locator('#new').focus();
+		await p4.keyboard.press('Escape');
+		await p4.waitForFunction(function () { return document.getElementById('st').textContent === 'closed'; });
+		await ctx4.close();
+		var ctx5 = await browser.newContext({ viewport: { width: 1100, height: 700 }, deviceScaleFactor: 1 });
+		var p5 = await ctx5.newPage();
+		await ctx5.addInitScript(function (t) { try { localStorage.setItem('sbo_device_token', t); } catch (e) { /* なし */ } }, TOK_B);
+		await p5.goto(base + '/soccer-sheet.html');
+		await p5.locator('#new').waitFor();
+		eq(await p5.locator('#close').isVisible(), false, '単独のタブでは閉じるボタンは出ない');
+		await ctx5.close();
+
+		/* ================= スマホ幅 ================= */
+		var ctx6 = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+		await ctx6.addInitScript(function (t) { try { localStorage.setItem('sbo_device_token', t); } catch (e) { /* なし */ } }, TOK_B);
+		var pm = await ctx6.newPage();
+		await pm.goto(base + '/soccer-sheet.html?popup=1');
+		await pm.waitForSelector('.card');
+		await shot(pm, '10-mobile-list');
+		eq(await pm.evaluate(function () { return document.documentElement.scrollWidth <= window.innerWidth; }), true, 'スマホ幅で横にはみ出さない（一覧）');
+		await pm.tap('#new').catch(function () { return pm.click('#new'); });
+		await pm.waitForSelector('#name');
+		await shot(pm, '11-mobile-edit-top');
+		await pm.evaluate(function () { document.querySelector('.rule').scrollIntoView(); });
+		await shot(pm, '12-mobile-edit-rules');
+		eq(await pm.evaluate(function () { return document.documentElement.scrollWidth <= window.innerWidth; }), true, 'スマホ幅で横にはみ出さない（編集）');
+		await pm.click('#mode-json');
+		await shot(pm, '13-mobile-edit-json');
+		await ctx6.close();
+
+		/* ================= スクリプトで書く（PC 幅・スマホ幅）。別のアカウント（B）で ================= */
+		async function sshot(pg, name, strSel) {
+			if (strSel) {
+				await pg.evaluate(function (sel) { var el = document.querySelector(sel); if (el) { el.scrollIntoView({ block: 'center' }); } }, strSel);
+			}
+			nShot++;
+			await pg.screenshot({ path: path.join(strScriptShotDir, name + '.png'), fullPage: false });
+		}
+		var ctxS = await browser.newContext({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: 1 });
+		await ctxS.addInitScript(function (t) { try { localStorage.setItem('sbo_device_token', t); } catch (e) { /* なし */ } }, TOK_B);
+		var ps = await ctxS.newPage();
+		var errorsS = [];
+		ps.on('pageerror', function (e) { errorsS.push(String(e)); });
+		await ps.goto(base + '/soccer-sheet.html');
+		await ps.waitForSelector('#script-new');
+		await sshot(ps, '01-pc-list');
+		/* 「スクリプトで書く」：基本の作戦をスクリプトに書き出した文章から始まる。作戦表の編集方法が 3 つ並ぶ */
+		await ps.click('#script-new');
+		await ps.waitForSelector('#script');
+		eq(await ps.inputValue('#script'), CANNED_SCRIPT, '基本の作戦を書き出したスクリプトが入る');
+		eq(await ps.inputValue('#name'), '押し継ぎ型');
+		eq(await ps.locator('.modes button').allInnerTexts(), ['かんたん（フォーム）', 'JSONで直接編集（上級者）', 'スクリプトで書く'], '3 つの編集方法');
+		eq(await ps.locator('#mode-script').getAttribute('class'), 'on');
+		eq(await ps.locator('#mode-simple, #mode-json, #script-check, #script-export').count(), 4, '切り替え・変換・書き出しのボタン');
+		eq((await ps.locator('.count').last().innerText()).indexOf('スクリプト ') === 0, true, '大きさの表示');
+		await sshot(ps, '02-pc-script-new', '#script');
+		/* 書き間違い（知らない条件）→ 保存で行番号つきのエラー。欄の中身は残る */
+		var bad = CANNED_SCRIPT.replace('もし 押したのは敵 かつ ボールが自陣 なら', 'もし ボールが近い なら');
+		await ps.fill('#name', 'スクリプト型');
+		await ps.fill('#script', bad);
+		await ps.click('#save');
+		await ps.waitForSelector('#script-err');
+		var errText1 = (await ps.locator('#script-err').innerText()).replace(/\s+/g, ' ');
+		eq(errText1.indexOf('21行目 6文字目') === 0, true, '何行目・何文字目: ' + errText1);
+		eq(errText1.indexOf('「ボールが近い」は使えない条件です') >= 0 && errText1.indexOf('直し方：近い書き方：') >= 0, true, '理由とヒント: ' + errText1);
+		eq(await ps.locator('#script-err mark').innerText(), 'ボ', '問題の文字に印');
+		eq((await ps.locator('#script-err pre.src').innerText()).replace(/\s+/g, ' ').indexOf('21 もし ボールが近い なら') === 0, true, 'その行の文を出す');
+		eq((await ps.locator('.msg.ng').innerText()).indexOf('保存できませんでした：21行目 6文字目：') === 0, true, '上のメッセージにも同じ文');
+		eq(await ps.inputValue('#script'), bad, 'エラーでも打った文字は残る');
+		await sshot(ps, '03-pc-script-error', '#script-err');
+		await ps.click('#script-goto');
+		eq(await ps.evaluate(function () { var t = document.getElementById('script'); return t.value.slice(t.selectionStart, t.selectionEnd); }), '  もし ボールが近い なら', '「この行を選ぶ」で欄のその行が選ばれる');
+		/* 書き間違い（役割の行が無い）：行は出ない（全体）。上のメッセージだけ */
+		await ps.fill('#script', 'ルール 通常\n');
+		await ps.click('#script-check');
+		await ps.waitForFunction(function () { var m = document.querySelector('.msg.ng'); return m && m.textContent.indexOf('変換できませんでした：') === 0; });
+		eq((await ps.locator('.msg.ng').innerText()).indexOf('変換できませんでした：「役割」の行がありません') === 0, true, '全体の問題は上に出る');
+		eq(await ps.locator('#script-err').count(), 0, '行の無いエラーは行表示を出さない');
+		/* 直して「変換して確かめる」→ 通る → 保存 */
+		await ps.fill('#script', CANNED_SCRIPT);
+		await ps.click('#script-check');
+		await ps.waitForSelector('.msg.ok');
+		eq((await ps.locator('.msg.ok').innerText()).indexOf('変換できました。（役割 3 人・ルール 6 個）') === 0, true, '変換して確かめる');
+		await sshot(ps, '04-pc-script-checked', '#script');
+		await ps.click('#save');
+		await ps.waitForSelector('.card');
+		eq((await ps.locator('.msg.ok').innerText()), '「スクリプト型」を保存しました。');
+		var mineS = (await post(port, '/api/soccer/sheets/mine', { token: TOK_B })).body.sheets;
+		var shS = mineS.filter(function (x) { return x.name === 'スクリプト型'; })[0];
+		var gotS = (await post(port, '/api/soccer/sheets/get', { token: TOK_B, id: shS.id })).body.sheet;
+		eq(gotS.script, CANNED_SCRIPT, '元の文章がそのまま保存される');
+		eq(gotS.tactic.rules.length, 6, '作戦表は変換結果');
+		eq(gotS.tactic.name, 'スクリプト型');
+		/* 編集：スクリプトが戻る */
+		await ps.click('.card:has-text("スクリプト型") >> text=編集');
+		await ps.waitForSelector('#script');
+		eq(await ps.inputValue('#script'), CANNED_SCRIPT, '編集するとスクリプトが戻る');
+		eq(await ps.locator('#mode-script').getAttribute('class'), 'on', 'スクリプトの欄で開く');
+		await sshot(ps, '05-pc-script-edit', '#script');
+		/* かんたん・JSON・スクリプトの行き来：変換して作戦表になる。変わっていなければ元の文章のまま */
+		await ps.click('#mode-simple');
+		await ps.waitForSelector('.rule');
+		eq(await ps.locator('.rule').count(), 6, 'スクリプトからフォームへ（変換した作戦表）');
+		await ps.click('#mode-script');
+		await ps.waitForSelector('#script');
+		eq(await ps.inputValue('#script'), CANNED_SCRIPT, '作戦表が変わっていなければ元の文章のまま');
+		await ps.click('#mode-json');
+		await ps.waitForSelector('#json');
+		eq(JSON.parse(await ps.inputValue('#json')).rules.length, 6, 'スクリプトから JSON へ');
+		await ps.click('#mode-simple');
+		await ps.waitForSelector('#add-rule');
+		await ps.click('#add-rule');
+		await ps.click('#mode-script');
+		await ps.waitForSelector('#script');
+		eq((await ps.inputValue('#script')).indexOf('ルール 新しいルール') >= 0, true, 'フォームで直すと、スクリプトは作戦表から書き出し直す');
+		/* 「作戦表から書き出す」：打った文章があれば確認 */
+		await ps.fill('#script', CANNED_SCRIPT + '# 打った文章\n');
+		await ps.click('#script-export');
+		await ps.waitForSelector('#modal.on');
+		eq((await ps.locator('#modal-text').innerText()).indexOf('いまのスクリプトを、作戦表') === 0, true, '打った文章があれば確認する');
+		await ps.click('#modal-btns >> text=やめる');
+		eq((await ps.inputValue('#script')).indexOf('# 打った文章') >= 0, true, 'やめると残る');
+		await ps.click('#script-export');
+		await ps.click('#modal-btns >> text=置き換える');
+		await ps.waitForFunction(function () { return document.getElementById('script').value.indexOf('# 打った文章') < 0; });
+		eq((await ps.inputValue('#script')).indexOf('ルール 新しいルール') >= 0, true, '作戦表（フォームの中身）から書き出した');
+		/* スクリプトで直して保存 → 更新（スクリプトも作戦表も変わる）。フォームで保存し直すとスクリプトは消える */
+		await ps.fill('#script', '役割 u v\n');
+		await ps.click('#save');
+		await ps.waitForSelector('.card');
+		gotS = (await post(port, '/api/soccer/sheets/get', { token: TOK_B, id: shS.id })).body.sheet;
+		eq([gotS.script, gotS.tactic.roles], ['役割 u v\n', ['u', 'v']], 'スクリプトで更新');
+		await ps.click('.card:has-text("スクリプト型") >> text=編集');
+		await ps.waitForSelector('#script');
+		await ps.click('#mode-simple');
+		await ps.waitForSelector('#add-rule');
+		await ps.click('#save');
+		await ps.waitForSelector('.msg.ok');
+		gotS = (await post(port, '/api/soccer/sheets/get', { token: TOK_B, id: shS.id })).body.sheet;
+		eq(['script' in gotS, gotS.tactic.roles], [false, ['u', 'v']], 'フォームで保存し直すと、古いスクリプトは消える');
+		/* フォームで作った指示書は、スクリプトの欄に切り替えると書き出される（かんたんで開く） */
+		await ps.click('.card:has-text("スクリプト型") >> text=編集');
+		await ps.waitForSelector('#mode-simple');
+		eq(await ps.locator('#mode-simple').getAttribute('class'), 'on', 'スクリプトの無い指示書は、かんたんで開く');
+		await ps.click('#mode-script');
+		await ps.waitForSelector('#script');
+		eq((await ps.inputValue('#script')).indexOf('役割 u v') === 0, true, 'フォームの中身が書き出される');
+		eq(errorsS, [], 'ページのエラーなし（スクリプト）');
+		await ctxS.close();
+
+		/* スマホ幅 */
+		var ctxM = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+		await ctxM.addInitScript(function (t) { try { localStorage.setItem('sbo_device_token', t); } catch (e) { /* なし */ } }, TOK_B);
+		var pS = await ctxM.newPage();
+		await pS.goto(base + '/soccer-sheet.html?popup=1');
+		await pS.waitForSelector('#script-new');
+		await sshot(pS, '06-mobile-list');
+		await pS.click('#script-new');
+		await pS.waitForSelector('#script');
+		eq(await pS.evaluate(function () { return document.documentElement.scrollWidth <= window.innerWidth; }), true, 'スマホ幅で横にはみ出さない（スクリプト）');
+		await pS.evaluate(function () { document.querySelector('.modes').scrollIntoView(); });
+		await sshot(pS, '07-mobile-script-edit');
+		await pS.fill('#name', 'スマホのスクリプト');
+		await pS.fill('#script', bad);
+		await pS.click('#save');
+		await pS.waitForSelector('#script-err');
+		eq(await pS.evaluate(function () { return document.documentElement.scrollWidth <= window.innerWidth; }), true, 'スマホ幅で横にはみ出さない（エラー）');
+		await sshot(pS, '08-mobile-script-error-top');
+		await pS.evaluate(function () { document.getElementById('script-err').scrollIntoView({ block: 'center' }); });
+		await sshot(pS, '09-mobile-script-error');
+		await ctxM.close();
+	} finally {
+		await browser.close();
+		server.close();
+	}
+	console.log = log;
+	console.log('全部 OK（' + nOk + ' 件の確認・写真 ' + nShot + ' 枚 → ' + strShotDir + '・' + strScriptShotDir + '）');
+	fs.rmSync(strDir, { recursive: true, force: true });
+});

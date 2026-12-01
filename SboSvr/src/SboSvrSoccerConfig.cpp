@@ -9,6 +9,7 @@
 #include "CharProc/CharProcSOCCER.h"
 #include "SboSvrSoccerTactic.h"
 #include "SboSvrSoccerConfig.h"
+#include "SboSvrSoccerScript.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -80,6 +81,7 @@ struct TextDef {
 const TextDef s_aTextDef[] = {
 	{"cmdTactic",		"作戦",			SOCCERCFG_TEXT_WORD_MAX, true},
 	{"cmdSheet",		"指示書",		SOCCERCFG_TEXT_WORD_MAX, true},
+	{"cmdRegister",		"指示書登録",	SOCCERCFG_TEXT_WORD_MAX, true},
 	{"cmdStart",		"試合",			SOCCERCFG_TEXT_WORD_MAX, true},
 	{"cmdEnd",			"終了",			SOCCERCFG_TEXT_WORD_MAX, true},
 	{"cmdReset",		"リセット",		SOCCERCFG_TEXT_WORD_MAX, true},
@@ -88,6 +90,7 @@ const TextDef s_aTextDef[] = {
 	{"replySheet",		"{team}の作戦を指示書「{tactic}」に変えました。",			SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replySheetNone",	"{team}には「{tactic}」という指示書はありません。（基本：{tactics}）",	SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replySheetPrivate","「{tactic}」は他の人の非公開の指示書なので使えません。",	SOCCERCFG_TEXT_SENT_MAX, false},
+	{"replyRegister",	"指示書の登録ページを開きます。",							SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyIdle",		"いまは試合中ではありません。",								SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyStart",		"試合を始めます。コートから離れて見ていてください。",		SOCCERCFG_TEXT_SENT_MAX, false},
 	{"replyBusy",		"いまは試合中です。",										SOCCERCFG_TEXT_SENT_MAX, false},
@@ -117,7 +120,7 @@ const TextDef s_aTextDef[] = {
 };
 const int s_nTextDef = (int)(sizeof (s_aTextDef) / sizeof (s_aTextDef[0]));
 /* 文の中で使える {名前} */
-const char *const s_apszTextVar[] = { "team", "tactic", "tactics", "teams", "coin", "first", "range", "cmdTactic", "cmdSheet", "cmdStart", "cmdEnd", "cmdReset",
+const char *const s_apszTextVar[] = { "team", "tactic", "tactics", "teams", "coin", "first", "range", "cmdTactic", "cmdSheet", "cmdRegister", "cmdStart", "cmdEnd", "cmdReset",
 	"left", "right", "leftHumans", "rightHumans", "leftNpc", "rightNpc", "helperNote", "helperMark", NULL };
 std::map<std::string, std::string>	s_mapText;						/* 設定で変えた文（項目名→文。無い項目は既定） */
 
@@ -1155,7 +1158,7 @@ BOOL ApplyTexts(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 	}
 	/* 試合のコマンド語（開始・終了・リセット）は互いに別の語にする（同じだと、どちらの意味か決まらない） */
 	{
-		std::string strStart, strEnd, strReset, strTactic, strSheet;
+		std::string strStart, strEnd, strReset, strTactic, strSheet, strRegister;
 
 		for (k = 0; k < s_nTextDef; k ++) {
 			std::string strNow = s_aTextDef[k].pszDef;
@@ -1168,9 +1171,14 @@ BOOL ApplyTexts(SUBGAME_SOCCERINFO &W, const JVal &v, std::string &strErr)
 			if (strcmp (s_aTextDef[k].pszKey, "cmdReset") == 0) strReset = strNow;
 			if (strcmp (s_aTextDef[k].pszKey, "cmdTactic") == 0) strTactic = strNow;
 			if (strcmp (s_aTextDef[k].pszKey, "cmdSheet") == 0) strSheet = strNow;
+			if (strcmp (s_aTextDef[k].pszKey, "cmdRegister") == 0) strRegister = strNow;
 		}
 		if (strTactic == strSheet) {
 			strErr = "texts の cmdTactic（作戦を変える語）は、cmdSheet（指示書に変える語）と別の語にしてください";
+			return FALSE;
+		}
+		if ((strRegister == strStart) || (strRegister == strEnd) || (strRegister == strReset)) {
+			strErr = "texts の cmdRegister（指示書の登録ページを開く語）は、cmdStart・cmdEnd・cmdReset と別の語にしてください";
 			return FALSE;
 		}
 		if ((strStart == strEnd) || (strStart == strReset)) {
@@ -1581,6 +1589,23 @@ BOOL SheetNameOk(const std::string &strName, std::string &strErr)
 	return TRUE;
 }
 
+BOOL SheetDescOk(const std::string &strDesc, std::string &strErr)
+{
+	size_t i;
+
+	if (strDesc.size () > (size_t)SOCCERCFG_DESC_MAX) {
+		strErr = "説明は " + Num (SOCCERCFG_DESC_MAX) + " バイト以内にしてください";
+		return FALSE;
+	}
+	for (i = 0; i < strDesc.size (); i ++) {
+		if ((unsigned char)strDesc[i] < 0x20) {
+			strErr = "説明に制御文字は使えません";
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
 /* 作戦表（JVal）を検証して T に読む。id は無ければ 0・あっても 0 にする。名前は strName、説明は pstrDesc（NULL なら作戦表のまま）。正規化した JSON も返す */
 BOOL ReadSheetTactic(JVal v, const std::string &strName, const std::string *pstrDesc, SOCCERTACTIC &T, std::string &strNormal, std::string &strErr)
 {
@@ -1621,15 +1646,8 @@ BOOL SoccerSheetCheck(const char *pszName, const char *pszDesc, const char *pszT
 	if (!SheetNameOk (strName, strOut)) {
 		return FALSE;
 	}
-	if (strDesc.size () > (size_t)SOCCERCFG_DESC_MAX) {
-		strOut = "説明は " + Num (SOCCERCFG_DESC_MAX) + " バイト以内にしてください";
+	if (!SheetDescOk (strDesc, strOut)) {
 		return FALSE;
-	}
-	for (i = 0; i < strDesc.size (); i ++) {
-		if ((unsigned char)strDesc[i] < 0x20) {
-			strOut = "説明に制御文字は使えません";
-			return FALSE;
-		}
 	}
 	if ((pszTacticJson == NULL) || (strlen (pszTacticJson) > (size_t)SOCCERCFG_TACTICS_JSON) || !DungeonGen::ParseJson (pszTacticJson, v)) {
 		strOut = "tactic（作戦表）が JSON として読めないか、大きすぎます";
@@ -1639,6 +1657,172 @@ BOOL SoccerSheetCheck(const char *pszName, const char *pszDesc, const char *pszT
 		return FALSE;
 	}
 	strOut = strNormal;
+	return TRUE;
+}
+
+/* ------------------------------------------------------------------------- */
+/* 指示書スクリプト（SboSvrSoccerScript.cpp の変換に、既存の作戦表の検証を必ず通す）		 */
+/* ------------------------------------------------------------------------- */
+
+namespace {
+
+/* 作戦表の検証（ReadTactic）の理由（"tactic.rules[2].when[0].param …" の形）から、元のスクリプトの行を探す。見つからなければ 0 */
+int ScriptLineOfError(const std::string &strMsg, const SoccerScriptMap &Map)
+{
+	size_t p = strMsg.find (".rules[");
+
+	if (p != std::string::npos) {
+		int nRule = atoi (strMsg.c_str () + p + 7);
+
+		if ((nRule >= 0) && (nRule < (int)Map.aRule.size ())) {
+			const SoccerScriptRuleSrc &S = Map.aRule[nRule];
+			size_t q;
+
+			if (strMsg.find (".when[", p) != std::string::npos) {
+				return S.nCondLine;
+			}
+			if ((q = strMsg.find (".do[", p)) != std::string::npos) {
+				int nAct = atoi (strMsg.c_str () + q + 4);
+
+				return ((nAct >= 0) && (nAct < (int)S.aActLine.size ())) ? S.aActLine[nAct] : S.nLine;
+			}
+			return S.nLine;
+		}
+	}
+	if ((p = strMsg.find (".params.")) != std::string::npos) {
+		size_t nEnd = strMsg.find (' ', p + 8);
+		std::map<std::string, int>::const_iterator it = Map.mapParamLine.find (strMsg.substr (p + 8, (nEnd == std::string::npos ? strMsg.size () : nEnd) - p - 8));
+
+		return (it != Map.mapParamLine.end ()) ? it->second : 0;
+	}
+	if (strMsg.find (".roles") != std::string::npos) {
+		return Map.nRolesLine;
+	}
+	if (strMsg.find (".desc") != std::string::npos) {
+		return Map.nDescLine;
+	}
+	if (strMsg.find (".name") != std::string::npos) {
+		return Map.nNameLine;
+	}
+	if (strMsg.find (".id") != std::string::npos) {
+		return Map.nIdLine;
+	}
+	return 0;
+}
+
+void ScriptErrorFromTactic(const std::string &strMsg, const SoccerScriptMap &Map, SboScript::Error &Err)
+{
+	SboScript::SetError (Err, ScriptLineOfError (strMsg, Map), 0, "作戦表の検証に通りません：" + strMsg, "");
+}
+
+} /* namespace */
+
+BOOL SoccerScriptToTacticJson(const char *pszScript, std::string &strJson, SboScript::Error &Err)
+{
+	JVal Tactic;
+	SoccerScriptMap Map;
+	SOCCERTACTIC T;
+	std::string strMsg;
+
+	Err = SboScript::Error ();
+	if (pszScript == NULL) {
+		SboScript::SetError (Err, 0, 0, "スクリプトが渡されていません", "");
+		return FALSE;
+	}
+	if (!SoccerScriptParse (pszScript, Tactic, Map, Err)) {
+		return FALSE;
+	}
+	if (!ReadTactic (Tactic, T, "tactic", strMsg)) {
+		ScriptErrorFromTactic (strMsg, Map, Err);
+		return FALSE;
+	}
+	strJson.clear ();
+	DungeonGen::WriteJson (TacticToJVal (T), strJson);
+	return TRUE;
+}
+
+BOOL SoccerScriptCompile(const char *pszScript, const char *pszName, const char *pszDesc, std::string &strTactic, std::string &strNameOut, std::string &strDescOut, SboScript::Error &Err)
+{
+	JVal Tactic;
+	SoccerScriptMap Map;
+	SOCCERTACTIC T;
+	std::string strMsg, strName, strDesc;
+	bool bNameGiven = (pszName != NULL) && (*pszName != '\0');
+
+	Err = SboScript::Error ();
+	if (pszScript == NULL) {
+		SboScript::SetError (Err, 0, 0, "スクリプトが渡されていません", "");
+		return FALSE;
+	}
+	if (!SoccerScriptParse (pszScript, Tactic, Map, Err)) {
+		return FALSE;
+	}
+	strName = bNameGiven ? pszName : Map.strName;
+	strDesc = ((pszDesc != NULL) && (*pszDesc != '\0')) ? pszDesc : Map.strDesc;
+	if (strName.empty ()) {
+		SboScript::SetError (Err, 0, 0, "名前が決まっていません", "名前の欄に書くか、スクリプトの先頭に「作戦 名前」の行を書いてください");
+		return FALSE;
+	}
+	if (!SheetNameOk (strName, strMsg) || !SheetDescOk (strDesc, strMsg)) {
+		SboScript::SetError (Err, bNameGiven ? 0 : Map.nNameLine, 0, strMsg, "");
+		return FALSE;
+	}
+	if (!ReadSheetTactic (Tactic, strName, &strDesc, T, strTactic, strMsg)) {
+		ScriptErrorFromTactic (strMsg, Map, Err);
+		return FALSE;
+	}
+	strNameOut = strName;
+	strDescOut = strDesc;
+	return TRUE;
+}
+
+BOOL SoccerTacticNormalizeJson(const char *pszTacticJson, std::string &strOut, std::string &strErr)
+{
+	JVal v;
+	SOCCERTACTIC T;
+
+	if ((pszTacticJson == NULL) || !DungeonGen::ParseJson (pszTacticJson, v) || (v.t != JVal::OBJ)) {
+		strErr = "tactic（作戦表）が JSON のオブジェクトとして読めません";
+		return FALSE;
+	}
+	if (v.Get ("id") == NULL) {
+		v.o.insert (v.o.begin (), std::make_pair (std::string ("id"), MakeNum (0)));
+	}
+	if (!ReadTactic (v, T, "tactic", strErr)) {
+		return FALSE;
+	}
+	strOut = SoccerTacticToJson (T);
+	return TRUE;
+}
+
+std::string SoccerTacticToJson(const SOCCERTACTIC &T)
+{
+	std::string str;
+
+	DungeonGen::WriteJson (TacticToJVal (T), str);
+	return str;
+}
+
+BOOL SoccerScriptFromTacticJson(const char *pszTacticJson, BOOL bMeta, std::string &strScript, std::string &strErr)
+{
+	JVal v;
+	SOCCERTACTIC T;
+
+	if ((pszTacticJson == NULL) || (strlen (pszTacticJson) > (size_t)SOCCERCFG_TACTICS_JSON) || !DungeonGen::ParseJson (pszTacticJson, v)) {
+		strErr = "tactic（作戦表）が JSON として読めないか、大きすぎます";
+		return FALSE;
+	}
+	if (v.t != JVal::OBJ) {
+		strErr = "tactic（作戦表）はオブジェクトで指定してください";
+		return FALSE;
+	}
+	if (v.Get ("id") == NULL) {
+		v.o.insert (v.o.begin (), std::make_pair (std::string ("id"), MakeNum (0)));
+	}
+	if (!ReadTactic (v, T, "tactic", strErr)) {
+		return FALSE;
+	}
+	strScript = SoccerScriptWrite (T, bMeta != FALSE);
 	return TRUE;
 }
 

@@ -213,6 +213,7 @@ void	RecvDataProcADMINSWAP				(PBYTE, DWORD);			/* 受信データ処理(管理�
 /* ブラウザ版のアカウント関係（web/replace/SboCliWebAccount_web.cpp） */
 void	WebAccSaveToken						(LPCSTR);				/* 端末トークンをページへ渡す */
 void	WebAccOnTokenNG						(void);					/* 端末トークンが無効だった */
+void	WebAccOpenSheet						(void);					/* サッカーの指示書の登録ページ（ゲーム内のポップアップ）を開く */
 void	RecvDataProcCHGSTATE				(PBYTE, DWORD);			/* 受信データ処理(状態遷移) */
 void	RecvDataProcMAPINFO					(PBYTE, DWORD);			/* 受信データ処理(マップ情報通知) */
 void	RecvDataProcMAPPARTSINFO			(PBYTE, DWORD);			/* 受信データ処理(マップパーツ情報通知) */
@@ -4757,6 +4758,10 @@ void RecvDataProcWEBACCOUNT(PBYTE pData, DWORD dwDataSize)
 			}
 			SaveIniOption ();
 		}
+		break;
+
+	case WEBACC_OPENSHEET:		/* サッカーの指示書の登録ページを開く（受付に「指示書登録」と話した時に届く） */
+		WebAccOpenSheet ();
 		break;
 
 	case WEBACC_OPTMAGICBAR:	/* 特技ショートカットの帯の表示設定（ログインした直後に届く） */
