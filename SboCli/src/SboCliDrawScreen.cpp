@@ -1276,7 +1276,7 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 	/* 上の層：横の帯（落ち物の帯と同じ作り：盤の横・盤と同じ高さの上端・半透明の枠・黄色の見出しと白い値）。
 	   座っている本人の台にだけ。待機中・ほかの人の台には出さない。帯の側は台の設定（bySide）。
 	   ペアの台は、隣の盤と重ならないよう、左の台を左(1)・右の台を右(0)にして帯が外側へ出るようにする */
-	if (!St.byIdle && St.byMine) {
+	if (!St.byIdle && St.byMine && !D.bSelect) {
 		const int nPanelW = 96, nPanelH = 156;
 		int px = (St.bySide == PUZZLESIDE_LEFT) ? (sx - 6 - nPanelW) : (sx + nW + 6), py = sy, ty = py + 4;
 		int nBallsMax = ((int)St.byBallsMax >= 1) ? min ((int)St.byBallsMax, PB_BALLS_MAX) : PB_BALLS;
@@ -1373,13 +1373,26 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 		}
 	}
 	/* 打ち出し待ちの案内（本人の台：レーンで球が待っている間） */
-	if (!St.byIdle && St.byMine && (St.byPhase == PB_PHASE_READY) && !D.bOver) {
+	if (!St.byIdle && St.byMine && (St.byPhase == PB_PHASE_READY) && !D.bOver && !D.bSelect) {
 		PuzText (hDC, sx + nW / 2, sy + nH - 56, (LPSTR)"↓を押して離すと発射", RGB (255, 255, 255), 14, TRUE);
 	}
 	if (D.bOver) {
 		PuzText (hDC, sx + nW / 2, sy + nH / 2 - 8, (LPSTR)"GAME OVER", RGB (255, 120, 110), 16, TRUE);		/* 落ち物と同じ位置 */
 		wsprintf (szTmp, "SCORE %u", (unsigned int)St.dwScore);
 		PuzText (hDC, sx + nW / 2, sy + nH / 2 + 10, szTmp, RGB (255, 255, 255), 16, TRUE);
+	}
+	/* 盤の選択モード（本人が座って、左右で盤を選んでいる間）：画面の下に「台を選んでください」と、盤の名前・◀▶・Xで開始を出す。
+	   盤の形・絵は、左右で切り替えるたびにサーバーが送ってくる状態（盤の形）で、上の盤がそのまま変わる */
+	if (D.bSelect && St.byMine) {
+		const int nBarW = min (s_nPzR - s_nPzL - 8, 330), nBarH = 62;
+		int bx = (s_nPzL + s_nPzR) / 2 - nBarW / 2, by = s_nPzB - nBarH - 6, cx = (s_nPzL + s_nPzR) / 2;
+		char szLine[128];
+
+		PuzFrame (hDC, bx, by, nBarW, nBarH, RGB (240, 200, 60), 190);
+		PuzText (hDC, cx, by + 4, (LPSTR)"台を選んでください", RGB (255, 235, 120), 16, TRUE);
+		wsprintf (szLine, "◀  %s%s  ▶  (%d/%d)", D.szSelName, D.bSelMark ? "（遊んでいる盤）" : "", D.nSelIndex + 1, D.nSelCount);
+		PuzText (hDC, cx, by + 23, szLine, RGB (255, 255, 255), 16, TRUE);
+		PuzText (hDC, cx, by + 42, (LPSTR)"←→で選ぶ　Xで開始　ESCで席を立つ", RGB (200, 220, 255), 14, TRUE);
 	}
 }
 

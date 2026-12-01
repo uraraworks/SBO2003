@@ -10864,6 +10864,7 @@ std::string W32TextToUtf8Str(const char *psz, int nLen);		/* ゲーム内の文�
 #define PADSTATE_JAN		(0x200)	/* SBOじゃんの席に座っている（「決定(X)」と「キャンセル(席を立つ)」と十字キーだけ出す。キャンセルは ESC を送る） */
 #define PADSTATE_MAZE		(0x400)	/* 迷路対戦の席に座っている（「調べる(S)」を「やめる」、「決定(X)」を「かべ」（壁モードでは「おく」）、「キャンセル(Z)」を壁モードの時だけ「向き」と表示） */
 #define PADSTATE_MAZEWALL	(0x800)	/* 迷路対戦で壁を置く場所を選んでいる（PADSTATE_MAZE と一緒に付く） */
+#define PADSTATE_PINBALLSEL	(0x1000)	/* PADSTATE_PUZZLE・PADSTATE_PINBALL と一緒に付く：ピンボールの盤の選択モード（十字キーの左右で盤を選ぶ。決定ボタンは → ではなく X のまま送って「開始」、キャンセルは ESC を送って「席を立つ」） */
 #define PADSTATE_PUZZLE		(0x80)	/* 落ち物パズルの席に座っている（「調べる(S)」は隠し、「決定(X)」を「右回し」、「キャンセル(Z)」を「左回し」と表示。表示・戦闘・地図は隠す） */
 
 static int SboWebGetPadStateBase(void)
@@ -10887,7 +10888,7 @@ static int SboWebGetPadStateBase(void)
 	}
 	/* 落ち物パズルの席に座っている間は、右回し(X)・左回し(Z)だけ */
 	if (IsPuzzleSeated ()) {
-		return IsPinballSeated () ? (PADSTATE_PUZZLE | PADSTATE_PINBALL) : PADSTATE_PUZZLE;
+		return IsPinballSeated () ? (PADSTATE_PUZZLE | PADSTATE_PINBALL | (IsPinballSelecting () ? PADSTATE_PINBALLSEL : 0)) : PADSTATE_PUZZLE;
 	}
 	/* SBOじゃんの席に座っている間は、決定(X)・席を立つ・十字キーだけ */
 	if (IsJanSeated ()) {

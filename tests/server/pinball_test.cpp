@@ -1245,6 +1245,26 @@ int main()
 		CHECK (PinballBoardMatch (-1, 7, 7, 5) == 1);		/* 盤を選んでいない台自身の番号と、選んだ盤が同じ */
 		CHECK (PinballBoardMatch (7, 4, -1, 5) == 0);
 		CHECK (PinballBoardKey (-1, 4) == 4 && PinballBoardKey (9, 4) == 9);
+		/* 盤の選択モード：選べる盤が 2 件以上の時だけ。左右で回る（端は反対の端へ）。放置の判定は時刻の回り込みに強い */
+		CHECK (PinballSelectMode (0) == 0 && PinballSelectMode (1) == 0 && PinballSelectMode (2) == 1 && PinballSelectMode (8) == 1);
+		CHECK (PinballSelectStep (0, 2, 1) == 1 && PinballSelectStep (1, 2, 1) == 0);		/* 右：最後の次は最初 */
+		CHECK (PinballSelectStep (1, 2, -1) == 0 && PinballSelectStep (0, 2, -1) == 1);		/* 左：最初の前は最後 */
+		CHECK (PinballSelectStep (1, 3, 1) == 2 && PinballSelectStep (2, 3, 1) == 0 && PinballSelectStep (0, 3, -1) == 2);
+		CHECK (PinballSelectStep (0, 1, 1) == 0 && PinballSelectStep (0, 0, -1) == 0);		/* 1 件以下は動かない */
+		{
+			/* どの盤からでも、右へ件数回で元に戻る・右と左で元に戻る */
+			int n, i, k;
+			for (n = 2; n <= 8; n ++) {
+				for (i = 0; i < n; i ++) {
+					int nIdx = i;
+					for (k = 0; k < n; k ++) nIdx = PinballSelectStep (nIdx, n, 1);
+					CHECK (nIdx == i);
+					CHECK (PinballSelectStep (PinballSelectStep (i, n, 1), n, -1) == i);
+				}
+			}
+		}
+		CHECK (PinballSelectTimedOut (1000, 1000, 30000) == 0 && PinballSelectTimedOut (30999, 1000, 30000) == 0 && PinballSelectTimedOut (31000, 1000, 30000) == 1);
+		CHECK (PinballSelectTimedOut (500, 0xFFFFFF00u, 30000) == 0 && PinballSelectTimedOut (30000, 0xFFFFFF00u, 30000) == 1);		/* 32 ビットの回り込み */
 	}
 
 	/* ===== 狙い的（ランプの出口の真上の的） ===== */
