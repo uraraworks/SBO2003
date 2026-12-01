@@ -2454,6 +2454,39 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSheetCheck(const char *p
 	return s_strResult.c_str();
 }
 
+/* 指示書スクリプト（docs/soccer-script.md）→ 保存する作戦表。pszName・pszDesc が空ならスクリプトの「作戦」「説明」の行を使う。
+ * 通れば {"ok":true,"tactic":{正規化した作戦表},"name":名前,"desc":説明}、だめなら {"ok":false,"error":"3行目 5文字目：理由（ヒント）","line":行,"col":桁,"reason":理由,"hint":ヒント}
+ * （line・col は 0 ＝特定できない。変換のあと既存の作戦表の検証も通す） */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerScriptCompile(const char *pszScript, const char *pszName, const char *pszDesc)
+{
+	std::string strTactic, strName, strDesc;
+	SboScript::Error Err;
+
+	if (SoccerScriptCompile(pszScript, pszName, pszDesc, strTactic, strName, strDesc, Err)) {
+		s_strResult = "{\"ok\":true,\"tactic\":" + strTactic + ",\"name\":" + JsonStr(strName.c_str()) + ",\"desc\":" + JsonStr(strDesc.c_str()) + "}";
+	} else {
+		char sz[64];
+
+		snprintf(sz, sizeof(sz), ",\"line\":%d,\"col\":%d", Err.nLine, Err.nCol);
+		s_strResult = "{\"ok\":false,\"error\":" + JsonStr(SboScript::FormatError(Err).c_str()) + sz +
+			",\"reason\":" + JsonStr(Err.strReason.c_str()) + ",\"hint\":" + JsonStr(Err.strHint.c_str()) + "}";
+	}
+	return s_strResult.c_str();
+}
+
+/* 作戦表（JSON）→ 指示書スクリプト（書き出し）。bMeta が 0 なら「作戦」「説明」「番号」の行を書かない。{"ok":true,"script":"…"} か {"ok":false,"error":"理由"} */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerScriptExport(const char *pszTacticJson, int nMeta)
+{
+	std::string strScript, strErr;
+
+	if (SoccerScriptFromTacticJson(pszTacticJson, nMeta != 0, strScript, strErr)) {
+		s_strResult = "{\"ok\":true,\"script\":" + JsonStr(strScript.c_str()) + "}";
+	} else {
+		s_strResult = "{\"ok\":false,\"error\":" + JsonStr(strErr.c_str()) + "}";
+	}
+	return s_strResult.c_str();
+}
+
 /* 登録されている指示書の全部を試合側へ渡す（丸ごと入れ替え。再起動は要らない）。{"ok":true,"count":読めた数} か {"ok":false,"error":"理由"} */
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSheetsLoad(const char *pszJson)
 {

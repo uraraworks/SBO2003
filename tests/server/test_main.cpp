@@ -42,6 +42,7 @@
 #include "SboSvrSoccer.h"
 #include "SboSvrSoccerTactic.h"
 #include "SboSvrSoccerConfig.h"
+#include "SboSvrSoccerScript.h"
 /* 傭兵の道さがしを中から確かめるため、protected も見えるようにして読み込む */
 #define protected public
 #include "CharProcMERCENARY.h"
@@ -2142,6 +2143,388 @@ static void TestSoccerPractice(TestSoccerEnv &E)
 }
 
 /* ========================================================================= */
+/* 関数名：	TestSoccerScript												 */
+/* 内容：	指示書スクリプト（段階3-d の 3。docs/soccer-script.md）。往復（作戦表→スクリプト→作戦表）・書式・エラー（行番号つき）・上限・不正語・文書の例 */
+/* ========================================================================= */
+static std::string TestScriptReadFile(const char *pszRel)
+{
+	std::string str;
+	char szPath[1100];
+	snprintf(szPath, sizeof(szPath), "%s/%s", g_szStartDir, pszRel);
+	FILE *fp = fopen(szPath, "rb");
+	if (!fp) { printf("script file open failed: %s\n", szPath); return ""; }
+	char szBuf[4096];
+	size_t n;
+	while ((n = fread(szBuf, 1, sizeof(szBuf), fp)) > 0) str.append(szBuf, n);
+	fclose(fp);
+	return str;
+}
+
+static bool TestScriptCountSub(const std::string &str, const std::string &strSub, int nWant)
+{
+	int n = 0;
+	for (size_t p = str.find(strSub); p != std::string::npos; p = str.find(strSub, p + strSub.size())) n ++;
+	return n == nWant;
+}
+
+/* 作戦表（JSON）→ スクリプト → 作戦表 が元の（正規化した）作戦表と一致するか。スクリプトは 2 回書いても同じ（書き出しが決定的）。書き出したスクリプトを返す */
+static bool TestScriptRound(const char *pszLabel, const std::string &strTactic, std::string *pstrScript, int *pnLines)
+{
+	std::string strNorm, strErr, strScript, strScript2, strBack, strBack2;
+	SboScript::Error Err;
+	bool bNorm = SoccerTacticNormalizeJson(strTactic.c_str(), strNorm, strErr) != FALSE;
+	bool bW = bNorm && SoccerScriptFromTacticJson(strNorm.c_str(), TRUE, strScript, strErr);
+	bool bR = bW && SoccerScriptToTacticJson(strScript.c_str(), strBack, Err);
+	bool bW2 = bR && SoccerScriptFromTacticJson(strBack.c_str(), TRUE, strScript2, strErr);
+	bool bSame = bR && (strBack == strNorm);
+	bool bStable = bW2 && (strScript2 == strScript);
+	int nLines = 0;
+	for (size_t i = 0; i < strScript.size(); i ++) if (strScript[i] == '\n') nLines ++;
+	printf("script round %s norm=%d write=%d read=%d same=%d stable=%d\n", pszLabel, bNorm, bW, bR, bSame, bStable);
+	if (!bSame || !bStable) {
+		printf("  err=%s | %s\n  want=%s\n  got =%s\n", strErr.c_str(), SboScript::FormatError(Err).c_str(), strNorm.c_str(), strBack.c_str());
+		if (bW) printf("%s\n", strScript.c_str());
+	}
+	if (pstrScript) *pstrScript = strScript;
+	if (pnLines) *pnLines = nLines;
+	return bSame && bStable;
+}
+
+/* スクリプトを保存する形へ。通れば true で strJson に正規化した作戦表。だめなら strWhy に整形したエラー */
+static bool TestScriptCompile(const std::string &strScript, std::string &strJson, SboScript::Error &Err, const char *pszName = "テスト", const char *pszDesc = "")
+{
+	std::string strName, strDesc;
+	return SoccerScriptCompile(strScript.c_str(), pszName, pszDesc, strJson, strName, strDesc, Err) != FALSE;
+}
+
+static const char *TEST_SCRIPT_HEAD = "役割 a b c\n持ち場 a GX 4 GY 3\n持ち場 b GX 5 GY 2 向き ゴール方向 押す向き 中央側\n";
+
+static void TestSoccerScript(void)
+{
+	std::string strDefault = TestScriptReadFile("docs/soccer-default-tactics.json"), strSample = TestScriptReadFile("docs/soccer-sample-tactics.json");
+	std::string strDoc = TestScriptReadFile("docs/soccer-script.md");
+	int nRound = 0, nRoundOk = 0, nTotalLines = 0;
+	std::string astrNormFile[4];									/* ファイルの 4 つの作戦（正規化した JSON） */
+
+	/* 1. 基本の作戦（既定の 2 種・組み込みの既定）とサンプル作戦すべてで、作戦表→スクリプト→作戦表 が元と一致する */
+	{
+		DungeonGen::JVal Def, Sam;
+		bool bDef = DungeonGen::ParseJson(strDefault.c_str(), Def);
+		bool bSam = DungeonGen::ParseJson(strSample.c_str(), Sam);
+		printf("script files default=%d sample=%d doc=%d\n", bDef, bSam, !strDoc.empty());
+		if (!bDef || !bSam || strDoc.empty()) abort();
+		/* {"kind":…,"records":[{"detail":{"tactics":[…]}}]} の作戦を全部 */
+		std::vector<DungeonGen::JVal> aTactic;
+		const DungeonGen::JVal *apFile[2] = { &Def, &Sam };
+		for (int f = 0; f < 2; f ++) {
+			const DungeonGen::JVal *pRec = apFile[f]->Get("records");
+			for (size_t i = 0; pRec && i < pRec->a.size(); i ++) {
+				const DungeonGen::JVal *pDetail = pRec->a[i].Get("detail"), *pT = pDetail ? pDetail->Get("tactics") : NULL;
+				for (size_t j = 0; pT && j < pT->a.size(); j ++) aTactic.push_back(pT->a[j]);
+			}
+		}
+		printf("script files tactics=%d\n", (int)aTactic.size());
+		if (aTactic.size() != 4) abort();
+		for (size_t i = 0; i < aTactic.size(); i ++) {
+			std::string strJson, strScript;
+			int nLines = 0;
+			DungeonGen::WriteJson(aTactic[i], strJson);
+			std::string strLabel = "file-" + std::to_string(i) + "-id" + std::to_string(aTactic[i].Int("id", -1));
+			{ std::string strErr; if (i < 4) SoccerTacticNormalizeJson(strJson.c_str(), astrNormFile[i], strErr); }
+			nRound ++;
+			if (TestScriptRound(strLabel.c_str(), strJson, &strScript, &nLines)) nRoundOk ++;
+			nTotalLines += nLines;
+		}
+		std::vector<SOCCERTACTIC> aBuiltin;
+		SoccerTacticDefaults(aBuiltin);
+		for (size_t i = 0; i < aBuiltin.size(); i ++) {
+			nRound ++;
+			if (TestScriptRound(("builtin-" + std::to_string(i)).c_str(), SoccerTacticToJson(aBuiltin[i]), NULL, NULL)) nRoundOk ++;
+		}
+	}
+
+	/* 2. 部品を全部使った作戦表・特別な文字・足りない do・番号つき の往復（条件 17 種・行動 13 種・持ち場の項目 10 種・params の末尾なし） */
+	{
+		std::string strAll =
+			"{\"id\":77,\"name\":\"全部 #入り\",\"desc\":\"説明に \\\"引用符\\\" と # と  二重空白\","
+			"\"roles\":[\"追い手\",\"受け 手\",\"かつ\"],"
+			"\"params\":{\"pGX\":6,\"pGY\":3,\"pFace\":2,\"pDir\":5,\"qX\":4,\"qY\":65,\"fAhead\":-3,\"fOff\":1,\"fMax\":5,\"fSlack\":2,\"fFace\":0,\"plain\":-7,\"X\":3,\"受け 手GX\":9,\"受け 手GY\":2,\"wDir\":4,\"wGX\":4,\"wGY\":3},"
+			"\"rules\":["
+			"{\"name\":\"\",\"when\":[],\"do\":[\"wait\"]},"
+			"{\"name\":\"条件 全部1\",\"when\":[{\"type\":\"ballOwn\"},{\"type\":\"ballEnemy\",\"not\":true},{\"type\":\"ballWall\"},{\"type\":\"ballWall\",\"value\":2},{\"type\":\"ballCenter\",\"not\":true},{\"type\":\"ballCenter\",\"value\":3},{\"type\":\"pusherOwn\"},{\"type\":\"pusherEnemy\"}],"
+			"\"do\":[{\"act\":\"pushAround\"},{\"act\":\"tap\"},{\"act\":\"receive\"}]},"
+			"{\"name\":\"条件 全部2\",\"when\":[{\"type\":\"pusherNone\",\"not\":true},{\"type\":\"nearest\",\"role\":\"受け 手\"},{\"type\":\"remainLe\",\"value\":60},{\"type\":\"remainGe\",\"value\":-5},{\"type\":\"diffGe\",\"value\":-2},{\"type\":\"diffLe\",\"value\":3},{\"type\":\"stalemate\"},{\"type\":\"stalemate\",\"value\":1,\"not\":true}],"
+			"\"do\":[{\"act\":\"switchPush\"},{\"act\":\"switchPush\",\"param\":\"q\"},{\"act\":\"waitReturn\",\"param\":\"p\"}]},"
+			"{\"name\":\"条件 全部3\",\"when\":[{\"type\":\"stalemate\",\"value\":2},{\"type\":\"ballAt\",\"param\":\"p\"},{\"type\":\"ballAt\",\"param\":\"p\",\"value\":2,\"not\":true},{\"type\":\"enemyAt\",\"param\":\"q\"},{\"type\":\"enemyAt\",\"param\":\"p\",\"value\":3},{\"type\":\"mateAt\",\"param\":\"p\"},{\"type\":\"mateAt\",\"param\":\"p\",\"value\":1},{\"type\":\"pushFailed\"}],"
+			"\"do\":[{\"act\":\"hold\"},{\"act\":\"hold\",\"param\":\"q\"},{\"act\":\"cutBack\"}]},"
+			"{\"name\":\"行動 全部\",\"when\":[{\"type\":\"pushFailed\",\"value\":4}],\"do\":[{\"act\":\"sidePush\"},{\"act\":\"stand\",\"param\":\"p\"},{\"act\":\"pushDir\",\"param\":\"p\"}]},"
+			"{\"name\":\"行動 全部2\",\"when\":[],\"do\":[{\"act\":\"waitAt\",\"param\":\"w\"},{\"act\":\"follow\",\"param\":\"f\"}]}"
+			"]}";
+		std::string strScript;
+		int nLines = 0;
+		nRound ++;
+		if (TestScriptRound("all-parts", strAll, &strScript, &nLines)) nRoundOk ++;
+		nTotalLines += nLines;
+		/* 全部の語彙が書き出しに出ている（条件 17 種・行動 13 種） */
+		std::vector<std::string> aCond, aAct, aItem, aDir;
+		SoccerScriptVocab(aCond, aAct, aItem, aDir);
+		int nCondSeen = 0;
+		for (size_t i = 0; i < aCond.size(); i ++) {
+			(void)i;
+		}
+		int nActSeen = 0;
+		for (size_t i = 0; i < aAct.size(); i ++) if (strScript.find(aAct[i]) != std::string::npos) nActSeen ++;
+		for (int i = 0; i < SCOND_MAX; i ++) {
+			bool bSeen = false;
+			for (size_t k = 0; k < aCond.size(); k ++) {
+				/* 雛形の「○」より前の部分（例：「残り」「ボールが壁際」）が出ているか */
+				std::string s = aCond[k];
+				size_t p = s.find("○");
+				if (p != std::string::npos) s = s.substr(0, p);
+				while (!s.empty() && s[s.size() - 1] == ' ') s.erase(s.size() - 1);
+				if (strScript.find(s) != std::string::npos) bSeen = true;
+			}
+			nCondSeen += bSeen;
+		}
+		printf("script vocab cond-types=%d act-words=%d item-words=%d dir-words=%d cond-forms=%d seen cond=%d act=%d\n", SCOND_MAX, SACT_MAX, (int)aItem.size(), (int)aDir.size(), (int)aCond.size(), nCondSeen, nActSeen);
+		if (SCOND_MAX != 17 || SACT_MAX != 13 || (int)aAct.size() != SACT_MAX || nCondSeen != SCOND_MAX || nActSeen != SACT_MAX || aItem.size() != 10 || aDir.size() != 6) abort();
+		/* 文書の表（docs/soccer-script.md）に語彙が全部載っている */
+		int nDocMiss = 0;
+		for (size_t i = 0; i < aCond.size(); i ++) if (strDoc.find(aCond[i]) == std::string::npos) { nDocMiss ++; printf("  doc miss cond %s\n", aCond[i].c_str()); }
+		for (size_t i = 0; i < aAct.size(); i ++) if (strDoc.find(aAct[i]) == std::string::npos) { nDocMiss ++; printf("  doc miss act %s\n", aAct[i].c_str()); }
+		for (size_t i = 0; i < aItem.size(); i ++) if (strDoc.find(aItem[i]) == std::string::npos) { nDocMiss ++; printf("  doc miss item %s\n", aItem[i].c_str()); }
+		for (size_t i = 0; i < aDir.size(); i ++) if (strDoc.find(aDir[i]) == std::string::npos) { nDocMiss ++; printf("  doc miss dir %s\n", aDir[i].c_str()); }
+		printf("script doc-vocab missing=%d\n", nDocMiss);
+		if (nDocMiss) abort();
+	}
+	printf("script round total=%d ok=%d script-lines=%d\n", nRound, nRoundOk, nTotalLines);
+	if (nRound != nRoundOk || nRound < 7) abort();
+
+	/* 3. 書式のゆれ：字下げ・全角・改行コード・コメント・全角数字・「でない」・別名・BOM・省いた do */
+	{
+		std::string strBase = "役割 追い手 守り\n持ち場 追い手 距離 4 行 65\n持ち場 守り 距離 1 行 64 先 -3 上限 5\nルール 通常\n  いつでも\n    追い手 は 回り込んで押す\n    守り は ボールに付いていく 守り\n";
+		std::string strA, strB, strC, strD, strE;
+		SboScript::Error Err;
+		bool bA = TestScriptCompile(strBase, strA, Err);
+		/* CRLF・BOM・タブ・全角空白・コメント（# ＃ //）・空行 */
+		std::string strMix = "\xEF\xBB\xBF# コメント\r\n役割 追い手　守り  # 後ろのコメント\r\n\r\n＃ 全角のコメント\r\n持ち場 追い手 距離 ４ 行 ６５\r\n// 別のコメント\r\n持ち場 守り 距離 1 行 64 先 －３ 上限 5\r\nルール 通常\r\n\tいつでも\r\n\t\t追い手 は 回り込んで押す\r\n\t\t守り は ボールに付いていく 守り\r\n";
+		bool bB = TestScriptCompile(strMix, strB, Err);
+		/* 別名（押す・付いていく・持ち場へ戻る） */
+		std::string strAlias = "役割 追い手 守り\n持ち場 追い手 距離 4 行 65\n持ち場 守り 距離 1 行 64 先 -3 上限 5\nルール 通常\n  もし いつでも なら\n    追い手 は 押す\n    守り は 付いていく 守り\n";
+		bool bC = TestScriptCompile(strAlias, strC, Err);
+		/* 字下げのしかたが違っても同じ（役割の行を「もし」の下に入れる・字下げが 2 と 8）。名前の引用符・複数語の名前 */
+		std::string strDeep = "役割 追い手 守り\n持ち場 追い手 距離 4 行 65\n持ち場 守り 距離 1 行 64 先 -3 上限 5\nルール \"通常\"\n  いつでも\n          追い手 は 回り込んで押す\n          守り は ボールに付いていく 守り\n";
+		bool bD = TestScriptCompile(strDeep, strD, Err);
+		/* 持ち場の項目を分けて書く・「でない」をくっつける */
+		std::string strSplit = "役割 追い手 守り\n持ち場 追い手 距離 4\n持ち場 追い手 行 65\n持ち場 守り 距離 1 行 64\n持ち場 守り 先 -3\n持ち場 守り 上限 5\nルール 通常\n  いつでも\n    追い手 は 回り込んで押す\n    守り は ボールに付いていく 守り\n";
+		bool bE = TestScriptCompile(strSplit, strE, Err);
+		printf("script syntax base=%d mixed=%d alias=%d deep=%d split=%d same-mixed=%d same-alias=%d same-deep=%d same-split=%d\n", bA, bB, bC, bD, bE, strA == strB, strA == strC, strA == strD, strA == strE);
+		if (!bA || !bB || !bC || !bD || !bE || strA != strB || strA != strC || strA != strD || strA != strE) { printf("%s\n", SboScript::FormatError(Err).c_str()); abort(); }
+		/* 「でない」：離した形とくっつけた形が同じ・条件の別の書き方 */
+		std::string strNot1, strNot2;
+		bool bN1 = TestScriptCompile(std::string(TEST_SCRIPT_HEAD) + "ルール r\n  もし 膠着 でない かつ ボールが壁際 2マス以内 でない かつ 残り ６０秒以下 なら\n    a は 待つ\n", strNot1, Err);
+		bool bN2 = TestScriptCompile(std::string(TEST_SCRIPT_HEAD) + "ルール r\n  もし 膠着でない かつ ボールが壁際 2マス以内ではない かつ 残り 60秒以下 なら\n    a は 待つ\n", strNot2, Err);
+		bool bHasNot = strNot1.find("\"not\":true") != std::string::npos && strNot1.find("\"type\":\"remainLe\",\"value\":60}") != std::string::npos;
+		printf("script not-forms spaced=%d attached=%d same=%d not-flag=%d\n", bN1, bN2, strNot1 == strNot2, bHasNot);
+		if (!bN1 || !bN2 || strNot1 != strNot2 || !bHasNot) { printf("%s\n", SboScript::FormatError(Err).c_str()); abort(); }
+		/* 省いた do：役割 b・c の行が無ければ do は短い（待つ）。途中の抜けは待つで埋める */
+		std::string strShort, strGap;
+		bool bS1 = TestScriptCompile(std::string(TEST_SCRIPT_HEAD) + "ルール r\n  いつでも\n    a は 待つ\n", strShort, Err);
+		bool bS2 = TestScriptCompile(std::string(TEST_SCRIPT_HEAD) + "ルール r\n  いつでも\n    c は 回り込んで押す\n", strGap, Err);
+		bool bDo1 = strShort.find("\"do\":[{\"act\":\"wait\"}]") != std::string::npos;
+		bool bDo2 = strGap.find("\"do\":[{\"act\":\"wait\"},{\"act\":\"wait\"},{\"act\":\"pushAround\"}]") != std::string::npos;
+		printf("script do-short=%d do-gap-filled=%d\n", bDo1, bDo2);
+		if (!bS1 || !bS2 || !bDo1 || !bDo2) abort();
+	}
+
+	/* 4. メタ（名前・説明）：引数が先・無ければスクリプトの「作戦」「説明」・どちらも無ければ断る。保存する形は SoccerSheetCheck と同じ */
+	{
+		std::string strWithMeta = "作戦 スクリプト名\n説明 スクリプトの説明\n番号 5\n" + std::string(TEST_SCRIPT_HEAD) + "ルール r\n  いつでも\n    a は 待つ\n";
+		std::string strT1, strT2, strT3, strN1, strD1, strN2, strD2, strN3, strD3, strCheck, strToJson;
+		SboScript::Error Err;
+		BOOL b1 = SoccerScriptCompile(strWithMeta.c_str(), "", "", strT1, strN1, strD1, Err);
+		BOOL b2 = SoccerScriptCompile(strWithMeta.c_str(), "引数の名前", "引数の説明", strT2, strN2, strD2, Err);
+		BOOL b3 = SoccerScriptCompile((std::string(TEST_SCRIPT_HEAD) + "ルール r\n  いつでも\n    a は 待つ\n").c_str(), "", "", strT3, strN3, strD3, Err);
+		std::string strReason = Err.strReason, strHint = Err.strHint;
+		SoccerScriptToTacticJson(strWithMeta.c_str(), strToJson, Err);
+		BOOL bChk = SoccerSheetCheck("引数の名前", "引数の説明", strToJson.c_str(), strCheck);
+		printf("script meta from-script=%d,%s,%s id-forced0=%d arg-wins=%d,%s,%s no-name-ng=%d reason=%d hint=%d same-as-check=%d tojson-keeps-id=%d\n",
+			b1, strN1.c_str(), strD1.c_str(), strT1.find("\"id\":0") != std::string::npos, b2, strN2.c_str(), strD2.c_str(), !b3,
+			strReason.find("名前が決まっていません") != std::string::npos, strHint.find("作戦") != std::string::npos, bChk && strCheck == strT2, strToJson.find("\"id\":5") != std::string::npos);
+		if (!b1 || strN1 != "スクリプト名" || strD1 != "スクリプトの説明" || !b2 || strN2 != "引数の名前" || strD2 != "引数の説明" || b3 || !bChk || strCheck != strT2 || strToJson.find("\"id\":5") == std::string::npos) abort();
+		/* 名前が不正（@・長すぎ）は、引数の名前なら行なし・スクリプトの「作戦」の行なら行つき */
+		BOOL b4 = SoccerScriptCompile(strWithMeta.c_str(), "あ@い", "", strT1, strN1, strD1, Err);
+		int nLineArg = Err.nLine;
+		BOOL b5 = SoccerScriptCompile(("作戦 あ@い\n" + std::string(TEST_SCRIPT_HEAD) + "ルール r\n  いつでも\n    a は 待つ\n").c_str(), "", "", strT1, strN1, strD1, Err);
+		printf("script meta bad-name arg-ng=%d line=%d script-ng=%d line=%d\n", !b4, nLineArg, !b5, Err.nLine);
+		if (b4 || nLineArg != 0 || b5 || Err.nLine != 1) abort();
+	}
+
+	/* 5. エラー：行番号・桁・理由・ヒント（日本語）。変換のあとの作戦表の検証（ReadTactic）で見つかったものも元の行に結び付く */
+	{
+		std::string strHead = TEST_SCRIPT_HEAD, strOk = "ルール r\n  いつでも\n    a は 待つ\n";
+		std::string strMany, strBigRules, strWide;
+		for (int i = 0; i < 33; i ++) strMany += "ルール r" + std::to_string(i) + "\n  いつでも\n    a は 待つ\n";
+		std::string strConds9 = "ルール r\n  もし 膠着";
+		for (int i = 0; i < 8; i ++) strConds9 += " かつ ボールが自陣";
+		strConds9 += " なら\n    a は 待つ\n";
+		struct { const char *pszLabel; std::string strScript; int nLine; int nCol; const char *pszReason; const char *pszHint; } aBad[] = {
+			{ "empty", "", 0, 0, "空です", "サッカーの指示書スクリプト" },
+			{ "comment-only", "# だけ\n\n", 0, 0, "空です", "" },
+			{ "no-roles", "ルール r\n  いつでも\n    a は 待つ\n", 1, 1, "「役割」の行を書いてください", "例：役割" },
+			{ "roles-missing-end", "持ち場 a GX 4 GY 3\n", 0, 0, "「役割」の行がありません", "例：役割" },
+			{ "unknown-head", strHead + "ルル r\n", 4, 1, "行頭に書ける語ではありません", "ルール" },
+			{ "unknown-cond", strHead + "ルール r\n  もし ボールが近い なら\n    a は 待つ\n", 5, 6, "使えない条件です", "近い書き方：" },
+			{ "unknown-cond-far", strHead + "ルール r\n  もし ゴリラが来た なら\n    a は 待つ\n", 5, 6, "使えない条件です", "ボールが自陣" },
+			{ "cond-bad-arg", strHead + "ルール r\n  もし 残り 60分以下 なら\n    a は 待つ\n", 5, 9, "数のある書き方になっていません", "この条件の書き方：残り ○秒以下 / 残り ○秒以上" },
+			{ "cond-no-unit", strHead + "ルール r\n  もし 残り 60 なら\n    a は 待つ\n", 5, 9, "数のある書き方になっていません", "秒以下" },
+			{ "cond-missing-arg", strHead + "ルール r\n  もし 点差 なら\n    a は 待つ\n", 5, 8, "後ろに「", "点差" },
+			{ "cond-range", strHead + "ルール r\n  もし 残り 99999秒以下 なら\n    a は 待つ\n", 5, 9, "範囲外", "" },
+			{ "cond-range2", strHead + "ルール r\n  もし 残り 10000秒以下 なら\n    a は 待つ\n", 5, 9, "範囲外", "" },
+			{ "cond-tol-range", strHead + "持ち場 z GX 4 GY 3\nルール r\n  もし ボールが z から21マス以内にある なら\n    a は 待つ\n", 6, 13, "範囲外", "" },
+			{ "cond-and-empty", strHead + "ルール r\n  もし 膠着 かつ なら\n    a は 待つ\n", 5, 12, "条件が空です", "" },
+			{ "missing-nara", strHead + "ルール r\n  もし 膠着\n    a は 待つ\n", 5, 8, "「なら」がありません", "もし 条件 かつ 条件 なら" },
+			{ "nara-extra", strHead + "ルール r\n  もし 膠着 なら 待つ\n    a は 待つ\n", 5, 12, "後ろには何も書けません", "役割名 は 行動" },
+			{ "cond-empty-if", strHead + "ルール r\n  もし なら\n    a は 待つ\n", 5, 6, "間に条件がありません", "いつでも" },
+			{ "two-if", strHead + "ルール r\n  もし 膠着 なら\n  もし 膠着 なら\n    a は 待つ\n", 6, 3, "1 行だけ", "かつ" },
+			{ "nearest-role", strHead + "ルール r\n  もし ボールに一番近いのは x なら\n    a は 待つ\n", 5, 17, "役割」の行に無い名前", "a・b・c" },
+			{ "role-line-unknown", strHead + "ルール r\n  いつでも\n    x は 待つ\n", 6, 5, "「役割」の行に無い名前", "a・b・c" },
+			{ "role-line-no-wa", strHead + "ルール r\n  いつでも\n    a 待つ\n", 6, 7, "「は」と行動", "a は 回り込んで押す" },
+			{ "role-line-no-act", strHead + "ルール r\n  いつでも\n    a は\n", 6, 8, "行動を書いてください", "" },
+			{ "act-unknown", strHead + "ルール r\n  いつでも\n    a は ゴールする\n", 6, 9, "使えない行動です", "近い行動：" },
+			{ "act-near", strHead + "ルール r\n  いつでも\n    a は 回り込んで蹴る\n", 6, 9, "使えない行動です", "回り込んで押す" },
+			{ "act-too-many", strHead + "ルール r\n  いつでも\n    a は 待つ x y\n", 6, 14, "持ち場の名前 1 つだけ", "" },
+			{ "act-dup", strHead + "ルール r\n  いつでも\n    a は 待つ\n    a は 待つ\n", 7, 5, "6 行目にもあります", "" },
+			{ "stand-no-param", strHead + "ルール r\n  いつでも\n    a は 立つ\n", 6, 11, "持ち場の名前が要ります", "a は 立つ" },
+			{ "stand-no-cell", strHead + "ルール r\n  いつでも\n    a は 立つ zz\n", 6, 12, "位置か向きが決まっていません", "持ち場 zz" },
+			{ "pushdir-no-dir", strHead + "ルール r\n  いつでも\n    a は 向きを決めて押す a\n", 6, 18, "押す向きがありません", "押す向き" },
+			{ "pushdir-own", strHead + "持ち場 d 押す向き 自陣側\nルール r\n  いつでも\n    a は 向きを決めて押す d\n", 7, 18, "自陣側", "中央側" },
+			{ "ballat-no-cell", strHead + "ルール r\n  もし ボールが zz にある なら\n    a は 待つ\n", 5, 11, "位置が決まっていません", "持ち場 zz" },
+			{ "ballat-one-axis", strHead + "持ち場 h GX 4\nルール r\n  もし 敵が h にいる なら\n    a は 待つ\n", 6, 9, "位置が決まっていません", "" },
+			{ "cell-unknown-item", "役割 a\n持ち場 a ゴール 4\n", 2, 7, "使えない持ち場の項目", "距離" },
+			{ "cell-no-value", "役割 a\n持ち場 a GX\n", 2, 9, "数を書いてください", "" },
+			{ "cell-not-number", "役割 a\n持ち場 a GX よん\n", 2, 10, "数として読めません", "整数" },
+			{ "cell-gx-range", "役割 a\n持ち場 a GX 100 GY 3\n", 2, 10, "範囲外", "" },
+			{ "cell-dir-word", "役割 a\n持ち場 a 向き ななめ\n", 2, 10, "向きは語か 0〜5", "ゴール方向" },
+			{ "cell-dup", "役割 a\n持ち場 a GX 4 GX 5\n", 2, 12, "二重に書いています", "" },
+			{ "cell-name-long", "役割 a\n持ち場 あいうえおかきくけこ GX 4\n", 2, 5, "長すぎます", "" },
+			{ "num-bad", "役割 a\n数 a x\n", 2, 5, "整数", "数 追い手GX" },
+			{ "roles-twice", "役割 a\n役割 b\n", 2, 1, "2 回あります", "" },
+			{ "roles-dup", "役割 a a\n", 1, 6, "同じ名前", "" },
+			{ "roles-4", "役割 a b c d\n", 1, 10, "3 個まで", "" },
+			{ "roles-none", "役割\n", 1, 3, "役割の名前を書いてください", "" },
+			{ "id-bad", "番号 12000\n", 1, 4, "0〜9999", "番号 7" },
+			{ "name-twice", "作戦 a\n作戦 b\n", 2, 1, "2 回あります", "" },
+			{ "quote-open", strHead + "ルール \"あい\n", 4, 5, "引用符が閉じていません", "閉じて" },
+			{ "orphan-indent", "  役割 a\n    持ち場 a GX 4 GY 3\n", 2, 5, "字下げした行は置けません", "字下げを外して" },
+			{ "indent-under-cell", strHead + "  ルール r\n", 4, 3, "字下げした行は置けません", "字下げを外して" },
+			{ "rules-33", strHead + strMany, 100, 1, "32 個まで", "" },
+			{ "conds-9", strHead + strConds9, 5, 82, "8 個まで", "" },
+			{ "ctrl-char", strHead + "ルール r\x01\n", 4, 6, "制御文字", "" },
+			/* 変換のあと、既存の作戦表の検証で見つかったもの（行はルールの行・行動の行に結び付く） */
+			{ "rule-name-long", strHead + "ルール " + std::string(70, 'x') + "\n  いつでも\n    a は 待つ\n", 4, 0, "作戦表の検証に通りません", "" },
+			{ "role-name-long", "役割 " + std::string(32, 'x') + "\n", 1, 4, "長すぎます", "" }
+		};
+		int nNg = 0, nLine = 0, nCol = 0, nReason = 0, nHint = 0, nJp = 0, nBad = (int)(sizeof(aBad) / sizeof(aBad[0]));
+		for (int i = 0; i < nBad; i ++) {
+			std::string strJson;
+			SboScript::Error Err;
+			bool b = TestScriptCompile(aBad[i].strScript, strJson, Err);
+			std::string strFmt = SboScript::FormatError(Err);
+			bool bLine = (Err.nLine == aBad[i].nLine), bCol = (aBad[i].nCol == 0) || (Err.nCol == aBad[i].nCol);
+			bool bReason = Err.strReason.find(aBad[i].pszReason) != std::string::npos;
+			bool bHint = (aBad[i].pszHint[0] == 0) || Err.strHint.find(aBad[i].pszHint) != std::string::npos;
+			bool bTxt = (aBad[i].nLine == 0) || (strFmt.find(std::to_string(aBad[i].nLine) + "行目") == 0);
+			nNg += !b; nLine += bLine; nCol += bCol; nReason += bReason; nHint += bHint; nJp += bTxt;
+			printf("script err %s ng=%d line=%d col=%d reason=%d hint=%d text=%d\n", aBad[i].pszLabel, !b, bLine, bCol, bReason, bHint, bTxt);
+			if (b || !bLine || !bCol || !bReason || !bHint || !bTxt) printf("  got line=%d col=%d [%s]\n", Err.nLine, Err.nCol, strFmt.c_str());
+		}
+		printf("script err total ng=%d line=%d col=%d reason=%d hint=%d text=%d of=%d\n", nNg, nLine, nCol, nReason, nHint, nJp, nBad);
+		if (nNg != nBad || nLine != nBad || nCol != nBad || nReason != nBad || nHint != nBad || nJp != nBad) abort();
+		/* 整形：「3行目 5文字目：理由（ヒント）」 */
+		SboScript::Error E1;
+		SboScript::SetError(E1, 3, 5, "理由です", "ヒントです");
+		SboScript::Error E2;
+		SboScript::SetError(E2, 0, 0, "全体の理由", "");
+		printf("script format [%s] [%s]\n", SboScript::FormatError(E1).c_str(), SboScript::FormatError(E2).c_str());
+		if (SboScript::FormatError(E1) != "3行目 5文字目：理由です（ヒントです）" || SboScript::FormatError(E2) != "全体の理由") abort();
+		(void)strOk; (void)strBigRules; (void)strWide;
+	}
+
+	/* 6. 上限：スクリプトの大きさ・行数・作戦表（正規化した JSON）の大きさ（既存の 1 件の上限 SOCCERCFG_SHEET_JSON_MAX） */
+	{
+		std::string strJson;
+		SboScript::Error Err;
+		std::string strBig = TEST_SCRIPT_HEAD;
+		while (strBig.size() <= (size_t)SBOSCRIPT_MAX_BYTES) strBig += "# 長いコメントの行で大きさを増やします。長いコメントの行で大きさを増やします。\n";
+		bool b1 = TestScriptCompile(strBig, strJson, Err);
+		bool bR1 = Err.strReason.find("大きすぎます") != std::string::npos && Err.nLine == 0;
+		std::string strLines = TEST_SCRIPT_HEAD;
+		for (int i = 0; i < SBOSCRIPT_MAX_LINES; i ++) strLines += "\n";
+		bool b2 = TestScriptCompile(strLines, strJson, Err);
+		bool bR2 = Err.strReason.find("行が多すぎます") != std::string::npos && Err.nLine > 0;
+		/* 作戦表にすると 8KB を超える（ルール 32 個・長い名前・条件 8 個）。スクリプト自体は 24KB 以内 */
+		std::string strRules = TEST_SCRIPT_HEAD;
+		for (int i = 0; i < 32; i ++) {
+			strRules += "ルール " + std::string(40, 'r') + std::to_string(i % 10) + "\n  もし 膠着 引く側 かつ ボールが壁際 2マス以内 かつ ボールが中央 3マス以内 かつ 残り 60秒以下 かつ 点差 2点以上 かつ 点差 -1点以下 かつ 押したのは敵 かつ ボールが自陣 なら\n    a は 回り込んで押す\n    b は 持ち場に残る\n    c は 先読みして待つ b\n";
+		}
+		bool b3 = TestScriptCompile(strRules, strJson, Err);
+		bool bR3 = Err.strReason.find("大きすぎます") != std::string::npos && Err.strReason.find("8192") != std::string::npos;
+		bool bSmall = strRules.size() < (size_t)SBOSCRIPT_MAX_BYTES;
+		/* 上限ぎりぎり以下は通る（同じ形でルールを減らす） */
+		std::string strFits = TEST_SCRIPT_HEAD;
+		for (int i = 0; i < 10; i ++) strFits += "ルール " + std::string(40, 'r') + std::to_string(i) + "\n  もし 膠着 引く側 かつ ボールが壁際 2マス以内 かつ 残り 60秒以下 なら\n    a は 回り込んで押す\n    b は 持ち場に残る\n";
+		bool b4 = TestScriptCompile(strFits, strJson, Err);
+		printf("script limit big-ng=%d reason=%d lines-ng=%d reason=%d json-big-ng=%d reason=%d script-small=%d fits-ok=%d fits-bytes=%d max=%d\n", !b1, bR1, !b2, bR2, !b3, bR3, bSmall, b4, (int)strJson.size(), SOCCERCFG_SHEET_JSON_MAX);
+		if (b1 || !bR1 || b2 || !bR2 || b3 || !bR3 || !bSmall || !b4 || (int)strJson.size() > SOCCERCFG_SHEET_JSON_MAX) abort();
+		/* NULL・書き出しの不正な入力 */
+		std::string strScript, strErr;
+		BOOL bNull = SoccerScriptCompile(NULL, "a", "", strJson, strErr, strErr, Err);
+		BOOL bExp1 = SoccerScriptFromTacticJson("{こわれ", TRUE, strScript, strErr);
+		BOOL bExp2 = SoccerScriptFromTacticJson("{\"roles\":[],\"rules\":[]}", TRUE, strScript, strErr);
+		BOOL bExp3 = SoccerScriptFromTacticJson("[1]", TRUE, strScript, strErr);
+		BOOL bExp4 = SoccerScriptFromTacticJson(NULL, TRUE, strScript, strErr);
+		printf("script bad-input null-ng=%d export-broken-ng=%d export-no-roles-ng=%d export-array-ng=%d export-null-ng=%d\n", !bNull, !bExp1, !bExp2, !bExp3, !bExp4);
+		if (bNull || bExp1 || bExp2 || bExp3 || bExp4) abort();
+		/* 書き出し：meta 無しは「作戦」「説明」「番号」の行が無い */
+		std::string strNoMeta, strMeta;
+		const char *pszT = "{\"id\":4,\"name\":\"ほし\",\"desc\":\"せつめい\",\"roles\":[\"a\"],\"params\":{},\"rules\":[{\"name\":\"\",\"when\":[],\"do\":[{\"act\":\"wait\"}]}]}";
+		SoccerScriptFromTacticJson(pszT, FALSE, strNoMeta, strErr);
+		SoccerScriptFromTacticJson(pszT, TRUE, strMeta, strErr);
+		bool bMeta = strMeta.find("作戦 ほし\n説明 せつめい\n番号 4\n") == 0, bNoMeta = strNoMeta.find("作戦") == std::string::npos && strNoMeta.find("説明") == std::string::npos && strNoMeta.find("番号") == std::string::npos && strNoMeta.find("役割 a\n") == 0;
+		printf("script export meta=%d no-meta=%d\n", bMeta, bNoMeta);
+		if (!bMeta || !bNoMeta) abort();
+	}
+
+	/* 7. 文書（docs/soccer-script.md）の例：```script の枠は全部、そのまま変換できる。AI に渡すひな形の枠もある */
+	{
+		int nBlocks = 0, nOk = 0;
+		for (size_t p = strDoc.find("```script\n"); p != std::string::npos; p = strDoc.find("```script\n", p + 1)) {
+			size_t nEnd = strDoc.find("\n```", p + 10);
+			std::string strBlock = strDoc.substr(p + 10, nEnd - p - 10) + "\n", strJson;
+			SboScript::Error Err;
+			nBlocks ++;
+			bool b = TestScriptCompile(strBlock, strJson, Err, "例");
+			nOk += b;
+			/* 例 1・例 2 は、基本の「押し継ぎ型」とサンプルの「ニダディフェンス」と同じ作戦表になる */
+			if ((nBlocks == 2) || (nBlocks == 3)) {
+				std::string strBack;
+				std::string strFile = astrNormFile[(nBlocks == 2) ? 0 : 3];
+				size_t nIdEnd = strFile.find(',');			/* {"id":1,…（番号は例に書いていないので 0 にそろえる） */
+				if (strFile.compare(0, 6, "{\"id\":") == 0 && nIdEnd != std::string::npos) strFile = "{\"id\":0" + strFile.substr(nIdEnd);
+				bool bSame = SoccerScriptToTacticJson(strBlock.c_str(), strBack, Err) && strBack == strFile;
+				printf("script doc-example %d same-as-file=%d\n", nBlocks - 1, bSame);
+				if (!bSame) abort();
+			}
+			if (!b) printf("  doc block %d: %s\n", nBlocks, SboScript::FormatError(Err).c_str());
+		}
+		printf("script doc-examples blocks=%d ok=%d prompt=%d\n", nBlocks, nOk, strDoc.find("AI に書かせる") != std::string::npos);
+		if (nBlocks < 4 || nOk != nBlocks || strDoc.find("AI に書かせる") == std::string::npos) abort();
+		(void)TestScriptCountSub;
+	}
+}
+
+/* ========================================================================= */
 /* 関数名：	TestSoccerSheet													 */
 /* 内容：	プレイヤーの指示書（段階3-d）：検証・登録の読み込み・受付の「<チーム名>指示書<名前>」・権限・同じ指示書同士の対戦 */
 /* ========================================================================= */
@@ -2691,6 +3074,7 @@ static void TestSoccerMatch(void)
 	/* プレイヤーの指示書（段階3-d）：検証・登録の読み込み・受付の「<チーム名>指示書<名前>」・権限・同じ指示書同士 */
 	{
 		TestSoccerSheet(E);
+		TestSoccerScript();
 	}
 
 	TestSoccerEnvEnd(E);

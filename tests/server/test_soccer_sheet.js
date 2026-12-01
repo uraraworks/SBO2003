@@ -2,7 +2,10 @@
  *   実行: node tests/server/test_soccer_sheet.js    （「全部 OK」と出れば成功）
  *   ログインの確かめ・作成・一覧・取得・更新・削除・公開／非公開の見え方（アカウント名・キャラ名が出ないこと）・
  *   1 人 10 件の上限・同じ名前・検証に通らない中身を断るか・試合側（C）へ全部を渡すか・保存して読み直せるか・回数の制限。
+ *   スクリプト（日本語に近い簡易テキスト）で保存する経路：script の保存・元の文章が戻る（get）・作戦表の直接更新で script が消える・
+ *   名前と説明の優先順位・変換エラーの行番号つきの返し方・確かめるだけの /check・書き出しの /export・C 側が使えない時の 503。
  *   作戦表の検証そのものは C 側（SboWebSoccerSheetCheck）の仕事で、tests/server/test_main.cpp の "sheet check" が確かめる。
+ *   スクリプトの変換そのもの（書式・エラーの行・往復）も C 側（SboWebSoccerScriptCompile・Export）の仕事で、同じ test_main.cpp の "script" の行が確かめる。
  *   ここの C 側は、名前と役割・ルールの形だけを見る代わりの部品（API が検証を必ず通すこと・理由を返すことを確かめるため）。
  */
 var assert = require('assert');
@@ -46,6 +49,8 @@ function ret(o) { return global.stringToNewUTF8(JSON.stringify(o)); }
 var registry = null;		/* 試合側へ最後に渡された登録 */
 var nLoadCalls = 0;
 var aChecked = [];
+var aScriptCalls = [];
+var aExported = [];
 function install() {
 	global._SboWebSoccerSheetCheck = function (pName, pDesc, pTactic) {
 		var name = aMem[pName], desc = aMem[pDesc], t;
@@ -65,6 +70,28 @@ function install() {
 		registry = JSON.parse(aMem[pJson]);
 		nLoadCalls++;
 		return ret({ ok: true, count: registry.length });
+	};
+	/* スクリプトの代わり：「役割 …」の行から役割を、「作戦 …」「説明 …」の行から名前・説明を取る。「ここがだめ」を含むと 3 行目 5 文字目のエラー */
+	global._SboWebSoccerScriptCompile = function (pScript, pName, pDesc) {
+		var script = aMem[pScript], name = aMem[pName], desc = aMem[pDesc];
+		aScriptCalls.push({ script: script, name: name, desc: desc });
+		function ng(line, col, reason, hint) {
+			var o = { ok: false, reason: reason, hint: hint, line: line, col: col };
+			o.error = (line ? line + '行目 ' + (col ? col + '文字目' : '') + '：' : '') + reason + (hint ? '（' + hint + '）' : '');
+			return ret(o);
+		}
+		if (script.indexOf('ここがだめ') >= 0) { return ng(3, 5, 'テストの理由', 'テストのヒント'); }
+		var mRoles = /^役割 (.*)$/m.exec(script), mName = /^作戦 (.*)$/m.exec(script), mDesc = /^説明 (.*)$/m.exec(script);
+		if (!mRoles) { return ng(0, 0, '「役割」の行がありません', ''); }
+		var nm = name || (mName ? mName[1] : ''), ds = desc || (mDesc ? mDesc[1] : '');
+		if (!nm) { return ng(0, 0, '名前が決まっていません', '名前の欄に書くか、スクリプトの先頭に「作戦 名前」の行を書いてください'); }
+		return ret({ ok: true, name: nm, desc: ds, tactic: { id: 0, name: nm, desc: ds, roles: mRoles[1].split(' '), params: {}, rules: [{ name: '通常', when: [], do: [{ act: 'wait' }] }] } });
+	};
+	global._SboWebSoccerScriptExport = function (pTactic, nMeta) {
+		var t = JSON.parse(aMem[pTactic]);
+		aExported.push(nMeta);
+		if (!Array.isArray(t.roles) || !t.roles.length) { return ret({ ok: false, error: 'tactic.roles を指定してください' }); }
+		return ret({ ok: true, script: (nMeta ? '作戦 ' + (t.name || '') + '\n' : '') + '役割 ' + t.roles.join(' ') + '\n' });
 	};
 }
 install();
@@ -113,12 +140,13 @@ var U = '/api/soccer/sheets/';
 	eq((await call(U + 'mine', {}, 'GET')).status, 405, 'GET は断る');
 	eq((await call(U + 'mine', '{こわれ')).status, 400, '壊れた JSON は 400');
 	/* ログイン */
-	for (var u of ['mine', 'get', 'create', 'update', 'delete', 'public/list', 'public/get']) {
+	for (var u of ['mine', 'get', 'create', 'update', 'delete', 'check', 'export', 'public/list', 'public/get']) {
 		eq((await call(U + u, { token: 'bad', id: 'x' })).status, 401, u + ' はログイン必須');
 		eq((await call(U + u, { id: 'x' })).status, 401, u + ' はトークン無しも 401');
 	}
 	eq((await call(U + 'create', { token: 'bad', name: 'x', tactic: tactic() })).body.error, 'invalid_token');
 	eq(aChecked.length, 0, 'ログインできない時は検証まで進まない');
+	eq(aScriptCalls.length + aExported.length, 0, 'ログインできない時はスクリプトの変換・書き出しまで進まない');
 
 	/* 作成 */
 	r = await call(U + 'mine', { token: 'tok-a' });
@@ -230,6 +258,119 @@ var U = '/api/soccer/sheets/';
 	eq(registry.some(function (s) { return s.id === id2; }), false, '消したら試合側からも消える');
 	eq((await call(U + 'delete', { token: 'tok-a', id: id2 })).status, 404, '2 回目は 404');
 	eq((await call(U + 'public/get', { token: 'tok-b', id: id2 })).status, 404);
+
+
+	/* ---- スクリプトで保存する（段階3-d の 3） ---- */
+	var SCRIPT1 = '# テスト\n役割 p q r\nルール 通常\n  いつでも\n    p は 待つ\n';
+	var nSheets0 = (await call(U + 'mine', { token: 'tok-a' })).body.sheets.length;
+	var nLoad0 = nLoadCalls;
+	/* 作る：元の文章を残し、作戦表は変換結果 */
+	r = await call(U + 'create', { token: 'tok-a', name: 'すくりぷと', desc: '説明S', script: SCRIPT1 });
+	eq([r.status, r.body.ok], [200, true], 'script で作れる');
+	var idS = r.body.sheet.id;
+	eq(r.body.sheet.script, SCRIPT1, '元の文章をそのまま返す');
+	eq(r.body.sheet.tactic.roles, ['p', 'q', 'r'], '作戦表は変換結果');
+	eq([r.body.sheet.name, r.body.sheet.desc, r.body.sheet.tactic.name, r.body.sheet.tactic.desc], ['すくりぷと', '説明S', 'すくりぷと', '説明S'], '名前・説明は引数');
+	eq(aScriptCalls[aScriptCalls.length - 1], { script: SCRIPT1, name: 'すくりぷと', desc: '説明S' }, 'C 側へ渡すのは文章と名前と説明');
+	eq(registry.filter(function (x) { return x.id === idS; })[0].tactic.roles, ['p', 'q', 'r'], '試合側へ渡すのは変換結果');
+	eq('script' in registry.filter(function (x) { return x.id === idS; })[0], false, '試合側へは元の文章を渡さない');
+	eq(JSON.parse(fs.readFileSync(strFile, 'utf8')).sheets.filter(function (x) { return x.id === idS; })[0].script, SCRIPT1, '保存されている');
+	r = await call(U + 'get', { token: 'tok-a', id: idS });
+	eq(r.body.sheet.script, SCRIPT1, '編集の時にスクリプトが戻る（get）');
+	eq('script' in (await call(U + 'mine', { token: 'tok-a' })).body.sheets.filter(function (x) { return x.id === idS; })[0], false, '一覧には付けない');
+	eq('script' in (await call(U + 'get', { token: 'tok-a', id: id1 })).body.sheet, false, '作戦表で作ったものには script が無い');
+	/* 名前・説明が無ければスクリプトの「作戦」「説明」の行。無ければ断る */
+	r = await call(U + 'create', { token: 'tok-a', script: '作戦 ぬしなし\n説明 せつめい\n役割 p\n' });
+	eq([r.status, r.body.sheet && r.body.sheet.name, r.body.sheet && r.body.sheet.desc], [200, 'ぬしなし', 'せつめい'], 'name を省くとスクリプトの「作戦」「説明」');
+	var idS2 = r.body.sheet.id;
+	r = await call(U + 'create', { token: 'tok-a', script: '役割 p\n' });
+	eq([r.status, r.body.error, r.body.line, r.body.col], [400, 'invalid', 0, 0], '名前がどこにも無ければ断る');
+	assert(r.body.message.indexOf('名前が決まっていません') >= 0 && r.body.hint.indexOf('作戦') >= 0); nOk++;
+	/* 変換エラー：行番号・桁・理由・ヒントを返す。何も作らず、試合側へも渡し直さない */
+	var nBeforeBad = nLoadCalls, nHave = (await call(U + 'mine', { token: 'tok-a' })).body.sheets.length;
+	r = await call(U + 'create', { token: 'tok-a', name: 'だめ', script: '役割 p\nここがだめ\n' });
+	eq([r.status, r.body.error], [400, 'invalid']);
+	eq([r.body.line, r.body.col, r.body.reason, r.body.hint], [3, 5, 'テストの理由', 'テストのヒント'], '行・桁・理由・ヒント');
+	eq(r.body.message, '3行目 5文字目：テストの理由（テストのヒント）', 'message は整形した 1 文');
+	eq(nLoadCalls, nBeforeBad, '断った時は試合側へ渡し直さない');
+	eq((await call(U + 'mine', { token: 'tok-a' })).body.sheets.length, nHave, '断ったものは増えない');
+	/* 型・両方指定・NUL・同じ名前 */
+	eq((await call(U + 'create', { token: 'tok-a', name: 'x1', script: 5 })).body.error, 'invalid', 'script は文字列');
+	r = await call(U + 'create', { token: 'tok-a', name: 'x1', script: SCRIPT1, tactic: tactic() });
+	eq([r.status, r.body.error], [400, 'invalid'], 'script と tactic の両方は断る');
+	assert(r.body.message.indexOf('どちらか一方') >= 0); nOk++;
+	r = await call(U + 'create', { token: 'tok-a', name: 'x1', script: '役割 p\n\u0000' });
+	eq([r.status, r.body.error], [400, 'invalid'], 'NUL は断る');
+	eq((await call(U + 'create', { token: 'tok-a', name: 'すくりぷと', script: SCRIPT1 })).body.error, 'duplicate_name', 'スクリプトでも自分の同じ名前は断る');
+	eq((await call(U + 'create', { token: 'tok-a', name: 5, script: SCRIPT1 })).body.error, 'invalid', 'name は文字列');
+	/* 公開の取得にはスクリプトを付けない（作戦表だけ） */
+	await call(U + 'update', { token: 'tok-a', id: idS, public: true });
+	r = await call(U + 'public/get', { token: 'tok-b', id: idS });
+	eq([r.status, 'script' in r.body.sheet, r.body.sheet.tactic.roles], [200, false, ['p', 'q', 'r']], '公開の取得に script は付かない');
+	/* 更新：script で直す・名前だけ直す（script は残る）・script と名前（名前の引数が先）・作戦表で直すと script は消える */
+	var SCRIPT2 = '役割 s t\n';
+	r = await call(U + 'update', { token: 'tok-a', id: idS, script: SCRIPT2 });
+	eq([r.status, r.body.sheet.script, r.body.sheet.tactic.roles, r.body.sheet.name, r.body.sheet.desc], [200, SCRIPT2, ['s', 't'], 'すくりぷと', '説明S'], 'script で更新');
+	eq(registry.filter(function (x) { return x.id === idS; })[0].tactic.roles, ['s', 't'], '更新も試合側へ');
+	r = await call(U + 'update', { token: 'tok-a', id: idS, name: 'すくりぷと2' });
+	eq([r.body.sheet.script, r.body.sheet.name, r.body.sheet.tactic.name], [SCRIPT2, 'すくりぷと2', 'すくりぷと2'], '名前だけ直しても script は残る');
+	r = await call(U + 'update', { token: 'tok-a', id: idS, script: '作戦 ほか\n説明 ほかの説明\n役割 u\n' });
+	eq([r.body.sheet.name, r.body.sheet.desc], ['すくりぷと2', '説明S'], '更新ではスクリプトの「作戦」「説明」より、今の名前・説明が先');
+	r = await call(U + 'update', { token: 'tok-a', id: idS, script: '役割 p\nここがだめ\n' });
+	eq([r.status, r.body.line, r.body.col], [400, 3, 5], '更新のエラーも行・桁つき');
+	eq((await call(U + 'get', { token: 'tok-a', id: idS })).body.sheet.tactic.roles, ['u'], '断った更新は反映されない');
+	r = await call(U + 'update', { token: 'tok-a', id: idS, script: SCRIPT2, tactic: tactic() });
+	eq([r.status, r.body.error], [400, 'invalid'], '更新でも両方は断る');
+	r = await call(U + 'update', { token: 'tok-a', id: idS, tactic: tactic({ roles: ['m'] }) });
+	eq([r.status, 'script' in r.body.sheet, r.body.sheet.tactic.roles], [200, false, ['m']], '作戦表で直すと古い script は消える');
+	eq('script' in JSON.parse(fs.readFileSync(strFile, 'utf8')).sheets.filter(function (x) { return x.id === idS; })[0], false, '保存からも消える');
+	r = await call(U + 'update', { token: 'tok-b', id: idS, script: SCRIPT2 });
+	eq(r.status, 404, '他人のものは script でも更新できない');
+	/* 確かめるだけ（保存しない） */
+	var nHaveC = (await call(U + 'mine', { token: 'tok-a' })).body.sheets.length, nLoadC = nLoadCalls;
+	r = await call(U + 'check', { token: 'tok-a', script: SCRIPT1 });
+	eq([r.status, r.body.error, r.body.line], [400, 'invalid', 0], 'check：名前がどこにも無ければ断る');
+	r = await call(U + 'check', { token: 'tok-a', script: SCRIPT1, name: 'なまえ0' });
+	eq([r.status, r.body.ok, r.body.tactic.roles, r.body.name], [200, true, ['p', 'q', 'r'], 'なまえ0'], 'check は変換して返す');
+	r = await call(U + 'check', { token: 'tok-a', script: SCRIPT1, name: 'なまえ', desc: 'せつ' });
+	eq([r.body.name, r.body.desc, r.body.tactic.name], ['なまえ', 'せつ', 'なまえ'], 'check も名前・説明を使う');
+	r = await call(U + 'check', { token: 'tok-a', name: 'なまえ', script: '作戦 おなまえ\n役割 p\n' });
+	eq(r.body.name, 'なまえ', 'check：引数の名前が先');
+	r = await call(U + 'check', { token: 'tok-a', script: '役割 p\nここがだめ\n' });
+	eq([r.status, r.body.error, r.body.line, r.body.col, r.body.hint], [400, 'invalid', 3, 5, 'テストのヒント'], 'check のエラーも行・桁つき');
+	eq((await call(U + 'check', { token: 'tok-a', script: 5 })).body.error, 'invalid', 'check：script は文字列');
+	eq((await call(U + 'check', { token: 'tok-a' })).body.error, 'invalid', 'check：script が無ければ断る');
+	eq([(await call(U + 'mine', { token: 'tok-a' })).body.sheets.length, nLoadCalls], [nHaveC, nLoadC], 'check は保存も試合側への受け渡しもしない');
+	/* 書き出し：id（自分の指示書）か tactic。meta=false なら名前の行なし */
+	r = await call(U + 'export', { token: 'tok-a', id: idS });
+	eq([r.status, r.body.ok, r.body.script], [200, true, '作戦 すくりぷと2\n役割 m\n'], 'id から書き出す（既定は名前の行つき）');
+	r = await call(U + 'export', { token: 'tok-a', id: idS, meta: false });
+	eq(r.body.script, '役割 m\n', 'meta=false は名前の行なし');
+	eq(aExported.slice(-2), [1, 0], 'C 側へ meta を渡す');
+	r = await call(U + 'export', { token: 'tok-a', tactic: { name: 'ひき', roles: ['x', 'y'], rules: [] }, meta: false });
+	eq(r.body.script, '役割 x y\n', 'tactic から書き出す');
+	eq((await call(U + 'export', { token: 'tok-b', id: idS })).status, 404, '他人の指示書は書き出せない');
+	eq((await call(U + 'export', { token: 'tok-a', id: 'nai' })).status, 404);
+	eq((await call(U + 'export', { token: 'tok-a' })).status, 404, 'id も tactic も無ければ 404');
+	r = await call(U + 'export', { token: 'tok-a', tactic: { roles: [] } });
+	eq([r.status, r.body.error], [400, 'invalid'], '書き出せない作戦表は理由つきで断る');
+	assert(r.body.message.indexOf('roles') >= 0); nOk++;
+	eq((await call(U + 'export', { token: 'tok-a', tactic: [1] })).body.error, 'invalid', 'tactic は配列でない');
+	/* C 側のスクリプト部分がまだ使えない時：作戦表の経路は使える */
+	var fnComp = global._SboWebSoccerScriptCompile, fnExp = global._SboWebSoccerScriptExport;
+	delete global._SboWebSoccerScriptCompile;
+	eq((await call(U + 'create', { token: 'tok-a', name: 'ぬ1', script: SCRIPT1 })).body.error, 'not_ready', 'script の C 側が無い間は script で作れない');
+	eq((await call(U + 'check', { token: 'tok-a', script: SCRIPT1 })).status, 503, 'check も 503');
+	eq((await call(U + 'export', { token: 'tok-a', id: idS })).status, 503, 'export も 503');
+	delete global._SboWebSoccerScriptExport;
+	eq((await call(U + 'update', { token: 'tok-a', id: idS, public: false })).status, 200, '作戦表の経路・更新は使える');
+	global._SboWebSoccerScriptCompile = fnComp;
+	global._SboWebSoccerScriptExport = fnExp;
+	/* 後始末（以降の件数を変えない） */
+	eq((await call(U + 'delete', { token: 'tok-a', id: idS })).status, 200);
+	eq((await call(U + 'delete', { token: 'tok-a', id: idS2 })).status, 200);
+	eq((await call(U + 'mine', { token: 'tok-a' })).body.sheets.length, nSheets0, 'スクリプトのテストで作ったものは消した');
+	assert(nLoadCalls > nLoad0); nOk++;
 
 	/* 1 人 10 件まで */
 	r = await call(U + 'mine', { token: 'tok-a' });

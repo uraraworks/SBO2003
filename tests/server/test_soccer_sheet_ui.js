@@ -2,10 +2,15 @@
  *   実行: node tests/server/test_soccer_sheet_ui.js    （「全部 OK」と出れば成功。playwright と Chromium が要る）
  *   本物の API（server/node/sbosvr_soccer_sheet.js）を、ログインと C 側の検証の代わりの部品をつけて動かし、
  *   ページを実際のブラウザで開いて、一覧・新規作成（基本の作戦からコピー）・検証エラーの表示・ルールの追加と並べ替え・
- *   JSON 編集・削除（確認つき）・公開された他人の指示書のコピー・「AIで日本語から作る」の準備中・
+ *   JSON 編集・削除（確認つき）・公開された他人の指示書のコピー・「スクリプトで書く」（貼り付け・保存・行つきエラー・
+ *   「作戦表から書き出す」・かんたん／JSON／スクリプトの行き来・保存した文章が編集で戻る）・
  *   ゲーム内ポップアップ（?popup=1）の閉じる通知を確かめる。
- *   画面の写真は SHOT_DIR（既定 /mnt/project-files/_work/sbo2003-soccer-sheet-ui/）に PC 幅・スマホ幅で置く（deviceScaleFactor 1）。
+ *   画面の写真は SHOT_DIR（既定 /mnt/project-files/_work/sbo2003-soccer-sheet-ui/）に、スクリプトの画面の写真は
+ *   SCRIPT_SHOT_DIR（既定 /mnt/project-files/_work/sbo2003-soccer-script/）に PC 幅・スマホ幅で置く（deviceScaleFactor 1）。
  *   ここの C 側は、条件・行動の名前と必須の持ち場だけを見る代わりの部品（本物の検証は tests/server/test_main.cpp の "sheet check"）。
+ *   スクリプトの変換・書き出しの C 側も代わりの部品：基本の「押し継ぎ型」のスクリプト（本物の書き出しの結果をそのまま写したもの）は
+ *   基本の作戦表に、「ボールが近い」の行は行番号つきのエラーに、それ以外は「役割」の行だけを読む。
+ *   本物の変換（書式・エラーの行・往復）は tests/server/test_main.cpp の "script" の行が確かめる。
  */
 var assert = require('assert');
 var fs = require('fs');
@@ -18,7 +23,9 @@ fs.mkdirSync(path.join(strDir, 'SBODATA'));
 global.FS = { cwd: function () { return strDir; } };
 global.Module = {};
 var strShotDir = process.env.SHOT_DIR || '/mnt/project-files/_work/sbo2003-soccer-sheet-ui';
+var strScriptShotDir = process.env.SCRIPT_SHOT_DIR || '/mnt/project-files/_work/sbo2003-soccer-script';
 try { fs.mkdirSync(strShotDir, { recursive: true }); } catch (e) { /* 無ければ写真は撮らない */ }
+try { fs.mkdirSync(strScriptShotDir, { recursive: true }); } catch (e) { /* 無ければ写真は撮らない */ }
 
 /* ---- ログインの代わり ---- */
 var TOK_A = 'a'.repeat(64), TOK_B = 'b'.repeat(64);
@@ -73,6 +80,63 @@ global._SboWebSoccerSheetCheck = function (pName, pDesc, pTactic) {
 	return ret({ ok: true, tactic: { id: 0, name: name, desc: desc, roles: t.roles, params: t.params || {}, rules: t.rules } });
 };
 global._SboWebSoccerSheetsLoad = function (pJson) { return ret({ ok: true, count: JSON.parse(aMem[pJson]).length }); };
+
+/* ---- スクリプトの変換・書き出しの代わり ---- */
+var BASES = (function () {
+	var win = {};
+	new Function('window', fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'account', 'soccer-sheet-base.js'), 'utf8'))(win);
+	return win.SBO_SHEET_BASES;
+})();
+/* 基本の「押し継ぎ型」を、本物の書き出し（作戦表→スクリプト。名前・説明の行なし）にしたもの */
+var CANNED_SCRIPT = [
+	'役割 chaser relay keeper', '',
+	'持ち場 back 距離 3 行 66', '持ち場 chaser 距離 4 行 65', '持ち場 keeper 距離 1 行 65 先 -3 横ずれ 0 上限 5 余裕 1', '持ち場 relay 距離 6 行 64', '',
+	'ルール 膠着で押し手を引く', '  もし 膠着 引く側 なら', '    chaser は 待つ', '    relay は 持ち場に残る', '    keeper は 持ち場に残る', '',
+	'ルール 膠着で横へ逃がす', '  もし 膠着 逃がす側 なら', '    chaser は 横へ逃がす', '    relay は 持ち場に残る', '    keeper は 持ち場に残る', '',
+	'ルール 敵が押している自陣', '  もし 押したのは敵 かつ ボールが自陣 なら', '    chaser は 回り込んで押す', '    relay は 戻り球を待つ back', '    keeper は ボールに付いていく keeper', '',
+	'ルール 敵陣の壁際で押し継ぎ', '  もし ボールが敵陣 かつ ボールが壁際 1マス以内 かつ 押したのは味方 なら', '    chaser は 回り込んで押す', '    relay は 先回り', '    keeper は ボールに付いていく keeper', '',
+	'ルール 受け手が近い', '  もし ボールに一番近いのは relay かつ ボールが敵陣 なら', '    chaser は ちょん押し', '    relay は 回り込んで押す', '    keeper は ボールに付いていく keeper', '',
+	'ルール 通常', '  いつでも', '    chaser は 回り込んで押す', '    relay は 先回り', '    keeper は ボールに付いていく keeper', ''
+].join('\n');
+global._SboWebSoccerScriptCompile = function (pScript, pName, pDesc) {
+	var script = aMem[pScript], name = aMem[pName], desc = aMem[pDesc];
+	function ng(line, col, reason, hint) {
+		var o = { ok: false, line: line, col: col, reason: reason, hint: hint };
+		o.error = (line ? line + '行目' + (col ? ' ' + col + '文字目' : '') + '：' : '') + reason + (hint ? '（' + hint + '）' : '');
+		return ret(o);
+	}
+	var lines = script.split('\n');
+	for (var i = 0; i < lines.length; i++) {
+		var c = lines[i].indexOf('ボールが近い');
+		if (c >= 0) {
+			return ng(i + 1, c + 1, '「ボールが近い」は使えない条件です', '近い書き方：ボールが自陣 / ボールが敵陣 / ボールが壁際 / ボールが壁際 ○マス以内。全部の条件は、文書「サッカーの指示書スクリプト」の命令一覧を見てください');
+		}
+	}
+	var nm = name || ((/^作戦 (.*)$/m.exec(script) || [])[1] || '');
+	if (!nm) { return ng(0, 0, '名前が決まっていません', '名前の欄に書くか、スクリプトの先頭に「作戦 名前」の行を書いてください'); }
+	var tactic;
+	if (script === CANNED_SCRIPT) {
+		tactic = JSON.parse(JSON.stringify(BASES[0].tactic));
+	} else {
+		var m = /^役割 (.*)$/m.exec(script);
+		if (!m) { return ng(0, 0, '「役割」の行がありません', '例：役割 追い手 受け手 守り。選手 1・2・3 の順に書きます'); }
+		tactic = { roles: m[1].split(/\s+/), params: {}, rules: [{ name: '通常', when: [], do: [{ act: 'wait' }] }] };
+	}
+	tactic.id = 0; tactic.name = nm; tactic.desc = desc;
+	return ret({ ok: true, tactic: tactic, name: nm, desc: desc });
+};
+global._SboWebSoccerScriptExport = function (pTactic, nMeta) {
+	var t = JSON.parse(aMem[pTactic]);
+	if (!Array.isArray(t.roles) || !t.roles.length) { return ret({ ok: false, error: 'tactic.roles を指定してください' }); }
+	if (JSON.stringify(t.roles) === JSON.stringify(BASES[0].tactic.roles) && t.rules.length === 6 && t.rules[0].name === '膠着で押し手を引く') {
+		return ret({ ok: true, script: CANNED_SCRIPT });
+	}
+	var out = '役割 ' + t.roles.join(' ') + '\n';
+	t.rules.forEach(function (rule) {
+		out += '\nルール ' + (rule.name || '') + '\n  いつでも\n' + t.roles.map(function (ro) { return '    ' + ro + ' は 待つ\n'; }).join('');
+	});
+	return ret({ ok: true, script: out });
+};
 var log = console.log;
 console.log = function () {};
 require('../../server/node/sbosvr_soccer_sheet.js');
@@ -146,10 +210,10 @@ server.listen(0, '127.0.0.1', async function () {
 		await page.goto(base + '/soccer-sheet.html');
 		await page.waitForSelector('#new');
 
-		/* 一覧：最初は空・0/10・AI ボタンは準備中 */
+		/* 一覧：最初は空・0/10・「AIで日本語から作る」は「スクリプトで書く」に置き換わった */
 		eq(await page.locator('.tabs button.on').innerText(), '自分の指示書（0/10）');
-		await page.click('#ai');
-		eq((await page.locator('.msg.info').innerText()).indexOf('準備中') >= 0, true, 'AI ボタンは準備中');
+		eq(await page.locator('#ai').count(), 0, '「AIで日本語から作る」のボタンは無い');
+		eq(await page.locator('#script-new').innerText(), 'スクリプトで書く', '「スクリプトで書く」のボタン');
 		await shot(page, '01-pc-list-empty');
 
 		/* 新規作成：基本の作戦からコピーして始める */
@@ -343,11 +407,153 @@ server.listen(0, '127.0.0.1', async function () {
 		await pm.click('#mode-json');
 		await shot(pm, '13-mobile-edit-json');
 		await ctx6.close();
+
+		/* ================= スクリプトで書く（PC 幅・スマホ幅）。別のアカウント（B）で ================= */
+		async function sshot(pg, name, strSel) {
+			if (strSel) {
+				await pg.evaluate(function (sel) { var el = document.querySelector(sel); if (el) { el.scrollIntoView({ block: 'center' }); } }, strSel);
+			}
+			nShot++;
+			await pg.screenshot({ path: path.join(strScriptShotDir, name + '.png'), fullPage: false });
+		}
+		var ctxS = await browser.newContext({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: 1 });
+		await ctxS.addInitScript(function (t) { try { localStorage.setItem('sbo_device_token', t); } catch (e) { /* なし */ } }, TOK_B);
+		var ps = await ctxS.newPage();
+		var errorsS = [];
+		ps.on('pageerror', function (e) { errorsS.push(String(e)); });
+		await ps.goto(base + '/soccer-sheet.html');
+		await ps.waitForSelector('#script-new');
+		await sshot(ps, '01-pc-list');
+		/* 「スクリプトで書く」：基本の作戦をスクリプトに書き出した文章から始まる。作戦表の編集方法が 3 つ並ぶ */
+		await ps.click('#script-new');
+		await ps.waitForSelector('#script');
+		eq(await ps.inputValue('#script'), CANNED_SCRIPT, '基本の作戦を書き出したスクリプトが入る');
+		eq(await ps.inputValue('#name'), '押し継ぎ型');
+		eq(await ps.locator('.modes button').allInnerTexts(), ['かんたん（フォーム）', 'JSONで直接編集（上級者）', 'スクリプトで書く'], '3 つの編集方法');
+		eq(await ps.locator('#mode-script').getAttribute('class'), 'on');
+		eq(await ps.locator('#mode-simple, #mode-json, #script-check, #script-export').count(), 4, '切り替え・変換・書き出しのボタン');
+		eq((await ps.locator('.count').last().innerText()).indexOf('スクリプト ') === 0, true, '大きさの表示');
+		await sshot(ps, '02-pc-script-new', '#script');
+		/* 書き間違い（知らない条件）→ 保存で行番号つきのエラー。欄の中身は残る */
+		var bad = CANNED_SCRIPT.replace('もし 押したのは敵 かつ ボールが自陣 なら', 'もし ボールが近い なら');
+		await ps.fill('#name', 'スクリプト型');
+		await ps.fill('#script', bad);
+		await ps.click('#save');
+		await ps.waitForSelector('#script-err');
+		var errText1 = (await ps.locator('#script-err').innerText()).replace(/\s+/g, ' ');
+		eq(errText1.indexOf('21行目 6文字目') === 0, true, '何行目・何文字目: ' + errText1);
+		eq(errText1.indexOf('「ボールが近い」は使えない条件です') >= 0 && errText1.indexOf('直し方：近い書き方：') >= 0, true, '理由とヒント: ' + errText1);
+		eq(await ps.locator('#script-err mark').innerText(), 'ボ', '問題の文字に印');
+		eq((await ps.locator('#script-err pre.src').innerText()).replace(/\s+/g, ' ').indexOf('21 もし ボールが近い なら') === 0, true, 'その行の文を出す');
+		eq((await ps.locator('.msg.ng').innerText()).indexOf('保存できませんでした：21行目 6文字目：') === 0, true, '上のメッセージにも同じ文');
+		eq(await ps.inputValue('#script'), bad, 'エラーでも打った文字は残る');
+		await sshot(ps, '03-pc-script-error', '#script-err');
+		await ps.click('#script-goto');
+		eq(await ps.evaluate(function () { var t = document.getElementById('script'); return t.value.slice(t.selectionStart, t.selectionEnd); }), '  もし ボールが近い なら', '「この行を選ぶ」で欄のその行が選ばれる');
+		/* 書き間違い（役割の行が無い）：行は出ない（全体）。上のメッセージだけ */
+		await ps.fill('#script', 'ルール 通常\n');
+		await ps.click('#script-check');
+		await ps.waitForFunction(function () { var m = document.querySelector('.msg.ng'); return m && m.textContent.indexOf('変換できませんでした：') === 0; });
+		eq((await ps.locator('.msg.ng').innerText()).indexOf('変換できませんでした：「役割」の行がありません') === 0, true, '全体の問題は上に出る');
+		eq(await ps.locator('#script-err').count(), 0, '行の無いエラーは行表示を出さない');
+		/* 直して「変換して確かめる」→ 通る → 保存 */
+		await ps.fill('#script', CANNED_SCRIPT);
+		await ps.click('#script-check');
+		await ps.waitForSelector('.msg.ok');
+		eq((await ps.locator('.msg.ok').innerText()).indexOf('変換できました。（役割 3 人・ルール 6 個）') === 0, true, '変換して確かめる');
+		await sshot(ps, '04-pc-script-checked', '#script');
+		await ps.click('#save');
+		await ps.waitForSelector('.card');
+		eq((await ps.locator('.msg.ok').innerText()), '「スクリプト型」を保存しました。');
+		var mineS = (await post(port, '/api/soccer/sheets/mine', { token: TOK_B })).body.sheets;
+		var shS = mineS.filter(function (x) { return x.name === 'スクリプト型'; })[0];
+		var gotS = (await post(port, '/api/soccer/sheets/get', { token: TOK_B, id: shS.id })).body.sheet;
+		eq(gotS.script, CANNED_SCRIPT, '元の文章がそのまま保存される');
+		eq(gotS.tactic.rules.length, 6, '作戦表は変換結果');
+		eq(gotS.tactic.name, 'スクリプト型');
+		/* 編集：スクリプトが戻る */
+		await ps.click('.card:has-text("スクリプト型") >> text=編集');
+		await ps.waitForSelector('#script');
+		eq(await ps.inputValue('#script'), CANNED_SCRIPT, '編集するとスクリプトが戻る');
+		eq(await ps.locator('#mode-script').getAttribute('class'), 'on', 'スクリプトの欄で開く');
+		await sshot(ps, '05-pc-script-edit', '#script');
+		/* かんたん・JSON・スクリプトの行き来：変換して作戦表になる。変わっていなければ元の文章のまま */
+		await ps.click('#mode-simple');
+		await ps.waitForSelector('.rule');
+		eq(await ps.locator('.rule').count(), 6, 'スクリプトからフォームへ（変換した作戦表）');
+		await ps.click('#mode-script');
+		await ps.waitForSelector('#script');
+		eq(await ps.inputValue('#script'), CANNED_SCRIPT, '作戦表が変わっていなければ元の文章のまま');
+		await ps.click('#mode-json');
+		await ps.waitForSelector('#json');
+		eq(JSON.parse(await ps.inputValue('#json')).rules.length, 6, 'スクリプトから JSON へ');
+		await ps.click('#mode-simple');
+		await ps.waitForSelector('#add-rule');
+		await ps.click('#add-rule');
+		await ps.click('#mode-script');
+		await ps.waitForSelector('#script');
+		eq((await ps.inputValue('#script')).indexOf('ルール 新しいルール') >= 0, true, 'フォームで直すと、スクリプトは作戦表から書き出し直す');
+		/* 「作戦表から書き出す」：打った文章があれば確認 */
+		await ps.fill('#script', CANNED_SCRIPT + '# 打った文章\n');
+		await ps.click('#script-export');
+		await ps.waitForSelector('#modal.on');
+		eq((await ps.locator('#modal-text').innerText()).indexOf('いまのスクリプトを、作戦表') === 0, true, '打った文章があれば確認する');
+		await ps.click('#modal-btns >> text=やめる');
+		eq((await ps.inputValue('#script')).indexOf('# 打った文章') >= 0, true, 'やめると残る');
+		await ps.click('#script-export');
+		await ps.click('#modal-btns >> text=置き換える');
+		await ps.waitForFunction(function () { return document.getElementById('script').value.indexOf('# 打った文章') < 0; });
+		eq((await ps.inputValue('#script')).indexOf('ルール 新しいルール') >= 0, true, '作戦表（フォームの中身）から書き出した');
+		/* スクリプトで直して保存 → 更新（スクリプトも作戦表も変わる）。フォームで保存し直すとスクリプトは消える */
+		await ps.fill('#script', '役割 u v\n');
+		await ps.click('#save');
+		await ps.waitForSelector('.card');
+		gotS = (await post(port, '/api/soccer/sheets/get', { token: TOK_B, id: shS.id })).body.sheet;
+		eq([gotS.script, gotS.tactic.roles], ['役割 u v\n', ['u', 'v']], 'スクリプトで更新');
+		await ps.click('.card:has-text("スクリプト型") >> text=編集');
+		await ps.waitForSelector('#script');
+		await ps.click('#mode-simple');
+		await ps.waitForSelector('#add-rule');
+		await ps.click('#save');
+		await ps.waitForSelector('.msg.ok');
+		gotS = (await post(port, '/api/soccer/sheets/get', { token: TOK_B, id: shS.id })).body.sheet;
+		eq(['script' in gotS, gotS.tactic.roles], [false, ['u', 'v']], 'フォームで保存し直すと、古いスクリプトは消える');
+		/* フォームで作った指示書は、スクリプトの欄に切り替えると書き出される（かんたんで開く） */
+		await ps.click('.card:has-text("スクリプト型") >> text=編集');
+		await ps.waitForSelector('#mode-simple');
+		eq(await ps.locator('#mode-simple').getAttribute('class'), 'on', 'スクリプトの無い指示書は、かんたんで開く');
+		await ps.click('#mode-script');
+		await ps.waitForSelector('#script');
+		eq((await ps.inputValue('#script')).indexOf('役割 u v') === 0, true, 'フォームの中身が書き出される');
+		eq(errorsS, [], 'ページのエラーなし（スクリプト）');
+		await ctxS.close();
+
+		/* スマホ幅 */
+		var ctxM = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+		await ctxM.addInitScript(function (t) { try { localStorage.setItem('sbo_device_token', t); } catch (e) { /* なし */ } }, TOK_B);
+		var pS = await ctxM.newPage();
+		await pS.goto(base + '/soccer-sheet.html?popup=1');
+		await pS.waitForSelector('#script-new');
+		await sshot(pS, '06-mobile-list');
+		await pS.click('#script-new');
+		await pS.waitForSelector('#script');
+		eq(await pS.evaluate(function () { return document.documentElement.scrollWidth <= window.innerWidth; }), true, 'スマホ幅で横にはみ出さない（スクリプト）');
+		await pS.evaluate(function () { document.querySelector('.modes').scrollIntoView(); });
+		await sshot(pS, '07-mobile-script-edit');
+		await pS.fill('#name', 'スマホのスクリプト');
+		await pS.fill('#script', bad);
+		await pS.click('#save');
+		await pS.waitForSelector('#script-err');
+		eq(await pS.evaluate(function () { return document.documentElement.scrollWidth <= window.innerWidth; }), true, 'スマホ幅で横にはみ出さない（エラー）');
+		await sshot(pS, '08-mobile-script-error-top');
+		await pS.evaluate(function () { document.getElementById('script-err').scrollIntoView({ block: 'center' }); });
+		await sshot(pS, '09-mobile-script-error');
+		await ctxM.close();
 	} finally {
 		await browser.close();
 		server.close();
 	}
 	console.log = log;
-	console.log('全部 OK（' + nOk + ' 件の確認・写真 ' + nShot + ' 枚 → ' + strShotDir + '）');
+	console.log('全部 OK（' + nOk + ' 件の確認・写真 ' + nShot + ' 枚 → ' + strShotDir + '・' + strScriptShotDir + '）');
 	fs.rmSync(strDir, { recursive: true, force: true });
 });

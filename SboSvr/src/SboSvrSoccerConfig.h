@@ -19,6 +19,7 @@
 #include "DungeonGen/MiniJson.h"
 #include "SboSvrSoccer.h"
 #include "SboSvrSoccerTactic.h"
+#include "SboSvrScript.h"
 
 #define SOCCERCFG_TEAM_MAX			(4)								/* 設定できるチームの数 */
 #define SOCCERCFG_TACTIC_MAX		(8)								/* 設定できる作戦の数 */
@@ -107,3 +108,14 @@ extern int  SoccerSheetCount(void);													/* 今の登録の数 */
 extern const SoccerSheet *SoccerSheetFindMine(const char *pszName, const char *pszAcc);		/* アカウント pszAcc の持つ、名前が同じ指示書（公開・非公開どちらも。無ければ NULL。次に Load するまで有効） */
 extern const SoccerSheet *SoccerSheetFindPublic(const char *pszName, const char *pszAcc);	/* pszAcc 以外の人の、公開された名前が同じ指示書（先に登録されたもの） */
 extern BOOL SoccerSheetIsOthersPrivate(const char *pszName, const char *pszAcc);			/* 名前が同じ、他人の非公開の指示書があるか */
+
+/* 指示書スクリプト（段階 3-d の 3。仕様は docs/soccer-script.md。語彙表と変換は SboSvrSoccerScript.cpp、字句・構文は SboSvrScript.cpp）
+ *   ・SoccerScriptCompile：スクリプト → 保存する作戦表（SoccerSheetCheck と同じ正規化した JSON。id=0・名前と説明）。変換のあと既存の作戦表の検証（ReadTactic）を必ず通し、
+ *     サイズの上限（SOCCERCFG_SHEET_JSON_MAX）を超えたら断る。pszName・pszDesc が空ならスクリプトの「作戦」「説明」の行を使う。だめなら Err に行番号・桁・理由・ヒント
+ *   ・SoccerScriptToTacticJson：スクリプト → 作戦表（id・名前・説明もスクリプトのとおり。正規化した JSON。往復テスト用）
+ *   ・SoccerScriptFromTacticJson：作戦表（JSON）→ スクリプト（書き出し）。bMeta＝FALSE なら「作戦」「説明」「番号」の行を書かない */
+extern BOOL SoccerScriptCompile(const char *pszScript, const char *pszName, const char *pszDesc, std::string &strTactic, std::string &strName, std::string &strDesc, SboScript::Error &Err);
+extern BOOL SoccerScriptToTacticJson(const char *pszScript, std::string &strJson, SboScript::Error &Err);
+extern BOOL SoccerScriptFromTacticJson(const char *pszTacticJson, BOOL bMeta, std::string &strScript, std::string &strErr);
+extern BOOL SoccerTacticNormalizeJson(const char *pszTacticJson, std::string &strOut, std::string &strErr);	/* 作戦表（JSON。id が無ければ 0）を検証して、正規化した JSON にする（往復テストの比べる基準） */
+extern std::string SoccerTacticToJson(const SOCCERTACTIC &T);												/* 作戦表 1 つの正規化した JSON */

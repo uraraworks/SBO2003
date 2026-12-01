@@ -79,6 +79,8 @@ SboSvr/src/SboSvrPuzzleReplay.cpp
 SboSvr/src/SboSvrMaze.cpp
 SboSvr/src/SboSvrSoccer.cpp
 SboSvr/src/SboSvrSoccerTactic.cpp
+SboSvr/src/SboSvrScript.cpp
+SboSvr/src/SboSvrSoccerScript.cpp
 SboSvr/src/SboSvrSoccerConfig.cpp
 SboSvr/src/SboSvrRecvCmd.cpp
 SboSvr/src/SboSvrSendCmd.cpp

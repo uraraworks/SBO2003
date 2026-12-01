@@ -7,8 +7,12 @@
  *   ・「自分の指示書」…一覧（名前・説明・公開/非公開・更新日。件数/上限）・新しく作る・編集・削除（確認つき）
  *   ・「みんなの公開指示書」…ほかの人の公開された一覧と「コピーして自分の指示書にする」
  *   ・編集…名前・説明・公開・作戦表の中身。作戦表は「かんたん」（ルールを 1 行ずつのフォームで足す・並べ替える・消す）と
- *     「JSON で直接編集」（上級者）を切り替えられる。新しく作る時は、基本の作戦（既定の 2 種＋サンプル）からコピーして始める
- *   ・「AI で日本語から作る」…ボタンの場所だけ（押すと「準備中」）
+ *     「JSON で直接編集」（上級者）と「スクリプトで書く」（日本語に近い簡易テキスト。docs/soccer-script.md）の 3 つの編集方法を行き来できる。
+ *     新しく作る時は、基本の作戦（既定の 2 種＋サンプル）からコピーして始める
+ *   ・「スクリプトで書く」…外の AI で書いたスクリプトを貼り付けて保存できる。保存・「変換して確かめる」で、書き間違いは
+ *     行番号・文字・理由・ヒントを行ごとに出す。「作戦表から書き出す」で、いまのフォーム／JSON の中身をスクリプトにする。
+ *     スクリプトで保存したものは元の文章を残し（直す時に戻る）、フォーム／JSON で保存し直すとスクリプトは書き出し直しになる。
+ *     変換・書き出しは API（check・export・create/update の script）がサーバー（C 側）でする
  * 保存時は API（/api/soccer/sheets/*）の検証結果（400 の message）をそのまま出す。
  * 本人確認は localStorage の sbo_device_token（ゲームにログインした時にサーバーが渡す端末トークン）。
  * ゲームの中のポップアップ（?popup=1。iframe）では、閉じるボタン・Esc で親（sbocli.html）に閉じてもらう。
@@ -124,7 +128,7 @@
 		mine: null,				/* {sheets, max} */
 		pub: null,				/* [{id,name,desc,updatedAt}] */
 		msg: null,				/* {kind:'ok'|'ng'|'info', text} 画面の上に出す */
-		ed: null,				/* 編集中 {id|null, name, desc, public, tactic, mode:'simple'|'json', json, from} */
+		ed: null,				/* 編集中 {id|null, name, desc, public, tactic, mode:'simple'|'json'|'script', json, script, scriptKey, scriptErr, from} */
 		busy: false
 	};
 
@@ -288,16 +292,13 @@
 		elApp.appendChild(h('p', { class: 'lead', text: '作った指示書は、試合中に受付の近くで「（チーム名）指示書（名前）」と話すと、そのチームの作戦になります。' }));
 		elApp.appendChild(h('div', { class: 'row', style: 'margin:0 0 12px' }, [
 			h('button', { type: 'button', class: 'b main', id: 'new', text: '新しく作る', disabled: list.length >= nMax, onclick: startNew }),
-			h('button', { type: 'button', class: 'b', id: 'ai', text: 'AIで日本語から作る', onclick: function () {
-				setMsg('info', 'AIで日本語から作る機能は準備中です。今は「新しく作る」で作ってください。');
-				render();
-			} })
+			h('button', { type: 'button', class: 'b', id: 'script-new', text: 'スクリプトで書く', disabled: list.length >= nMax, onclick: startNewScript })
 		]));
 		if (list.length >= nMax) {
 			elApp.appendChild(h('p', { class: 'hint', text: '指示書は ' + nMax + ' 件までです。新しく作るには、いらないものを削除してください。' }));
 		}
 		if (!list.length) {
-			elApp.appendChild(h('p', { class: 'empty', text: 'まだ指示書がありません。「新しく作る」から、基本の作戦をコピーして始められます。' }));
+			elApp.appendChild(h('p', { class: 'empty', text: 'まだ指示書がありません。「新しく作る」から、基本の作戦をコピーして始められます。外のAIで書いたスクリプトを貼り付けるなら「スクリプトで書く」です。' }));
 		}
 		list.forEach(function (s) {
 			elApp.appendChild(h('div', { class: 'card' }, [
@@ -414,10 +415,18 @@
 	}
 	function startNew() {
 		setMsg();
-		S.ed = { id: null, name: '', desc: '', public: false, tactic: null, mode: 'simple', json: '', from: -1 };
+		S.ed = { id: null, name: '', desc: '', public: false, tactic: null, mode: 'simple', json: '', script: null, scriptKey: '', scriptErr: null, from: -1 };
 		pickBase(0);
 		S.view = 'edit';
 		render();
+	}
+	/* スクリプトで書く：基本の作戦をスクリプトに書き出した文章から始める（貼り付けで全部置き換えられる） */
+	function startNewScript() {
+		setMsg();
+		S.ed = { id: null, name: '', desc: '', public: false, tactic: null, mode: 'simple', json: '', script: null, scriptKey: '', scriptErr: null, from: -1 };
+		pickBase(0);
+		S.view = 'edit';
+		exportToScript(function () { render(); });
 	}
 	/* 基本の作戦 i をコピーして始める（名前が空なら作戦の名前を入れる） */
 	function pickBase(i) {
@@ -442,8 +451,14 @@
 		api('get', { id: id }).then(function (r) {
 			if (r.status === 200 && r.data.sheet && r.data.sheet.tactic) {
 				var sh = r.data.sheet;
-				S.ed = { id: sh.id, name: sh.name, desc: sh.desc || '', public: !!sh.public, tactic: stripMeta(sh.tactic), mode: 'simple', json: '', from: -1 };
+				S.ed = { id: sh.id, name: sh.name, desc: sh.desc || '', public: !!sh.public, tactic: stripMeta(sh.tactic), mode: 'simple', json: '', script: null, scriptKey: '', scriptErr: null, from: -1 };
 				S.ed.json = JSON.stringify(S.ed.tactic, null, 2);
+				if (typeof sh.script === 'string') {
+					/* スクリプトで保存したもの：直す時は元の文章に戻る */
+					S.ed.mode = 'script';
+					S.ed.script = sh.script;
+					S.ed.scriptKey = tacticKey(S.ed.tactic);
+				}
 				S.view = 'edit';
 				setMsg();
 			} else {
@@ -481,7 +496,12 @@
 				var bChanged = ed.dirty;
 				var go = function () {
 					pickBase(Number(sel.value));
-					render();
+					if (ed.mode === 'script') {
+						ed.script = null;
+						enterScript(function () { render(); });
+					} else {
+						render();
+					}
 				};
 				if (bChanged) {
 					ask('作戦表の中身が、選んだ基本の作戦で置き換わります。よろしいですか？', [{ label: 'やめる', fn: render }, { label: '置き換える', cls: 'main', fn: go }]);
@@ -528,10 +548,13 @@
 		elApp.appendChild(h('div', { class: 'sec' }, [h('h2', { text: '作戦表の中身' })]));
 		elApp.appendChild(h('div', { class: 'modes' }, [
 			h('button', { type: 'button', id: 'mode-simple', class: ed.mode === 'simple' ? 'on' : '', text: 'かんたん（フォーム）', onclick: function () { switchMode('simple'); } }),
-			h('button', { type: 'button', id: 'mode-json', class: ed.mode === 'json' ? 'on' : '', text: 'JSONで直接編集（上級者）', onclick: function () { switchMode('json'); } })
+			h('button', { type: 'button', id: 'mode-json', class: ed.mode === 'json' ? 'on' : '', text: 'JSONで直接編集（上級者）', onclick: function () { switchMode('json'); } }),
+			h('button', { type: 'button', id: 'mode-script', class: ed.mode === 'script' ? 'on' : '', text: 'スクリプトで書く', onclick: function () { switchMode('script'); } })
 		]));
 		if (ed.mode === 'json') {
 			renderJson();
+		} else if (ed.mode === 'script') {
+			renderScript();
 		} else {
 			renderSimple();
 		}
@@ -557,21 +580,115 @@
 		}
 	}
 
-	/* ---- かんたん／JSON の切り替え ---- */
+	/* ---- かんたん／JSON／スクリプトの切り替え ---- */
+	function tacticKey(t) {
+		try {
+			return JSON.stringify(t);
+		} catch (e) {
+			return '';
+		}
+	}
 	function switchMode(mode) {
 		var ed = S.ed;
-		if (ed.mode === mode) {
+		if (ed.mode === mode || S.busy) {
 			return;
 		}
+		/* 今の編集方法の中身を、いったん作戦表（ed.tactic）にそろえる */
+		if (ed.mode === 'json') {
+			if (!syncFromJson(false, true)) {
+				render();
+				return;
+			}
+		}
+		if (ed.mode === 'script') {
+			convertScript(function (ok) {
+				if (ok) {
+					toMode(mode);
+				} else {
+					render();
+					window.scrollTo(0, 0);
+				}
+			});
+			return;
+		}
+		toMode(mode);
+	}
+	function toMode(mode) {
+		var ed = S.ed;
 		if (mode === 'json') {
 			ed.json = JSON.stringify(ed.tactic, null, 2);
 			ed.mode = 'json';
 			setMsg();
-		} else if (!syncFromJson(false)) {
 			render();
+		} else if (mode === 'script') {
+			enterScript(function () { render(); });
+		} else {
+			ed.mode = 'simple';
+			setMsg();
+			render();
+		}
+	}
+	/* スクリプトの欄に入る：作戦表が変わっていなければ前の文章のまま、変わっていれば作戦表から書き出す */
+	function enterScript(done) {
+		var ed = S.ed;
+		if (ed.script != null && ed.scriptKey === tacticKey(ed.tactic)) {
+			ed.mode = 'script';
+			setMsg();
+			done(true);
 			return;
 		}
-		render();
+		exportToScript(done);
+	}
+	/* 作戦表（フォーム／JSON の中身）をスクリプトに書き出して欄に入れる（名前・説明の欄は別にあるので、その行は書かない） */
+	function exportToScript(done) {
+		var ed = S.ed;
+		S.busy = true;
+		api('export', { tactic: ed.tactic, meta: false }).then(function (r) {
+			S.busy = false;
+			if (r.status === 200 && r.data.ok && typeof r.data.script === 'string') {
+				ed.script = r.data.script;
+				ed.scriptKey = tacticKey(ed.tactic);
+				ed.scriptDirty = false;
+				ed.scriptErr = null;
+				ed.mode = 'script';
+				setMsg();
+				done(true);
+			} else {
+				setMsg('ng', errText(r, 'スクリプトに書き出せませんでした'));
+				done(false);
+			}
+		});
+	}
+	/* スクリプトを作戦表に変換して確かめる（保存はしない）。通れば ed.tactic に入れて done(true)、だめなら行つきのエラーを出して done(false) */
+	function convertScript(done) {
+		var ed = S.ed;
+		S.busy = true;
+		/* 名前が空でもスクリプトの確かめはできるよう、仮の名前を渡す（保存の時は本物の名前を使う） */
+		api('check', { script: ed.script || '', name: ed.name || '仮', desc: ed.desc }).then(function (r) {
+			S.busy = false;
+			if (r.status === 200 && r.data.ok && r.data.tactic) {
+				ed.tactic = normalizeTactic(r.data.tactic);
+				ed.json = JSON.stringify(ed.tactic, null, 2);
+				ed.scriptKey = tacticKey(ed.tactic);
+				ed.scriptDirty = false;
+				ed.scriptErr = null;
+				setMsg();
+				done(true);
+			} else {
+				showScriptError(r);
+				done(false);
+			}
+		});
+	}
+	/* 変換・保存の失敗を、スクリプトの欄の下の行表示にする（行・桁つきの 400 なら行ごとに。それ以外は上のメッセージ） */
+	function showScriptError(r, what) {
+		var d = r.data || {};
+		if (r.status === 400 && d.error === 'invalid' && (typeof d.reason === 'string') && (d.line | 0) > 0) {
+			S.ed.scriptErr = { line: d.line | 0, col: d.col | 0, reason: d.reason, hint: d.hint || '' };
+		} else {
+			S.ed.scriptErr = null;
+		}
+		setMsg('ng', errText(r, what || '変換できませんでした'));
 	}
 	/* JSON の欄を読んで ed.tactic に入れる。読めなければメッセージを出して false */
 	function syncFromJson(bQuiet, bKeepMode) {
@@ -624,6 +741,102 @@
 		var ta = h('textarea', { class: 'json', id: 'json', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', oninput: function () { ed.json = ta.value; ed.dirty = true; } });
 		ta.value = ed.json;
 		elApp.appendChild(ta);
+	}
+
+	/* ---- スクリプトの欄 ---- */
+	var SCRIPT_MAX_BYTES = 24 * 1024;
+	/* 行番号 n（1 から）の行の文字列と、その行の先頭・終わりの位置（欄の中の文字の番号） */
+	function scriptLine(text, n) {
+		var lines = String(text).split('\n'), start = 0, i;
+		for (i = 0; i < n - 1 && i < lines.length; i++) {
+			start += lines[i].length + 1;
+		}
+		var line = lines[n - 1] == null ? '' : lines[n - 1].replace(/\r$/, '');
+		return { text: line, start: start, end: start + line.length };
+	}
+	/* エラー 1 件の表示：何行目・何文字目・理由・ヒント・その行の文（問題の文字に印）。行をクリックすると欄でその行を選ぶ */
+	function scriptErrorEl(err, text) {
+		var kids = [];
+		var where = err.line ? err.line + '行目' + (err.col ? ' ' + err.col + '文字目' : '') : 'スクリプト全体';
+		kids.push(h('div', { class: 'where', text: where }));
+		kids.push(h('div', { class: 'why', text: err.reason }));
+		if (err.hint) {
+			kids.push(h('div', { class: 'tip', text: '直し方：' + err.hint }));
+		}
+		if (err.line) {
+			var L = scriptLine(text, err.line);
+			var chars = Array.from(L.text);
+			var col = err.col > 0 ? err.col - 1 : -1;
+			var src = h('pre', { class: 'src' }, [h('span', { class: 'ln', text: String(err.line) })]);
+			if (col >= 0 && col < chars.length) {
+				src.appendChild(document.createTextNode(chars.slice(0, col).join('')));
+				src.appendChild(h('mark', { text: chars[col] }));
+				src.appendChild(document.createTextNode(chars.slice(col + 1).join('')));
+			} else {
+				src.appendChild(document.createTextNode(L.text));
+				if (col >= chars.length) {
+					src.appendChild(h('mark', { text: '　' }));
+				}
+			}
+			kids.push(src);
+			kids.push(h('button', { type: 'button', class: 'b small', id: 'script-goto', text: 'この行を選ぶ', onclick: function () {
+				var ta = document.getElementById('script');
+				if (!ta) {
+					return;
+				}
+				ta.focus();
+				ta.setSelectionRange(L.start, L.end);
+				/* 見える所へ（行の高さ × 行番号の目安） */
+				var lh = parseFloat(window.getComputedStyle(ta).lineHeight) || 20;
+				ta.scrollTop = Math.max(0, (err.line - 3) * lh);
+			} }));
+		}
+		return h('div', { class: 'scripterr', id: 'script-err', role: 'alert' }, kids);
+	}
+	function renderScript() {
+		var ed = S.ed;
+		elApp.appendChild(h('p', { class: 'hint', text: '日本語に近い書き方（スクリプト）で作戦を書きます。外のAIに書かせたものを貼り付けてもかまいません（AIに渡すひな形と書き方は、Wiki の「サッカーの指示書スクリプト」にあります）。保存すると作戦表に変換され、書き間違いは行番号つきで知らせます。' }));
+		elApp.appendChild(h('div', { class: 'row', style: 'margin:6px 0' }, [
+			h('button', { type: 'button', class: 'b', id: 'script-check', text: '変換して確かめる', onclick: function () {
+				if (S.busy) {
+					return;
+				}
+				convertScript(function (ok) {
+					if (ok) {
+						setMsg('ok', '変換できました。（役割 ' + ed.tactic.roles.length + ' 人・ルール ' + ed.tactic.rules.length + ' 個）保存すると、この作戦表が使われます。');
+					}
+					render();
+					window.scrollTo(0, 0);
+				});
+			} }),
+			h('button', { type: 'button', class: 'b', id: 'script-export', text: '作戦表から書き出す', onclick: function () {
+				if (S.busy) {
+					return;
+				}
+				var go = function () {
+					exportToScript(function () { render(); });
+				};
+				if (ed.scriptDirty) {
+					ask('いまのスクリプトを、作戦表（かんたん・JSON の中身）から書き出した文章で置き換えます。よろしいですか？', [{ label: 'やめる' }, { label: '置き換える', cls: 'main', fn: go }]);
+				} else {
+					go();
+				}
+			} })
+		]));
+		var ta = h('textarea', { class: 'json', id: 'script', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', placeholder: '役割 追い手 受け手 守り\n\n持ち場 追い手 距離 4 行 65\n\nルール 通常\n  いつでも\n    追い手 は 回り込んで押す', oninput: function () {
+			ed.script = ta.value;
+			ed.dirty = true;
+			ed.scriptDirty = true;
+			cnt.textContent = 'スクリプト ' + bytes(ed.script) + '/' + SCRIPT_MAX_BYTES + ' バイト';
+			cnt.className = 'count' + (bytes(ed.script) > SCRIPT_MAX_BYTES ? ' over' : '');
+		} });
+		ta.value = ed.script || '';
+		elApp.appendChild(ta);
+		var cnt = countEl(ed.script || '', SCRIPT_MAX_BYTES, 'スクリプト');
+		elApp.appendChild(cnt);
+		if (ed.scriptErr) {
+			elApp.appendChild(scriptErrorEl(ed.scriptErr, ed.script || ''));
+		}
 	}
 
 	/* ---- かんたん（フォーム） ---- */
@@ -874,8 +1087,12 @@
 		if (ed.mode === 'simple' && !ed.tactic) {
 			return;
 		}
-		var tactic = clone(ed.tactic);
-		var body = { name: ed.name, desc: ed.desc, public: !!ed.public, tactic: tactic };
+		var body = { name: ed.name, desc: ed.desc, public: !!ed.public };
+		if (ed.mode === 'script') {
+			body.script = ed.script || '';		/* 元の文章を送る（サーバーが変換・検証して、文章も残す） */
+		} else {
+			body.tactic = clone(ed.tactic);
+		}
 		if (ed.id != null) {
 			body.id = ed.id;
 		}
@@ -890,8 +1107,12 @@
 				render();
 				return loadMine().then(render);
 			}
-			/* 検証の結果（理由つき 400 など）はそのまま出す。編集の中身は残す */
-			setMsg('ng', errText(r, '保存できませんでした'));
+			/* 検証の結果（理由つき 400 など）はそのまま出す。編集の中身は残す（スクリプトの書き間違いは行ごとにも出す） */
+			if (ed.mode === 'script') {
+				showScriptError(r, '保存できませんでした');
+			} else {
+				setMsg('ng', errText(r, '保存できませんでした'));
+			}
 			render();
 			window.scrollTo(0, 0);
 		});
