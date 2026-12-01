@@ -19,6 +19,9 @@
  * 保存時は API（/api/soccer/sheets/*）の検証結果（400 の message）をそのまま出す。
  * 本人確認は localStorage の sbo_device_token（ゲームにログインした時にサーバーが渡す端末トークン）。
  * ゲームの中のポップアップ（?popup=1。iframe）では、閉じるボタン・Esc で親（sbocli.html）に閉じてもらう。
+ *   ポップアップの時だけ「別タブで開く」も出す（同じページを popup 無しで別タブに開く。編集中・スマホの時は確認を出す）。
+ * URL 直（/soccer-sheet）でも、ゲームにログインしたことがある端末ならそのまま使える（ドット絵工房と同じく端末トークンを見る）。
+ *   トークンが無い・無効（401）の時は、ゲームに入ってログインしてから開く案内（「ゲームを開く」）を出す。
  */
 (function () {
 	'use strict';
@@ -132,7 +135,8 @@
 		pub: null,				/* [{id,name,desc,updatedAt}] */
 		msg: null,				/* {kind:'ok'|'ng'|'info', text} 画面の上に出す */
 		ed: null,				/* 編集中 {id|null, name, desc, public, tactic, mode:'simple'|'json'|'script', json, script, scriptKey, scriptErr, from} */
-		busy: false
+		busy: false,
+		authNg: false			/* 一覧を読んだら 401（端末トークンが無効）だった */
 	};
 
 	function token() {
@@ -177,6 +181,15 @@
 		return (what || '失敗しました') + '（' + (d.error || r.status) + '）';
 	}
 
+	/* ログインできていない時の案内（ドット絵工房と同じ。ゲームのポップアップの中ではゲームが後ろにあるので、リンクは出さない） */
+	function loginGuide(text) {
+		var kids = [h('div', { class: 'msg ng', text: text })];
+		if (!bPopup) {
+			kids.push(h('div', { class: 'row' }, [h('a', { class: 'b main', href: '/', text: 'ゲームを開く' })]));
+		}
+		return h('div', { id: 'login-guide' }, kids);
+	}
+
 	function setMsg(kind, text) {
 		S.msg = text ? { kind: kind, text: text } : null;
 	}
@@ -212,6 +225,49 @@
 		} else {
 			window.close();
 		}
+	}
+
+	/* ---- 別タブで開く（ゲームの中のポップアップの時だけ出すボタン） ---- */
+	/* スマホ・タブレットか（ゲーム側が body.sbo-pad を付ける。同じ生成元なので親を見られる。見られなければ画面の様子で決める） */
+	function isPadLike() {
+		try {
+			if (window.parent && window.parent !== window && window.parent.document.body.classList.contains('sbo-pad')) {
+				return true;
+			}
+		} catch (e) { /* 親を見られなければ画面の様子で決める */ }
+		var coarse = false;
+		try { coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e2) { /* なし */ }
+		return coarse || window.innerWidth <= 600;
+	}
+	function openNewTab() {
+		var notes = [];
+		if (S.ed) {
+			notes.push('編集中の内容は、別タブには引き継がれません（今の画面にだけ残ります）。');
+		}
+		var pad = isPadLike();
+		if (pad) {
+			notes.push('別タブで開くと、ゲームが切断されることがあります。');
+		}
+		var go = function () {
+			var w = null;
+			try { w = window.open(location.pathname, '_blank'); } catch (e) { w = null; }
+			if (!w) {
+				setMsg('ng', '別タブを開けませんでした。ブラウザのポップアップのブロックを確かめてください。');
+				render();
+				return;
+			}
+			if (!pad) {
+				closePage();		/* パソコンでは、別タブへ移ったのでポップアップは閉じる */
+			}
+		};
+		if (!notes.length) {
+			go();
+			return;
+		}
+		ask(notes.join('\n') + '\nこのまま別タブで開きますか？', [
+			{ label: '別タブで開く', cls: 'main', fn: go },
+			{ label: 'やめる' }
+		]);
 	}
 
 	/* ====================================================================== */
@@ -305,6 +361,9 @@
 				S.mine = { sheets: r.data.sheets, max: r.data.max || DEFAULT_MAX };
 				return true;
 			}
+			if (r.status === 401) {
+				S.authNg = true;
+			}
 			setMsg('ng', errText(r, '一覧を読めませんでした'));
 			return false;
 		});
@@ -327,7 +386,11 @@
 		var keep = window.scrollY;
 		elApp.textContent = '';
 		if (!token()) {
-			elApp.appendChild(h('div', { class: 'msg ng', text: 'この端末にログインの記憶がありません。\nゲームに ID・パスワードでログインしてから、もう一度開いてください。' }));
+			elApp.appendChild(loginGuide('この端末にログインの記憶がありません。\nゲームに ID・パスワードでログインしてから、もう一度開いてください。'));
+			return;
+		}
+		if (S.authNg) {
+			elApp.appendChild(loginGuide('ログインの記憶が無効です。ゲームにログインし直してから、もう一度開いてください。'));
 			return;
 		}
 		if (S.view === 'edit') {
@@ -1221,6 +1284,7 @@
 		document.body.classList.add('popup');
 	}
 	document.getElementById('close').addEventListener('click', closePage);
+	document.getElementById('newtab').addEventListener('click', openNewTab);
 	document.addEventListener('keydown', function (ev) {
 		if (ev.key === 'Escape' && !document.getElementById('modal').classList.contains('on')) {
 			closePage();

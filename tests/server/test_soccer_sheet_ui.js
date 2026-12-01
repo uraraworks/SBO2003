@@ -4,7 +4,8 @@
  *   ページを実際のブラウザで開いて、一覧・新規作成（基本の作戦からコピー）・検証エラーの表示・ルールの追加と並べ替え・
  *   JSON 編集・削除（確認つき）・公開された他人の指示書のコピー・「スクリプトで書く」（貼り付け・保存・行つきエラー・
  *   「作戦表から書き出す」・かんたん／JSON／スクリプトの行き来・保存した文章が編集で戻る）・
- *   ゲーム内ポップアップ（?popup=1）の閉じる通知を確かめる。
+ *   ゲーム内ポップアップ（?popup=1）の閉じる通知・「別タブで開く」（ポップアップの時だけ出る・window.open の呼び出し・
+ *   編集中／スマホ幅の確認・PC では閉じる）・URL 直（/soccer-sheet）をトークンあり／なし／無効で開いた時の様子を確かめる。
  *   画面の写真は SHOT_DIR（既定 /mnt/project-files/_work/sbo2003-soccer-sheet-ui/）に、スクリプトの画面の写真は
  *   SCRIPT_SHOT_DIR（既定 /mnt/project-files/_work/sbo2003-soccer-script/）に PC 幅・スマホ幅で置く（deviceScaleFactor 1）。
  *   ここの C 側は、条件・行動の名前と必須の持ち場だけを見る代わりの部品（本物の検証は tests/server/test_main.cpp の "sheet check"）。
@@ -407,6 +408,107 @@ server.listen(0, '127.0.0.1', async function () {
 		await pm.click('#mode-json');
 		await shot(pm, '13-mobile-edit-json');
 		await ctx6.close();
+
+		/* ================= 別タブで開く・URL 直開き ================= */
+		var OPEN_STUB = function () { window.__opens = []; window.open = function (u, t) { window.__opens.push([u, t]); return {}; }; };
+		var TOKEN_B = function (t) { try { localStorage.setItem('sbo_device_token', t); } catch (e) { /* なし */ } };
+		var ctxN = await browser.newContext({ viewport: { width: 1100, height: 700 }, deviceScaleFactor: 1 });
+		await ctxN.addInitScript(OPEN_STUB);
+		await ctxN.addInitScript(TOKEN_B, TOK_B);
+		var pN = await ctxN.newPage();
+		var errN = [];
+		pN.on('pageerror', function (e) { errN.push(String(e)); });
+		await pN.goto(base + '/parent.html');
+		var frN = pN.frameLocator('#fr');
+		await frN.locator('#new').waitFor();
+		eq(await frN.locator('#newtab').isVisible(), true, 'ポップアップでは「別タブで開く」が出る');
+		await shot(pN, '20-pc-popup-newtab');
+		await frN.locator('#newtab').click();
+		await pN.waitForFunction(function () { return document.getElementById('st').textContent === 'closed'; });
+		eq(await pN.evaluate(function () { return document.getElementById('fr').contentWindow.__opens; }), [['/soccer-sheet.html', '_blank']], '別タブ（popup 無し）で同じページを開く');
+		/* 編集中は確認が出る：やめる → 開かない、開く → 開く */
+		await pN.goto(base + '/parent.html');
+		await frN.locator('#new').click();
+		await frN.locator('#name').waitFor();
+		await frN.locator('#newtab').click();
+		await frN.locator('#modal.on').waitFor();
+		eq((await frN.locator('#modal-text').innerText()).indexOf('引き継がれません') >= 0, true, '編集中は引き継がれない旨の確認');
+		await shot(pN, '21-pc-popup-newtab-confirm');
+		await frN.locator('#modal-btns >> text=やめる').click();
+		eq(await pN.evaluate(function () { return document.getElementById('fr').contentWindow.__opens; }), [], 'やめると開かない');
+		eq(await pN.locator('#st').innerText(), 'open', 'やめるとポップアップはそのまま');
+		await frN.locator('#newtab').click();
+		await frN.locator('#modal-btns >> text=別タブで開く').click();
+		await pN.waitForFunction(function () { return document.getElementById('st').textContent === 'closed'; });
+		eq(await pN.evaluate(function () { return document.getElementById('fr').contentWindow.__opens.length; }), 1, '確認で開くと別タブを開く');
+		eq(errN, [], 'ページのエラーなし（別タブで開く）');
+		await ctxN.close();
+		/* 単独のタブ（URL 直）では出ない。トークンありならそのまま使える */
+		var ctxU = await browser.newContext({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: 1 });
+		await ctxU.addInitScript(TOKEN_B, TOK_B);
+		var pU = await ctxU.newPage();
+		var errU = [];
+		pU.on('pageerror', function (e) { errU.push(String(e)); });
+		await pU.goto(base + '/soccer-sheet');
+		await pU.locator('#new').waitFor();
+		eq(await pU.locator('#newtab').isVisible(), false, '単独のタブでは「別タブで開く」は出ない');
+		eq(await pU.locator('#login-guide').count(), 0, 'トークンありの URL 直開きはそのまま使える');
+		eq(await pU.locator('.card').count() >= 1, true, 'URL 直でも自分の一覧が出る');
+		await shot(pU, '22-pc-direct-token');
+		eq(errU, [], 'ページのエラーなし（URL 直）');
+		await ctxU.close();
+		/* トークンなし・無効：案内（ゲームを開く）。ポップアップの中ではリンクを出さない */
+		var ctxV = await browser.newContext({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: 1 });
+		var pV = await ctxV.newPage();
+		await pV.goto(base + '/soccer-sheet');
+		await pV.locator('#login-guide').waitFor();
+		eq(await pV.locator('#login-guide a.b').getAttribute('href'), '/', 'トークンなしは「ゲームを開く」の案内');
+		eq((await pV.locator('#login-guide').innerText()).indexOf('ゲームに ID・パスワードでログイン') >= 0, true);
+		await shot(pV, '23-pc-direct-notoken');
+		await pV.goto(base + '/soccer-sheet?popup=1');
+		await pV.locator('#login-guide').waitFor();
+		eq(await pV.locator('#login-guide a.b').count(), 0, 'ポップアップの中ではゲームを開くリンクは出さない');
+		await ctxV.close();
+		var ctxW = await browser.newContext({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: 1 });
+		await ctxW.addInitScript(TOKEN_B, 'c'.repeat(64));
+		var pW = await ctxW.newPage();
+		await pW.goto(base + '/soccer-sheet');
+		await pW.locator('#login-guide').waitFor();
+		eq((await pW.locator('#login-guide').innerText()).indexOf('ログインの記憶が無効です') >= 0, true, '無効（401）でも案内');
+		eq(await pW.locator('#login-guide a.b').getAttribute('href'), '/');
+		eq(await pW.locator('.tabs').count(), 0, '無効のトークンでは一覧の枠を出さない');
+		await ctxW.close();
+		/* スマホ幅：URL 直（トークンあり・なし）とポップアップの「別タブで開く」（切断の注意） */
+		var ctxX = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+		await ctxX.addInitScript(OPEN_STUB);
+		await ctxX.addInitScript(TOKEN_B, TOK_B);
+		var pX = await ctxX.newPage();
+		await pX.goto(base + '/soccer-sheet');
+		await pX.locator('#new').waitFor();
+		eq(await pX.evaluate(function () { return document.documentElement.scrollWidth <= window.innerWidth; }), true, 'スマホ幅で横にはみ出さない（URL 直）');
+		eq(await pX.locator('#newtab').isVisible(), false, 'スマホの単独タブでも出ない');
+		await shot(pX, '24-mobile-direct-token');
+		await pX.goto(base + '/soccer-sheet?popup=1');
+		await pX.locator('#newtab').waitFor();
+		eq(await pX.evaluate(function () { return document.documentElement.scrollWidth <= window.innerWidth; }), true, 'スマホ幅で横にはみ出さない（ボタンつき）');
+		await shot(pX, '25-mobile-popup-newtab');
+		await pX.locator('#newtab').click();
+		await pX.locator('#modal.on').waitFor();
+		eq((await pX.locator('#modal-text').innerText()).indexOf('ゲームが切断されることがあります') >= 0, true, 'スマホでは切断の注意');
+		await shot(pX, '26-mobile-popup-newtab-confirm');
+		await pX.locator('#modal-btns >> text=やめる').click();
+		eq(await pX.evaluate(function () { return window.__opens; }), [], 'スマホでやめると開かない');
+		await pX.locator('#newtab').click();
+		await pX.locator('#modal-btns >> text=別タブで開く').click();
+		eq(await pX.evaluate(function () { return window.__opens; }), [['/soccer-sheet', '_blank']], 'スマホで確認すると別タブを開く（ポップアップは閉じない）');
+		await ctxX.close();
+		var ctxY = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+		var pY = await ctxY.newPage();
+		await pY.goto(base + '/soccer-sheet');
+		await pY.locator('#login-guide').waitFor();
+		eq(await pY.evaluate(function () { return document.documentElement.scrollWidth <= window.innerWidth; }), true, 'スマホ幅で横にはみ出さない（案内）');
+		await shot(pY, '27-mobile-direct-notoken');
+		await ctxY.close();
 
 		/* ================= スクリプトで書く（PC 幅・スマホ幅）。別のアカウント（B）で ================= */
 		async function sshot(pg, name, strSel) {

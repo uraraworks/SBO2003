@@ -3141,6 +3141,7 @@
 			<button type="button" class="sbo-btn sbo-btn-sub" id="sbo-rc-rename">キャラ名を変える</button>
 			<button type="button" class="sbo-btn sbo-btn-sub" id="sbo-rc-feedback">ご意見箱（要望・不具合を送る）</button>
 			<button type="button" class="sbo-btn sbo-btn-sub" id="sbo-rc-kobo">ドット絵工房（みんなでドット絵を描く）</button>
+			<button type="button" class="sbo-btn sbo-btn-sub" id="sbo-rc-sheet">サッカーの指示書（作戦を登録して試す）</button>
 			<button type="button" class="sbo-btn sbo-btn-sub" id="sbo-rc-remove" hidden>この端末の一覧から外す</button>
 			<button type="button" class="sbo-btn" data-close="1" style="margin-top:12px">ゲームへ戻る</button>
 		</div>
@@ -7442,6 +7443,10 @@
 	/* ドット絵工房（/kobo。web/account/kobo.html） */
 	$('sbo-rc-kobo').addEventListener('click', function () {
 		location.href = '/kobo';
+	});
+	/* サッカーの指示書の登録（/soccer-sheet。web/account/soccer-sheet.html。ゲームの中のポップアップではなく単独のページで開く） */
+	$('sbo-rc-sheet').addEventListener('click', function () {
+		location.href = '/soccer-sheet';
 	});
 	$('sbo-quick-add-code').addEventListener('click', function () {
 		$('sbo-quick-redeem').click();

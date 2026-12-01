@@ -71,7 +71,7 @@
 		flex-wrap: wrap;
 		justify-content: flex-end;
 	}
-	header a, #close {
+	header a, #newtab, #close {
 		background: none;
 		border: 1px solid var(--border);
 		border-radius: 6px;
@@ -82,9 +82,11 @@
 		text-decoration: none;
 		white-space: nowrap;
 	}
+	#newtab,
 	#close {
 		display: none;
 	}
+	body.popup #newtab,
 	body.popup #close {
 		display: inline-block;
 	}
@@ -162,7 +164,9 @@
 		align-items: center;
 		margin: 10px 0;
 	}
-	button.b {
+	button.b, a.b {
+		text-decoration: none;
+		display: inline-block;
 		background: var(--panel);
 		color: var(--fg);
 		border: 1px solid var(--border);
@@ -429,6 +433,7 @@
 	<h1>試合で試す</h1>
 	<div class="nav">
 		<a id="back" href="soccer-sheet.html">指示書の登録へ</a>
+		<button id="newtab" type="button" title="このページを別のタブで開きます">別タブで開く</button>
 		<button id="close" type="button">閉じる</button>
 	</div>
 </header>
