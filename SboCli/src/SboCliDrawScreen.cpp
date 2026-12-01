@@ -3434,7 +3434,7 @@ static void DrawMazePieces(int nIdx, const CMDPARA_MAZESTATE &St, int sx, int sy
 	}
 	/* 対戦中（2人対戦・CPU対戦）は、立ち止まっていても足踏みの歩行アニメ（立ち・歩きの交互、0/1）を続ける。向きは変えない。歩いている間は歩行補間のアニメのまま */
 	if (St.byState & (MAZESTATE_VS | MAZESTATE_CPU)) {
-		int nStep = (int)((timeGetTime () / 200) % 2);
+		int nStep = (int)((timeGetTime () / 300) % 2);
 
 		for (p = 0; p < 2; p ++) {
 			if ((anOfsX[p] == 0) && (anOfsY[p] == 0)) {

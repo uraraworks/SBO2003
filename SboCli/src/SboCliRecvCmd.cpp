@@ -8914,7 +8914,7 @@ BOOL GetMazePieceWalk(int nIdx, int nPlayer, int *pnOfsX, int *pnOfsY, int *pnDi
 	nRest = (int)(MAZE_WALK_MS - dwEl);
 	*pnOfsX = ((int)pView->byFromX[nPlayer] - (int)pView->St.byPosX[nPlayer]) * MAZE_PITCH_DOT * nRest / MAZE_WALK_MS;
 	*pnOfsY = ((int)pView->byFromY[nPlayer] - (int)pView->St.byPosY[nPlayer]) * MAZE_PITCH_DOT * nRest / MAZE_WALK_MS;
-	*pnAnime = (int)((dwEl / (MAZE_WALK_MS / 2)) % 2);
+	*pnAnime = (int)((dwEl / 300) % 2);
 	return TRUE;
 }
 
