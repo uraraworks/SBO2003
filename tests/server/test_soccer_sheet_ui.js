@@ -539,7 +539,10 @@ server.listen(0, '127.0.0.1', async function () {
 		/* 「AIに頼む用の文章をコピー」：依頼文が docs 由来の中身でクリップボードに入る。失敗したら選べる欄を出す */
 		eq(await ps.locator('#ai-copy').innerText(), 'AIに頼む用の文章をコピー', 'コピーのボタン');
 		var REFDATA = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'account', 'soccer-sheet-ref-data.js'), 'utf8');
-		var AIP = (new Function('var window = {}; ' + REFDATA + '; return window.SBO_SOCCER_REF.aiPrompt;'))();
+		var AIP_RAW = (new Function('var window = {}; ' + REFDATA + '; return window.SBO_SOCCER_REF.aiPrompt;'))();
+		/* 依頼文の {{LAB_ORIGIN}} は、開いているサーバーのアドレスに置き換わる */
+		var AIP = AIP_RAW.split('{{LAB_ORIGIN}}').join(await ps.evaluate(function () { return location.origin; }));
+		eq(AIP_RAW.indexOf('{{LAB_ORIGIN}}') >= 0 && AIP.indexOf('{{') < 0 && AIP.indexOf(base) >= 0, true, '依頼文に試し場の URL が入る');
 		eq(Buffer.byteLength(AIP) < 24000, true, '依頼文は大きすぎない: ' + Buffer.byteLength(AIP));
 		eq(await ps.inputValue('#ai-prompt'), AIP, '依頼文の欄は元の依頼文');
 		await ctxS.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
@@ -549,7 +552,7 @@ server.listen(0, '127.0.0.1', async function () {
 		eq(clip, AIP, 'クリップボードに依頼文が入る');
 		['SBO2003', '【書式】', '【条件】', '【行動】', '【持ち場の項目】', '【向きの語】', '【用語】', '【制限】', '【例 1：押し継ぎ型】', '【出力のルール】',
 			'コードブロック', '8192 バイト', '24576 バイト', '【作りたい動き】\nここに書いてください',
-			'ルール 通常', '回り込んで押す', 'ボールに付いていく', 'ゴール方向', '膠着 引く側', 'GX', '余裕'].forEach(function (w) {
+			'【試し場】', '/api/soccer/lab/run', '/api/soccer/lab/check', 'base-script', 'retryAfterSec', '【元のスクリプト】', 'ルール 通常', '回り込んで押す', 'ボールに付いていく', 'ゴール方向', '膠着 引く側', 'GX', '余裕'].forEach(function (w) {
 			eq(clip.indexOf(w) >= 0, true, '依頼文に「' + w + '」がある');
 		});
 		eq(clip.trim().slice(-'ここに書いてください'.length), 'ここに書いてください', '最後は「作りたい動き」の欄');

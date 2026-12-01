@@ -2650,6 +2650,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSimBases(void)
 	return s_strResult.c_str();
 }
 
+/* 基本の作戦（番号 nID、0 以下なら名前）の元のスクリプト。{"ok":true,"id","name","script"} か {"ok":false,"error"}（ログイン不要の試し場用） */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerBaseScript(int nID, const char *pszName)
+{
+	s_strResult = SoccerBaseScriptJson(nID, pszName);
+	return s_strResult.c_str();
+}
+
 /* 扱えるデータの種類と項目の一覧 */
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 {

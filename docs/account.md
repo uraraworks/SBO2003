@@ -103,6 +103,7 @@
   保存先は `SBODATA/SboWebStats.json`（日付（日本時間）× アカウント × 環境 → 回数。アカウント名はソルト付き SHA-256 の先頭 16 桁。
   90 日より古い日はアカウントの部分を捨てて「日付 × 環境 → 回数」だけ残すので、全期間は延べ回数だけ出ます）。
   実装は `server/node/sbosvr_stats.js`（API は `/api/admin/stats/env`）、テストは `node tests/server/test_stats.js`。
+- **試し場** … ログイン不要のサッカー作戦の試し場（`/api/soccer/lab/*`。外の人の AI が書式チェック→試合→結果を読む→直す、を保存なしで繰り返す口。[soccer-script.md](soccer-script.md) の「AIで改善ループを回す」）の制限値（全体の同時上限 既定 5 件・接続元ごとの 1 分の回数と同時数・1 試合の最大時間）を、**再起動なしで** 変えます。範囲の外は断られ、値は `SBODATA/SboWebSoccerLab.json` に残ります。実行中・順番待ち・直近 10 分の断った数も同じ画面に出ます（API は `/api/admin/soccer-lab/get`・`set`＝管理者のログインが必要。実装は `server/node/sbosvr_soccer_sheet.js`）。
 - **AI連携** … AI（Claude Code など）から設定データを読み書きするキーの発行・取り消しと、変更履歴・元に戻す。詳しくは [ai-data.md](ai-data.md)。
 - **マップ資料** … マップごとの全体図（屋根を外して NPC の番号・敵の出る範囲・入口を重ねた PNG）と、NPC・敵・お店・イベントの資料（Markdown）を
   今のサーバーのデータから作って zip で書き出します（`/admin#mapdoc`）。1 マップだけも選べます。中身は `README.md`（目次・敵の索引・気づいたこと）・
@@ -154,7 +155,7 @@
 | `server/web_account_svr.cpp` | キャラ情報を見る部分（照合・パスワード変更・キャラ名の変更と検索・管理者の確認）。パスワードは JS へ出さない |
 | `web/replace/SboCliWebAccount_web.cpp` | クライアント側（トークンでの接続・ページとのやり取り） |
 | `web/shell/sbocli.html` | ログイン画面のボタンと復旧の画面 |
-| `web/account/admin.html` | 管理ページ（`/admin`。キャラ検索・キャラ名の変更・復旧の承認・ご意見箱・AI連携（[ai-data.md](ai-data.md)）・マップ資料） |
+| `web/account/admin.html` | 管理ページ（`/admin`。キャラ検索・キャラ名の変更・復旧の承認・ご意見箱・試し場の制限・AI連携（[ai-data.md](ai-data.md)）・マップ資料） |
 | `web/account/admin-mapdoc.js` | 管理ページの「マップ資料」（資料の Markdown・全体図・zip を作る） |
 | `web/account/admin-affix.js` | 管理ページの「付与」（接頭辞・接尾辞の表。`docs/item-affix.md`） |
 | `web/account/admin-recipe.js` | 管理ページの「レシピ」（町の作り手と、作ってもらえるレシピを決める。`docs/recipe.md`） |

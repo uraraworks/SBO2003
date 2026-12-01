@@ -683,6 +683,9 @@ Module['sboSoccerSheet'] = (function () {
 		var job = aSimQueue[0];
 		setImmediate(function () {
 			var r = null, strErr = '';
+			if (job.onStart) {
+				job.onStart();
+			}
 			try {
 				r = callC(_SboWebSoccerSimRun, [JSON.stringify(job.req)]);
 			} catch (e) {
@@ -742,7 +745,7 @@ Module['sboSoccerSheet'] = (function () {
 			}
 			req2.seed = body.seed;
 		}
-		if (aSimQueue.length > SIM_WAIT_MAX) {
+		if (aSimQueue.filter(function (j) { return !j.lab; }).length > SIM_WAIT_MAX) {		/* 試し場の分（lab）は別に数える */
 			fail(res, 503, 'busy', 'いま試合を試している人が多いので、少し待ってからもう一度どうぞ');
 			return;
 		}
@@ -771,6 +774,648 @@ Module['sboSoccerSheet'] = (function () {
 		simPump();
 	}
 
+	/* ------------------------------------------------------------------ */
+	/* 試し場（ログイン不要。外の人の AI が「確かめる → 試合 → 結果を読む → 直す」を繰り返す口）				 */
+	/*   /api/soccer/lab/*。保存しない・アカウントの持ち物に触れない（使える作戦は基本の作戦とその場で渡すスクリプトだけ）。	 */
+	/*   試合を進める部分（順番待ち・C 側の呼び出し）は、ログインして使う試せるページと同じものを使う。						 */
+	/* ------------------------------------------------------------------ */
+	/* 制限値の既定・範囲（変えるのはここ。実際の値は管理ページの「試し場」から再起動なしで変えられ、SBODATA/SboWebSoccerLab.json に残る） */
+	var LAB_DEFAULT = { maxInflight: 5, ipPerMin: 6, ipInflight: 1, maxSec: 600 };
+	var LAB_RANGE = { maxInflight: [1, 50], ipPerMin: [1, 120], ipInflight: [1, 10], maxSec: [10, 1800] };
+	var LAB_LABEL = { maxInflight: '全体の同時上限（実行中＋順番待ち）', ipPerMin: '接続元ごとの 1 分の回数', ipInflight: '接続元ごとの同時数', maxSec: '1 試合の最大時間（秒）' };
+	var LAB_CHECK_PER_MIN = 30;			/* 接続元ごとの「書式チェック」は 1 分に 30 回まで（試合より軽いので別に数える） */
+	var LAB_MAX_BODY = 96 * 1024;		/* 受け取る JSON の大きさ（スクリプト 24KB が 2 つ入る） */
+	var LAB_MAX_OUT = 2 * 1024 * 1024;	/* events・frames を付けて返す時の返事の大きさの上限 */
+	var LAB_WINDOW_MS = 60 * 1000;
+	var LAB_RECENT_MS = 10 * 60 * 1000;	/* 「直近の拒否数」を数える長さ */
+
+	var labCfg = null;					/* いまの制限値 */
+	var labIpHit = {};					/* 接続元 → 直近 1 分の試合の受付時刻 */
+	var labIpCheck = {};				/* 接続元 → 直近 1 分のチェックの時刻 */
+	var labIpBusy = {};					/* 接続元 → 実行中（順番待ち含む）の数 */
+	var labInflight = 0;				/* 全体の実行中＋順番待ち */
+	var labRunning = 0;					/* うち実行中（0 か 1） */
+	var labAvgMs = 1000;				/* 1 試合の実行時間の移動平均（待ち時間の目安に使う） */
+	var labReject = [];					/* {at, kind} 直近の拒否（kind: busy・ip_busy・rate） */
+	var labTotal = { runs: 0, checks: 0, busy: 0, ip_busy: 0, rate: 0 };
+	var labStarted = Date.now();
+
+	function labPath() {
+		return path.resolve(FS.cwd(), 'SBODATA', 'SboWebSoccerLab.json');
+	}
+
+	/* 範囲に収まる整数なら返す。だめなら null */
+	function labInt(key, v) {
+		if (typeof v !== 'number' || !isFinite(v) || Math.floor(v) !== v) {
+			return null;
+		}
+		return (v >= LAB_RANGE[key][0] && v <= LAB_RANGE[key][1]) ? v : null;
+	}
+
+	function labLoad() {
+		if (labCfg) {
+			return labCfg;
+		}
+		var saved = null;
+		try {
+			saved = JSON.parse(fs.readFileSync(labPath(), 'utf8'));
+		} catch (e) {
+			saved = null;
+		}
+		labCfg = {};
+		Object.keys(LAB_DEFAULT).forEach(function (k) {
+			var v = saved && saved.limits ? labInt(k, saved.limits[k]) : null;
+			labCfg[k] = v == null ? LAB_DEFAULT[k] : v;
+		});
+		return labCfg;
+	}
+
+	function labSave() {
+		var tmp = labPath() + '.tmp';
+		try {
+			fs.writeFileSync(tmp, JSON.stringify({ version: 1, limits: labCfg }, null, '\t'));
+			fs.renameSync(tmp, labPath());
+			return true;
+		} catch (e) {
+			console.error('[soccer-sheet] 試し場の制限値を保存できません: ' + e.message);
+			return false;
+		}
+	}
+
+	function labNoteReject(kind) {
+		var n = Date.now();
+		labReject.push({ at: n, kind: kind });
+		labTotal[kind]++;
+		while (labReject.length && n - labReject[0].at > LAB_RECENT_MS) {
+			labReject.shift();
+		}
+	}
+
+	function labStatus() {
+		var n = Date.now(), by = { busy: 0, ip_busy: 0, rate: 0 };
+		labReject.forEach(function (x) { if (n - x.at <= LAB_RECENT_MS) { by[x.kind]++; } });
+		return {
+			inflight: labInflight, running: labRunning, waiting: Math.max(0, labInflight - labRunning),
+			recentRejects: { windowSec: LAB_RECENT_MS / 1000, busy: by.busy, ipBusy: by.ip_busy, rate: by.rate, total: by.busy + by.ip_busy + by.rate },
+			total: labTotal, avgRunMs: Math.round(labAvgMs), sinceSec: Math.round((n - labStarted) / 1000)
+		};
+	}
+
+	/* 接続元の取り方：直接つないできた相手が信頼できるプロキシ（同じマシン＝IIS・Caddy を同居させた時の 127.0.0.1／::1、
+	 * Docker の中の Caddy などのプライベートアドレス、または環境変数 SBO2003_TRUSTED_PROXIES のアドレス（カンマ区切り））の時だけ、
+	 * X-Forwarded-For を読む。利用者が先頭に書き足せるので、右から見て「信頼するプロキシでない最初のアドレス」を接続元とする。
+	 * 信頼できない相手が直接つないできた時は、ヘッダーを無視して実際の接続元を使う（なりすましで回数の制限を逃れられない） */
+	function labTrusted(ip) {
+		if (!ip) {
+			return false;
+		}
+		if (ip === '::1' || /^127\./.test(ip) || /^10\./.test(ip) || /^192\.168\./.test(ip) || /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ||
+			/^f[cd][0-9a-f]{2}:/i.test(ip) || /^fe80:/i.test(ip)) {
+			return process.env.SBO2003_TRUSTED_PROXIES !== 'none';
+		}
+		return String(process.env.SBO2003_TRUSTED_PROXIES || '').split(',').map(function (s) { return s.trim(); }).indexOf(ip) >= 0;
+	}
+
+	function labClientIp(req) {
+		var strRemote = String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+		var xff = req.headers && req.headers['x-forwarded-for'];
+		if (!xff || !labTrusted(strRemote)) {
+			return strRemote || 'unknown';
+		}
+		var a = String(xff).split(',').map(function (s) { return s.trim().replace(/^::ffff:/, ''); }).filter(Boolean);
+		for (var i = a.length - 1; i >= 0; i--) {
+			if (!labTrusted(a[i])) {
+				return a[i].slice(0, 64);
+			}
+		}
+		return (a[0] || strRemote || 'unknown').slice(0, 64);
+	}
+
+	/* 1 分の窓の回数。通れば 0、超えたら待つ秒数 */
+	function labRate(map, key, nMax, nNow) {
+		var a = (map[key] || []).filter(function (t) { return nNow - t < LAB_WINDOW_MS; });
+		var nWait = 0;
+		if (a.length >= nMax) {
+			nWait = Math.max(1, Math.ceil((a[0] + LAB_WINDOW_MS - nNow) / 1000));
+		} else {
+			a.push(nNow);
+		}
+		if (a.length) {
+			map[key] = a;
+		} else {
+			delete map[key];
+		}
+		if (Object.keys(map).length > 2000) {
+			Object.keys(map).forEach(function (k) {
+				if (!map[k].some(function (t) { return nNow - t < LAB_WINDOW_MS; })) {
+					delete map[k];
+				}
+			});
+		}
+		return nWait;
+	}
+
+	function labWaitHint() {
+		return Math.max(1, Math.ceil(labAvgMs * Math.max(1, labInflight) / 1000) + 1);
+	}
+
+	function labReply(res, status, obj, nRetry) {
+		if (res.setHeader) {
+			res.setHeader('Access-Control-Allow-Origin', '*');
+			if (nRetry) {
+				res.setHeader('Retry-After', String(nRetry));
+			}
+		}
+		reply(res, status, obj);
+	}
+
+	function labFail(res, status, code, message, extra) {
+		var o = { error: code };
+		if (message) {
+			o.message = message;
+		}
+		if (extra) {
+			Object.keys(extra).forEach(function (k) { o[k] = extra[k]; });
+		}
+		labReply(res, status, o, extra && extra.retryAfterSec);
+	}
+
+	function labBases() {
+		var a = callC(_SboWebSoccerSimBases, []);
+		return Array.isArray(a) ? a : [];
+	}
+
+	function labInfoBody() {
+		var c = labLoad();
+		return {
+			ok: true,
+			about: 'ログイン不要の試し場。保存はしません。完成したスクリプトは、人が自分の登録ページ（/soccer-sheet）のスクリプト欄に貼って保存します。',
+			endpoints: {
+				'POST /api/soccer/lab/check': '{script} → 書式チェック（通れば ok と名前・役割・ルール数。だめなら 400 で line・col・reason・hint）',
+				'POST /api/soccer/lab/run': '{script, opponent?, mySide?, seed?, maxSec?, include?} → 試合の結果サマリ（summary と text）',
+				'GET /api/soccer/lab/info': 'この説明・制限・基本の作戦の一覧・いまの混み具合',
+				'GET /api/soccer/lab/base-script?id=1': '基本の作戦の元のスクリプト（id か name）'
+			},
+			limits: { maxInflight: c.maxInflight, ipPerMin: c.ipPerMin, ipInflight: c.ipInflight, maxSec: c.maxSec, checkPerMin: LAB_CHECK_PER_MIN },
+			bases: cSimReady() ? labBases() : [],
+			load: { inflight: labInflight, waiting: Math.max(0, labInflight - labRunning) }
+		};
+	}
+
+	/* 右側の指定。kind は base・script だけ（mine・public は持ち主の物なので試し場では使えない） */
+	function labSide(v, strWord) {
+		if (typeof v === 'string') {
+			v = { kind: 'script', script: v };
+		}
+		if (v && typeof v === 'object' && (v.kind === 'mine' || v.kind === 'public')) {
+			return { error: strWord + 'の kind は base・script のどちらかにしてください（試し場ではアカウントの指示書は使えません）' };
+		}
+		var r = simSide(v, '', strWord === '自チーム' ? 'left' : 'right');
+		if (r.error) {
+			return { error: r.error.message, status: r.error.status };
+		}
+		return r;
+	}
+
+	/* ---- 結果サマリ（試合の記録 r から、AI が読む数字と短い日本語の要約を作る） ---- */
+	function labRound(x, n) {
+		var m = Math.pow(10, n || 1);
+		return Math.round(x * m) / m;
+	}
+
+	function labSummarize(r, mySide) {
+		var res = r.result || {}, st = r.stats || {}, frames = r.frames || [], events = r.events || [];
+		var teams = r.teams || [], players = r.players || [];
+		var frameMs = r.frameMs || 250, playStart = res.playStartMs | 0;
+		var score = res.score || [0, 0];
+		var iMy = mySide === 'right' ? 1 : 0, iOp = 1 - iMy;
+		var poss = st.possessionMs || [0, 0], possSum = (poss[0] + poss[1]) || 0;
+		var court = r.court || {};
+		var sec = function (ms) { return labRound(ms / 1000, 1); };
+
+		/* ゴール（時刻は試合開始＝プレイが始まった時からの秒） */
+		var goals = events.filter(function (e) { return e.kind === 'goal'; }).map(function (e) {
+			var who = e.idx >= 0 ? (players[e.team * 3 + e.idx] || '') : '', bGuess = false;
+			if (!who && frames.length && (e.team === 0 || e.team === 1)) {
+				/* 記録に得点者が無い時は、ゴールの少し前（0.5 秒前）にボールにいちばん近かった同じチームの選手を推定する */
+				var f0 = frames[Math.max(0, Math.min(frames.length - 1, Math.floor(e.t / frameMs) - 2))], best = 1e9;
+				for (var k = 0; k < 3; k++) {
+					var dx = f0[7 + (e.team * 3 + k) * 3] - f0[5], dy = f0[8 + (e.team * 3 + k) * 3] - f0[6], d = dx * dx + dy * dy;
+					if (d < best) { best = d; who = players[e.team * 3 + k] || ''; bGuess = true; }
+				}
+			}
+			return { tSec: sec(Math.max(0, e.t - playStart)), team: e.team, side: e.team === 0 ? 'left' : 'right', scorer: who, scorerGuess: bGuess, text: e.text || '' };
+		});
+
+		/* 判断の回数（rule・act の記録があれば） */
+		var ruleCnt = [{}, {}], actEv = [{}, {}], nRuleEv = 0, nActEv = 0;
+		events.forEach(function (e) {
+			if ((e.team !== 0 && e.team !== 1)) { return; }
+			if (e.kind === 'rule') { nRuleEv++; ruleCnt[e.team][e.text || '(当てはまるルールなし)'] = (ruleCnt[e.team][e.text || '(当てはまるルールなし)'] | 0) + 1; }
+			if (e.kind === 'act') { nActEv++; actEv[e.team][e.text] = (actEv[e.team][e.text] | 0) + 1; }
+		});
+
+		/* frames から：停滞・ボールのいた場所・選手ごとの待ち */
+		var PLAY = 3, nPlay = 0, stalled = 0, stallMax = 0, stallAt = 0, stallStart = 0;
+		var lastBX = null, lastBY = null, side0Left = null;
+		var zone = [[0, 0, 0], [0, 0, 0]];		/* チームごとの [自陣の 1/3, 中央, 相手陣の 1/3] の時間（コマ数） */
+		var idle = [0, 0, 0, 0, 0, 0], prev = null, moveCnt = [0, 0, 0, 0, 0, 0];
+		var x1 = court.x1, x2 = court.x2, bFrames = frames.length > 0 && x1 != null && x2 > x1;
+		for (var i = 0; i < frames.length; i++) {
+			var f = frames[i];
+			if (f[0] !== PLAY) {
+				stalled = 0;
+				lastBX = null;
+				prev = null;
+				continue;
+			}
+			nPlay++;
+			if (side0Left === null && bFrames) {
+				var m0 = (f[7] + f[10] + f[13]) / 3, m1 = (f[16] + f[19] + f[22]) / 3;
+				side0Left = m0 <= m1;
+			}
+			if (lastBX === f[5] && lastBY === f[6]) {
+				stalled++;
+				if (stalled === 1) { stallStart = i - 1; }
+				if (stalled > stallMax) { stallMax = stalled; stallAt = stallStart; }
+			} else {
+				stalled = 0;
+			}
+			lastBX = f[5];
+			lastBY = f[6];
+			if (bFrames && side0Left !== null) {
+				var fx = (f[5] - x1) / (x2 - x1);
+				fx = Math.max(0, Math.min(0.999, fx));
+				var z = Math.floor(fx * 3);					/* 0=左の 1/3・1=中央・2=右の 1/3 */
+				zone[0][side0Left ? z : 2 - z]++;
+				zone[1][side0Left ? 2 - z : z]++;
+			}
+			if (prev) {
+				for (var p = 0; p < 6; p++) {
+					if (f[7 + p * 3] === prev[7 + p * 3] && f[8 + p * 3] === prev[8 + p * 3]) { idle[p]++; } else { moveCnt[p]++; }
+				}
+			}
+			prev = f;
+		}
+		var stallSec = labRound(stallMax * frameMs / 1000, 2);
+		var stallFrom = sec(Math.max(0, stallAt * frameMs - playStart));
+		var pct = function (a, b) { return b ? labRound(a * 100 / b, 1) : 0; };
+
+		var steps = st.steps || [[], []];
+		var roleOf = function (t, i) { return (teams[t] && teams[t].roles && teams[t].roles[i]) || ''; };
+		var teamView = [0, 1].map(function (t) {
+			var stepSum = (steps[t] || []).reduce(function (a, b) { return a + b; }, 0);
+			return {
+				side: t === 0 ? 'left' : 'right',
+				who: t === iMy ? 'self' : 'opponent',
+				name: (teams[t] && teams[t].name) || '',
+				label: (teams[t] && teams[t].label) || '',
+				score: score[t],
+				possessionPct: pct(poss[t], possSum),
+				possessionSec: sec(poss[t]),
+				push: (st.push || [])[t] | 0,
+				steps: stepSum,
+				ballZonePct: nPlay && bFrames && side0Left !== null ? { ownThird: pct(zone[t][0], nPlay), middle: pct(zone[t][1], nPlay), oppThird: pct(zone[t][2], nPlay) } : null,
+				ruleSwitches: ruleCnt[t],
+				actSwitches: actEv[t],
+				acts: (st.acts || []).map(function (a) { return { act: a.act, count: a.counts[t] }; }).filter(function (a) { return a.count > 0; })
+			};
+		});
+		var playerView = players.map(function (name, k) {
+			var t = k >= 3 ? 1 : 0, i = k % 3;
+			var total = idle[k] + moveCnt[k];
+			return { name: name, side: t === 0 ? 'left' : 'right', who: t === iMy ? 'self' : 'opponent', role: roleOf(t, i), steps: (steps[t] || [])[i] | 0, idlePct: total ? pct(idle[k], total) : null };
+		});
+
+		var sum = {
+			score: { left: score[0], right: score[1], self: score[iMy], opponent: score[iOp] },
+			winner: res.winner === -1 ? 'draw' : (res.winner === iMy ? 'self' : 'opponent'),
+			mySide: iMy === 0 ? 'left' : 'right',
+			seed: r.seed,
+			durationSec: sec(res.durationMs | 0),
+			limitSec: res.limitSec, configLimitSec: res.configLimitSec,
+			finished: !!res.finished, capped: !!res.capped, truncated: !!res.truncated, forced: res.forced | 0,
+			teams: teamView,
+			goals: goals,
+			stall: { longestSec: stallSec, fromSec: stallMax ? stallFrom : null, restarts: st.restarts | 0, stalemate: st.stalemate | 0, ballMoves: st.ballMoves | 0 },
+			decisions: { ruleSwitchEvents: nRuleEv, actSwitchEvents: nActEv, hasRecord: nRuleEv + nActEv > 0 },
+			players: playerView,
+			note: 'possessionPct は「ボールを最後に押したチーム」だった時間の割合。シュートそのものは数えていないので、押した回数（push）と ballZonePct.oppThird（ボールが相手陣の 1/3 にあった時間の割合）で見る。'
+		};
+		return sum;
+	}
+
+	function labText(s) {
+		var me = s.teams[s.mySide === 'left' ? 0 : 1], op = s.teams[s.mySide === 'left' ? 1 : 0];
+		var L = [];
+		var res = s.winner === 'self' ? '自チームの勝ち' : (s.winner === 'opponent' ? '自チームの負け' : '引き分け');
+		L.push('結果：自チーム（' + me.label + '）' + s.score.self + ' - ' + s.score.opponent + ' 相手（' + op.label + '）で' + res + '。試合時間 ' + s.durationSec + ' 秒' +
+			(s.capped ? '（上限 ' + s.limitSec + ' 秒で打ち切り）' : '') + (s.forced ? '（強制終了あり）' : '') + (s.truncated ? '（記録の上限で切り捨て）' : '') + '。');
+		L.push('ボールを押していた割合：自 ' + me.possessionPct + '%・相手 ' + op.possessionPct + '%。押した回数：自 ' + me.push + '・相手 ' + op.push + '。歩数：自 ' + me.steps + '・相手 ' + op.steps + '。');
+		if (me.ballZonePct) {
+			L.push('ボールが相手陣の 1/3 にあった割合：自 ' + me.ballZonePct.oppThird + '%（自陣の 1/3 には ' + me.ballZonePct.ownThird + '%）。');
+		}
+		if (s.goals.length) {
+			L.push('ゴール：' + s.goals.map(function (g) { return g.tSec + '秒 ' + (g.team === (s.mySide === 'left' ? 0 : 1) ? '自' : '相手') + (g.scorer ? '（' + g.scorer + (g.scorerGuess ? '・推定' : '') + '）' : ''); }).join('、') + '。');
+		} else {
+			L.push('ゴールはありませんでした。');
+		}
+		L.push('ボールが動かなかった最長：' + s.stall.longestSec + ' 秒' + (s.stall.fromSec != null ? '（試合開始から ' + s.stall.fromSec + ' 秒あたり）' : '') + '。仕切り直し ' + s.stall.restarts + ' 回。');
+		if (s.decisions.hasRecord) {
+			var rules = Object.keys(me.ruleSwitches).map(function (k) { return k + ' ' + me.ruleSwitches[k] + '回'; });
+			L.push('自チームのルールの切り替わり：' + (rules.length ? rules.join('、') : 'なし') + '。');
+		} else {
+			L.push('作戦の判断の記録（rule・act）はありませんでした。');
+		}
+		var idle = s.players.filter(function (p) { return p.who === 'self' && p.idlePct != null; }).map(function (p) { return p.role + ' 歩数 ' + p.steps + '（止まっていた ' + p.idlePct + '%）'; });
+		if (idle.length) {
+			L.push('自チームの選手：' + idle.join('、') + '。');
+		}
+		return L.join('\n');
+	}
+
+	/* ---- /check ---- */
+	function labCheck(body, req, res) {
+		if (!cScriptReady()) {
+			labFail(res, 503, 'not_ready');
+			return;
+		}
+		if (typeof body.script !== 'string' || !body.script || body.script.indexOf('\u0000') >= 0) {
+			labFail(res, 400, 'invalid', 'script（スクリプトの文字列）を指定してください');
+			return;
+		}
+		var nWait = labRate(labIpCheck, labClientIp(req), LAB_CHECK_PER_MIN, Date.now());
+		if (nWait > 0) {
+			labNoteReject('rate');
+			labFail(res, 429, 'too_many_requests', 'チェックは 1 分に ' + LAB_CHECK_PER_MIN + ' 回までです。' + nWait + ' 秒ほど待ってください', { retryAfterSec: nWait });
+			return;
+		}
+		labTotal.checks++;
+		var r = compileScript(typeof body.name === 'string' && body.name ? body.name.slice(0, 64) : '試し', '', body.script);
+		if (!r || !r.ok) {
+			labReply(res, 400, { error: 'invalid', message: (r && r.error) || '', line: (r && r.line) | 0, col: (r && r.col) | 0, reason: (r && (r.reason || r.error)) || '', hint: (r && r.hint) || '' });
+			return;
+		}
+		var t = r.tactic || {};
+		labReply(res, 200, { ok: true, name: r.name, desc: r.desc, roles: t.roles || [], ruleCount: (t.rules || []).length });
+	}
+
+	/* ---- /run ---- */
+	function labRun(body, req, res) {
+		if (!cSimReady()) {
+			labFail(res, 503, 'not_ready');
+			return;
+		}
+		var strMy = body.mySide == null ? 'left' : body.mySide;
+		if (strMy !== 'left' && strMy !== 'right') {
+			labFail(res, 400, 'invalid', 'mySide は left か right で指定してください');
+			return;
+		}
+		var my = body.script != null ? { kind: 'script', script: body.script, name: body.name } : (body[strMy] != null ? body[strMy] : null);
+		var op = body.opponent != null ? body.opponent : (body.opponentScript != null ? { kind: 'script', script: body.opponentScript } : body[strMy === 'left' ? 'right' : 'left']);
+		if (my == null) {
+			labFail(res, 400, 'invalid', 'script（自チームのスクリプト）を指定してください');
+			return;
+		}
+		if (op == null) {
+			var b0 = labBases()[0];
+			if (!b0) {
+				labFail(res, 503, 'not_ready');
+				return;
+			}
+			op = { kind: 'base', id: b0.id };
+		}
+		var sm = labSide(my, '自チーム');
+		var so = sm.error ? null : labSide(op, '相手');
+		var err = sm.error ? sm : (so && so.error ? so : null);
+		if (err) {
+			labFail(res, 400, 'invalid', err.error);
+			return;
+		}
+		var c = labLoad();
+		var req2 = strMy === 'left' ? { left: sm.side, right: so.side } : { left: so.side, right: sm.side };
+		if (body.seed != null) {
+			if (typeof body.seed !== 'number' || !(body.seed >= 0) || body.seed > 4294967295 || Math.floor(body.seed) !== body.seed) {
+				labFail(res, 400, 'invalid', 'seed は 0〜4294967295 の整数で指定してください');
+				return;
+			}
+			req2.seed = body.seed;
+		}
+		var nMax = c.maxSec;
+		if (body.maxSec != null) {
+			if (typeof body.maxSec !== 'number' || !isFinite(body.maxSec) || Math.floor(body.maxSec) !== body.maxSec || body.maxSec < 10) {
+				labFail(res, 400, 'invalid', 'maxSec は 10 以上の整数（秒）で指定してください（上限 ' + c.maxSec + ' 秒を超えた分は ' + c.maxSec + ' 秒に丸めます）');
+				return;
+			}
+			nMax = Math.min(nMax, body.maxSec);
+		}
+		req2.maxSec = nMax;
+		var inc = Array.isArray(body.include) ? body.include : [];
+		var bEvents = inc.indexOf('events') >= 0, bFrames = inc.indexOf('frames') >= 0;
+		var nStep = 1;
+		if (body.frameStep != null) {
+			if (typeof body.frameStep !== 'number' || Math.floor(body.frameStep) !== body.frameStep || body.frameStep < 1 || body.frameStep > 40) {
+				labFail(res, 400, 'invalid', 'frameStep は 1〜40 の整数で指定してください');
+				return;
+			}
+			nStep = body.frameStep;
+		}
+		/* 受付の順：全体の同時上限 → 接続元の同時数 → 接続元の回数（拒否は回数に数えない。待ち時間の目安つき） */
+		var strIp = labClientIp(req), nNow = Date.now();
+		if (labInflight >= c.maxInflight) {
+			labNoteReject('busy');
+			var nW = labWaitHint();
+			labFail(res, 503, 'busy', 'いま試し場が混み合っています（同時 ' + c.maxInflight + ' 件まで）。' + nW + ' 秒ほど待って同じ内容でやり直してください', { retryAfterSec: nW });
+			return;
+		}
+		if ((labIpBusy[strIp] | 0) >= c.ipInflight) {
+			labNoteReject('ip_busy');
+			var nW2 = labWaitHint();
+			labFail(res, 429, 'too_many_requests', '同じ接続元から同時に試せるのは ' + c.ipInflight + ' 件までです。前の試合が終わってから（' + nW2 + ' 秒ほど後に）やり直してください', { retryAfterSec: nW2 });
+			return;
+		}
+		var nWait = labRate(labIpHit, strIp, c.ipPerMin, nNow);
+		if (nWait > 0) {
+			labNoteReject('rate');
+			labFail(res, 429, 'too_many_requests', '試せるのは 1 分に ' + c.ipPerMin + ' 回までです。' + nWait + ' 秒ほど待ってください', { retryAfterSec: nWait });
+			return;
+		}
+		labInflight++;
+		labIpBusy[strIp] = (labIpBusy[strIp] | 0) + 1;
+		labTotal.runs++;
+		var tStart = 0;
+		var job = {
+			req: req2,
+			lab: true,
+			onStart: function () { labRunning++; tStart = Date.now(); },
+			done: function (r, strErr) {
+				if (tStart) {
+					labRunning--;
+					labAvgMs = labAvgMs * 0.7 + (Date.now() - tStart) * 0.3;
+				}
+				labInflight--;
+				if (!(--labIpBusy[strIp] > 0)) {
+					delete labIpBusy[strIp];
+				}
+				if (strErr) {
+					console.error('[soccer-sheet] 試し場で失敗: ' + strErr);
+					labFail(res, 500, 'internal');
+					return;
+				}
+				if (!r || !r.ok) {
+					labReply(res, 400, { error: 'invalid', message: (r && r.error) || '試合を始められませんでした', line: (r && r.line) | 0, col: (r && r.col) | 0, reason: (r && r.reason) || (r && r.error) || '', hint: (r && r.hint) || '', side: (r && r.side) || '' });
+					return;
+				}
+				var out;
+				try {
+					var summary = labSummarize(r, strMy);
+					out = { ok: true, summary: summary, text: labText(summary) };
+					if (bEvents) { out.events = r.events || []; }
+					if (bFrames) {
+						out.frameMs = (r.frameMs || 250) * nStep;
+						out.court = r.court;
+						out.players = r.players;
+						out.frames = nStep > 1 ? (r.frames || []).filter(function (f, i) { return i % nStep === 0; }) : (r.frames || []);
+					}
+					if ((bEvents || bFrames) && JSON.stringify(out).length > LAB_MAX_OUT) {
+						delete out.frames;
+						delete out.events;
+						out.omitted = '返事が大きすぎる（' + (LAB_MAX_OUT >> 20) + 'MB 超）ため events・frames は付けていません。maxSec を短くするか、frameStep を大きくしてください';
+					}
+				} catch (e) {
+					console.error('[soccer-sheet] 試し場の集計で失敗: ' + (e && e.stack || e));
+					labFail(res, 500, 'internal');
+					return;
+				}
+				labReply(res, 200, out);
+			}
+		};
+		aSimQueue.push(job);
+		simPump();
+	}
+
+	/* ---- 入口（GET の /info・/base-script、POST の /check・/run。CORS を許す＝ブラウザで動く AI の道具も使える） ---- */
+	function labHttp(req, res, url) {
+		var name = url.slice('/api/soccer/lab/'.length);
+		if (['info', 'base-script', 'check', 'run'].indexOf(name) < 0) {
+			return false;
+		}
+		startSync();
+		if (req.method === 'OPTIONS') {
+			res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' });
+			res.end();
+			return true;
+		}
+		if (name === 'info' || name === 'base-script') {
+			if (req.method !== 'GET' && req.method !== 'POST') {
+				labFail(res, 405, 'method');
+				return true;
+			}
+			if (name === 'info') {
+				labReply(res, 200, labInfoBody());
+				return true;
+			}
+			if (!cSimReady() || typeof _SboWebSoccerBaseScript !== 'function') {
+				labFail(res, 503, 'not_ready');
+				return true;
+			}
+			var q = new URLSearchParams(String(req.url || '').split('?').slice(1).join('?'));
+			var nId = parseInt(q.get('id'), 10), strName = q.get('name') || '';
+			var aFree = [], p = stringToNewUTF8(strName.slice(0, 64));
+			aFree.push(p);
+			var r;
+			try {
+				r = JSON.parse(UTF8ToString(_SboWebSoccerBaseScript(isNaN(nId) ? 0 : nId, p)));
+			} finally {
+				aFree.forEach(function (x) { _free(x); });
+			}
+			labReply(res, r.ok ? 200 : 404, r.ok ? r : { error: 'not_found', message: r.error });
+			return true;
+		}
+		if (req.method !== 'POST') {
+			labFail(res, 405, 'method', 'POST で JSON を送ってください');
+			return true;
+		}
+		var aBuf = [], nSize = 0, bOver = false;
+		req.on('data', function (buf) {
+			nSize += buf.length;
+			if (nSize > LAB_MAX_BODY) { bOver = true; return; }
+			aBuf.push(buf);
+		});
+		req.on('end', function () {
+			var body = null;
+			try {
+				body = bOver ? null : JSON.parse(Buffer.concat(aBuf).toString('utf8') || '{}');
+			} catch (e) {
+				body = null;
+			}
+			if (!body || typeof body !== 'object' || Array.isArray(body)) {
+				labFail(res, 400, 'json', bOver ? '大きすぎます（' + (LAB_MAX_BODY >> 10) + 'KB まで）' : 'JSON として読めません');
+				return;
+			}
+			try {
+				(name === 'check' ? labCheck : labRun)(body, req, res);
+			} catch (e) {
+				console.error('[soccer-sheet] 試し場 ' + name + ' で失敗: ' + (e && e.stack || e));
+				labFail(res, 500, 'internal');
+			}
+		});
+		return true;
+	}
+
+	/* ---- 管理ページ（/admin の「試し場」）：制限値の取得・変更（管理者のログインが要る） ---- */
+	function labAdminView() {
+		var c = labLoad();
+		return { ok: true, limits: c, defaults: LAB_DEFAULT, ranges: LAB_RANGE, labels: LAB_LABEL, status: labStatus(), checkPerMin: LAB_CHECK_PER_MIN };
+	}
+
+	function apiAdminLabGet(body, req, res) {
+		if (!acc().isAdminSession(body.session)) {
+			fail(res, 401, 'session');
+			return;
+		}
+		reply(res, 200, labAdminView());
+	}
+
+	/* 渡した項目だけ変える。1 つでも範囲を外れたら、何も変えずに 400（reset=true で既定に戻す） */
+	function apiAdminLabSet(body, req, res) {
+		if (!acc().isAdminSession(body.session)) {
+			fail(res, 401, 'session');
+			return;
+		}
+		var c = labLoad(), nu = {}, bad = [];
+		if (body.reset === true) {
+			Object.keys(LAB_DEFAULT).forEach(function (k) { nu[k] = LAB_DEFAULT[k]; });
+		} else {
+			var lim = body.limits && typeof body.limits === 'object' ? body.limits : {};
+			Object.keys(lim).forEach(function (k) {
+				if (!LAB_RANGE[k]) {
+					bad.push(k + ' は知らない項目です');
+				} else if (labInt(k, lim[k]) == null) {
+					bad.push(LAB_LABEL[k] + ' は ' + LAB_RANGE[k][0] + '〜' + LAB_RANGE[k][1] + ' の整数にしてください');
+				} else {
+					nu[k] = lim[k];
+				}
+			});
+			if (!Object.keys(lim).length) {
+				bad.push('limits に変える項目を入れてください');
+			}
+		}
+		if (bad.length) {
+			fail(res, 400, 'invalid', bad.join('／'));
+			return;
+		}
+		var old = JSON.stringify(c);
+		Object.keys(nu).forEach(function (k) { c[k] = nu[k]; });
+		if (!labSave()) {
+			labCfg = JSON.parse(old);
+			fail(res, 500, 'save');
+			return;
+		}
+		log('試し場の制限値を変えました: ' + old + ' → ' + JSON.stringify(c));
+		reply(res, 200, labAdminView());
+	}
+
 	var API = {
 		'/api/soccer/sheets/mine': apiMine,
 		'/api/soccer/sheets/get': apiGet,
@@ -782,11 +1427,16 @@ Module['sboSoccerSheet'] = (function () {
 		'/api/soccer/sheets/public/list': apiPublicList,
 		'/api/soccer/sheets/public/get': apiPublicGet,
 		'/api/soccer/sim/options': apiSimOptions,
-		'/api/soccer/sim/run': apiSimRun
+		'/api/soccer/sim/run': apiSimRun,
+		'/api/admin/soccer-lab/get': apiAdminLabGet,
+		'/api/admin/soccer-lab/set': apiAdminLabSet
 	};
 
 	/* sbosvr_net.js の HTTP から呼ばれる。ここの API だけ受け持つ */
 	function handleHttp(req, res, url) {
+		if (acc() && url.indexOf('/api/soccer/lab/') === 0 && labHttp(req, res, url)) {
+			return true;
+		}
 		var fn = API[url];
 		if (!fn || !acc()) {
 			return false;
@@ -800,6 +1450,9 @@ Module['sboSoccerSheet'] = (function () {
 			if (!body) {
 				fail(res, 400, 'json');
 				return;
+			}
+			if (url.indexOf('/api/admin/') === 0) {
+				acc().withAdminCookie(body, req);		/* 管理ページのログインは Cookie */
 			}
 			try {
 				fn(body, req, res);

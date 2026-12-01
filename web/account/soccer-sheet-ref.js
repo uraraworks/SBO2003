@@ -18,6 +18,12 @@
 
 	var OPEN_KEY = 'sbo_soccer_ref_open';
 	var REF = window.SBO_SOCCER_REF;
+	/* 依頼文の中の試し場のアドレス（{{LAB_ORIGIN}}）を、いま開いているサーバーのアドレスにする（本番・ステージングで同じ文章を使えるように） */
+	function promptText() {
+		var origin = '';
+		try { origin = window.location.origin; } catch (e) { origin = ''; }
+		return String(REF.aiPrompt || '').split('{{LAB_ORIGIN}}').join(origin || 'https://（サーバーのアドレス）');
+	}
 
 	function lsGet(k) {
 		try { return window.localStorage.getItem(k); } catch (e) { return null; }
@@ -210,13 +216,13 @@
 	window.sboSoccerAiPanel = function () {
 		var status = h('p', { class: 'hint', id: 'ai-status', role: 'status' });
 		var ta = h('textarea', { class: 'json', id: 'ai-prompt', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', 'aria-label': 'AIに頼む用の文章' });
-		ta.value = REF.aiPrompt || '';
+		ta.value = promptText();
 		var box = h('details', { class: 'refpanel', id: 'ai-details' }, [
 			h('summary', { text: '依頼文を見る・書き換える' }),
 			h('p', { class: 'hint', text: 'いちばん下の「【作りたい動き】」の「ここに書いてください」を、作りたい動きに書き換えてからコピーすると、そのままAIに渡せます。' }),
 			ta,
 			h('button', { type: 'button', class: 'b small', id: 'ai-reset', text: '元の依頼文に戻す', onclick: function () {
-				ta.value = REF.aiPrompt || '';
+				ta.value = promptText();
 			} })
 		]);
 		function fallback() {
