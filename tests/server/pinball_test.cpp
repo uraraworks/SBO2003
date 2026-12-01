@@ -12,6 +12,7 @@
 #define PINBALLINFO_RESERVED	(13)
 #include "common/PinballInfo.h"
 #include "common/PinballGap.h"
+#include "common/PinballBoardJson.h"
 struct TestInfo {
 	unsigned short wCoinItem; unsigned char byCoinCount, byBalls, bySaveSec, byBandSide;
 	unsigned short wScoreBumper, wScoreTarget, wScoreBonus, wComboMs;
@@ -2432,6 +2433,247 @@ int main()
 				}
 			}
 		}
+	}
+
+
+	/* ===== 盤の JSON の書き出し・読み込み（common/PinballBoardJson.h。設計は docs/pinball-board-json.md） ===== */
+	{
+		struct J {
+			static std::string Rep(std::string s, const char *pszFrom, const char *pszTo) {
+				size_t n = s.find (pszFrom);
+				if (n == std::string::npos) { printf ("NG テストの置換元が無い: %s\n", pszFrom); g_nNg ++; return s; }
+				return s.replace (n, strlen (pszFrom), pszTo);
+			}
+			/* 読んで、断られたなら理由を返す（読めたら空） */
+			static std::string Err(const std::string &str, unsigned int nFlags = 0) {
+				PinballShape S;
+				PinballBoardMeta M;
+				std::string strErr;
+				S.SetDefault ();
+				if (PinballBoardFromJson (str.data (), str.size (), nFlags, &S, &M, &strErr)) return "";
+				return strErr.empty () ? "(理由なし)" : strErr;
+			}
+			static bool Has(const std::string &s, const char *psz) { return s.find (psz) != std::string::npos; }
+		};
+		PinballShape S0, S1, Sx;
+		PinballBoardMeta M0, M1;
+		std::string strJson, strJson2, strErr, strBase;
+		std::vector<std::string> aWarn;
+		int i;
+
+		/* 既定の盤：書き出す→読む→同じ形（バイト単位）。書き出し直しても同じ文字列 */
+		S0.SetDefault ();
+		M0.strName = "標準の盤"; M0.strAuthor = ""; M0.strDesc = "今の標準配置";
+		CHECK (PinballBoardToJson (S0, M0, &strJson, &strErr));
+		CHECK (PinballBoardFromJson (strJson.data (), strJson.size (), PBJ_NAME_REQUIRED, &S1, &M1, &strErr, &aWarn));
+		CHECK (strErr.empty () && aWarn.empty ());
+		CHECK (memcmp (&S0, &S1, sizeof (S0)) == 0);
+		CHECK (M1.strName == M0.strName && M1.strAuthor == M0.strAuthor && M1.strDesc == M0.strDesc);
+		CHECK (PinballBoardToJson (S1, M1, &strJson2, &strErr) && strJson2 == strJson);
+		CHECK (PinballShapeIsDefault (S1));
+		CHECK (J::Has (strJson, "\"format\": \"sbo-pinball-board\"") && J::Has (strJson, "{ \"x\": 58, \"y\": 286 }"));
+		CHECK (J::Has (strJson, "\"x1\": 8, \"x2\": 53, \"y\": 330, \"out\": { \"x\": 50, \"y\": 250 }, \"v\": { \"x\": 60, \"y\": -420 }"));
+		/* 設計書の例：必須の 2 キーだけの JSON も、同じ既定の盤 */
+		{
+			const char szMin[] = "{\"format\":\"sbo-pinball-board\",\"version\":1}";
+			CHECK (PinballBoardFromJson (szMin, strlen (szMin), 0, &Sx, &M1, &strErr));
+			CHECK (memcmp (&Sx, &S0, sizeof (S0)) == 0);
+			CHECK (J::Err (szMin, PBJ_NAME_REQUIRED).find ("name") != std::string::npos);		/* 提案・保存の時は名前が必須 */
+		}
+
+		/* 個数を変えた盤（設計書の小さな盤）。個数の外の枠は既定にそろえてある */
+		{
+			const char szSmall[] = "{\"format\":\"sbo-pinball-board\",\"version\":1,\"name\":\"ちいさな盤\","
+				"\"bumpers\":[{\"x\":60,\"y\":120},{\"x\":100,\"y\":120},{\"x\":80,\"y\":200}],"
+				"\"targets\":[{\"x1\":30,\"x2\":46,\"y\":340},{\"x1\":100,\"x2\":116,\"y\":160}]}";
+			strErr.clear ();
+			CHECK (PinballBoardFromJson (szSmall, strlen (szSmall), PBJ_NAME_REQUIRED, &S0, &M0, &strErr));
+			if (!strErr.empty ()) printf ("  小さな盤: %s\n", strErr.c_str ());
+			CHECK (S0.nBumpers == 3 && S0.nTargets == 2 && S0.aBumperX[PbBumperSlot (2)] == 80 && S0.aTargetY[1] == 160);
+			CHECK (M0.strName == "ちいさな盤");
+			CHECK (PinballBoardToJson (S0, M0, &strJson, &strErr));
+			CHECK (PinballBoardFromJson (strJson.data (), strJson.size (), 0, &S1, &M1, &strErr));
+			CHECK (memcmp (&S0, &S1, sizeof (S0)) == 0 && M1.strName == M0.strName);
+			CHECK (S1.aAimX1[0] == 30 && S1.aRampVy[1] == -420);		/* 省いた狙い的・ランプは既定 */
+		}
+		/* 0 個・多く足した盤（足せる場所へ足す）も往復する */
+		{
+			PinballShape Sz, Sm;
+			int nx, ny, k;
+
+			Sz.SetDefault ();
+			Sz.nBumpers = 0; Sz.nTargets = 0; Sz.NormalizeUnused ();
+			M0.strName = "からっぽ";
+			CHECK (PinballBoardToJson (Sz, M0, &strJson, &strErr));
+			CHECK (J::Has (strJson, "\"bumpers\": []") && J::Has (strJson, "\"targets\": []"));
+			CHECK (PinballBoardFromJson (strJson.data (), strJson.size (), 0, &S1, &M1, &strErr));
+			CHECK (memcmp (&Sz, &S1, sizeof (Sz)) == 0);
+
+			Sm.SetDefault ();
+			for (k = 0; k < 40; k ++) {
+				if (Sm.nBumpers < PB_BUMPERS_MAX && PinballGapFindFree (Sm, 0, &nx, &ny)) Sm.AddBumper (nx, ny);
+				if (Sm.nTargets < PB_TARGETS_MAX && PinballGapFindFree (Sm, 1, &nx, &ny)) Sm.AddTarget (nx, nx + PBGAP_TARGET_LEN, ny);
+			}
+			CHECK (Sm.nBumpers > PB_SHAPE_BUMPERS || Sm.nTargets > PB_SHAPE_TARGETS);
+			CHECK (PinballBoardToJson (Sm, M0, &strJson, &strErr));
+			CHECK (PinballBoardFromJson (strJson.data (), strJson.size (), 0, &S1, &M1, &strErr));
+			if (!strErr.empty ()) printf ("  足した盤: %s\n", strErr.c_str ());
+			CHECK (memcmp (&Sm, &S1, sizeof (Sm)) == 0);
+			printf ("盤 JSON：足した盤（バンパー %d・ターゲット %d）が往復（%d バイト）\n", Sm.nBumpers, Sm.nTargets, (int)strJson.size ());
+		}
+
+		/* 使わない部品・物理を変えた盤・日本語と記号の入った名前 */
+		S0.SetDefault ();
+		S0.dwOff = (1u << 8) | (3u << 15) | (3u << 17) | (1u << (PB_OFF_BUMPER0 + 2)) | (1u << (PB_OFF_TARGET0 + 1));
+		S0.nGravity = 8; S0.nEWall = 0; S0.nEArch = 300; S0.nETarget = 77; S0.nEBumper = 123; S0.nEFlipper = 10;
+		S0.nBumperKick = 1500; S0.nFlipPower = 25; S0.nLaunchPct = 150; S0.nVMax = 300;
+		M0.strName = "もり\"の\\盤<&>"; M0.strAuthor = "さくしゃ　ＡＢＣ"; M0.strDesc = "説明文 (最大 200 バイトまで)";
+		CHECK (PinballBoardToJson (S0, M0, &strJson, &strErr));
+		CHECK (J::Has (strJson, "\"off\": true"));
+		CHECK (PinballBoardFromJson (strJson.data (), strJson.size (), PBJ_NAME_REQUIRED, &S1, &M1, &strErr));
+		CHECK (memcmp (&S0, &S1, sizeof (S0)) == 0 && S1.dwOff == S0.dwOff);
+		CHECK (M1.strName == M0.strName && M1.strAuthor == M0.strAuthor && M1.strDesc == M0.strDesc);
+		{	/* 全角 10 文字（30 バイト）は通り、前後の空白は取れる */
+			M0.strName = "　あいうえおかきくけこ ";
+			CHECK (PinballBoardToJson (S0, M0, &strJson, &strErr));
+			CHECK (PinballBoardFromJson (strJson.data (), strJson.size (), 0, &S1, &M1, &strErr) && M1.strName == "あいうえおかきくけこ");
+		}
+		/* サブゲーム情報を通しても同じ形 */
+		{
+			TestInfo Info;
+			PinballInfoSetDefault (&Info);
+			PinballInfoFromShape (&Info, S0);
+			PinballInfoToShape (&Info, &S1);
+			CHECK (memcmp (&S0, &S1, sizeof (S0)) == 0);
+		}
+
+		/* ===== 断る JSON（理由に、どの項目かが入る） ===== */
+		S0.SetDefault (); M0.strName = "標準の盤"; M0.strAuthor = ""; M0.strDesc = "";
+		PinballBoardToJson (S0, M0, &strBase, &strErr);
+		CHECK (J::Err (strBase).empty ());
+		{
+			std::string e;
+
+			/* 範囲外 */
+			e = J::Err (J::Rep (strBase, "\"gravity\": 5", "\"gravity\": 99"));		CHECK (J::Has (e, "physics.gravity") && J::Has (e, "1〜20"));
+			e = J::Err (J::Rep (strBase, "\"flipPower\": 100", "\"flipPower\": 10"));	CHECK (J::Has (e, "physics.flipPower"));
+			e = J::Err (J::Rep (strBase, "\"vMax\": 900", "\"vMax\": 2000"));		CHECK (J::Has (e, "physics.vMax"));
+			e = J::Err (J::Rep (strBase, "{ \"x\": 58, \"y\": 286 }", "{ \"x\": 200, \"y\": 286 }"));	CHECK (J::Has (e, "bumpers[0].x") && J::Has (e, "15〜132"));
+			e = J::Err (J::Rep (strBase, "{ \"x\": 100, \"y\": 62 }", "{ \"x\": 100, \"y\": 5 }"));		CHECK (J::Has (e, "bumpers[4].y"));
+			e = J::Err (J::Rep (strBase, "\"x1\": 28, \"x2\": 44, \"y\": 354", "\"x1\": 3, \"x2\": 44, \"y\": 354"));	CHECK (J::Has (e, "targets[0].x1"));
+			e = J::Err (J::Rep (strBase, "\"x\": 60, \"y\": -420", "\"x\": 60, \"y\": -1000"));			CHECK (J::Has (e, "ramps[0].v.y") && J::Has (e, "-900〜900"));
+			e = J::Err (J::Rep (strBase, "\"out\": { \"x\": 50", "\"out\": { \"x\": 5"));					CHECK (J::Has (e, "ramps[0].out.x"));
+			/* 丸めるモード：丸めて読み、警告に出る。型は丸めず断る */
+			{
+				std::string strB = J::Rep (strBase, "\"gravity\": 5", "\"gravity\": 99");
+				aWarn.clear ();
+				CHECK (PinballBoardFromJson (strB.data (), strB.size (), PBJ_CLAMP, &S1, &M1, &strErr, &aWarn));
+				CHECK (S1.nGravity == PB_SH_GRAVITY_MAX && aWarn.size () == 1 && J::Has (aWarn[0], "physics.gravity"));
+				CHECK (!J::Err (J::Rep (strBase, "\"x\": 58,", "\"x\": \"58\","), PBJ_CLAMP).empty ());
+			}
+			/* 個数超過・個数違い */
+			{
+				std::string strMany = "{\"format\":\"sbo-pinball-board\",\"version\":1,\"bumpers\":[";
+				for (i = 0; i < 17; i ++) strMany += std::string (i ? "," : "") + "{\"x\":60,\"y\":100}";
+				e = J::Err (strMany + "]}");																CHECK (J::Has (e, "配列が長すぎ"));
+				strMany = "{\"format\":\"sbo-pinball-board\",\"version\":1,\"targets\":[";
+				for (i = 0; i < 13; i ++) strMany += std::string (i ? "," : "") + "{\"x1\":30,\"x2\":46,\"y\":100}";
+				e = J::Err (strMany + "]}");																CHECK (J::Has (e, "targets") && J::Has (e, "0〜12"));
+			}
+			e = J::Err ("{\"format\":\"sbo-pinball-board\",\"version\":1,\"aims\":[{\"x1\":30,\"x2\":70,\"y\":224}]}");	CHECK (J::Has (e, "aims") && J::Has (e, "ちょうど 2"));
+			e = J::Err ("{\"format\":\"sbo-pinball-board\",\"version\":1,\"ramps\":[]}");								CHECK (J::Has (e, "ramps") && J::Has (e, "ちょうど 2"));
+			e = J::Err (J::Rep (strBase, "{ \"x1\": 30, \"x2\": 70, \"y\": 224 }", "{ \"x1\": 30, \"x2\": 70 }"));		CHECK (J::Has (e, "aims[0].y") && J::Has (e, "必須"));
+			e = J::Err (J::Rep (strBase, "\"v\": { \"x\": 60, \"y\": -420 }", "\"v\": 5"));							CHECK (J::Has (e, "ramps[0].v"));
+			/* 形式違い・版・形 */
+			e = J::Err (J::Rep (strBase, "\"sbo-pinball-board\"", "\"other\""));						CHECK (J::Has (e, "format"));
+			e = J::Err (J::Rep (strBase, "\"version\": 1", "\"version\": 2"));							CHECK (J::Has (e, "新しい形式"));
+			e = J::Err (J::Rep (strBase, "\"version\": 1", "\"version\": 0"));							CHECK (J::Has (e, "version"));
+			e = J::Err (J::Rep (strBase, "\"version\": 1", "\"version\": \"1\""));						CHECK (J::Has (e, "version"));
+			e = J::Err (J::Rep (strBase, "\"shape\": \"standard\"", "\"shape\": \"wide\""));			CHECK (J::Has (e, "shape"));
+			e = J::Err ("[1,2,3]");																		CHECK (J::Has (e, "オブジェクト"));
+			e = J::Err ("");																			CHECK (J::Has (e, "空"));
+			e = J::Err (strBase + "xyz");																CHECK (J::Has (e, "余分な文字"));
+			e = J::Err (J::Rep (strBase, "\"gravity\": 5,", "\"gravity\": 5,,"));						CHECK (!e.empty ());
+			e = J::Err (J::Rep (strBase, "\"gravity\": 5,", "\"gravity\": 5, \"gravity\": 6,"));		CHECK (J::Has (e, "重複"));
+			e = J::Err (J::Rep (strBase, "\"gravity\": 5", "\"gravity\": 5e0"));						CHECK (J::Has (e, "指数"));
+			/* 型違い */
+			e = J::Err (J::Rep (strBase, "\"x\": 58,", "\"x\": \"58\","));								CHECK (J::Has (e, "bumpers[0].x") && J::Has (e, "整数"));
+			e = J::Err (J::Rep (strBase, "\"x\": 58,", "\"x\": 58.5,"));								CHECK (J::Has (e, "bumpers[0].x") && J::Has (e, "小数"));
+			e = J::Err (J::Rep (strBase, "\"x\": 58,", "\"x\": true,"));								CHECK (J::Has (e, "bumpers[0].x"));
+			e = J::Err (J::Rep (strBase, "\"bumpers\": [", "\"bumpers\": {\"a\":["));					CHECK (!e.empty ());
+			e = J::Err (J::Rep (strBase, "\"physics\": {", "\"physics\": 3, \"x\": {"));				CHECK (J::Has (e, "physics") || J::Has (e, "重複") || !e.empty ());
+			e = J::Err (J::Rep (strBase, "\"name\": \"標準の盤\"", "\"name\": 5"));						CHECK (J::Has (e, "name") && J::Has (e, "文字列"));
+			e = J::Err (J::Rep (strBase, "{ \"x\": 100, \"y\": 286 }", "{ \"x\": 100, \"y\": 286, \"off\": 1 }"));	CHECK (J::Has (e, "bumpers[1].off"));
+			e = J::Err (J::Rep (strBase, "{ \"x\": 100, \"y\": 286 }", "[100, 286]"));					CHECK (J::Has (e, "bumpers[1]"));
+			/* 数の整数値（58.0）は通る。不明なキーは無視する */
+			CHECK (J::Err (J::Rep (strBase, "\"x\": 58,", "\"x\": 58.0,")).empty ());
+			CHECK (J::Err (J::Rep (strBase, "\"version\": 1,", "\"version\": 1, \"physicsVer\": 7, \"future\": {\"a\": [1, 2]},")).empty ());
+			/* 名前・作者・説明 */
+			e = J::Err (J::Rep (strBase, "標準の盤", "あいうえおかきくけこさ"));							CHECK (J::Has (e, "name") && J::Has (e, "31 バイト") && J::Has (e, "33 バイト"));
+			e = J::Err (J::Rep (strBase, "\"author\": \"\"", "\"author\": \"0123456789012345678901234567890123\""));	CHECK (J::Has (e, "author"));
+			e = J::Err (J::Rep (strBase, "\"description\": \"\"", ("\"description\": \"" + std::string (201, 'a') + "\"").c_str ()));	CHECK (J::Has (e, "description"));
+			e = J::Err (J::Rep (strBase, "標準の盤", "a\\nb"));											CHECK (J::Has (e, "name") && J::Has (e, "使えない文字"));
+			e = J::Err (J::Rep (strBase, "標準の盤", "a\\u202eb"));										CHECK (J::Has (e, "name") && J::Has (e, "U+202E"));
+			e = J::Err (J::Rep (strBase, "標準の盤", "a\\u200bb"));										CHECK (J::Has (e, "name"));
+			e = J::Err (J::Rep (strBase, "標準の盤", "\\ud800"));										CHECK (J::Has (e, "サロゲート"));
+			e = J::Err (J::Rep (strBase, "標準の盤", "   "), PBJ_NAME_REQUIRED);							CHECK (J::Has (e, "name"));
+			e = J::Err (J::Rep (strBase, "標準の盤", "\xff\xfe"));										CHECK (J::Has (e, "UTF-8"));
+			CHECK (J::Err (J::Rep (strBase, "標準の盤", "\\u3042\\ud83d\\ude00")).empty ());			/* サロゲートペアは通る */
+			/* 大きさ・深さ・キー数 */
+			e = J::Err (strBase + std::string (PBJ_MAX_BYTES, ' '));									CHECK (J::Has (e, "大きすぎ"));
+			e = J::Err (J::Rep (strBase, "\"version\": 1,", "\"version\": 1, \"d\": [[[[[[[[1]]]]]]]],"));	CHECK (J::Has (e, "深すぎ"));
+			{
+				std::string strKeys = "\"version\": 1,";
+				for (i = 0; i < PBJ_MAX_OBJ_KEYS; i ++) { char sz[32]; snprintf (sz, sizeof (sz), " \"k%d\": 0,", i); strKeys += sz; }
+				e = J::Err (J::Rep (strBase, "\"version\": 1,", strKeys.c_str ()));						CHECK (J::Has (e, "キーが多すぎ"));
+			}
+			e = J::Err (J::Rep (strBase, "\"version\": 1,", "\"version\": 100001,"));					CHECK (J::Has (e, "大きすぎ"));
+			e = J::Err (J::Rep (strBase, "\"version\": 1,", ("\"version\": 1, \"s\": \"" + std::string (300, 'a') + "\",").c_str ()));	CHECK (J::Has (e, "文字列が長すぎ"));
+			/* 使わない指定（off）は、付けられる部品だけ。丸めるモードは無視して警告 */
+			{
+				std::string strMany = "{\"format\":\"sbo-pinball-board\",\"version\":1,\"bumpers\":[";
+				for (i = 0; i < 10; i ++) { char sz[96]; snprintf (sz, sizeof (sz), "%s{\"x\":%d,\"y\":%d%s}", i ? "," : "", 20 + (i % 5) * 25, 40 + (i / 5) * 60, (i == 9) ? ",\"off\":true" : ""); strMany += sz; }
+				strMany += "]}";
+				e = J::Err (strMany);																	CHECK (J::Has (e, "bumpers[9].off"));
+				aWarn.clear ();
+				CHECK (PinballBoardFromJson (strMany.data (), strMany.size (), PBJ_CLAMP | PBJ_GAP_WARN, &S1, &M1, &strErr, &aWarn) && S1.nBumpers == 10 && S1.dwOff == 0 && aWarn.size () >= 1);
+			}
+			/* x1 > x2 は入れ替える */
+			{
+				std::string strSw = J::Rep (strBase, "\"x1\": 28, \"x2\": 44, \"y\": 354", "\"x1\": 44, \"x2\": 28, \"y\": 354");
+				CHECK (PinballBoardFromJson (strSw.data (), strSw.size (), 0, &S1, &M1, &strErr) && S1.aTargetX1[0] == 28 && S1.aTargetX2[0] == 44);
+			}
+			/* すき間・重なり：厳密は断る。PBJ_GAP_WARN は警告にして読む */
+			{
+				std::string strGap = J::Rep (strBase, "{ \"x\": 100, \"y\": 286 }", "{ \"x\": 60, \"y\": 286 }");		/* バンパー 0 と 1 が重なる */
+				e = J::Err (strGap);																	CHECK (J::Has (e, "すき間") && J::Has (e, "bumpers[0]") && J::Has (e, "bumpers[1]"));
+				aWarn.clear ();
+				CHECK (PinballBoardFromJson (strGap.data (), strGap.size (), PBJ_GAP_WARN, &S1, &M1, &strErr, &aWarn) && aWarn.size () == 1);
+				/* ターゲットの上に置いたバンパー */
+				e = J::Err (J::Rep (strBase, "{ \"x\": 58, \"y\": 62 }", "{ \"x\": 36, \"y\": 354 }"));			CHECK (J::Has (e, "すき間") && J::Has (e, "bumpers[3]") && J::Has (e, "targets[0]"));
+			}
+			/* 失敗した時は、渡した形を変えない */
+			{
+				PinballShape Sk;
+				PinballBoardMeta Mk;
+				std::string strBad = J::Rep (strBase, "\"gravity\": 5", "\"gravity\": 99");
+				Sk.SetDefault (); Sk.nGravity = 11; Mk.strName = "元のまま";
+				CHECK (!PinballBoardFromJson (strBad.data (), strBad.size (), 0, &Sk, &Mk, &strErr) && Sk.nGravity == 11 && Mk.strName == "元のまま");
+			}
+		}
+		/* サブゲーム情報 → 盤 JSON → サブゲーム情報 */
+		{
+			TestInfo A, B;
+			PinballInfoSetDefault (&A);
+			A.byBumperCount = 5; A.byTargetCount = 4; A.dwPartsOff = 3u << 15;
+			PinballInfoToShape (&A, &S0);
+			CHECK (PinballBoardToJson (S0, M0, &strJson, &strErr));
+			CHECK (PinballBoardFromJson (strJson.data (), strJson.size (), 0, &S1, &M1, &strErr));
+			PinballInfoSetDefault (&B);
+			PinballInfoFromShape (&B, S1);
+			CHECK (memcmp (&A.awBumperX, &B.awBumperX, sizeof (A.awBumperX)) == 0 && B.byBumperCount == 5 && B.byTargetCount == 4 && B.dwPartsOff == (3u << 15));
+		}
+		printf ("盤 JSON：書き出し・読み込み・エラーのテストを実行\n");
 	}
 
 	printf (g_nNg ? "NG %d 件\n" : "一致\n", g_nNg);

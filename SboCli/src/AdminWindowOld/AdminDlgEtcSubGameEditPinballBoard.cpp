@@ -37,6 +37,13 @@
  *   ・ON の間は部品の選択・ドラッグ・足す・消す・座標欄・使う／使わない・既定に戻すは使えない（編集内容は s_Shape に残り、OFF に戻すと盤は編集中の形に戻る）。
  *     物理の欄は「範囲に丸める」を押すと、次の球から反映される。「リセット」は得点・球数・落ちた回数を 0 に戻して最初から始め直す（その時の欄の値で作り直す）。
  *
+ * 盤 JSON の書き出し・読み込み（「JSON書き出し」「JSON読み込み」ボタン。形式は docs/pinball-board-json.md・実装は common/PinballBoardJson.h）：
+ *   ・どちらも小窓（IDD_ETC_SUBGAME_PINBALL_BOARD_JSON。複数行の編集欄つき）を開く。互換層（W32）にはクリップボードの API が無いので、
+ *     書き出しは編集欄に JSON を出し、利用者が枠の中を全選択（Ctrl+A）してコピー（Ctrl+C）する。読み込みは編集欄に貼り付けて「読み込む」。
+ *   ・読み込みは、範囲外・個数超過・形式違い・型違いは理由つきで断って何も変えない。すき間・重なりは警告にとどめて読む（編集画面の赤い部品で直せるため。PBJ_GAP_WARN）。
+ *     読めたら、編集中の形（配置・個数・使う／使わない・物理）を丸ごと置き換える（OK を押すまでサブゲーム情報には書かない）。
+ *   ・名前・作者・説明はこの画面に欄が無いので、開いている間だけ覚えて（s_Meta）、書き出す時にそのまま書く（サブゲーム情報には保存しない）。
+ *
  * ブラウザ版（W32 互換層）での注意：
  *   ・SetCapture は使わない（互換層ではゲーム画面のマウスがこの窓へ回ってしまう）。ドラッグは WM_MOUSEMOVE の MK_LBUTTON で続きを見る。
  *   ・小窓の中のキー入力は、WS_TABSTOP の付いた自前ウィンドウにだけ WM_KEYDOWN で届く（web/w32_popup_js.inc）。
@@ -47,6 +54,7 @@
 #include "../Glbldata.h"
 #include "../../../common/PinballInfo.h"
 #include "../../../common/PinballGap.h"
+#include "../../../common/PinballBoardJson.h"
 #include "AdminDlgEtcSubGameEditPinball.h"
 #include "AdminDlgEtcSubGameEditPinballBoard.h"
 
@@ -153,7 +161,11 @@ static DWORD s_dwCharge = 0;									/* ↓を押し始めた時刻 */
 static const int s_anTrialLock[] = {							/* 試し打ち中は使えない編集の部品 */
 	IDC_PBB_LIST, IDC_PBB_X1, IDC_PBB_X2, IDC_PBB_Y, IDC_PBB_APPLY, IDC_PBB_USE,
 	IDC_PBB_ADDBUMPER, IDC_PBB_ADDTARGET, IDC_PBB_REMOVE, IDC_PBB_DEFAULT,
+	IDC_PBB_JSONOUT, IDC_PBB_JSONIN,
 };
+static HWND s_hWndJson = NULL;									/* 盤 JSON の小窓 */
+static int s_nJsonMode = 0;										/* 小窓の使い方（0=書き出し 1=読み込み） */
+static PinballBoardMeta s_Meta;									/* 盤の名前・作者・説明（この画面に欄が無いので、開いている間だけ覚える） */
 static const char s_szHelp[] =
 	"クリックで選び、ドラッグで動かす\n"
 	"刻みは 2 ドット（Ctrl で 1 ドット）\n"
@@ -240,6 +252,12 @@ static void TrialDrawOverlay(void);												/* 動くフリッパーとボー
 static int PartFlashBit(int nPart);												/* 部品の当たった印のビット(無ければ -1) */
 static BOOL PartFlashing(int nPart);											/* 試し打ち：今当たって光っているか */
 static BOOL PartFallen(int nPart);												/* 試し打ち：倒れたターゲット・狙い的か */
+static void ShowJsonDlg(int nMode);												/* 盤 JSON の小窓を開く(0=書き出し 1=読み込み) */
+static void CloseJsonDlg(void);													/* 盤 JSON の小窓を閉じる */
+static LRESULT CALLBACK JsonDlgProc(HWND, UINT, WPARAM, LPARAM);				/* 盤 JSON の小窓の処理 */
+static BOOL OnJsonInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam);			/* 盤 JSON の小窓(WM_INITDIALOG) */
+static void OnJsonCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify);	/* 盤 JSON の小窓(WM_COMMAND) */
+static void JsonLoad(void);														/* 小窓の JSON を検査して、編集中の形にする */
 
 /* ========================================================================= */
 /* 関数名：ShowDlgEtcSubGameEditPinballBoard								 */
@@ -269,6 +287,7 @@ void ShowDlgEtcSubGameEditPinballBoard(HWND hWndParent)
 	s_bShift		= FALSE;
 	s_bCtrl			= FALSE;
 	s_bTrial		= FALSE;
+	s_Meta = PinballBoardMeta ();
 	s_hWndDlg = CreateDialog (NULL, (LPCTSTR)IDD_ETC_SUBGAME_EDIT_PINBALL_BOARD, hWndParent, (DLGPROC)DlgProc);
 	if (s_hWndDlg == NULL) {
 		return;
@@ -297,6 +316,7 @@ void CloseDlgEtcSubGameEditPinballBoard(void)
 	if (s_hWndDlg == NULL) {
 		return;
 	}
+	CloseJsonDlg ();
 	if (s_bTrial) {
 		KillTimer (s_hWndDlg, PBB_TRIAL_TIMER);
 		s_bTrial = FALSE;
@@ -531,6 +551,19 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 			if (s_bTrial) {
 				s_bTrialRebuild = TRUE;		/* 次の球（打ち出し位置に戻った時）から反映 */
 			}
+		}
+		break;
+
+	case IDC_PBB_JSONOUT:	/* 盤 JSON の書き出し（小窓の編集欄に出す） */
+		if (nCodeNotify == BN_CLICKED) {
+			ApplyPhys ();		/* 物理の入力欄に打ちかけの値があれば、範囲に丸めて取り込んでから書き出す */
+			ShowJsonDlg (0);
+		}
+		break;
+
+	case IDC_PBB_JSONIN:	/* 盤 JSON の読み込み（小窓の編集欄に貼り付ける） */
+		if (nCodeNotify == BN_CLICKED) {
+			ShowJsonDlg (1);
 		}
 		break;
 
@@ -2147,4 +2180,177 @@ static BOOL PartFallen(int nPart)
 	default:				return FALSE;
 	}
 	return (nSlot >= 0 && nSlot < 32 && ((s_Game.nTargetMask >> nSlot) & 1u)) ? TRUE : FALSE;
+}
+
+/* ========================================================================= */
+/* 盤 JSON の小窓（書き出し・読み込み）										 */
+/* ========================================================================= */
+
+/* ========================================================================= */
+/* 関数名：ShowJsonDlg														 */
+/* 内容：盤 JSON の小窓を開く（nMode 0=書き出し 1=読み込み）。閉じるまで盤の編集の窓は触れない	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void ShowJsonDlg(int nMode)
+{
+	if (s_hWndJson || s_hWndDlg == NULL || s_bTrial) {
+		return;
+	}
+	s_nJsonMode = nMode;
+	s_hWndJson = CreateDialog (NULL, (LPCTSTR)IDD_ETC_SUBGAME_PINBALL_BOARD_JSON, s_hWndDlg, (DLGPROC)JsonDlgProc);
+	if (s_hWndJson == NULL) {
+		return;
+	}
+	{
+		RECT rc;
+
+		GetWindowRect (s_hWndDlg, &rc);
+		SetWindowPos (s_hWndJson, NULL, rc.left + 40, rc.top + 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+	}
+	EnableWindow (s_hWndDlg, FALSE);
+	ShowWindow (s_hWndJson, SW_SHOW);
+}
+
+/* ========================================================================= */
+/* 関数名：CloseJsonDlg														 */
+/* 内容：盤 JSON の小窓を閉じる												 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void CloseJsonDlg(void)
+{
+	if (s_hWndJson == NULL) {
+		return;
+	}
+	if (s_hWndDlg) {
+		EnableWindow (s_hWndDlg, TRUE);
+	}
+	DestroyWindow (s_hWndJson);
+	s_hWndJson = NULL;
+}
+
+/* ========================================================================= */
+/* 関数名：JsonDlgProc														 */
+/* 内容：盤 JSON の小窓の処理												 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static LRESULT CALLBACK JsonDlgProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+	switch (msg) {
+	HANDLE_MSG (hWnd, WM_INITDIALOG, OnJsonInitDialog);
+	HANDLE_MSG (hWnd, WM_COMMAND, OnJsonCommand);
+	default:
+		return 0;
+	}
+	return 1;
+}
+
+/* ========================================================================= */
+/* 関数名：OnJsonInitDialog													 */
+/* 内容：盤 JSON の小窓(WM_INITDIALOG)。書き出しなら編集欄に JSON を出す		 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static BOOL OnJsonInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
+{
+	s_hWndJson = hWnd;				/* CreateDialog の戻り値より先にここへ来るので、先に覚える */
+	SendDlgItemMessage (hWnd, IDC_PBJ_TEXT, EM_LIMITTEXT, 65536, 0);
+	if (s_nJsonMode == 0) {
+		std::string strJson, strErr;
+
+		SetWindowText (hWnd, "盤の JSON（書き出し）");
+		SetDlgItemText (hWnd, IDC_PBJ_HELP, "今編集している盤を JSON にしました。枠の中をクリックして Ctrl+A（全選択）→ Ctrl+C でコピーしてください（ブラウザ版にはクリップボードへ直接書く機能が無いため）。名前・作者・説明は読み込んだ値のままです（直す時は JSON の name・author・description を書き換えて、読み込み直してください）。");
+		ShowWindow (GetDlgItem (hWnd, IDC_PBJ_LOAD), SW_HIDE);
+		if (PinballBoardToJson (s_Shape, s_Meta, &strJson, &strErr)) {
+#ifdef _WIN32
+			{	/* 実機の Windows の編集欄は改行が \r\n */
+				std::string strCr;
+				for (size_t i = 0; i < strJson.size (); i ++) {
+					if (strJson[i] == '\n') strCr += '\r';
+					strCr += strJson[i];
+				}
+				strJson = strCr;
+			}
+#endif
+			SetDlgItemText (hWnd, IDC_PBJ_TEXT, strJson.c_str ());
+			SetDlgItemText (hWnd, IDC_PBJ_MSG, "");
+		} else {
+			SetDlgItemText (hWnd, IDC_PBJ_MSG, strErr.c_str ());
+		}
+	} else {
+		SetWindowText (hWnd, "盤の JSON（読み込み）");
+		SetDlgItemText (hWnd, IDC_PBJ_HELP, "盤の JSON を枠の中に貼り付けて（Ctrl+V）「読み込む」を押してください。範囲外・個数超過・形式の違いは理由を出して何も変えません。すき間が狭い所は読み込んだあと赤く出ます。読み込んだ内容は、OK を押すまでサブゲーム情報には書かれません。");
+		SetDlgItemText (hWnd, IDC_PBJ_MSG, "");
+	}
+	return TRUE;
+}
+
+/* ========================================================================= */
+/* 関数名：OnJsonCommand													 */
+/* 内容：盤 JSON の小窓(WM_COMMAND)											 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void OnJsonCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
+{
+	switch (nID) {
+	case IDC_PBJ_LOAD:
+		if (nCodeNotify == BN_CLICKED) {
+			JsonLoad ();
+		}
+		break;
+
+	case IDCANCEL:
+	case IDOK:
+		CloseJsonDlg ();
+		break;
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：JsonLoad															 */
+/* 内容：小窓の JSON を検査して、編集中の形にする（誤りは理由を出して何も変えない）	 */
+/* 日付：2026/12/01															 */
+/* ========================================================================= */
+static void JsonLoad(void)
+{
+	int nLen;
+	std::vector<char> aText;
+	PinballShape S;
+	PinballBoardMeta M;
+	std::string strErr, strMsg;
+	std::vector<std::string> aWarn;
+
+	nLen = GetWindowTextLength (GetDlgItem (s_hWndJson, IDC_PBJ_TEXT));
+	if (nLen <= 0) {
+		SetDlgItemText (s_hWndJson, IDC_PBJ_MSG, "JSON が空です。盤の JSON を貼り付けてください。");
+		return;
+	}
+	if (nLen > PBJ_MAX_BYTES * 4) {		/* 大きすぎる貼り付けは中身を調べずに断る（全角文字は 1 文字 3 バイトまで。上限は読み手の 16 KiB） */
+		SetDlgItemText (s_hWndJson, IDC_PBJ_MSG, "JSON が大きすぎます（16 KiB まで）。");
+		return;
+	}
+	aText.assign (nLen + 1, 0);
+	GetWindowText (GetDlgItem (s_hWndJson, IDC_PBJ_TEXT), &aText[0], nLen + 1);
+	/* 範囲外・個数・型・形式は断る（厳密）。すき間・重なりは警告にして読む（編集画面の赤い部品で直せる） */
+	if (!PinballBoardFromJson (&aText[0], strlen (&aText[0]), PBJ_GAP_WARN, &S, &M, &strErr, &aWarn)) {
+		strMsg = "読み込めません（何も変えていません）：" + strErr;
+		SetDlgItemText (s_hWndJson, IDC_PBJ_MSG, strMsg.c_str ());
+		return;
+	}
+	/* 編集中の形を置き換える */
+	s_Shape = S;
+	s_Meta = M;
+	s_nSel = -1;
+	s_nDrag = PBB_DRAG_NONE;
+	BuildParts ();
+	LoadPhys ();
+	CloseJsonDlg ();
+	RefreshList ();
+	Renew (TRUE);
+	strMsg = "盤の JSON を読み込みました（OK を押すまでサブゲーム情報には書かれません）";
+	if (!M.strName.empty ()) {
+		strMsg += "\n名前：" + M.strName;
+	}
+	if (!aWarn.empty ()) {
+		strMsg += "\nすき間が狭い・重なる部品があります（赤い部品）";
+	}
+	SetDlgItemText (s_hWndDlg, IDC_PBB_PHWARN, strMsg.c_str ());
 }
