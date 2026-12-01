@@ -9,7 +9,9 @@
  *   ・返ってきた記録（docs/soccer.md「試せるページ（シミュレーション）」）を再生する：Canvas に床・壁・ゴール・得点板・選手 6 人・ボール。
  *     再生／一時停止・1x/2x/4x/8x・シークバー・得点と経過時間・出来事の一覧（押すとそこへ飛ぶ）・試合のあとの数字（移動距離・ボール保持・押した回数・膠着・行動の使用回数）
  *   ・記録は 250ms ごと。表示は隣り合う記録の間を直線でつなぐ（ワープ（ボールを戻した時など）は飛ばす）
- * 本人確認は localStorage の sbo_device_token（soccer-sheet と同じ）。
+ * 本人確認は localStorage の sbo_device_token（soccer-sheet と同じ）。URL 直（/soccer-sim）でも、ログインしたことがある端末ならそのまま使える。
+ *   トークンが無い・無効（401）の時は、ゲームに入ってログインしてから開く案内（「ゲームを開く」）を出す（ドット絵工房と同じ）。
+ * ポップアップ（?popup=1）の時だけ「別タブで開く」も出す（同じページを popup 無しで別タブに開く。スクリプトを書きかけ・スマホの時は確認を出す）。
  * 指示書の編集画面からは、sessionStorage の sbo_soccer_sim_prefill（{side, kind:'mine'|'script', id|script,name}）で作戦を渡してくる。
  * ゲームの中のポップアップ（?popup=1。iframe）では、閉じるボタン・Esc で親（sbocli.html）に閉じてもらう。
  */
@@ -230,6 +232,48 @@
 			return { error: word + 'チームの作戦を選んでください。' };
 		}
 		return { req: { kind: s.kind, id: Number(s.item) } };
+	}
+
+	/* ---- 別タブで開く（ゲームの中のポップアップの時だけ出すボタン） ---- */
+	/* スマホ・タブレットか（ゲーム側が body.sbo-pad を付ける。同じ生成元なので親を見られる。見られなければ画面の様子で決める） */
+	function isPadLike() {
+		try {
+			if (window.parent && window.parent !== window && window.parent.document.body.classList.contains('sbo-pad')) {
+				return true;
+			}
+		} catch (e) { /* 親を見られなければ画面の様子で決める */ }
+		var coarse = false;
+		try { coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e2) { /* なし */ }
+		return coarse || window.innerWidth <= 600;
+	}
+	function openNewTab() {
+		var notes = [];
+		/* 書きかけのスクリプトは、別タブには引き継がれない */
+		var hasScript = [0, 1].some(function (i) { return S.side[i].kind === 'script' && $('script-' + i).value.trim() !== ''; });
+		if (hasScript) {
+			notes.push('書きかけのスクリプトは、別タブには引き継がれません（今の画面にだけ残ります）。');
+		}
+		var pad = isPadLike();
+		if (pad) {
+			notes.push('別タブで開くと、ゲームが切断されることがあります。');
+		}
+		if (notes.length && !window.confirm(notes.join('\n') + '\nこのまま別タブで開きますか？')) {
+			return;
+		}
+		var w = null;
+		try { w = window.open(location.pathname, '_blank'); } catch (e) { w = null; }
+		if (!w) {
+			setMsg('ng', '別タブを開けませんでした。ブラウザのポップアップのブロックを確かめてください。');
+			return;
+		}
+		if (!pad) {
+			closePage();		/* パソコンでは、別タブへ移ったのでポップアップは閉じる */
+		}
+	}
+
+	/* ログインできていない時の案内（ドット絵工房と同じ。ゲームのポップアップの中ではリンクは出さない） */
+	function loginGuideNode() {
+		return bPopup ? null : h('div', { class: 'row' }, [h('a', { class: 'b main', href: '/', text: 'ゲームを開く' })]);
 	}
 
 	/* ====================================================================== */
@@ -716,6 +760,7 @@
 	}
 	$('back').setAttribute('href', sheetUrl);
 	$('close').addEventListener('click', closePage);
+	$('newtab').addEventListener('click', openNewTab);
 	document.addEventListener('keydown', function (ev) {
 		if (ev.key === 'Escape') {
 			closePage();
@@ -771,7 +816,7 @@
 
 	function loadOptions() {
 		if (!token()) {
-			setMsg('ng', 'この端末にログインの記憶がありません。\nゲームに ID・パスワードでログインしてから、もう一度開いてください。');
+			setMsg('ng', 'この端末にログインの記憶がありません。\nゲームに ID・パスワードでログインしてから、もう一度開いてください。', loginGuideNode());
 			$('start').disabled = true;
 			return Promise.resolve();
 		}
@@ -789,7 +834,7 @@
 				applyPrefill();
 				return;
 			}
-			setMsg('ng', errText(r));
+			setMsg('ng', errText(r), r.status === 401 ? loginGuideNode() : null);
 			$('start').disabled = true;
 		});
 	}
