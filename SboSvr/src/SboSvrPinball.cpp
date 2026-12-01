@@ -530,38 +530,11 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 	if ((byKind != PINBALLSTATE_NONE) && (!PinballShapeIsDefault (Shp) || (nArtNo != 0))) {
 		CMDPARA_PINBALLSHAPE Sh;
 		const PinballShape &S = Shp;
-		int i;
 
 		ZeroMemory (&Sh, sizeof (Sh));
 		Sh.byVersion	= PINBALLSHAPE_VERSION;
 		Sh.byArt		= (BYTE)nArtNo;
-		Sh.wGravity		= (WORD)S.nGravity;		Sh.wEWall		= (WORD)S.nEWall;		Sh.wEArch		= (WORD)S.nEArch;
-		Sh.wETarget		= (WORD)S.nETarget;		Sh.wEBumper		= (WORD)S.nEBumper;		Sh.wEFlipper	= (WORD)S.nEFlipper;
-		Sh.wBumperKick	= (WORD)S.nBumperKick;	Sh.wFlipPower	= (WORD)S.nFlipPower;	Sh.wLaunchPct	= (WORD)S.nLaunchPct;
-		Sh.wVMax		= (WORD)S.nVMax;
-		for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
-			Sh.awBumperX[i] = (WORD)S.aBumperX[i];
-			Sh.awBumperY[i] = (WORD)S.aBumperY[i];
-		}
-		for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
-			Sh.awTargetX1[i] = (WORD)S.aTargetX1[i];
-			Sh.awTargetX2[i] = (WORD)S.aTargetX2[i];
-			Sh.awTargetY[i] = (WORD)S.aTargetY[i];
-		}
-		for (i = 0; i < PB_SHAPE_AIMS; i ++) {
-			Sh.awAimX1[i] = (WORD)S.aAimX1[i];
-			Sh.awAimX2[i] = (WORD)S.aAimX2[i];
-			Sh.awAimY[i] = (WORD)S.aAimY[i];
-		}
-		for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
-			Sh.awRampX1[i] = (WORD)S.aRampX1[i];
-			Sh.awRampX2[i] = (WORD)S.aRampX2[i];
-			Sh.awRampY[i] = (WORD)S.aRampY[i];
-			Sh.awRampOx[i] = (WORD)S.aRampOx[i];
-			Sh.awRampOy[i] = (WORD)S.aRampOy[i];
-			Sh.asRampVx[i] = (short)S.aRampVx[i];
-			Sh.asRampVy[i] = (short)S.aRampVy[i];
-		}
+		PinballShapeToWire (S, &Sh);
 		aBuf.resize (sizeof (Head) + sizeof (Sh));
 		memcpy (&aBuf[sizeof (Head)], &Sh, sizeof (Sh));
 	}

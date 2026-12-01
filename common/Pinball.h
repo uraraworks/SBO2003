@@ -226,6 +226,13 @@ typedef struct _PBCIRCLE {
 #define PB_SH_LAUNCH_MAX	(150)
 #define PB_SH_VMAX_MIN		(300)		/* 球の速さの上限（打ち出しレーンの中以外）。既定 PB_VMAX */
 #define PB_SH_VMAX_MAX		(1500)
+/* 使わない部品（PinballShape::dwOff のビット）。立っているビットの部品は盤に無いものとして扱う（判定しない・絵も描かない）。
+   bit 0〜8＝バンパー 0〜8（盤が低い時の最後のバンパーも 8）、bit 9〜14＝ターゲット 0〜5、bit 15〜16＝狙い的 0〜1、bit 17〜18＝ランプ 0〜1。0 なら全部使う（今までと同じ） */
+#define PB_OFF_BUMPER0		(0)
+#define PB_OFF_TARGET0		(9)
+#define PB_OFF_AIM0			(15)
+#define PB_OFF_RAMP0		(17)
+#define PB_OFF_BITS			(19)		/* 使うビットの数（これより上は丸めて落とす） */
 #define PB_SH_RAMPV_MAX		(900)		/* ランプの出口の速さ（横・縦それぞれ -900〜+900。1 ステップあたり。縦の負が上向き） */
 /* 配置の範囲（設計座標）。バンパーは円が左の壁・レーンの仕切りをはみ出さない x、ターゲットは線の太さが仕切りをはみ出さない x。
    y は、アーチの上の方〜フリッパーの手前（既定の一番下のバンパー・ターゲットまで）。打ち出しレーンやフリッパーの上に重ならない */
@@ -241,7 +248,26 @@ static inline int PbClampI(int n, int nMin, int nMax)
 	return (n < nMin) ? nMin : (n > nMax) ? nMax : n;
 }
 
+/* バンパー（PinballTable の番号 i）が dwOff の何ビット目か。盤が低い時の最後のバンパー（3）は、形の 8 番目＝bit 8 */
+static inline int PbOffBumperBit(int i)
+{
+	return PB_OFF_BUMPER0 + ((i == PB_BUMPERS - 1) ? PB_SHAPE_BUMPERS - 1 : i);
+}
+/* この盤に存在する部品のビット（盤が低い時の存在しない部品のビットは、dwOff に立っていても無視する） */
+static inline unsigned int PbOffValidMask(void)
+{
+	unsigned int m = 0;
+	int i;
+
+	for (i = 0; i < PB_BUMPERS; i ++) m |= 1u << PbOffBumperBit (i);
+	for (i = 0; i < PB_TARGETS; i ++) m |= 1u << (PB_OFF_TARGET0 + i);
+	for (i = 0; i < PB_AIMS; i ++) m |= 1u << (PB_OFF_AIM0 + i);
+	for (i = 0; i < PB_RAMPS; i ++) m |= 1u << (PB_OFF_RAMP0 + i);
+	return m;
+}
+
 struct PinballShape {
+	unsigned int	dwOff;			/* 使わない部品のビット（PB_OFF_*。0＝全部使う。「シンプルな台」は (1<<8)|(3<<15)|(3<<17)） */
 	int		nGravity;				/* 重力（1〜20。既定 5） */
 	int		nEWall;					/* 壁の反発（0〜300 /256。既定 150） */
 	int		nEArch;					/* アーチの反発（既定 90） */
@@ -264,6 +290,7 @@ struct PinballShape {
 		static const int s_anBx[PB_SHAPE_BUMPERS] = { 58, 100, 79, 58, 100, 79, 34, 124, 74 };
 		int i;
 
+		dwOff = 0;
 		nGravity = PB_GRAVITY;
 		nEWall = PB_E_WALL;
 		nEArch = PB_E_ARCH;
@@ -310,6 +337,7 @@ struct PinballShape {
 	{
 		int i;
 
+		dwOff &= PbOffValidMask ();		/* 範囲外のビット・この盤に無い部品のビットは落とす */
 		nGravity = PbClampI (nGravity, PB_SH_GRAVITY_MIN, PB_SH_GRAVITY_MAX);
 		nEWall = PbClampI (nEWall, 0, PB_SH_E_MAX);
 		nEArch = PbClampI (nEArch, 0, PB_SH_E_MAX);
@@ -366,6 +394,17 @@ struct PinballTable {
 	int			nDrainY;						/* これより下に球の中心が行くと穴に落ちた */
 	int			nLaunchMax;						/* 打ち出しの最大の強さ */
 	PinballShape Shape;							/* 作った時の盤の形（配置・物理。範囲に丸めた値） */
+
+	/* 使わない部品か（Shape.dwOff。線分は nTarget の番号：0〜PB_TARGETS-1 がターゲット、その次が狙い的、-1 は壁で常に使う） */
+	int BumperOff(int j) const { return (int)((Shape.dwOff >> PbOffBumperBit (j)) & 1u); }
+	int SegOff(int nTarget) const
+	{
+		if (nTarget < 0) return 0;
+		return (int)((Shape.dwOff >> ((nTarget < PB_TARGETS) ? PB_OFF_TARGET0 + nTarget : PB_OFF_AIM0 + (nTarget - PB_TARGETS))) & 1u);
+	}
+	int RampOff(int i) const { return (int)((Shape.dwOff >> (PB_OFF_RAMP0 + i)) & 1u); }
+	/* ボーナスに数えるターゲットのビット（使わないターゲットを除く。全部使う盤では PB_TARGET_ALL） */
+	unsigned int TargetAll(void) const { return PB_TARGET_ALL & ~(Shape.dwOff >> PB_OFF_TARGET0); }
 
 	void AddSeg(int x1, int y1, int x2, int y2, int nE, int nTarget)
 	{
@@ -821,6 +860,7 @@ inline int PinballGame::Step(void)
 	const PinballTable &T = Tbl;
 	int nEv = 0, nPrevL = nAngL, nPrevR = nAngR, i, nSub, nMax;
 	int nHitL = 0, nHitR = 0;
+	const unsigned int nAll = T.TargetAll ();		/* ボーナスに数えるターゲットのビット */
 
 	dwStep ++;
 	/* フリッパーは 1 ステップに 1 段階ずつ動く */
@@ -879,6 +919,9 @@ inline int PinballGame::Step(void)
 		/* 壁・ターゲット */
 		for (j = 0; j < T.nSeg; j ++) {
 			const PBSEG &S = T.aSeg[j];
+			if (T.SegOff (S.nTarget)) {
+				continue;		/* 使わないターゲット・狙い的（番号は変えず、判定だけ飛ばす） */
+			}
 			if (S.nTarget >= PB_TARGETS) {
 				/* 狙い的：当てると倒れて通り抜けられ（印は nTargetMask のビット PB_TARGETS〜）、フリッパーで打ち返すたびに起き上がる。
 				   得点はターゲットの得点の PB_AIM_SCORE_MUL 倍。ターゲット全部のボーナスには数えない（上のターゲットだけで判定する） */
@@ -896,9 +939,9 @@ inline int PinballGame::Step(void)
 				if (CollideSeg (S, PB_TARGET_R)) {
 					nTargetMask |= 1u << S.nTarget;
 					nEv |= AddHit (Cfg.nScoreTarget, PB_EV_TARGET, PB_BUMPERS + S.nTarget);
-					if ((nTargetMask & PB_TARGET_ALL) == PB_TARGET_ALL) {
+					if ((nTargetMask & nAll) == nAll) {		/* 使わないターゲットを除いた全部（使うのが 0 個なら、ここに来ない） */
 						dwScore += (unsigned int)Cfg.nScoreBonus;
-						nTargetMask &= ~PB_TARGET_ALL;
+						nTargetMask &= ~nAll;
 						nEv |= PB_EV_BONUS;
 					}
 				}
@@ -908,7 +951,11 @@ inline int PinballGame::Step(void)
 		}
 		/* バンパー（丸い反発。当たると決まった強さ以上で弾く） */
 		for (j = 0; j < PB_BUMPERS; j ++) {
-			long long dx = nX - T.aBumper[j].x, dy = nY - T.aBumper[j].y;
+			long long dx, dy;
+			if (T.BumperOff (j)) {
+				continue;		/* 使わないバンパー（番号・印のビットは変えず、判定だけ飛ばす） */
+			}
+			dx = nX - T.aBumper[j].x; dy = nY - T.aBumper[j].y;
 			long long rr = PB_BALL_R + PB_BUMPER_R;
 			if (dx * dx + dy * dy < rr * rr) {
 				unsigned int d = PbIsqrt ((unsigned long long)(dx * dx + dy * dy));
@@ -939,6 +986,9 @@ inline int PinballGame::Step(void)
 	/* ランプの入口：球の中心が入口の横線の PB_RAMP_IN_R 以内（横は線の両端の間）に、上向きに（nVy < 0）入ったら、ランプの中へ（得点・コンボ・印）。位置はそのまま、速度は 0 に止める。
 	   下向きに通る球は入らない（壁ぎわの通路を落ちてきた球がまた入口に入って、出口から出ては落ちてくる、を何度も繰り返す無限ループになるため） */
 	for (i = 0; (i < PB_RAMPS) && (nVy < 0) && bRampOk; i ++) {
+		if (T.RampOff (i)) {
+			continue;		/* 使わないランプ（入口に入らない） */
+		}
 		if ((nX >= PbX (T.Shape.aRampX1[i])) && (nX <= PbX (T.Shape.aRampX2[i])) && (abs (nY - PbY (T.Shape.aRampY[i])) <= PB_RAMP_IN_R)) {
 			nRamp = PB_RAMP_STEPS;
 			nRampNo = i;

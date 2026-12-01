@@ -1012,8 +1012,8 @@ static void PbDrawAims(HDC hDC, const PINBALLDRAW &D, const PinballTable &T, int
 		BOOL bDown, bFlash;
 		int x1, y1, x2, y2;
 
-		if (S.nTarget < PB_TARGETS) {
-			continue;
+		if ((S.nTarget < PB_TARGETS) || T.SegOff (S.nTarget)) {
+			continue;		/* 使わない狙い的（Shape.dwOff）は描かない */
 		}
 		bDown = (D.nTargetMask & (1u << S.nTarget)) ? TRUE : FALSE;
 		bFlash = D.dwFlashAge[PB_BUMPERS + S.nTarget] < PINBALL_FLASH_MS;
@@ -1033,6 +1033,9 @@ static void PbDrawRamps(HDC hDC, const PINBALLDRAW &D, const PinballTable &T, in
 	int i;
 
 	for (i = 0; i < PB_RAMPS; i ++) {
+		if (T.RampOff (i)) {
+			continue;		/* 使わないランプは描かない */
+		}
 		BOOL bFlash = (D.dwFlashAge[PB_FLASH_RAMP0 + i] < PINBALL_FLASH_MS) || (D.nInRamp == i + 1);
 		int x1 = sx + PbPx (PbX (T.Shape.aRampX1[i])), x2 = sx + PbPx (PbX (T.Shape.aRampX2[i])), y = ty0 + PbPx (PbY (T.Shape.aRampY[i]));
 		int ox = sx + PbPx (PbX (T.Shape.aRampOx[i])), oy = ty0 + PbPx (PbY (T.Shape.aRampOy[i]));
@@ -1147,8 +1150,8 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 			for (i = 0; i < T.nSeg; i ++) {
 				const PBSEG &S = T.aSeg[i];
 				int nCellX, cx, cy;
-				if ((S.nTarget < 0) || (S.nTarget >= PB_TARGETS)) {
-					continue;		/* 狙い的は絵に無いので、PbDrawAims が図形で描く */
+				if ((S.nTarget < 0) || (S.nTarget >= PB_TARGETS) || T.SegOff (S.nTarget)) {
+					continue;		/* 狙い的は絵に無いので、PbDrawAims が図形で描く。使わないターゲット（Shape.dwOff）は描かない */
 				}
 				if (D.dwFlashAge[PB_BUMPERS + S.nTarget] < PINBALL_FLASH_MS) {
 					nCellX = PBART_TARGET_HIT_X;
@@ -1167,6 +1170,9 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 			for (i = 0; i < PB_BUMPERS; i ++) {
 				int cx = sx + PbPx (T.aBumper[i].x), cy = ty0 + PbPx (T.aBumper[i].y);
 				BOOL bFlash = D.dwFlashAge[i] < PINBALL_FLASH_MS;
+				if (T.BumperOff (i)) {
+					continue;		/* 使わないバンパーは描かない（絵のひし形の飾りなど背景はそのまま） */
+				}
 				PbArtBlt (pArtParts, bFlash ? PBART_BUMPER_HIT_X : PBART_BUMPER_X, PBART_BUMPER_Y, PBART_BUMPER_S, PBART_BUMPER_S,
 					cx - PBART_BUMPER_S / 2, cy - PBART_BUMPER_S / 2);
 			}
@@ -1214,8 +1220,8 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 		for (i = 0; i < T.nSeg; i ++) {
 			const PBSEG &S = T.aSeg[i];
 			BOOL bDown, bFlash;
-			if ((S.nTarget < 0) || (S.nTarget >= PB_TARGETS)) {
-				continue;
+			if ((S.nTarget < 0) || (S.nTarget >= PB_TARGETS) || T.SegOff (S.nTarget)) {
+				continue;		/* 使わないターゲットは描かない */
 			}
 			bDown = (D.nTargetMask & (1u << S.nTarget)) ? TRUE : FALSE;
 			bFlash = D.dwFlashAge[PB_BUMPERS + S.nTarget] < PINBALL_FLASH_MS;
@@ -1228,6 +1234,9 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 		for (i = 0; i < PB_BUMPERS; i ++) {
 			int bx = sx + PbPx (T.aBumper[i].x), by = ty0 + PbPx (T.aBumper[i].y), r = PbPx (PB_BUMPER_R);
 			BOOL bFlash = D.dwFlashAge[i] < PINBALL_FLASH_MS;
+			if (T.BumperOff (i)) {
+				continue;		/* 使わないバンパーは描かない */
+			}
 			PbFillCircle (hDC, bx, by, r, bFlash ? RGB (255, 255, 255) : RGB (240, 110, 70));
 			PbFillCircle (hDC, bx, by, r - 3, bFlash ? RGB (255, 235, 150) : RGB (150, 40, 40));
 			PbFillCircle (hDC, bx, by, 2, RGB (255, 220, 160));

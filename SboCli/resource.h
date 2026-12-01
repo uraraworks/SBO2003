@@ -677,6 +677,7 @@
 #define IDC_JJ_ROLET2                      1648
 #define IDC_JJ_ROLET3                      1649
 #define IDC_JJ_ROLEMELD                    1650
+#define IDC_PBB_USE                        1651
 
 // Next default values for new objects
 // 
@@ -684,7 +685,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        262
 #define _APS_NEXT_COMMAND_VALUE         40038
-#define _APS_NEXT_CONTROL_VALUE         1651
+#define _APS_NEXT_CONTROL_VALUE         1652
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

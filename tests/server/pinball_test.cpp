@@ -5,7 +5,7 @@
 #include "common/PinballReplay.h"
 #include <map>
 /* サブゲーム情報の既定値・丸めは、SUBGAME_PINBALLINFO と同じ項目名の構造体なら使える（TypedefCommon.h は要らない） */
-#define PINBALLINFO_VERSION		(6)
+#define PINBALLINFO_VERSION		(7)
 #define PINBALLINFO_BOARDS		(8)
 #define PINBALLINFO_BOARDNAME	(32)
 #define PINBALLINFO_RESERVED	(13)
@@ -26,6 +26,7 @@ struct TestInfo {
 	unsigned short awAimX1[2], awAimX2[2], awAimY[2];
 	unsigned short awRampX1[2], awRampX2[2], awRampY[2], awRampOx[2], awRampOy[2];
 	short asRampVx[2], asRampVy[2];
+	unsigned int dwPartsOff;
 };
 
 static int g_nNg = 0;
@@ -49,14 +50,15 @@ static unsigned int g_dwFlashAll = 0, g_dwEvAll = 0;	/* ランダム遊びで当
 static int g_nUpperSteps = 0;		/* ランダム遊びで、ボールが盤の上側（アーチの下の上のバンパー域）にいたステップ数 */
 
 /* 打ち出しから、ランダムなフリッパー操作で長く遊ばせる。毎ステップ、不変条件を調べる */
-static void RandomPlay(unsigned int dwSeed, int nSteps, int *pnDrains)
+static int g_nTrapEv = 0, g_nStallEv = 0, g_nBonusEv = 0, g_nRampEv = 0, g_nMaxBallSteps = 0;		/* ランダム遊びで起きた「動かない球を救った」「ボーナス」「ランプに入った」の数と、1 球が穴に落ちるまでに回した最長のステップ数 */
+static void RandomPlayShape(unsigned int dwSeed, int nSteps, int *pnDrains, const PinballShape *pShape)
 {
-	const PinballTable &T = PinballGetTable ();
 	PinballGame g;
-	int i, j, nHold = 0;
+	int i, j, nHold = 0, nBallSteps = 0;
 
 	s_dwRnd = dwSeed;
-	g.Start ();
+	g.Start (NULL, pShape);
+	const PinballTable &T = g.Tbl;
 	for (i = 0; i < nSteps; i ++) {
 		int nEv, nPrevX = g.nX;
 		if ((Rnd () % 90) == 0) g.SetFlipper (0, Rnd () & 1);
@@ -70,13 +72,17 @@ static void RandomPlay(unsigned int dwSeed, int nSteps, int *pnDrains)
 		}
 		nEv = g.Step ();
 		g_dwEvAll |= nEv; g_dwFlashAll |= g.nFlash; g.nFlash = 0;
+		if (nEv & PB_EV_STALL) { g_nStallEv ++; if (g.nVy == -PB_TRAP_VY) g_nTrapEv ++; }		/* はまりの救い（PB_TRAP_VY で弾く）は、止まった球の救い（-320）と区別する */
+		if (nEv & PB_EV_BONUS) g_nBonusEv ++;
+		if (nEv & PB_EV_RAMP) g_nRampEv ++;
+		if (g.nPhase == PB_PHASE_PLAY) { nBallSteps ++; if (nBallSteps > g_nMaxBallSteps) g_nMaxBallSteps = nBallSteps; } else nBallSteps = 0;
 		if (nEv & PB_EV_DRAIN) {
 			(*pnDrains) ++;
 			/* 穴に落ちるのは、フリッパーの軸の間だけ（壁・斜め壁の外へ抜けて落ちていない） */
 			CHECK (nPrevX >= T.nPivotLx && nPrevX <= T.nPivotRx);
 		}
 		if (g.nPhase == PB_PHASE_OVER) {
-			g.Start ();
+			g.Start (NULL, pShape);
 			continue;
 		}
 		if (g.nPhase != PB_PHASE_PLAY) {
@@ -112,7 +118,38 @@ static void RandomPlay(unsigned int dwSeed, int nSteps, int *pnDrains)
 		}
 	}
 }
+static void RandomPlay(unsigned int dwSeed, int nSteps, int *pnDrains)
+{
+	RandomPlayShape (dwSeed, nSteps, pnDrains, NULL);
+}
 
+/* 使わない部品の検査：球を (nX, nY)（設計座標のドット）に、速さ (nVx, nVy) で置いて nSteps 回す。盤は pShape（NULL＝既定）。ランプに入れる状態（bRampOk）にして始める。
+   起きた出来事の OR・当たった印の OR・得点・最後の状態を返す */
+struct DropRes { int nEv; unsigned int nFlash; unsigned int dwScore; unsigned int nMask; int nRampMax; int nMinDist; };
+static DropRes DropBall(const PinballShape *pShape, int nX, int nY, int nVx, int nVy, int nSteps, int nCx, int nCy)
+{
+	PinballGame g;
+	DropRes r;
+	int i;
+
+	g.Start (NULL, pShape);
+	g.nPhase = PB_PHASE_PLAY;
+	g.nX = PbX (nX); g.nY = PbY (nY); g.nVx = nVx; g.nVy = nVy;
+	g.bRampOk = 1;
+	r.nEv = 0; r.nFlash = 0; r.nRampMax = 0; r.nMinDist = 1 << 30;
+	for (i = 0; i < nSteps && g.nPhase == PB_PHASE_PLAY; i ++) {
+		r.nEv |= g.Step ();
+		r.nFlash |= g.nFlash; g.nFlash = 0;
+		if (g.nRamp > r.nRampMax) r.nRampMax = g.nRamp;
+		if (nCx >= 0) {
+			long long dx = g.nX - PbX (nCx), dy = g.nY - PbY (nCy);
+			int nD = (int)PbIsqrt ((unsigned long long)(dx * dx + dy * dy));
+			if (nD < r.nMinDist) r.nMinDist = nD;
+		}
+	}
+	r.dwScore = g.dwScore; r.nMask = g.nTargetMask;
+	return r;
+}
 
 /* ゲームの状態の要約（毎ステップ同じかを比べる） */
 static unsigned int PbHash(const PinballGame &g)
@@ -1306,7 +1343,7 @@ int main()
 			TestInfo Info;
 			PinballShape S, S2, D;
 			PinballInfoSetDefault (&Info);
-			CHECK (Info.byVersion == PINBALLINFO_VERSION && PINBALLINFO_VERSION == 6);
+			CHECK (Info.byVersion == PINBALLINFO_VERSION && PINBALLINFO_VERSION == 7);
 			CHECK (Info.awAimX1[0] == 30 && Info.awAimX2[1] == 127 && Info.awAimY[0] == 224 && Info.awAimY[1] == 224);
 			PinballInfoToShape (&Info, &S);
 			D.SetDefault ();
@@ -1679,6 +1716,328 @@ int main()
 			CHECK (anRampFirst[0] >= 8 && anRampFirst[1] >= 8);				/* 左右どちらのフリッパーからも入れる */
 			CHECK (anAfterAim[0] + anAfterAim[1] >= (anRampFirst[0] + anRampFirst[1]) * 9 / 10);		/* 入ったら（ほぼ）必ず出口の真上の狙い的に当たる */
 			CHECK (nBumper1 < nBumper0);
+		}
+	}
+
+	/* ===== 使わない部品（PinballShape::dwOff。バンパー・ターゲット・狙い的・ランプごとに「使わない」を指定できる） ===== */
+	{
+		const unsigned int dwSimple = (1u << 8) | (3u << 15) | (3u << 17);		/* 「シンプルな台」：バンパー 8・狙い的 2 つ・ランプ 2 つを使わない */
+		const int anBx[9] = { 58, 100, 79, 58, 100, 79, 34, 124, 74 };
+		const int anBy[9] = { 62 + PB_YOFS, 62 + PB_YOFS, 92 + PB_YOFS, 62, 62, 92, (150 + 130 + PB_YOFS) / 2, (150 + 130 + PB_YOFS) / 2, 164 + PB_YOFS };
+		PinballShape D;
+		int b, t, k;
+
+		D.SetDefault ();
+		CHECK (D.dwOff == 0);
+		CHECK (PB_OFF_BITS == 19 && PB_OFF_BUMPER0 == 0 && PB_OFF_TARGET0 == 9 && PB_OFF_AIM0 == 15 && PB_OFF_RAMP0 == 17 && dwSimple == 0x78100);
+		CHECK (PB_OFF_BUMPER0 + PB_SHAPE_BUMPERS == PB_OFF_TARGET0 && PB_OFF_TARGET0 + PB_SHAPE_TARGETS == PB_OFF_AIM0 && PB_OFF_AIM0 + PB_SHAPE_AIMS == PB_OFF_RAMP0 && PB_OFF_RAMP0 + PB_SHAPE_RAMPS == PB_OFF_BITS);
+
+		/* (1) dwOff=0 は今までと完全に同じ：既定の盤で始めたゲームと、dwOff=0 を明示して始めたゲームが、同じ入力で毎ステップ同じ（線分の数・番号も同じ） */
+		{
+			PinballGame a, c;
+			PinballShape Z = D;
+			int bOk = 1;
+
+			Z.dwOff = 0;
+			s_dwRnd = 777;
+			a.Start (); c.Start (NULL, &Z);
+			CHECK (a.Tbl.nSeg == c.Tbl.nSeg && a.Tbl.nSeg == 8 + PB_TARGETS + PB_AIMS);
+			for (k = 0; k < 200000; k ++) {
+				int nEvA, nEvB;
+				if ((Rnd () % 90) == 0) { int h = Rnd () & 1; a.SetFlipper (0, h); c.SetFlipper (0, h); }
+				if ((Rnd () % 90) == 0) { int h = Rnd () & 1; a.SetFlipper (1, h); c.SetFlipper (1, h); }
+				if (a.nPhase == PB_PHASE_READY) { int p = (int)(Rnd () % 1100); if ((Rnd () % 120) == 0) { a.Launch (p); c.Launch (p); } }
+				nEvA = a.Step (); nEvB = c.Step ();
+				if (nEvA != nEvB || PbHash (a) != PbHash (c) || a.nFlash != c.nFlash) bOk = 0;
+				a.nFlash = c.nFlash = 0;
+				if (a.nPhase == PB_PHASE_OVER) { a.Start (); c.Start (NULL, &Z); }
+			}
+			CHECK (bOk);
+		}
+
+		/* (5) 範囲外のビットは丸めて落とす。この盤に無い部品のビットも落ちる */
+		{
+			PinballShape S = D;
+			unsigned int dwValid = PB_UPPER ? ((1u << PB_OFF_BITS) - 1) : ((7u | (1u << 8)) | (7u << PB_OFF_TARGET0));
+
+			CHECK (PbOffValidMask () == dwValid && PbOffBumperBit (PB_BUMPERS - 1) == 8);
+			S.dwOff = 0xFFFFFFFFu; S.Clamp ();
+			CHECK (S.dwOff == dwValid);
+			S.dwOff = 0xFFF80000u | (1u << 8) | (1u << 15); S.Clamp ();
+			CHECK (S.dwOff == ((1u << 8) | (1u << 15)));
+			S.dwOff = dwSimple; S.Clamp ();
+			CHECK (S.dwOff == dwSimple);
+			{
+				PinballTable Tb (&S);
+				CHECK (Tb.BumperOff (PB_BUMPERS - 1) == 1 && Tb.BumperOff (0) == 0 && Tb.SegOff (-1) == 0 && Tb.SegOff (PB_TARGETS) == 1 && Tb.SegOff (PB_TARGETS + 1) == 1 && Tb.SegOff (0) == 0 && Tb.RampOff (0) == 1 && Tb.RampOff (1) == 1);
+				CHECK (Tb.TargetAll () == PB_TARGET_ALL);
+				CHECK (Tb.nSeg == 8 + PB_TARGETS + PB_AIMS);			/* 線分は作ったまま（番号が変わらない） */
+			}
+			/* サブゲーム情報の丸め */
+			{
+				TestInfo Info;
+				PinballInfoSetDefault (&Info);
+				CHECK (Info.dwPartsOff == 0);
+				Info.dwPartsOff = 0xFFF80000u | dwSimple;
+				PinballInfoClamp (&Info);
+				CHECK (Info.dwPartsOff == dwSimple);
+			}
+		}
+
+		/* (2) 使わないバンパーは球が素通りして、得点・印が出ない。印のビットの位置は変わらない（ほかのバンパーは今までどおり） */
+		for (b = 0; b < PB_SHAPE_BUMPERS; b ++) {
+			PinballShape B = D, S;											/* B＝比べる盤（落とす球の通り道にある狙い的・ターゲットは使わない） */
+			DropRes rOn, rOff;
+			int nIdx = (b == 8) ? PB_BUMPERS - 1 : b;						/* PinballTable の番号（盤が低い時は 8 が 3 番） */
+
+			B.dwOff = (3u << PB_OFF_AIM0) | (PB_TARGET_ALL << PB_OFF_TARGET0);
+			S = B; S.dwOff |= 1u << b;
+			rOn = DropBall (&B, anBx[b], anBy[b] - 28, 0, 400, 22, anBx[b], anBy[b]);
+			rOff = DropBall (&S, anBx[b], anBy[b] - 28, 0, 400, 22, anBx[b], anBy[b]);
+			CHECK ((rOn.nEv & PB_EV_BUMPER) && (rOn.nFlash & (1u << nIdx)));
+			CHECK (!(rOff.nFlash & (1u << nIdx)));							/* 使わないバンパーは光らない */
+			CHECK (rOff.nMinDist < 4 * PB_FP);								/* 球が中心まで素通りした */
+			CHECK (rOn.nMinDist > PB_BUMPER_R);								/* 使う時は弾かれて中心まで来ない */
+			CHECK (rOff.dwScore == 0 && !(rOff.nEv & PB_EV_BUMPER) && rOff.nFlash == 0);		/* 得点・出来事も出ない */
+			CHECK (rOn.dwScore == (unsigned int)PB_SCORE_BUMPER);
+		}
+		/* 印のビットの位置は変わらない：バンパー 0 を使わなくても、バンパー 1 を叩くと印はビット 1 */
+		{
+			PinballShape S = D;
+			DropRes r;
+			S.dwOff = 1u | (3u << PB_OFF_AIM0) | (PB_TARGET_ALL << PB_OFF_TARGET0);
+			r = DropBall (&S, anBx[1], anBy[1] - 28, 0, 400, 22, -1, 0);
+			CHECK (r.nFlash == (1u << 1) && r.dwScore == (unsigned int)PB_SCORE_BUMPER);
+		}
+
+		/* (3) 使わないターゲットは判定せず、倒れた扱いにしない。ボーナスは、使わないターゲットを除いた全部で判定する */
+		{
+			static const int anTx[6] = { 36, 74, 112, 36, 74, 112 };
+			static const int anTy[6] = { 354, 354, 354, 150, 150, 150 };
+
+			for (t = 0; t < PB_SHAPE_TARGETS; t ++) {
+				PinballShape B = D, S;										/* B＝比べる盤（球の通り道にあるバンパー・ランプは使わない） */
+				DropRes rOn, rOff;
+
+				B.dwOff = ((1u << PB_SHAPE_BUMPERS) - 1) | (3u << PB_OFF_RAMP0);
+				S = B; S.dwOff |= 1u << (PB_OFF_TARGET0 + t);
+				rOn = DropBall (&B, anTx[t], anTy[t] - 25, 0, 400, 25, -1, 0);
+				rOff = DropBall (&S, anTx[t], anTy[t] - 25, 0, 400, 25, -1, 0);
+				CHECK ((rOn.nEv & PB_EV_TARGET) && (rOn.nMask == (1u << t)) && (rOn.nFlash == (1u << (PB_BUMPERS + t))));
+				CHECK (!(rOff.nEv & PB_EV_TARGET) && rOff.nMask == 0 && rOff.nFlash == 0 && rOff.dwScore == 0);
+			}
+			/* 5 つを使わず、残り 1 つ（ターゲット 5）だけを倒すとボーナス。全部使う時は、1 つ倒してもボーナスは出ない */
+			{
+				PinballShape S = D;
+				DropRes rOn, rOff;
+
+				S.dwOff = 0x1Fu << PB_OFF_TARGET0;
+				CHECK (PinballTable (&S).TargetAll () == (1u << 5));
+				rOn = DropBall (&D, anTx[5], anTy[5] - 25, 0, 400, 25, -1, 0);
+				rOff = DropBall (&S, anTx[5], anTy[5] - 25, 0, 400, 25, -1, 0);
+				CHECK (!(rOn.nEv & PB_EV_BONUS) && rOn.dwScore == (unsigned int)PB_SCORE_TARGET && rOn.nMask == (1u << 5));
+				CHECK ((rOff.nEv & PB_EV_BONUS) && rOff.dwScore == (unsigned int)(PB_SCORE_TARGET + PB_SCORE_BONUS) && rOff.nMask == 0);		/* ボーナスで倒れた印は戻る */
+			}
+			/* 使うターゲットが 0 個ならボーナスは出ない（ランダム遊びを回しても、ボーナスも倒れた印も出ない） */
+			{
+				PinballShape S = D;
+				int nDr = 0;
+
+				S.dwOff = 0x3Fu << PB_OFF_TARGET0;
+				CHECK (PinballTable (&S).TargetAll () == 0);
+				g_nBonusEv = 0; g_dwFlashAll = 0;
+				for (k = 0; k < 10; k ++) RandomPlayShape (500 + k, 60000, &nDr, &S);
+				CHECK (g_nBonusEv == 0 && nDr > 0);
+				CHECK ((g_dwFlashAll & (PB_TARGET_ALL << PB_BUMPERS)) == 0);
+			}
+			/* 使わないターゲットがあっても、使うターゲットを全部倒せばボーナス（ターゲット 0〜2 を使わない盤で、3〜5 を順に倒す） */
+			{
+				PinballShape S = D;
+				PinballGame g;
+				int nBonus = 0;
+
+				S.dwOff = 7u << PB_OFF_TARGET0;
+				g.Start (NULL, &S);
+				g.nPhase = PB_PHASE_PLAY;
+				g.nX = PbX (50); g.nY = PbY (500); g.nVx = g.nVy = 0;
+				for (t = 3; t < 6; t ++) {
+					g.nX = PbX (anTx[t]); g.nY = PbY (anTy[t] - 25); g.nVx = 0; g.nVy = 400;
+					for (k = 0; k < 25; k ++) { if (g.Step () & PB_EV_BONUS) nBonus ++; }
+				}
+				CHECK (nBonus == 1 && (g.nTargetMask & PB_TARGET_ALL) == 0);
+			}
+		}
+
+		/* (4) 使わない狙い的は当たらない・使わないランプは入らない */
+		{
+			static const int anAx[2] = { 50, 108 };
+			static const int anRx[2] = { 50, 100 };
+			int a;
+
+			for (a = 0; a < 2; a ++) {
+				PinballShape S = D;
+				DropRes rOn, rOff;
+
+				S.dwOff = 1u << (PB_OFF_AIM0 + a);
+				rOn = DropBall (&D, anAx[a], 224 - 25, 0, 400, 25, -1, 0);
+				rOff = DropBall (&S, anAx[a], 224 - 25, 0, 400, 25, -1, 0);
+				CHECK ((rOn.nEv & PB_EV_TARGET) && (rOn.nMask == (1u << (PB_TARGETS + a))) && (rOn.nFlash == (1u << (PB_BUMPERS + PB_TARGETS + a))));
+				CHECK (!(rOff.nEv & PB_EV_TARGET) && rOff.nMask == 0 && rOff.nFlash == 0 && rOff.dwScore == 0);
+			}
+			for (a = 0; a < 2; a ++) {
+				PinballShape S = D;
+				DropRes rOn, rOff;
+
+				S.dwOff = 1u << (PB_OFF_RAMP0 + a);
+				rOn = DropBall (&D, anRx[a], 345, 0, -300, 20, -1, 0);
+				rOff = DropBall (&S, anRx[a], 345, 0, -300, 20, -1, 0);
+				CHECK ((rOn.nEv & PB_EV_RAMP) && rOn.nRampMax == PB_RAMP_STEPS && (rOn.nFlash == (1u << (PB_FLASH_RAMP0 + a))));
+				CHECK (!(rOff.nEv & PB_EV_RAMP) && rOff.nRampMax == 0 && rOff.nFlash == 0 && rOff.dwScore == 0);
+			}
+		}
+
+		/* (6) サブゲーム情報 ↔ 盤の形の往復・通信の尾・リプレイの往復で dwOff が保たれる */
+		{
+			TestInfo Info, Info2;
+			PinballShape S, S2, R;
+
+			PinballInfoSetDefault (&Info);
+			Info.dwPartsOff = dwSimple;
+			PinballInfoToShape (&Info, &S);
+			CHECK (S.dwOff == dwSimple && !PinballShapeIsDefault (S));		/* 既定と違う盤なので、通信で盤の形が付く */
+			PinballInfoSetDefault (&Info2);
+			CHECK (Info2.dwPartsOff == 0);
+			PinballInfoFromShape (&Info2, S);
+			CHECK (Info2.dwPartsOff == dwSimple);
+			PinballInfoToShape (&Info2, &S2);
+			CHECK (memcmp (&S, &S2, sizeof (S)) == 0);
+
+			/* 通信（CMDPARA_PINBALLSHAPE と同じ項目名の構造体。尾に足した dwOff まで運ぶ。古いサーバーの形の大きさなら 0） */
+			{
+				struct TestWire {
+					unsigned char byVersion, byArt;
+					unsigned short wGravity, wEWall, wEArch, wETarget, wEBumper, wEFlipper, wBumperKick, wFlipPower, wLaunchPct, wVMax;
+					unsigned short awBumperX[9], awBumperY[9], awTargetX1[6], awTargetX2[6], awTargetY[6];
+					unsigned short awAimX1[2], awAimX2[2], awAimY[2];
+					unsigned short awRampX1[2], awRampX2[2], awRampY[2], awRampOx[2], awRampOy[2];
+					short asRampVx[2], asRampVy[2];
+					unsigned int dwOff;
+				} W;
+				const unsigned int dwBase = 94, dwAim = 106, dwRamp = 134, dwFull = 138;		/* 版ごとの大きさ（TypedefCommon.h の static_assert と同じ） */
+
+				memset (&W, 0, sizeof (W));
+				S.aAimX1[1] = 100; S.aAimX2[1] = 120; S.aRampVx[0] = -77;
+				PinballShapeToWire (S, &W);
+				CHECK (W.dwOff == dwSimple);
+				R.SetDefault ();
+				PinballShapeFromWire (W, dwFull, dwAim, dwRamp, dwFull, &R);
+				R.Clamp ();
+				CHECK (memcmp (&S, &R, sizeof (S)) == 0 && R.dwOff == dwSimple);
+				R.SetDefault ();															/* ランプまでの大きさ（使わない部品を知らないサーバー）：ランプは読む・dwOff は 0 */
+				PinballShapeFromWire (W, dwRamp, dwAim, dwRamp, dwFull, &R);
+				CHECK (R.dwOff == 0 && R.aRampVx[0] == -77 && R.aAimX1[1] == 100);
+				R.SetDefault ();															/* 狙い的までの大きさ：ランプは既定のまま */
+				PinballShapeFromWire (W, dwAim, dwAim, dwRamp, dwFull, &R);
+				CHECK (R.dwOff == 0 && R.aRampVx[0] == D.aRampVx[0] && R.aAimX1[1] == 100);
+				R.SetDefault ();															/* 狙い的の前の大きさ：狙い的も既定のまま */
+				PinballShapeFromWire (W, dwBase, dwAim, dwRamp, dwFull, &R);
+				CHECK (R.dwOff == 0 && R.aAimX1[1] == D.aAimX1[1] && R.aBumperX[0] == S.aBumperX[0]);
+			}
+			/* リプレイ：別の列。往復する。記録に無い（0）なら全部使う。範囲外は丸める */
+			{
+				PinballReplayData E, F, G;
+				int an[PBR_OFF_INTS];
+
+				CHECK (PBR_OFF_INTS == 1);
+				E.Shape.dwOff = dwSimple;
+				E.OffToInts (an);
+				CHECK (an[0] == (int)dwSimple);
+				F.OffFromInts (an);
+				CHECK (F.Shape.dwOff == dwSimple);
+				an[0] = 0;
+				G.Shape.dwOff = 0;
+				G.OffFromInts (an);
+				CHECK (G.Shape.dwOff == 0);
+				an[0] = -1;
+				G.OffFromInts (an);
+				CHECK (G.Shape.dwOff == PbOffValidMask ());
+				/* 使わない部品のある盤で遊んだ記録は、同じ盤（dwOff つき）で再生すると同じ結果になる（Shape を保存して戻す） */
+				{
+					PinballReplayData Rec;
+					PinballReplayRec RR;
+					std::map<unsigned int, unsigned int> mapA;
+					PinballShape SS = D;
+
+					SS.dwOff = dwSimple;
+					SS.Clamp ();
+					LivePlay (31, NULL, &SS, &RR, &mapA, 60000);
+					CHECK (RR.aKey.size () > 0);
+				}
+			}
+		}
+
+		/* 「シンプルな台」でランダム遊びを回しても落ちず、普通に遊べる：ランプに入らない・使わない部品の印が出ない・救い（動かない球・はまり）が働かない・球が穴に落ちる */
+		{
+			PinballShape S = D;
+			int nDr = 0, nDrDef = 0;
+			const unsigned int dwOffFlash = (1u << 8) | (3u << (PB_BUMPERS + PB_TARGETS)) | (3u << PB_FLASH_RAMP0);		/* 使わない部品の印のビット */
+
+			S.dwOff = dwSimple;
+			g_nTrapEv = g_nStallEv = g_nBonusEv = g_nRampEv = g_nMaxBallSteps = 0; g_dwFlashAll = 0; g_dwEvAll = 0;
+			for (k = 0; k < 40; k ++) RandomPlayShape (9000 + k, 60000, &nDr, &S);
+			printf ("シンプルな台（dwOff=0x%X）：ランダム遊び 40 本 x 60000 ステップ：穴に落ちた %d 回・1 球の最長 %d ステップ（%d 秒）・ボーナス %d 回・ランプ %d 回・救い %d 回（うちはまり %d 回）\n",
+				dwSimple, nDr, g_nMaxBallSteps, g_nMaxBallSteps / PB_STEP_HZ, g_nBonusEv, g_nRampEv, g_nStallEv, g_nTrapEv);
+			CHECK (nDr >= 100);												/* 球は普通に穴へ落ちる（はまって動かないままにならない） */
+			CHECK (g_nRampEv == 0 && !(g_dwEvAll & PB_EV_RAMP));			/* ランプには入らない */
+			CHECK ((g_dwFlashAll & dwOffFlash) == 0);						/* 使わないバンパー・狙い的・ランプの印は出ない */
+			CHECK ((g_dwFlashAll & ((1u << PB_BUMPERS) - 1 - (1u << 8))) == ((1u << PB_BUMPERS) - 1 - (1u << 8)));		/* 使うバンパー 0〜7 は全部当たる */
+			CHECK (g_nTrapEv == 0);											/* はまり（小さな範囲から出られない）の救いが要らない（止まった球の救いは、フリッパーに乗せたままにした時に出る。既定の盤でも同じ） */
+			CHECK (g_nMaxBallSteps < 90 * PB_STEP_HZ);						/* 1 球は 90 秒以内に落ちる（無限ループしない） */
+			g_nTrapEv = g_nStallEv = 0; g_nMaxBallSteps = 0;
+			for (k = 0; k < 40; k ++) RandomPlayShape (9000 + k, 60000, &nDrDef, NULL);
+			printf ("  （対照）既定の盤：穴に落ちた %d 回・1 球の最長 %d ステップ（%d 秒）・救い %d 回（うちはまり %d 回）\n", nDrDef, g_nMaxBallSteps, g_nMaxBallSteps / PB_STEP_HZ, g_nStallEv, g_nTrapEv);
+			/* 同じ入力なら毎回同じ結果（サーバーとクライアントの先読みが合う） */
+			{
+				PinballGame a, c;
+				int bOk = 1;
+
+				s_dwRnd = 4242;
+				a.Start (NULL, &S); c.Start (NULL, &S);
+				for (k = 0; k < 100000; k ++) {
+					if ((Rnd () % 90) == 0) { int h = Rnd () & 1; a.SetFlipper (0, h); c.SetFlipper (0, h); }
+					if ((Rnd () % 90) == 0) { int h = Rnd () & 1; a.SetFlipper (1, h); c.SetFlipper (1, h); }
+					if (a.nPhase == PB_PHASE_READY && (Rnd () % 100) == 0) { int p = (int)(Rnd () % 1100); a.Launch (p); c.Launch (p); }
+					if (a.Step () != c.Step () || PbHash (a) != PbHash (c)) bOk = 0;
+					a.nFlash = c.nFlash = 0;
+					if (a.nPhase == PB_PHASE_OVER) { a.Start (NULL, &S); c.Start (NULL, &S); }
+				}
+				CHECK (bOk);
+			}
+		}
+
+		/* 管理者ウィンドウのすき間の警告：使わない部品は対象から外れる（重なっていても警告しない。ほかの部品の相手にもならない） */
+		{
+			PinballShape S = D;
+			PinballGapResult R;
+
+			S.aBumperX[0] = S.aBumperX[1]; S.aBumperY[0] = S.aBumperY[1];			/* バンパーを重ねる */
+			PinballGapCheck (S, &R);
+			CHECK (R.nBad >= 2 && R.abBumper[0] && R.abBumper[1]);
+			S.dwOff = 1u << 0;														/* 0 を使わない：どちらも警告しない */
+			PinballGapCheck (S, &R);
+			CHECK (R.nBad == 0 && !R.abBumper[0] && !R.abBumper[1]);
+			S = D;
+			S.aRampOx[0] = S.aBumperX[0]; S.aRampOy[0] = S.aBumperY[0];				/* ランプの出口をバンパーに重ねる */
+			S.dwOff = 1u << PB_OFF_RAMP0;											/* ランプ 0 を使わない：出口も警告しない */
+			PinballGapCheck (S, &R);
+			CHECK (!R.abRampOut[0] && R.nBad == 0);
+			S.dwOff = 1u << 0;														/* 出口と重なるバンパー 0 を使わない：出口は警告しない */
+			PinballGapCheck (S, &R);
+			CHECK (!R.abRampOut[0] && R.nBad == 0);
+			S = D;
+			S.dwOff = dwSimple;
+			PinballGapCheck (S, &R);
+			CHECK (R.nBad == 0);
 		}
 	}
 

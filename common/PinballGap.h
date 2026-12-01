@@ -12,6 +12,7 @@
  *   ・アーチ（盤の上の半円の壁）は壁として数える。はみ出している部品は狭い扱い
  *   ・ランプの出口：球が出てくる点なので、球（半径 PB_BALL_R）が壁・的・バンパーに重ならないこと
  *   ・ランプの入口は壁でも的でもない（通り抜ける入口）ので、検査しない
+ *   ・使わない部品（PinballShape::dwOff）は盤に無いものとして、検査の対象からも、ほかの部品の相手からも外す（警告も出ない）
  * 位置は設計座標（ドット）。中では固定小数点（PB_FP）で計算する。
  */
 
@@ -68,27 +69,33 @@ static inline void PinballGapCheck(const PinballShape &S, PinballGapResult *pR)
 {
 	/* 部品を並べた表：種類 0=バンパー 1=的（ターゲット・狙い的） 2=ランプの出口 */
 	struct Item { int nKind; int *pFlag; int x1, y1, x2, y2; };
+	/* 形の番号（バンパー 0〜8・ターゲット 0〜5・狙い的 0〜1・ランプ 0〜1）の部品が使わない指定か */
+	#define PBG_OFF(nBase, i)	(((S.dwOff >> ((nBase) + (i))) & 1u) != 0)
 	Item aItem[PB_SHAPE_BUMPERS + PB_SHAPE_TARGETS + PB_SHAPE_AIMS + PB_SHAPE_RAMPS];
 	int nItem = 0, i, j;
 	PinballTable T (&S);
 
 	memset (pR, 0, sizeof (*pR));
 	for (i = 0; i < PB_SHAPE_BUMPERS; i ++) {
+		if (PBG_OFF (PB_OFF_BUMPER0, i)) continue;
 		Item &a = aItem[nItem ++];
 		a.nKind = 0; a.pFlag = &pR->abBumper[i];
 		a.x1 = a.x2 = PbX (S.aBumperX[i]); a.y1 = a.y2 = PbY (S.aBumperY[i]);
 	}
 	for (i = 0; i < PB_SHAPE_TARGETS; i ++) {
+		if (PBG_OFF (PB_OFF_TARGET0, i)) continue;
 		Item &a = aItem[nItem ++];
 		a.nKind = 1; a.pFlag = &pR->abTarget[i];
 		a.x1 = PbX (S.aTargetX1[i]); a.x2 = PbX (S.aTargetX2[i]); a.y1 = a.y2 = PbY (S.aTargetY[i]);
 	}
 	for (i = 0; i < PB_SHAPE_AIMS; i ++) {
+		if (PBG_OFF (PB_OFF_AIM0, i)) continue;
 		Item &a = aItem[nItem ++];
 		a.nKind = 1; a.pFlag = &pR->abAim[i];
 		a.x1 = PbX (S.aAimX1[i]); a.x2 = PbX (S.aAimX2[i]); a.y1 = a.y2 = PbY (S.aAimY[i]);
 	}
 	for (i = 0; i < PB_SHAPE_RAMPS; i ++) {
+		if (PBG_OFF (PB_OFF_RAMP0, i)) continue;
 		Item &a = aItem[nItem ++];
 		a.nKind = 2; a.pFlag = &pR->abRampOut[i];
 		a.x1 = a.x2 = PbX (S.aRampOx[i]); a.y1 = a.y2 = PbY (S.aRampOy[i]);
@@ -106,6 +113,9 @@ static inline void PinballGapCheck(const PinballShape &S, PinballGapResult *pR)
 			int aW[4] = { W.x1, W.y1, W.x2, W.y2 };
 			long long nGap;
 
+			if (T.SegOff (W.nTarget)) {
+				continue;		/* 使わないターゲット・狙い的は、壁として数えない */
+			}
 			if (W.nTarget >= 0 && (T.aSeg[j].x1 == A.x1 && T.aSeg[j].x2 == A.x2 && T.aSeg[j].y1 == A.y1 && T.aSeg[j].y2 == A.y2) && A.nKind == 1) {
 				continue;		/* 自分（同じ位置の別の的とは、下の的どうしの検査で見る） */
 			}
@@ -167,4 +177,5 @@ static inline void PinballGapCheck(const PinballShape &S, PinballGapResult *pR)
 			pR->nBad ++;
 		}
 	}
+	#undef PBG_OFF
 }

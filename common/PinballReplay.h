@@ -28,6 +28,7 @@
 #define PBR_SHAPE_INTS		(10 + PB_SHAPE_BUMPERS * 2 + PB_SHAPE_TARGETS * 3)	/* Shape を並べた整数の数（狙い的を除く。ファイルの列の大きさを変えないため、狙い的は別の列 PBR_AIM_INTS） */
 #define PBR_AIM_INTS		(PB_SHAPE_AIMS * 3)	/* 狙い的の配置を並べた整数の数（物理の版 3 から。それ以前の記録には無い） */
 #define PBR_RAMP_INTS		(PB_SHAPE_RAMPS * 7)	/* ランプの配置（入口 x1・x2・y、出口 x・y、出口の速さ x・y）を並べた整数の数（物理の版 5 から。それ以前の記録には無い） */
+#define PBR_OFF_INTS		(1)			/* 使わない部品のビット（PinballShape::dwOff）を並べた整数の数。古い記録には列が無く 0＝全部使う（物理は dwOff=0 で変わらないので、物理の版は上げていない） */
 #define PBR_KEEP_MAX		(10)		/* 保存するリプレイの数（得点の高い順に 10 件。台全体で 1 つの枠） */
 #define PBR_CFG_INTS		(6)			/* Cfg を並べた整数の数 */
 
@@ -165,6 +166,16 @@ struct PinballReplayData {
 			Shape.aRampX1[i] = pn[n ++]; Shape.aRampX2[i] = pn[n ++]; Shape.aRampY[i] = pn[n ++];
 			Shape.aRampOx[i] = pn[n ++]; Shape.aRampOy[i] = pn[n ++]; Shape.aRampVx[i] = pn[n ++]; Shape.aRampVy[i] = pn[n ++];
 		}
+		Shape.Clamp ();
+	}
+	/* 使わない部品のビット（PBR_OFF_INTS 個）。記録に無い古いデータは 0（全部使う）で、そのまま 0 が入る */
+	void OffToInts(int *pn) const
+	{
+		pn[0] = (int)Shape.dwOff;
+	}
+	void OffFromInts(const int *pn)
+	{
+		Shape.dwOff = (unsigned int)pn[0];
 		Shape.Clamp ();
 	}
 	/* 今の物理の版で再生できるか */
