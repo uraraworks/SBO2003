@@ -3318,6 +3318,7 @@ maze speech no 0 12 -1 -1 -1 -1 -1 -1
 maze info default -5,-9 seat1=0,1 seat2=0,-10 parts=0,0,0 cpu=0 grp=0 name=[] cpuname=[CPU]
 maze info clamp 60,-60 seat1=60,-60 seat2=60,-60 cpu=3 nameEnd=1 cpunameEnd=1
 maze isTable ok=1 none=0 old=0 missing=0 bomb=0 empty=0 puzzle=0 questnpc-q=0 questnpc-k=0
+maze ghost table=2 none=0
 maze notTable talk seated=0 seats=0
 maze other cells seated=0 state=0
 maze sit seated=1 seats=1 got=1 kind=1 seat=1 idle=0 c0=1 c1=1

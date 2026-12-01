@@ -8764,7 +8764,11 @@ BOOL GetDungeonStatus(PCMDPARA_DGSTATUS pOut)
 typedef struct _MAZEVIEW {
 	BOOL					bUse;									/* 使っているか */
 	CMDPARA_MAZESTATE		St;										/* 最後に届いた状態 */
+	DWORD					dwWalkStart[2];							/* コマが歩き始めた時刻（timeGetTime。0=歩いていない） */
+	BYTE					byFromX[2], byFromY[2];					/* 歩く前のマス */
+	BYTE					byDir[2];								/* コマの向き（0=上 1=下 2=左 3=右。止まったあとも直前の進行方向のまま） */
 } MAZEVIEW;
+#define MAZE_WALK_MS		(250)									/* 1 マス歩く時間（ミリ秒） */
 static MAZEVIEW				s_aMazeView[MAZE_VIEW_MAX];
 /* 壁を置くカーソル（本人の操作状態。座るたびに MOVE・中央・横壁に戻す。キー処理が書き、描画が読む） */
 static int					s_nMazeMode = MAZEMODE_MOVE;
@@ -8806,8 +8810,33 @@ void RecvDataProcMAZESTATE(PBYTE pData, DWORD dwDataSize)
 			s_nMazeCurX = s_nMazeCurY = 2;
 			s_nMazeCurOrient = MAZE_H;
 		}
-		memcpy (&s_aMazeView[nFind].St, pData, sizeof (CMDPARA_MAZESTATE));
-		s_aMazeView[nFind].bUse = TRUE;
+		{
+			MAZEVIEW *pView = &s_aMazeView[nFind];
+			BOOL bOld = (pView->bUse && (pView->St.dwNpc == pPara->dwNpc)) ? TRUE : FALSE;
+			int p;
+
+			for (p = 0; p < 2; p ++) {
+				int nDx = (int)pPara->byPosX[p] - (int)pView->St.byPosX[p];
+				int nDy = (int)pPara->byPosY[p] - (int)pView->St.byPosY[p];
+				int nDist = abs (nDx) + abs (nDy);
+
+				/* 歩くのは、同じ台・同じ参加者で、壁が減らず（勝敗のリセットでない）、1〜2 マス動いた時だけ。
+				   再送（位置が同じ）・壁を置いただけ・席の入れ替わり・リセットは歩かず、向きも初期に戻す */
+				if (bOld && (nDist >= 1) && (nDist <= 2) && (pPara->byPosX[p] < MAZE_SIZE) && (pPara->byPosY[p] < MAZE_SIZE) &&
+					(pPara->byWallCount >= pView->St.byWallCount) && !(pView->St.byState & MAZESTATE_WIN) &&
+					(pPara->dwChar[p] == pView->St.dwChar[p])) {
+					pView->byFromX[p] = pView->St.byPosX[p];
+					pView->byFromY[p] = pView->St.byPosY[p];
+					pView->byDir[p] = (abs (nDy) >= abs (nDx)) ? (BYTE)((nDy < 0) ? 0 : 1) : (BYTE)((nDx < 0) ? 2 : 3);
+					pView->dwWalkStart[p] = timeGetTime ();
+				} else if (!bOld || (nDist != 0)) {
+					pView->dwWalkStart[p] = 0;
+					pView->byDir[p] = (BYTE)p;
+				}
+			}
+			memcpy (&pView->St, pData, sizeof (CMDPARA_MAZESTATE));
+			pView->bUse = TRUE;
+		}
 		break;
 	default:
 		return;
@@ -8856,6 +8885,36 @@ BOOL GetMazeState(int nIdx, PCMDPARA_MAZESTATE pOut)
 		return FALSE;
 	}
 	*pOut = s_aMazeView[nIdx].St;
+	return TRUE;
+}
+
+/* コマ p の歩き。向き（0=上 1=下 2=左 3=右）は常に返す。歩いている間だけ TRUE を返し、
+   盤の座標 48 ドット単位の「今の位置 - 行き先のマス」のずれ（ドット）と、歩行アニメのコマ（0/1）も返す */
+BOOL GetMazePieceWalk(int nIdx, int nPlayer, int *pnOfsX, int *pnOfsY, int *pnDir, int *pnAnime)
+{
+	MAZEVIEW *pView;
+	DWORD dwEl;
+	int nRest;
+
+	*pnOfsX = *pnOfsY = *pnAnime = 0;
+	*pnDir = nPlayer;
+	if ((nIdx < 0) || (nIdx >= MAZE_VIEW_MAX) || (nPlayer < 0) || (nPlayer > 1) || !s_aMazeView[nIdx].bUse) {
+		return FALSE;
+	}
+	pView = &s_aMazeView[nIdx];
+	*pnDir = pView->byDir[nPlayer];
+	if (pView->dwWalkStart[nPlayer] == 0) {
+		return FALSE;
+	}
+	dwEl = timeGetTime () - pView->dwWalkStart[nPlayer];
+	if (dwEl >= MAZE_WALK_MS) {
+		pView->dwWalkStart[nPlayer] = 0;
+		return FALSE;
+	}
+	nRest = (int)(MAZE_WALK_MS - dwEl);
+	*pnOfsX = ((int)pView->byFromX[nPlayer] - (int)pView->St.byPosX[nPlayer]) * MAZE_PITCH_DOT * nRest / MAZE_WALK_MS;
+	*pnOfsY = ((int)pView->byFromY[nPlayer] - (int)pView->St.byPosY[nPlayer]) * MAZE_PITCH_DOT * nRest / MAZE_WALK_MS;
+	*pnAnime = (int)((dwEl / (MAZE_WALK_MS / 2)) % 2);
 	return TRUE;
 }
 
