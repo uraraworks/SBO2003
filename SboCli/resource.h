@@ -666,6 +666,17 @@
 #define IDC_PBB_HELP                       1637
 #define IDC_PBB_STATUS                     1638
 #define IDC_PBB_WARN                       1639
+#define IDC_JJ_ROLEINFO                    1640
+#define IDC_JJ_ROLELIST                    1641
+#define IDC_JJ_ROLEADD                     1642
+#define IDC_JJ_ROLEDEL                     1643
+#define IDC_JJ_ROLESET                     1644
+#define IDC_JJ_ROLENAME                    1645
+#define IDC_JJ_ROLEPT                      1646
+#define IDC_JJ_ROLET1                      1647
+#define IDC_JJ_ROLET2                      1648
+#define IDC_JJ_ROLET3                      1649
+#define IDC_JJ_ROLEMELD                    1650
 
 // Next default values for new objects
 // 
@@ -673,7 +684,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        262
 #define _APS_NEXT_COMMAND_VALUE         40038
-#define _APS_NEXT_CONTROL_VALUE         1640
+#define _APS_NEXT_CONTROL_VALUE         1651
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

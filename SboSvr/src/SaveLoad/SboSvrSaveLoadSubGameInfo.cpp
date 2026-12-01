@@ -184,10 +184,12 @@ static const char *s_aszNameJANJAN[] = {
 	"wTicketItemID",	/* チケットのアイテム番号 */
 	"byTicketNum",		/* チケットの必要枚数 */
 	"wWaitSec",			/* 参加募集の待ち時間（秒） */
+	"byRoleCount",		/* 役表の行の数 */
+	"aRole",			/* 役表（JANJANROLE × JANJAN_ROLE_MAX の生のバイト列。古い保存には無い＝役表なし） */
 	"z"
 };
 
-/* SBOじゃんの台の列の型（0=1バイト・1=WORD）と構造体内の位置。s_aszNameJANJAN と同じ並び */
+/* SBOじゃんの台の列の型（0=1バイト・1=WORD・3=生のバイト列（aRole の大きさ））と構造体内の位置。s_aszNameJANJAN と同じ並び */
 typedef struct _JANJANCOL {
 	int			nKind;
 	size_t		nOffset;
@@ -197,7 +199,14 @@ static const JANJANCOL s_aJanjanCol[] = {
 	{ 1, offsetof (SUBGAME_JANJANINFO, wTicketItemID) },
 	{ 0, offsetof (SUBGAME_JANJANINFO, byTicketNum) },
 	{ 1, offsetof (SUBGAME_JANJANINFO, wWaitSec) },
+	{ 0, offsetof (SUBGAME_JANJANINFO, byRoleCount) },
+	{ 3, offsetof (SUBGAME_JANJANINFO, aRole) },
 };
+/* SBOじゃんの台の列 i の大きさ(バイト) */
+static DWORD JanjanColSize (int i)
+{
+	return (s_aJanjanCol[i].nKind == 1) ? sizeof (WORD) : (s_aJanjanCol[i].nKind == 3) ? (DWORD)sizeof (((SUBGAME_JANJANINFO *)0)->aRole) : sizeof (BYTE);
+}
 
 /* ラベル名テーブル(迷路対戦の台)。並びは s_aMazeTableCol と同じ */
 static const char *s_aszNameMAZETABLE[] = {
@@ -2793,7 +2802,7 @@ static PBYTE GetInfoJanjan(PSUBGAME_JANJANINFO pInfo, PDWORD pdwSize)
 	dwDataSize = 0;
 	for (i = 0; s_aszNameJANJAN[i][0] != 'z'; i ++) {
 		dwHeaderSize += (strlen (s_aszNameJANJAN[i]) + 1) + sizeof (DWORD);
-		dwDataSize += (s_aJanjanCol[i].nKind == 1) ? sizeof (WORD) : sizeof (BYTE);
+		dwDataSize += JanjanColSize (i);
 		dwColumnCount ++;
 	}
 
@@ -2810,10 +2819,10 @@ static PBYTE GetInfoJanjan(PSUBGAME_JANJANINFO pInfo, PDWORD pdwSize)
 		dwOffset += (strlen (s_aszNameJANJAN[i]) + 1);
 		CopyMemory (&pData[dwOffset], &dwDataOffset, sizeof (dwDataOffset));
 		dwOffset += sizeof (dwDataOffset);
-		dwDataOffset += (s_aJanjanCol[i].nKind == 1) ? sizeof (WORD) : sizeof (BYTE);
+		dwDataOffset += JanjanColSize (i);
 	}
 	for (i = 0; i < dwColumnCount; i ++) {
-		dwSize = (s_aJanjanCol[i].nKind == 1) ? sizeof (WORD) : sizeof (BYTE);
+		dwSize = JanjanColSize (i);
 		CopyMemory (&pData[dwOffset], (const BYTE *)pInfo + s_aJanjanCol[i].nOffset, dwSize);
 		dwOffset += dwSize;
 	}
@@ -2863,7 +2872,7 @@ static PBYTE PetInfoJanjan(PBYTE pData, PDWORD pdwSize)
 		if (nCol < 0) {
 			continue;
 		}
-		dwSize = (s_aJanjanCol[nCol].nKind == 1) ? sizeof (WORD) : sizeof (BYTE);
+		dwSize = JanjanColSize (nCol);
 		CopyMemory ((BYTE *)pInfo + s_aJanjanCol[nCol].nOffset, &pData[dwPos], dwSize);
 		if (dwPos + dwSize > dwEnd) {
 			dwEnd = dwPos + dwSize;

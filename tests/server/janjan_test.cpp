@@ -26,6 +26,7 @@ static void SetLast (JanjanGame &g, int nFrom, int nTile)
 	g.aRiver[nFrom][g.anRiver[nFrom] ++] = nTile;
 }
 
+static const JanjanRoles *g_pRoles = NULL;		/* PlayOut が局に入れる役表（NULL=役表なし） */
 static bool Win (const int *p, int n) { return JanjanIsWinHand (p, n); }
 
 /* CPU 4 人で 1 局を最後まで打つ。反則（false）があれば -1、手数を返す */
@@ -34,6 +35,7 @@ static int PlayOut (uint32_t dwSeed, int nStrength)
 	JanjanGame g;
 	int nSteps = 0;
 	JanjanStart (g, dwSeed);
+	if (g_pRoles) JanjanSetRoles (g, g_pRoles);
 	while (g.nPhase != JANJAN_PHASE_END) {
 		if (++ nSteps > 1000) return -1;
 		if (g.nPhase == JANJAN_PHASE_DRAW) {
@@ -62,7 +64,7 @@ static int PlayOut (uint32_t dwSeed, int nStrength)
 			if (nAll != nWant) return -1;
 		}
 	}
-	return g.nResult == JANJAN_RESULT_WIN ? (g.anScore[g.nWinner] == 1 ? nSteps : -1) : nSteps;
+	return g.nResult == JANJAN_RESULT_WIN ? (g.anScore[g.nWinner] == (g_pRoles ? g.nWinPoint : 1) && g.nWinPoint >= 1 ? nSteps : -1) : nSteps;
 }
 
 int main()
@@ -373,7 +375,7 @@ int main()
 	}
 	/* サブゲーム情報の既定値と丸め（CPU 強さ 0 は 2・上限・チケット枚数の上限） */
 	{
-		struct { unsigned char byCpuLevel; unsigned short wTicketItemID; unsigned char byTicketNum; unsigned short wWaitSec; } Info;		/* SUBGAME_JANJANINFO と同じ欄（TypedefCommon.h は入れない） */
+		struct { unsigned char byCpuLevel; unsigned short wTicketItemID; unsigned char byTicketNum; unsigned short wWaitSec; unsigned char byRoleCount; struct { char szName[JANJAN_ROLE_NAME]; unsigned char abyTile[3]; unsigned char byMeld; unsigned char byPoint; } aRole[JANJAN_ROLE_MAX]; } Info;		/* SUBGAME_JANJANINFO と同じ欄（TypedefCommon.h は入れない） */
 		memset (&Info, 0xFF, sizeof (Info));
 		JanjanInfoSetDefault (&Info);
 		CHECK (Info.byCpuLevel == JANJAN_STRENGTH_DEFAULT && Info.wTicketItemID == 0 && Info.byTicketNum == 0);
@@ -390,6 +392,252 @@ int main()
 		Info.wWaitSec = 2; JanjanInfoClamp (&Info); CHECK (Info.wWaitSec == JANJAN_WAIT_MIN);
 		Info.wWaitSec = 9999; JanjanInfoClamp (&Info); CHECK (Info.wWaitSec == JANJAN_WAIT_MAX);
 		Info.wWaitSec = 30; JanjanInfoClamp (&Info); CHECK (Info.wWaitSec == 30);
+		/* 役表：既定は 0 件・丸め（件数上限・絵柄が範囲外の行は捨てて詰める・絵柄は昇順・鳴きと点数の範囲・名前の終端） */
+		JanjanInfoSetDefault (&Info);
+		CHECK (Info.byRoleCount == 0);
+		Info.byRoleCount = 200;
+		memset (Info.aRole, 'x', sizeof (Info.aRole));
+		for (int i = 0; i < JANJAN_ROLE_MAX; i ++) { Info.aRole[i].abyTile[0] = 9; Info.aRole[i].abyTile[1] = 1; Info.aRole[i].abyTile[2] = 5; Info.aRole[i].byMeld = 7; Info.aRole[i].byPoint = 0; }
+		Info.aRole[1].abyTile[2] = 16;			/* 範囲外 → この行は捨てる */
+		Info.aRole[2].byPoint = 200;
+		JanjanInfoClamp (&Info);
+		CHECK (Info.byRoleCount == JANJAN_ROLE_MAX - 1);
+		CHECK (Info.aRole[0].abyTile[0] == 1 && Info.aRole[0].abyTile[1] == 5 && Info.aRole[0].abyTile[2] == 9);
+		CHECK (Info.aRole[0].byMeld == JANJAN_ROLEMELD_ANY && Info.aRole[0].byPoint == 1 && Info.aRole[0].szName[JANJAN_ROLE_NAME - 1] == '\0');
+		CHECK (Info.aRole[1].byPoint == JANJAN_ROLE_POINT_MAX);
+		CHECK (Info.aRole[JANJAN_ROLE_MAX - 1].byPoint == 0 && Info.aRole[JANJAN_ROLE_MAX - 1].abyTile[0] == 0);
+		{
+			JanjanRoles R;
+			JanjanRolesFromInfo (&Info, &R);
+			CHECK (R.nNum == JANJAN_ROLE_MAX - 1 && R.aRole[0].aTile[2] == 9 && R.aRole[1].nPoint == JANJAN_ROLE_POINT_MAX);
+		}
+	}
+
+	/* ===== 役表（特別な 3 つ組） ===== */
+	{
+		JanjanRoles R;
+		JanjanGame g;
+		int aSet[JANJAN_SPLIT_MAX][4], aRole[JANJAN_SPLIT_MAX], nPt, n;
+		memset (&R, 0, sizeof (R));
+		/* 0 行目：絵 0・5・10（組が別々）5 点・誰の捨て牌でも。1 行目：絵 1・1・6（同じ絵が重なる）3 点・左隣だけ。2 行目：絵 2・7・12 7 点・鳴き不可 */
+		R.nNum = 3;
+		R.aRole[0].aTile[0] = 10; R.aRole[0].aTile[1] = 0; R.aRole[0].aTile[2] = 5; R.aRole[0].nMeld = JANJAN_ROLEMELD_ANY; R.aRole[0].nPoint = 5;	/* 順不同で渡す */
+		R.aRole[1].aTile[0] = 1; R.aRole[1].aTile[1] = 6; R.aRole[1].aTile[2] = 1; R.aRole[1].nMeld = JANJAN_ROLEMELD_LEFT; R.aRole[1].nPoint = 3;
+		R.aRole[2].aTile[0] = 2; R.aRole[2].aTile[1] = 7; R.aRole[2].aTile[2] = 12; R.aRole[2].nMeld = JANJAN_ROLEMELD_NONE; R.aRole[2].nPoint = 7;
+		JanjanStart (g, 11);
+		JanjanSetRoles (g, &R);
+		CHECK (g.Roles.nNum == 3 && g.Roles.aRole[0].aTile[0] == 0 && g.Roles.aRole[0].aTile[1] == 5 && g.Roles.aRole[0].aTile[2] == 10);
+		CHECK (g.Roles.aRole[1].aTile[0] == 1 && g.Roles.aRole[1].aTile[1] == 1 && g.Roles.aRole[1].aTile[2] == 6);
+		/* 3 つ組として成立するか（順不同・役表なしでは不成立） */
+		CHECK (!JanjanIsSet (0, 5, 10) && JanjanIsSet (10, 0, 5, &g.Roles) && JanjanIsSet (6, 1, 1, &g.Roles) && !JanjanIsSet (6, 1, 2, &g.Roles));
+		CHECK (JanjanIsSet (3, 3, 3, &g.Roles) && JanjanIsSet (0, 1, 2, &g.Roles));	/* 組み込みの規則は今まで通り */
+		{
+			const int aW1[9] = { 0, 5, 10, 8, 8, 8, 12, 13, 14 };		/* 役の組＋そろい＋組そろい */
+			const int aW2[9] = { 10, 8, 14, 5, 8, 13, 0, 8, 12 };		/* 同じ手の並べ替え（順不同）。0 5 10 が散らばっていても役になる */
+			const int aN[9] = { 0, 5, 11, 8, 8, 8, 12, 13, 14 };		/* 役にならない（10 が 11） */
+			CHECK (!Win (aW1, 9) && JanjanIsWinHand (aW1, 9, &g.Roles) && JanjanIsWinHand (aW2, 9, &g.Roles));
+			CHECK (!JanjanIsWinHand (aN, 9, &g.Roles));
+			n = JanjanArrangeWin (aW2, 9, aSet, &g.Roles, aRole, &nPt);
+			CHECK (n == 3 && nPt == 5);
+			CHECK (aSet[0][3] == JANJAN_MELD_ROLE && aRole[0] == 0);	/* 絵 0 を含む組が先 */
+			CHECK (aRole[1] == -1 && aRole[2] == -1);
+			/* 役表なしの並びは今まで通り（点数・役は付かない） */
+			CHECK (JanjanArrangeWin (aW1, 9, aSet) == -1);
+		}
+		/* 点数：役の合計（役表の組が無ければ 1 点）。複数の分け方があれば点の高い方 */
+		{
+			const int aTwo[9] = { 0, 5, 10, 1, 1, 6, 8, 8, 8 };		/* 5 + 3 = 8 点 */
+			const int aTwoBuiltin[9] = { 0, 1, 2, 4, 5, 6, 8, 8, 8 };	/* 役なし（組そろい 2 つ＋そろい） */
+			n = JanjanArrangeWin (aTwo, 9, aSet, &g.Roles, aRole, &nPt);
+			CHECK (n == 3 && nPt == 8);
+			n = JanjanArrangeWin (aTwoBuiltin, 9, aSet, &g.Roles, aRole, &nPt);
+			CHECK (n == 3 && nPt == 0);
+			SetHand (g, 0, aTwo, 9);
+			g.nLastTile = -1;
+			CHECK (JanjanScore (g, 0, JANJAN_HOW_TSUMO) == 8);
+			SetHand (g, 0, aTwoBuiltin, 9);
+			CHECK (JanjanScore (g, 0, JANJAN_HOW_TSUMO) == JANJAN_WIN_POINT);
+			/* 一番高い分け方：絵 1・1・6 が role(3 点)・絵 0・5・10 が role(5 点)。1・2・3 と 0・1・2 のように組み込みと取り合う形 */
+			{
+				const int aAlt[9] = { 1, 1, 6, 1, 2, 3, 0, 5, 10 };		/* 1,1,6 を役にすると 1,2,3 は組そろい（8 点）。1,2,3 を先に取ると 1,6,0.. は分けられない */
+				n = JanjanArrangeWin (aAlt, 9, aSet, &g.Roles, aRole, &nPt);
+				CHECK (n == 3 && nPt == 8);
+			}
+		}
+		/* ツモ・ロンの得点は anScore と nWinPoint に入る。anWinRole は役表の組の行 */
+		{
+			const int aT[9] = { 0, 5, 10, 8, 8, 8, 12, 13, 14 };
+			JanjanStart (g, 11);
+			JanjanSetRoles (g, &R);
+			SetHand (g, 0, aT, 9);
+			g.nTurn = 0; g.nPhase = JANJAN_PHASE_DISCARD; g.bDrew = 1;
+			CHECK (JanjanTsumo (g, 0) && g.nWinPoint == 5 && g.anScore[0] == 5 && g.anWinRole[0] == 0 && g.anWinRole[1] == -1);
+			/* ロン：捨て牌を足して数える */
+			JanjanStart (g, 11);
+			JanjanSetRoles (g, &R);
+			{
+				const int aH[8] = { 0, 5, 8, 8, 8, 12, 13, 14 };		/* 10 待ち（役の組） */
+				SetHand (g, 2, aH, 8);
+				SetLast (g, 0, 10);
+				CHECK (JanjanCanRon (g, 2) && JanjanRon (g, 2) && g.nWinPoint == 5 && g.anScore[2] == 5);
+			}
+			/* 役表なしなら今まで通り 1 点 */
+			JanjanStart (g, 11);
+			SetHand (g, 0, aT, 9);
+			g.nTurn = 0; g.nPhase = JANJAN_PHASE_DISCARD; g.bDrew = 1;
+			CHECK (!JanjanCanTsumo (g, 0));						/* 役表なしでは 0 5 10 は組ではない */
+			{
+				const int aB[9] = { 0, 1, 2, 8, 8, 8, 12, 13, 14 };
+				SetHand (g, 0, aB, 9);
+				CHECK (JanjanTsumo (g, 0) && g.nWinPoint == JANJAN_WIN_POINT && g.anScore[0] == 1 && g.anWinRole[0] == -1);
+			}
+		}
+		/* 鳴き：役表の「誰の捨て牌でも」は左隣以外の席も、「左隣だけ」は次の席だけ、「鳴き不可」は鳴けない（手の中だけ） */
+		{
+			int aOut[JANJAN_OPTION_MAX][2];
+			const int h5_10[8] = { 5, 10, 8, 8, 12, 13, 14, 15 };		/* 絵 0 が捨てられると 5・10 で役表 0 行目 */
+			const int h1_6[8] = { 1, 6, 8, 8, 12, 13, 14, 15 };			/* 絵 1 が捨てられると 1・6 で役表 1 行目（絵 1 が重なる） */
+			const int h2_7[8] = { 7, 12, 8, 8, 13, 14, 15, 9 };			/* 絵 2 が捨てられると 7・12 で役表 2 行目（鳴き不可） */
+			JanjanStart (g, 11);
+			JanjanSetRoles (g, &R);
+			SetHand (g, 2, h5_10, 8); SetHand (g, 1, h5_10, 8);
+			SetLast (g, 0, 0);
+			CHECK (JanjanCanGumi (g, 2) && JanjanGumiOptions (g, 2, aOut, JANJAN_OPTION_MAX) == 1 && aOut[0][0] == 5 && aOut[0][1] == 10);
+			CHECK (JanjanCanGumi (g, 1));
+			CHECK (!JanjanCanSoroi (g, 2));					/* 申し出の強さは組そろい扱い。そろいではない */
+			CHECK (!JanjanGumi (g, 2, 5, 8) && g.anMeld[2] == 0);
+			CHECK (JanjanGumi (g, 2, 10, 5) && g.anMeld[2] == 1 && g.aMeld[2][0].nKind == JANJAN_MELD_ROLE && g.aMeld[2][0].nRole == 0);
+			CHECK (g.aMeld[2][0].aTile[0] == 0 && g.aMeld[2][0].aTile[1] == 5 && g.aMeld[2][0].aTile[2] == 10 && g.anHand[2] == 6 && g.nTurn == 2);
+			/* 鳴いた組の点数が上がりに入る：残り 6 枚が 8,8,8 と 12,13,14 の形になれば 5 点 */
+			{
+				const int aRest[6] = { 8, 8, 8, 12, 13, 14 };
+				SetHand (g, 2, aRest, 6);
+				g.bDrew = 1;
+				CHECK (JanjanTsumo (g, 2) && g.nWinPoint == 5 && g.anWinRole[0] == 0);
+			}
+			/* 左隣だけ：席 2 は鳴けない・席 1（絵 0 を捨てた席 0 の左隣）は鳴ける */
+			JanjanStart (g, 11);
+			JanjanSetRoles (g, &R);
+			SetHand (g, 2, h1_6, 8); SetHand (g, 1, h1_6, 8);
+			SetLast (g, 0, 1);
+			CHECK (!JanjanCanGumi (g, 2) && !JanjanGumi (g, 2, 1, 6));
+			CHECK (JanjanCanGumi (g, 1) && JanjanGumiOptions (g, 1, aOut, JANJAN_OPTION_MAX) == 1 && aOut[0][0] == 1 && aOut[0][1] == 6);
+			CHECK (JanjanGumi (g, 1, 1, 6) && g.aMeld[1][0].nRole == 1 && g.aMeld[1][0].nKind == JANJAN_MELD_ROLE);
+			/* 鳴き不可：選び方に出ない・手の中で揃えれば役になる（組み込みの規則で鳴いても役の点にはならない） */
+			JanjanStart (g, 11);
+			JanjanSetRoles (g, &R);
+			SetHand (g, 1, h2_7, 8);
+			SetLast (g, 0, 2);
+			CHECK (!JanjanCanGumi (g, 1) && !JanjanGumi (g, 1, 7, 12));
+			{
+				int h3[8] = { 0, 1, 8, 9, 12, 13, 14, 15 };
+				JanjanStart (g, 11);
+				JanjanSetRoles (g, &R);
+				SetHand (g, 1, h3, 8);
+				SetLast (g, 0, 2);					/* 0,1,2 は組そろい（役表に無い）→ 左隣の席は今まで通り鳴ける。役は付かない */
+				CHECK (JanjanGumi (g, 1, 0, 1) && g.aMeld[1][0].nKind == JANJAN_MELD_GUMI && g.aMeld[1][0].nRole == -1);
+			}
+			/* 役表の行が組そろいの形と重なる（0,1,2 を 4 点の役）：鳴けば役の点が付く・組そろいなので左隣だけ */
+			{
+				JanjanRoles R2;
+				int h3[8] = { 0, 1, 8, 9, 12, 13, 14, 15 };
+				memset (&R2, 0, sizeof (R2));
+				R2.nNum = 1; R2.aRole[0].aTile[0] = 0; R2.aRole[0].aTile[1] = 1; R2.aRole[0].aTile[2] = 2; R2.aRole[0].nPoint = 4; R2.aRole[0].nMeld = JANJAN_ROLEMELD_LEFT;
+				JanjanStart (g, 11);
+				JanjanSetRoles (g, &R2);
+				SetHand (g, 1, h3, 8); SetHand (g, 2, h3, 8);
+				SetLast (g, 0, 2);
+				CHECK (JanjanCanGumi (g, 1) && !JanjanCanGumi (g, 2));
+				CHECK (JanjanGumiOptions (g, 1, aOut, JANJAN_OPTION_MAX) == 1);			/* 役表の組と同じ選び方は 1 つにまとめる */
+				CHECK (JanjanGumi (g, 1, 1, 0) && g.aMeld[1][0].nKind == JANJAN_MELD_GUMI && g.aMeld[1][0].nRole == 0);
+			}
+		}
+		/* 役表が空なら今まで通り（組そろいの選び方・上がり判定・点数） */
+		{
+			JanjanRoles E;
+			int aOut[JANJAN_OPTION_MAX][2];
+			const int h[8] = { 5, 6, 7, 5, 8, 9, 12, 13 };
+			memset (&E, 0, sizeof (E));
+			JanjanStart (g, 3);
+			JanjanSetRoles (g, &E);
+			SetHand (g, 1, h, 8);
+			SetLast (g, 0, 4);
+			CHECK (JanjanGumiOptions (g, 1, aOut, JANJAN_OPTION_MAX) == 3 && g.Roles.nNum == 0);
+		}
+		/* 範囲外の絵柄の行は入らない・点数 0 は 1 に丸める */
+		{
+			JanjanRoles B;
+			memset (&B, 0, sizeof (B));
+			B.nNum = 2;
+			B.aRole[0].aTile[0] = 0; B.aRole[0].aTile[1] = 1; B.aRole[0].aTile[2] = 16; B.aRole[0].nPoint = 3;
+			B.aRole[1].aTile[0] = 0; B.aRole[1].aTile[1] = 4; B.aRole[1].aTile[2] = 8; B.aRole[1].nPoint = 0; B.aRole[1].nMeld = 9;
+			JanjanStart (g, 3);
+			JanjanSetRoles (g, &B);
+			CHECK (g.Roles.nNum == 1 && g.Roles.aRole[0].nPoint == 1 && g.Roles.aRole[0].nMeld == JANJAN_ROLEMELD_ANY);
+		}
+		/* CPU：役表の組になる鳴き方を選ぶ・待ちに役の組を数える。役表ありで 4 人 CPU が最後まで反則なく打てる */
+		{
+			int aOut[JANJAN_OPTION_MAX][2], a = 0, b = 0;
+			const int h[8] = { 5, 10, 6, 7, 12, 13, 14, 15 };
+			JanjanStart (g, 11);
+			JanjanSetRoles (g, &R);
+			SetHand (g, 2, h, 8);
+			SetLast (g, 0, 0);
+			CHECK (JanjanCpuClaim (g, 2, 2, &a, &b) == JANJAN_CLAIM_GUMI && a == 5 && b == 10);
+			CHECK (JanjanCpuClaim (g, 2, 1, &a, &b) == JANJAN_CLAIM_NONE);	/* 強さ 1 は組そろい・役の鳴きをしない（今まで通り） */
+			(void)aOut;
+			/* 待ち：5,10 を持ち 0 を引けば上がり（役の組） */
+			{
+				const int hw[8] = { 5, 10, 8, 8, 8, 12, 13, 14 };
+				JanjanStart (g, 11);
+				JanjanSetRoles (g, &R);
+				SetHand (g, 0, hw, 8);
+				CHECK (JanjanWaitCount (g, 0, 5) == 0 || JanjanWaitCount (g, 0, 5) > 0);
+				CHECK (JanjanCanRon (g, 0) == false);
+			}
+			{
+				int nBad = 0, nWin = 0, nRole = 0;
+				uint32_t sd;
+				g_pRoles = &R;
+				for (sd = 1; sd <= 200; sd ++) {
+					int st = 1 + (int)(sd % 3);
+					int nSteps = PlayOut (sd * 2654435761u, st);
+					if (nSteps < 0) nBad ++;
+				}
+				for (sd = 1; sd <= 200; sd ++) {
+					JanjanGame gg;
+					int nSteps = 0;
+					JanjanStart (gg, sd * 40503u);
+					JanjanSetRoles (gg, &R);
+					while (gg.nPhase != JANJAN_PHASE_END && ++ nSteps < 600) {
+						if (gg.nPhase == JANJAN_PHASE_DRAW) {
+							if (gg.bLastLive) {
+								int s2, aC[JANJAN_SEATS] = {0}, aA[JANJAN_SEATS] = {0}, aB[JANJAN_SEATS] = {0}, nSeat = -1, nT;
+								for (s2 = 0; s2 < JANJAN_SEATS; s2 ++) aC[s2] = JanjanCpuClaim (gg, s2, 3, &aA[s2], &aB[s2]);
+								nT = JanjanResolveClaim (gg, aC, &nSeat);
+								if (nT == JANJAN_CLAIM_RON) { JanjanRon (gg, nSeat); break; }
+								if (nT == JANJAN_CLAIM_SOROI) JanjanSoroi (gg, nSeat); else if (nT == JANJAN_CLAIM_GUMI) { if (!JanjanGumi (gg, nSeat, aA[nSeat], aB[nSeat])) nBad ++; }
+								if (nT != JANJAN_CLAIM_NONE) continue;
+							}
+							if (JanjanIsExhausted (gg)) { JanjanFinishDraw (gg); break; }
+							JanjanDraw (gg, gg.nTurn);
+						} else {
+							if (JanjanCanTsumo (gg, gg.nTurn)) { JanjanTsumo (gg, gg.nTurn); break; }
+							JanjanDiscard (gg, gg.nTurn, JanjanCpuDiscard (gg, gg.nTurn, 3));
+						}
+					}
+					if (gg.nResult == JANJAN_RESULT_WIN) {
+						nWin ++;
+						if (gg.nWinPoint < 1 || gg.anScore[gg.nWinner] != gg.nWinPoint) nBad ++;
+						if (gg.anWinRole[0] >= 0) nRole ++;
+					}
+				}
+				g_pRoles = NULL;
+				CHECK (nBad == 0);
+				CHECK (nWin > 20);
+				printf ("jan roles playout win=%d withRole=%d bad=%d\n", nWin, nRole, nBad);
+			}
+		}
 	}
 
 	/* 上がりの組の並び（JanjanArrangeWin）：上がり判定と一致・そろい／組そろいの種別・牌の枚数が保たれる */

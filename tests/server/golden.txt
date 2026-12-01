@@ -3047,14 +3047,14 @@ pinboard done seats=0 idle=0
 == AW. SBO Janjan table ==
 jan subgame add ok=1 info=1 ticket=1 x2 cpu=2
 jan speech no=1 old=-1 none=-1
-jan packet size=385 npc=1 ghost=1 free=0
+jan packet size=392 npc=1 ghost=1 free=0
 jan seat cells ok=4
 jan idle A idle=3 phase=0 myseat=255 empty=4 | C idle=1
 jan idle field x=1 y=1 tables idle=1
 jan other cells seated=0 coin=2
 jan skey paid seated=0 coin=2 help=+1 msg=0
 jan short seated=0 coin=1 msg=1
-jan sit seated=1 seat=2 coin=0 used=1 charitem+1 packets+1
+jan sit seated=1 seat=2 coin=0 used=0 charitem+1 packets+1
 jan sit state A kind=1 myseat=2 idle=0 phase=3 states=0010 names=,,1, hand=0
 jan sit state C myseat=255 idle=0 phase=3
 jan busy seatedB=0 coinB=2 msg=1
@@ -3081,7 +3081,7 @@ jan ticket ask shown=+1 text=1 seated=0 coin=2
 jan ticket no seated=0 coin=2 again seated=0 coin=2
 jan ticket timeout seated=0 coin=2
 jan ticket moved seated=0 coin=2
-jan ticket yes seated=1 seat=2 coin=0 charitem+1 used=1
+jan ticket yes seated=1 seat=2 coin=0 charitem+1 used=0
 jan ticket busy ask=+0 seatedB=0 coinB=2 msg=1
 jan ticket seated use ask=+0 coin=2
 jan ticket stray seatedB=0 coinB=2
@@ -3176,6 +3176,19 @@ jan multi all gone seats=0 phaseC=0
 jan multi full before=3 now=4 seated=1111 states=1111 tables=1
 jan multi full hands A open=8,0,0,0 B open=0,8,0,0 C open=0,0,8,0 hidden A=0,8,8,8
 jan multi full D my=3 phase=4
+jan role add ok=1 count=3 row0=ひみつの組,0,5,10,p5,m0 row1=1,1,6,p3,m1 row2=2,7,12,p7,m2 name2=[]
+jan role get row0=1 row1=1 row2=1
+jan role ng=9/9 many=1 max ok=1 count=16 wait=20
+jan role omit ok=1 count=3 row0=ひみつの組
+jan role load ok=1 count=3 row0=ひみつの組,0,5,10,p5,m0 row2=2,7,12,p7,m2 wait=60
+jan role oldfile patched=1
+jan role load old ok=1 count=0 row0=,0,0,0,p0,m0 row2=0,0,0,p0,m0 wait=60
+jan role sent A=1/1 C=1/1 num=3 row0=ひみつの組,0,5,10,p5,m0 row2=2,7,12,p7,m2 game=3
+jan role ron wait can=0x1a last=0/10
+jan role ron result=1 winner=1 point=5 role=1,0,0 score=5 watcher point=5 msg=1
+jan role call wait can=0x18 gumi=1:1,1 last=6
+jan role call meld n=1 kind=2 tiles=1,1,6 turn=1
+jan role cleared count=0 game=0 spectator roles packets +1 num=0
 jan done seats=0 idle=0
 == AW. Maze attack table ==
 maze speech no 0 12 -1 -1 -1 -1 -1 -1

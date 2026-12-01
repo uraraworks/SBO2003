@@ -1924,11 +1924,30 @@ typedef struct _SUBGAME_PINBALLINFOSAVE {
  *   実行中の値を持たない（遊んでいる最中の状態は SboSvrJan.cpp の卓の表に持つ）ので、INFO と INFOSAVE は同じ並び。
  *   チケットは迷路対戦の台（SUBGAME_MAZETABLEINFO）と同じ欄名・同じ意味。既定値・範囲の丸めは common/Janjan.h の JanjanInfoSetDefault / JanjanInfoClamp。
  *   項目を足す時は、この構造体の最後に足し、SboSvrSaveLoadSubGameInfo.cpp の s_aszNameJANJAN と s_aJanjanCol に 1 行ずつ足す（保存は項目名つきの列。足りない項目は既定値） */
+#ifndef JANJAN_ROLE_MAX
+#define JANJAN_ROLE_MAX				(16)							/* 役表の行の上限（common/Janjan.h と同じ値） */
+#endif
+#ifndef JANJAN_ROLE_NAME
+#define JANJAN_ROLE_NAME			(25)							/* 役の名前の欄（UTF-8。全角 8 文字＝24 バイト＋終端。common/Janjan.h と同じ値） */
+#endif
+/* SBOじゃんの役表の 1 行（特別な 3 つ組。意味は common/Janjan.h の「役表」。全部 BYTE なので詰め物なし・30 バイト。通信（JANROLES）にも同じ形で載せる） */
+typedef struct _JANJANROLE {
+	char		szName[JANJAN_ROLE_NAME];						/* 役の名前（UTF-8・終端あり。全角 8 文字ほど） */
+	BYTE		abyTile[3];										/* 絵柄 3 つ（各 0〜15。順不同の集合。丸めると昇順になる） */
+	BYTE		byMeld;											/* 鳴ける相手（0=誰の捨て牌でも 1=左隣だけ 2=鳴き不可＝手の中だけ） */
+	BYTE		byPoint;										/* 点数（1〜99） */
+} JANJANROLE;
+static_assert (sizeof (JANJANROLE) == 30, "JANJANROLE");
+
 typedef struct _SUBGAME_JANJANINFO {
 	BYTE		byCpuLevel;										/* CPU強さ（1=よわい・2=ふつう・3=つよい。0=既定の 2） */
 	WORD		wTicketItemID;									/* 参加チケットのアイテム番号（byTicketNum が 0 なら使わない） */
 	BYTE		byTicketNum;									/* 座る時に使うチケットの枚数（0=無料。席のマスでコマンド→道具→チケットを使って「はい」で座る。無料ならSキー） */
 	WORD		wWaitSec;										/* 参加募集の待ち時間（秒。最初の人が座ってから開始まで。0=既定の 60。5〜600 に丸める） */
+	/* ここから役表（特別な 3 つ組。0 件＝今まで通り。保存・管理者ウィンドウとの通信は後ろの項目の有無を見分ける） */
+	BYTE		byRoleCount;									/* 役表の行の数（0〜JANJAN_ROLE_MAX） */
+	BYTE		byRolePad;
+	JANJANROLE	aRole[JANJAN_ROLE_MAX];							/* 役表（byRoleCount 行ぶん有効） */
 } SUBGAME_JANJANINFO, *PSUBGAME_JANJANINFO;
 
 /* サブゲーム：SBOじゃんの台の情報(保存データ。管理者ウィンドウとの通信にも使う。実行用と同じ中身) */
@@ -5056,6 +5075,7 @@ typedef struct _CMDPARA_MAZEKEY {
 #define JANSTATE_NONE		(0)										/* 消す（席を立った・片付いた・離れた。クライアントは卓の絵を消す） */
 #define JANSTATE_HELP		(2)										/* 役の一覧（遊び方）を開かせる（S キーで座れなかった時にサーバーが送る。dwNpc 以外は見ない） */
 #define JANSTATE_STATE		(1)										/* 卓の状態（全体。毎回これで上書きする） */
+#define JANSTATE_ROLES		(3)										/* 役表（CMDPARA_JANROLES。別の長さの通信。卓の状態を送った直後に、受取人がまだ持っていない・変わった時だけ送る。NONE で捨てる） */
 /* CMDPARA_JANSTATE の byIdle のビット */
 #define JANIDLE_ON			(0x01)									/* 待機（席に誰もいない空卓） */
 #define JANIDLE_SEAT		(0x02)									/* 受取人が座る場所のマスに立っている（待機の卓で、本人にだけ付く） */
@@ -5082,7 +5102,7 @@ typedef struct _CMDPARA_MAZEKEY {
 #define JAN_HAND_WIRE		(9)										/* 手牌の欄（配牌 8 枚＋引いた牌 1 枚） */
 #define JAN_MELD_WIRE		(2)										/* 鳴いた組の欄 */
 #define JAN_RIVER_WIRE		(32)									/* 捨て牌の欄 */
-#define JAN_GUMI_WIRE		(3)										/* 組そろいの選び方の欄 */
+#define JAN_GUMI_WIRE		(4)										/* 組そろい・役表の組の選び方の欄（役表の組が先・点数が高い順） */
 #pragma pack(push, 1)
 typedef struct _JANMELDWIRE {
 	BYTE		byKind;												/* JANJAN_MELD_*（0=そろい 1=組そろい） */
@@ -5112,9 +5132,11 @@ typedef struct _CMDPARA_JANSTATE {
 	BYTE		byResult;											/* JANJAN_RESULT_*（0=続行 1=上がり 2=流局） */
 	BYTE		byWinner;											/* 上がった席（byResult=1 の時） */
 	BYTE		byWinHow;											/* JANJAN_HOW_*（0=ツモ 1=ロン） */
+	WORD		wWinPoint;											/* 上がりで入った点数（byResult=1 の時。役表の組の合計・なければ 1） */
+	BYTE		abyWinRole[3];										/* 上がりの組のうち役表の組の行番号＋1（0=なし。順不同。役表は JANSTATE_ROLES で届く） */
 	BYTE		byCanAct;											/* 受取人が今できる操作（JAN_CAN_* のビット） */
-	BYTE		byGumiNum;											/* 組そろいの選び方の数（受取人が組そろいできる時だけ。最大 3） */
-	BYTE		abyGumi[JAN_GUMI_WIRE][2];							/* 組そろいで手牌から出す 2 枚（牌id。CMDPARA_JANKEY の byParam はこの添字） */
+	BYTE		byGumiNum;											/* 組そろい・役表の組の選び方の数（受取人が鳴ける時だけ。最大 JAN_GUMI_WIRE） */
+	BYTE		abyGumi[JAN_GUMI_WIRE][2];							/* 組そろい・役表の組で手牌から出す 2 枚（牌id。CMDPARA_JANKEY の byParam はこの添字） */
 	BYTE		byLastSeat;											/* 直前に捨てた席 */
 	BYTE		byLastTile;											/* 直前に捨てた牌（まだロン・鳴きの対象の牌だけ。なければ 0xFF） */
 	int			nFieldX;											/* 卓の左上（マップのドット座標。7×7 マスの左上） */
@@ -5122,6 +5144,14 @@ typedef struct _CMDPARA_JANSTATE {
 	DWORD		dwLimitMs;											/* 受取人本人の待ち残り(ms)。待ちが無ければ 0（送った時点の値。クライアントは自分で減らす） */
 	JANSEATWIRE	aSeat[4];
 } CMDPARA_JANSTATE, *PCMDPARA_JANSTATE;
+/* CMD_JANSTATE（byKind=JANSTATE_ROLES）の中身：卓の役表。byCmd・dwNpc・byKind は CMDPARA_JANSTATE と同じ位置（長さで見分ける） */
+typedef struct _CMDPARA_JANROLES {
+	BYTE		byCmd;												/* コマンドID */
+	DWORD		dwNpc;												/* 台NPCのテーブルID */
+	BYTE		byKind;												/* JANSTATE_ROLES */
+	BYTE		byRoleNum;											/* 役表の行の数（0〜JANJAN_ROLE_MAX。0＝役表なし） */
+	JANJANROLE	aRole[JANJAN_ROLE_MAX];								/* 役表（丸めた後の値） */
+} CMDPARA_JANROLES, *PCMDPARA_JANROLES;
 /* CMD_JANKEY の中身（クライアント→サーバー。dwTblID は本人のキャラのテーブルID） */
 typedef struct _CMDPARA_JANKEY {
 	BYTE		byCmd;												/* コマンドID */
