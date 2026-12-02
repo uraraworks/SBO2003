@@ -138,6 +138,12 @@ Windows 版のメッセージログウィンドウは、ブラウザ版ではペ
 仕様・API・確認のしかた（wasm 無しで動く `tools/kobo/stub-server.js` と `tools/kobo/test-api.js`）は `docs/kobo.md` を見てください。
 採用した絵は管理ページの「ゲーム画像に貼って保存」でゲーム画像ごと保存し、`SboGrpData/grp` に置き換えてコミットします。
 
+## ピンボール盤工房（/pinball-lab）
+
+ピンボールの盤（バンパー・ターゲット・狙い的・ランプの配置と物理）を作って、その場で試し打ちするページです（`web/account/pinball-lab.html`・`pinball-lab.js`・`pinball-lab-core.js`。ログイン不要の静的ページで、サーバーの API・保存はありません。作りかけはこの端末の localStorage だけ）。
+物理と盤 JSON の検査は、ゲームと同じ C++（`common/Pinball.h`・`PinballBoardJson.h`・`PinballGap.h`）を wasm にした `pinball_lab.wasm`（`web/pinball-lab/pinball_lab.cpp`。`tools/pinball-lab/build.sh`。`tools/web/build.sh` が一緒に作って `dist/` に置く）を使います。JS に物理は書き直していません。
+構成・API・確かめ方（wasm と C++ の比較 `node tools/pinball-lab/compare.js`）・これから作る提案の送信などは `docs/pinball-lab.md` を見てください。ページへのリンクはまだどこにも張っていません（URL を直接開く）。
+
 ## ドット絵エディタ（/dot）
 
 ゲームの画像（`SboGrpData/grp` の PNG）を描き直す管理者用のページです（`web/account/dot.html`・`dot-*.js`。管理ページの「ドット絵」タブから開く）。

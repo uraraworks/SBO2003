@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>ピンボール盤工房｜スクラップブックオンライン</title>
+<!--
+	ピンボール盤工房（/pinball-lab）。ピンボールの盤（バンパー・ターゲット・狙い的・ランプの配置と物理）を作って、その場で試し打ちするページ。
+	・ログイン不要の静的ページ（この段階ではサーバーに何も送らない・保存しない）。作りかけはこの端末の localStorage に自動で残す
+	・物理・盤 JSON の検査・すき間の検査は、ゲームと同じ C++（common/Pinball.h・PinballBoardJson.h・PinballGap.h）を wasm にしたもの
+	  （pinball_lab.wasm。橋渡しは pinball-lab-core.js、画面の動きは pinball-lab.js）。物理を JS で書き直してはいない
+	・盤 JSON の形式は docs/pinball-board-json.md、このページの構成・API は docs/pinball-lab.md
+	・ドット絵工房（/kobo）と同じ見た目（薄い地・暗いパネル・黄色のボタン）
+-->
+<style>
+	:root {
+		--page-bg: #efe6d2;
+		--ink: #2b2620;
+		--sub: #7a6f60;
+		--card: #fffaf0;
+		--card-border: #dccfb4;
+		--panel: #1d1f24;
+		--panel-fg: #e8e8e8;
+		--panel-sub: #9aa0a6;
+		--field: #0f1217;
+		--border: #3a404a;
+		--accent: #f0b84a;
+		--ok: #8fe07a;
+		--ng: #ff9b8a;
+		--warn: #f0c36a;
+		--link: #2f6db0;
+	}
+	* { box-sizing: border-box; }
+	[hidden] { display: none !important; }
+	html, body {
+		margin: 0;
+		padding: 0;
+		background: var(--page-bg);
+		color: var(--ink);
+		font: 14px/1.6 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;
+		-webkit-text-size-adjust: 100%;
+	}
+	body { min-height: 100vh; display: flex; flex-direction: column; }
+	.site-header {
+		text-align: center;
+		background: #0c0c0c;
+		padding: 10px 16px;
+		box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+	}
+	.site-header h1 { margin: 0; font-size: 15px; font-weight: 600; color: #f2f2f2; }
+	.site-header a { color: inherit; text-decoration: none; }
+	main {
+		flex: 1 1 auto;
+		width: 100%;
+		max-width: 1000px;
+		margin: 0 auto;
+		padding: 16px 16px 40px;
+	}
+	h2 { margin: 0 0 4px; font-size: 20px; }
+	h3 { margin: 0 0 8px; font-size: 15px; }
+	a { color: var(--link); }
+	.lead { margin: 0 0 12px; color: var(--sub); font-size: 13px; }
+	.panel {
+		background: var(--panel);
+		color: var(--panel-fg);
+		border-radius: 12px;
+		padding: 14px 14px 16px;
+		box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+		margin-bottom: 12px;
+	}
+	.panel a { color: #8fc1ff; }
+	.note { font-size: 12px; color: var(--panel-sub); margin: 6px 0 0; }
+	.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+	@media (min-width: 860px) {
+		.layout { grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); align-items: start; }
+		.col-board { position: sticky; top: 8px; }
+	}
+	/* 盤 */
+	.statbar {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 14px;
+		align-items: baseline;
+		justify-content: center;
+		margin: 0 0 8px;
+		font-size: 13px;
+		color: var(--panel-sub);
+	}
+	.statbar b { color: var(--panel-fg); font-size: 18px; font-variant-numeric: tabular-nums; }
+	.boardwrap {
+		display: flex;
+		justify-content: center;
+		background: #0b0d11;
+		border-radius: 8px;
+		padding: 6px;
+	}
+	#board {
+		display: block;
+		height: clamp(380px, calc(100vh - 340px), 860px);
+		height: clamp(380px, calc(100svh - 340px), 860px);
+		aspect-ratio: 160 / 448;
+		max-width: 100%;
+		touch-action: none;			/* 盤の上は 1 本指でドラッグ。スクロールは盤の外 */
+		-webkit-user-select: none;
+		user-select: none;
+		cursor: default;
+		border-radius: 4px;
+	}
+	#board.edit { cursor: crosshair; }
+	.toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+	.pad { display: flex; gap: 8px; margin-top: 8px; touch-action: none; }
+	.pad button { flex: 1 1 0; padding: 18px 8px; font-size: 16px; -webkit-user-select: none; user-select: none; }
+	.pad button.hold { background: #fff3c8; }
+	.gauge { height: 8px; background: var(--field); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+	.gauge > i { display: block; height: 100%; width: 0; background: var(--accent); }
+	.keys { font-size: 12px; color: var(--panel-sub); margin-top: 6px; text-align: center; }
+	/* ボタン・入力欄 */
+	button, .btn {
+		display: inline-block;
+		background: var(--accent);
+		color: #1d1f24;
+		border: none;
+		border-radius: 8px;
+		font: bold 13px/1 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;
+		padding: 10px 11px;
+		cursor: pointer;
+		touch-action: manipulation;
+	}
+	button.sub { background: transparent; color: var(--panel-fg); border: 1px solid var(--border); }
+	button.on { background: #8fe07a; }
+	button:disabled { opacity: 0.45; cursor: default; }
+	label.f { display: block; margin: 10px 0 4px; font-size: 12px; color: var(--panel-sub); }
+	input[type=text], input[type=number], textarea {
+		width: 100%;
+		background: var(--field);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		color: var(--panel-fg);
+		font: 16px/1.4 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;	/* 16px 未満だと iPhone で拡大される */
+		padding: 8px 10px;
+	}
+	textarea#json { min-height: 150px; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre; resize: vertical; }
+	.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
+	.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 10px; }
+	.rng { font-size: 11px; color: var(--panel-sub); }
+	.check { display: flex; gap: 8px; align-items: center; margin: 10px 0 0; }
+	.check input { width: 20px; height: 20px; }
+	.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+	/* 検査の結果 */
+	.msgs { margin: 0; padding: 0; list-style: none; font-size: 13px; }
+	.msgs li { padding: 6px 10px; border-radius: 6px; margin: 4px 0; word-break: break-all; }
+	.msgs .err { background: #3a2420; color: var(--ng); }
+	.msgs .warn { background: #35301d; color: var(--warn); }
+	.msgs .ok { background: #1f3322; color: var(--ok); }
+	.msgs .info { background: #262a31; color: var(--panel-sub); }
+	.sel-title { font-weight: bold; margin: 0 0 4px; }
+	#sync-ms { font-size: 11px; color: var(--panel-sub); }
+</style>
+</head>
+<body>
+<header class="site-header">
+	<h1><a href="/">スクラップブックオンライン</a></h1>
+</header>
+<main>
+	<h2>ピンボール盤工房</h2>
+	<p class="lead">ピンボールの盤を作って、その場で試し打ちできます。部品をドラッグして動かし、物理の値を変えて、よければ JSON で書き出せます。
+		この端末にだけ自動で残ります（まだ、ほかの人に出す機能はありません）。</p>
+	<div id="loading" class="panel">読み込み中です...</div>
+	<div id="app" class="layout" hidden>
+		<div class="col-board">
+			<section class="panel">
+				<div class="toolbar">
+					<button id="btn-trial" type="button">試し打ち</button>
+					<button id="btn-add-bumper" class="sub" type="button">バンパーを足す</button>
+					<button id="btn-add-target" class="sub" type="button">ターゲットを足す</button>
+					<button id="btn-del" class="sub" type="button">選んだ部品を消す</button>
+					<button id="btn-undo" class="sub" type="button">元に戻す</button>
+				</div>
+				<p class="note" id="say" style="min-height:1.5em;margin:0 0 6px"></p>
+				<div class="statbar" id="statbar" hidden>
+					<span>得点 <b id="st-score">0</b></span>
+					<span><b id="st-ball">1</b> / <span id="st-balls">3</span> 球目</span>
+					<span>落ちた <b id="st-drains">0</b> 回</span>
+					<span id="st-combo"></span>
+				</div>
+				<div class="boardwrap"><canvas id="board" width="160" height="448" aria-label="ピンボールの盤"></canvas></div>
+				<div class="gauge" id="gauge" hidden><i id="gauge-bar"></i></div>
+				<div class="pad" id="pad" hidden>
+					<button type="button" id="pad-left">左</button>
+					<button type="button" id="pad-down">打ち出し</button>
+					<button type="button" id="pad-right">右</button>
+				</div>
+				<p class="keys" id="keys" hidden>キー: X か ← で左、→ で右、↓ を押して離すと打ち出し（押す長さで強さが変わる）</p>
+				<p class="note" id="edit-help">部品をタッチ（クリック）で選び、ドラッグで動かします（2 ドット単位）。選んだ部品はカーソルキーで 1 ドットずつ動かせます。Delete で消します。
+					赤い部品はすき間が狭く、球が詰まるかもしれません。点線は「使わない」部品です。</p>
+				<label class="check" style="margin-top:6px"><input type="checkbox" id="chk-bg" checked><span>ゲームの盤の絵を薄く敷く</span></label>
+			</section>
+		</div>
+		<div class="col-side">
+			<section class="panel">
+				<h3>検査の結果</h3>
+				<ul class="msgs" id="msgs"></ul>
+			</section>
+			<section class="panel">
+				<h3>選んだ部品</h3>
+				<div id="sel"><p class="note">盤の部品を選ぶとここで数字を直せます。</p></div>
+			</section>
+			<section class="panel">
+				<h3>物理</h3>
+				<div class="grid2" id="phys"></div>
+				<div class="buttons"><button id="btn-reset" class="sub" type="button">既定に戻す</button></div>
+				<p class="note">「既定に戻す」は配置・物理・名前をすべて標準の盤に戻します（「元に戻す」で取り消せます）。</p>
+			</section>
+			<section class="panel">
+				<h3>盤の名前など</h3>
+				<label class="f" for="in-name">名前（<span id="cnt-name">0</span>/31 バイト。全角なら 10 文字まで）</label>
+				<input type="text" id="in-name" autocomplete="off">
+				<label class="f" for="in-author">作者（<span id="cnt-author">0</span>/31 バイト。自己申告で、アカウントとは結びつきません）</label>
+				<input type="text" id="in-author" autocomplete="off">
+				<label class="f" for="in-desc">ひとこと（<span id="cnt-desc">0</span>/200 バイト）</label>
+				<input type="text" id="in-desc" autocomplete="off">
+			</section>
+			<section class="panel">
+				<h3>JSON</h3>
+				<textarea id="json" spellcheck="false" placeholder="ここに盤の JSON を貼り付けて「読み込む」。書き出しもここに出ます"></textarea>
+				<div class="buttons">
+					<button id="btn-export" type="button">書き出す（コピー）</button>
+					<button id="btn-import" class="sub" type="button">読み込む</button>
+				</div>
+				<p class="note" id="json-msg"></p>
+			</section>
+		</div>
+	</div>
+</main>
+<script src="pinball-lab-core.js"></script>
+<script src="pinball-lab.js"></script>
+</body>
+</html>
