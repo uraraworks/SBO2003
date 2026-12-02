@@ -58,14 +58,11 @@
 		cursor: move;
 		touch-action: none;
 		user-select: none;
-		opacity: 0.35;
+		opacity: 0;
 		transition: opacity 0.15s;
 	}
 	#sbo-screen:hover #sbo-move-bar,
 	#sbo-move-bar:hover {
-		opacity: 1;
-	}
-	#sbo-move-bar.sbo-moved {
 		opacity: 1;
 	}
 	#canvas {
@@ -4422,7 +4419,6 @@
 			ox = clamp(ox, keep - r.width - bx, window.innerWidth - keep - bx);
 			oy = clamp(oy, 24 - by, window.innerHeight - keep - by);
 			screenEl.style.transform = (ox || oy) ? 'translate(' + ox + 'px,' + oy + 'px)' : '';
-			bar.classList.toggle('sbo-moved', !!(ox || oy));
 		}
 		function save() {
 			try { localStorage.setItem(KEY, JSON.stringify({x: ox, y: oy})); } catch (e) { /* 保存できなくても動く */ }
