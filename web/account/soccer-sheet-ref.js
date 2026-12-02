@@ -11,7 +11,7 @@
  *     {役割}・{持ち場} は、いま入力欄に書いてある「役割」「持ち場」の最初の名前に置き換える（まだ無ければ「役割名」「持ち場名」）。
  *     行ごとの例（block）は行の頭に、語（word）は前後に空白を足して入れる
  *   ・開いているか閉じているかは、この端末のブラウザに覚える（localStorage。使えなくても動く）
- * 試し場（soccer-sim.html の /soccer-lab モード）でも使う。window.sboSoccerAiPanel({checkLabel}) の checkLabel は、案内文の中のボタン名（既定は登録ページの「変換して確かめる」）
+ * 試し場（soccer-sim.html の /soccer-lab モード）でも使う。window.sboSoccerAiPanel({checkLabel, copyClass}) の checkLabel は、案内文の中のボタン名（既定は登録ページの「変換して確かめる」）、copyClass はコピーのボタンのクラス（既定は黄色の 'b main'。試し場は黄色を「試合を始める」だけにするので 'b' を渡す）
  * 使い方：window.sboSoccerRefPanel(textarea) が <details> の要素を返す。入れた時は textarea に input を飛ばす（文字数の表示などが更新される）
  */
 (function () {
@@ -247,7 +247,7 @@
 		}
 		return h('div', { class: 'sec', id: 'ai-box' }, [
 			h('p', { class: 'hint', text: 'AIでスクリプトを作る手順：①「AIに頼む用の文章をコピー」→ ②ChatGPT・Claude などに貼り付け、「【作りたい動き】」に作りたい動きを書いて送る → ③返ってきたスクリプトを下の欄に貼り付ける → ④「' + sCheck + '」で間違いを確かめる。（サーバーではAIは使いません。あなたのAIに頼みます）' }),
-			h('div', { class: 'row', style: 'margin:6px 0' }, [h('button', { type: 'button', class: 'b main', id: 'ai-copy', text: 'AIに頼む用の文章をコピー', onclick: copy })]),
+			h('div', { class: 'row', style: 'margin:6px 0' }, [h('button', { type: 'button', class: (opt && opt.copyClass) || 'b main', id: 'ai-copy', text: 'AIに頼む用の文章をコピー', onclick: copy })]),
 			status,
 			box
 		]);
