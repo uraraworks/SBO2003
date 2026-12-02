@@ -22,6 +22,8 @@
 	var extraMsgs = [];					/* JSON を読み込んだ時に丸めた所（次の編集まで出す） */
 	var gap = { bad: 0, bumper: [], target: [], aim: [], rampOut: [] };
 	var sel = null;						/* { kind: 'bumper'|'target'|'aim'|'ramp', i } */
+	var tool = 'select';				/* パレットで選んでいる道具：'select'（部品を選んで動かす）か置く部品の種類 */
+	var sampleModel = null;				/* サンプル（wasm の既定の盤）。「サンプルを読み込む」と物理の既定値に使う */
 	var undoStack = [], undoKey = '', undoT = 0;
 	var trial = false;
 	var lastState = null;
@@ -46,8 +48,9 @@
 		eFlipper: 'フリッパーの反発', bumperKick: 'バンパーの弾き（速さの下限）', flipPower: 'フリッパーの強さ（％）',
 		launchPct: '打ち出しの強さ（％）', vMax: '球の速さの上限'
 	};
-	var BUMPER_ROLE = ['下側の左', '下側の右', '下側の真ん中', '上側の左', '上側の右', '上側の真ん中', '中ほどの左', '中ほどの右', 'フリッパーの上'];
 	var KIND_NAME = { bumper: 'バンパー', target: 'ターゲット', aim: '狙い的', ramp: 'ランプ' };
+	var EMPTY_MSG = '部品を 1 つ以上置いてください';
+	var PLACE_W = 16;					/* 置く時のターゲット・狙い的の標準の幅 */
 
 	/* ------------------------------------------------------------------ */
 	/* 小道具																*/
@@ -64,6 +67,28 @@
 	function clone(o) { return JSON.parse(JSON.stringify(o)); }
 	function listOf(kind) { return kind === 'bumper' ? model.bumpers : kind === 'target' ? model.targets : kind === 'aim' ? model.aims : model.ramps; }
 	function partOf(s) { return s ? listOf(s.kind)[s.i] : null; }
+	/* 狙い的・ランプは個数が 2 個固定（盤 JSON の規則）。「使わない」(off) は「置いていない」として扱い、盤に出さない */
+	function isFixedKind(kind) { return kind === 'aim' || kind === 'ramp'; }
+	function isPlaced(kind, p) { return !!p && !(isFixedKind(kind) && p.off); }
+	function placedCount(kind) {
+		var l = listOf(kind);
+		return isFixedKind(kind) ? l.filter(function (p) { return !p.off; }).length : l.length;
+	}
+	function totalParts(m) {		/* 使う部品の数（0 だと提案できない） */
+		return [m.bumpers, m.targets, m.aims, m.ramps].reduce(function (n, l) {
+			return n + (l || []).filter(function (p) { return !p.off; }).length;
+		}, 0);
+	}
+	/* 空の盤：サンプルの固定の形・物理の既定値のまま、部品を 1 つも置かない（狙い的・ランプは 2 個固定なので、使わない指定で置いていない扱い） */
+	function emptyModel() {
+		var m = clone(sampleModel);
+		m.name = ''; m.author = ''; m.description = '';
+		m.bumpers = [];
+		m.targets = [];
+		m.aims.forEach(function (p) { p.off = true; });
+		m.ramps.forEach(function (p) { p.off = true; });
+		return m;
+	}
 	function canOff(kind, i) {		/* 「使わない」を付けられる部品（docs/pinball-board-json.md 2.3） */
 		return kind === 'bumper' ? i < C.SHAPE_BUMPERS : kind === 'target' ? i < C.SHAPE_TARGETS : true;
 	}
@@ -85,6 +110,9 @@
 		loadRes = r;
 		if (r.ok) gap = api.gap();
 		strictRes = api.check(json, C.JSON_NAME_REQUIRED);
+		if (totalParts(model) === 0) {		/* wasm は 0 個を許すが、提案は 1 つ以上 */
+			strictRes = { ok: false, text: strictRes.ok ? EMPTY_MSG : strictRes.text + ' ／ ' + EMPTY_MSG };
+		}
 		if (!keepExtra) extraMsgs = [];
 		renderMessages();
 		updatePropose();
@@ -102,6 +130,12 @@
 		} else {
 			items.push(['info', '提案に出すには直す所があります: ' + strictRes.text]);
 		}
+		var nWarn = items.filter(function (it) { return it[0] === 'err' || it[0] === 'warn'; }).length;
+		var hasErr = items.some(function (it) { return it[0] === 'err'; });
+		var badge = $('msgs-badge');
+		badge.hidden = !nWarn;
+		badge.textContent = (hasErr ? 'エラーあり' : '警告あり') + '（' + nWarn + '）';
+		badge.className = 'badge' + (hasErr ? ' err' : '');
 		ul.textContent = '';
 		items.forEach(function (it) {
 			var li = document.createElement('li');
@@ -168,7 +202,7 @@
 		try {
 			var d = JSON.parse(raw);
 			var r = api.load(JSON.stringify(d.board), C.JSON_CLAMP | C.JSON_GAP_WARN);
-			if (!r.ok) return '前回の作りかけを読めなかったので、標準の盤から始めます（' + r.text + '）';
+			if (!r.ok) return '前回の作りかけを読めなかったので、空の盤から始めます（' + r.text + '）';
 			model = JSON.parse(api.toJson().text);
 			var t = new Date(d.at);
 			return '前回の続きから開きました（' + (t.getMonth() + 1) + '/' + t.getDate() + ' ' + t.getHours() + ':' + ('0' + t.getMinutes()).slice(-2) + ' に保存）';
@@ -180,52 +214,67 @@
 	/* ------------------------------------------------------------------ */
 	/* 部品を足す・消す・使う											*/
 	/* ------------------------------------------------------------------ */
-	/* 空いている場所を、wasm のすき間検査で探す（今より悪くならない最初の場所。盤の中ほどから外へ） */
-	function findFree(kind) {
-		var cands = [], x, y, base = gap.bad, found = null, i;
-		var cx = 80, cy = 230;
-		if (kind === 'bumper') {
-			for (x = C.BX_MIN; x <= C.BX_MAX; x += 4) for (y = C.Y_MIN; y <= C.Y_MAX; y += 4) cands.push([x, y]);
+	/* パレットで選んだ部品を、盤の (x, y)（設計座標）に置く。置けたら true。範囲は丸め、個数の上限は断って say で知らせる */
+	function placePart(kind, x, y) {
+		if (trial) { say('試し打ちを止めると編集できます'); return false; }
+		var list = listOf(kind), slot = -1, i, ranged = false;
+		if (isFixedKind(kind)) {
+			/* ランプは盤の左右どちらに置くかで、サンプルの左／右の形を選ぶ（その側が空いていれば） */
+			var want = kind === 'ramp' && x >= 80 ? 1 : 0;
+			if (list[want] && list[want].off) slot = want;
+			else for (i = 0; i < list.length; i++) if (list[i].off) { slot = i; break; }
+			if (slot < 0) { say(KIND_NAME[kind] + 'は 2 個までです（置いたものを消すと、また置けます）'); return false; }
 		} else {
-			for (x = C.TX_MIN; x + 16 <= C.TX_MAX; x += 4) for (y = C.Y_MIN; y <= C.Y_MAX; y += 4) cands.push([x, y]);
+			var max = kind === 'bumper' ? C.BUMPERS_MAX : C.TARGETS_MAX;
+			if (list.length >= max) { say(KIND_NAME[kind] + 'は ' + max + ' 個までです'); return false; }
 		}
-		cands.sort(function (a, b) {
-			var da = (a[0] - cx) * (a[0] - cx) + (a[1] - cy) * (a[1] - cy), db = (b[0] - cx) * (b[0] - cx) + (b[1] - cy) * (b[1] - cy);
-			return da - db;
-		});
-		for (i = 0; i < cands.length && !found; i++) {
-			var m = clone(model), c = cands[i];
-			if (kind === 'bumper') m.bumpers.push({ x: c[0], y: c[1] }); else m.targets.push({ x1: c[0], x2: c[0] + 16, y: c[1] });
-			if (api.load(JSON.stringify(m), C.JSON_CLAMP | C.JSON_GAP_WARN).ok && api.gap().bad <= base) found = c;
+		var part, cx = snap2(x), cy = clamp(snap2(y), C.Y_MIN, C.Y_MAX);
+		if (cy !== snap2(y)) ranged = true;
+		if (kind === 'bumper') {
+			var bx = clamp(cx, C.BX_MIN, C.BX_MAX);
+			if (bx !== cx) ranged = true;
+			part = { x: bx, y: cy };
+		} else if (kind === 'ramp') {
+			var t = sampleModel.ramps[slot], w = t.x2 - t.x1;
+			var rx = snap2(cx - w / 2), x1 = clamp(rx, C.TX_MIN, C.TX_MAX - w);
+			if (x1 !== rx) ranged = true;
+			/* 出口・出る速さはサンプルのまま、入口と同じだけ動かす（出口は範囲に収める） */
+			var dx = x1 - t.x1, dy = cy - t.y;
+			part = {
+				x1: x1, x2: x1 + w, y: cy,
+				out: { x: clamp(t.out.x + dx, C.BX_MIN, C.BX_MAX), y: clamp(t.out.y + dy, C.Y_MIN, C.Y_MAX) },
+				v: { x: t.v.x, y: t.v.y }
+			};
+		} else {
+			var lx0 = snap2(cx - PLACE_W / 2), lx = clamp(lx0, C.TX_MIN, C.TX_MAX - PLACE_W);
+			if (lx !== lx0) ranged = true;
+			part = { x1: lx, x2: lx + PLACE_W, y: cy };
 		}
-		sync(true);		/* 試しに読んだ盤を、今の盤に戻す */
-		return found;
-	}
-	function addPart(kind) {
-		if (trial) { say('試し打ちを止めると編集できます'); return; }
-		var list = listOf(kind), max = kind === 'bumper' ? C.BUMPERS_MAX : C.TARGETS_MAX;
-		if (list.length >= max) { say(KIND_NAME[kind] + 'は ' + max + ' 個までです'); return; }
-		var c = findFree(kind);
-		if (!c) { c = [80, 230]; say('空いている場所が見つからないので、真ん中に足しました。動かして直してください'); }
 		edit(function () {
-			if (kind === 'bumper') model.bumpers.push({ x: c[0], y: c[1] }); else model.targets.push({ x1: c[0], x2: c[0] + 16, y: c[1] });
-			sel = { kind: kind, i: list.length - 1 };
+			if (isFixedKind(kind)) { list[slot] = part; sel = { kind: kind, i: slot }; }
+			else { list.push(part); sel = { kind: kind, i: list.length - 1 }; }
 		});
+		say(KIND_NAME[kind] + 'を置きました' + (ranged ? '（置ける範囲に収めました）' : '') + '。');
+		return true;
+	}
+	function setTool(t) {
+		if (trial && t !== 'select') return;
+		tool = t;
+		cv.classList.toggle('placing', t !== 'select');
+		updateButtons();
+		if (t !== 'select') say(KIND_NAME[t] + 'を置きます。盤をクリック（タッチ）してください。Esc で選択に戻ります。');
 	}
 	function delSel() {
 		if (trial) { say('試し打ちを止めると編集できます'); return; }
 		if (!sel) { say('消す部品を選んでください'); return; }
-		if (sel.kind !== 'bumper' && sel.kind !== 'target') {
-			say('狙い的・ランプは消せません。「この部品を使う」をはずすと、使わない部品になります');
-			return;
-		}
 		edit(function () {
-			listOf(sel.kind).splice(sel.i, 1);		/* 後ろの部品が前へ詰まる（使わない指定も一緒に動く） */
+			if (isFixedKind(sel.kind)) listOf(sel.kind)[sel.i].off = true;		/* 狙い的・ランプは 2 個固定。使わない指定にして盤から外す */
+			else listOf(sel.kind).splice(sel.i, 1);		/* 後ろの部品が前へ詰まる（使わない指定も一緒に動く） */
 			sel = null;
 		});
 	}
 	function fixSel() {
-		if (sel && !partOf(sel)) sel = null;
+		if (sel && !isPlaced(sel.kind, partOf(sel))) sel = null;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -274,9 +323,10 @@
 			partLine(model.targets[i], '#f0b84a', 'target', i, trial && ((mask >>> api.maskBit(1, i)) & 1), lit(api.flashBit(1, i), now));
 		}
 		for (i = 0; i < model.aims.length; i++) {
+			if (model.aims[i].off) continue;
 			partLine(model.aims[i], '#4cc3ff', 'aim', i, trial && ((mask >>> api.maskBit(2, i)) & 1), lit(api.flashBit(2, i), now));
 		}
-		for (i = 0; i < model.ramps.length; i++) rampDraw(model.ramps[i], i, lit(api.flashBit(3, i), now));
+		for (i = 0; i < model.ramps.length; i++) if (!model.ramps[i].off) rampDraw(model.ramps[i], i, lit(api.flashBit(3, i), now));
 		for (i = 0; i < model.bumpers.length; i++) {
 			var b = model.bumpers[i], isSel = !trial && sel && sel.kind === 'bumper' && sel.i === i, bad = gap.bumper[i];
 			var r = C.BUMPER_R / FP;
@@ -353,7 +403,7 @@
 		var tol = touch ? 9 : 5, i, p, d;
 		if (sel && sel.kind === 'ramp') {		/* 選んでいるランプの出口 */
 			p = model.ramps[sel.i];
-			if (p && Math.hypot(x - p.out.x, y - p.out.y) <= (touch ? 11 : 7)) return { kind: 'ramp', i: sel.i, mode: 'out' };
+			if (p && !p.off && Math.hypot(x - p.out.x, y - p.out.y) <= (touch ? 11 : 7)) return { kind: 'ramp', i: sel.i, mode: 'out' };
 		}
 		for (i = model.bumpers.length - 1; i >= 0; i--) {
 			p = model.bumpers[i];
@@ -363,6 +413,7 @@
 		for (k = 0; k < lines.length; k++) {
 			for (i = lines[k][1].length - 1; i >= 0; i--) {
 				p = lines[k][1][i];
+				if (isFixedKind(lines[k][0]) && p.off) continue;
 				if (lines[k][0] === 'ramp' && Math.hypot(x - p.out.x, y - p.out.y) <= 5) return { kind: 'ramp', i: i, mode: 'out' };
 				d = segDist(x, y, p.x1, p.y, p.x2, p.y);
 				if (d <= tol) {
@@ -380,7 +431,13 @@
 	function onDown(e) {
 		if (trial) return;
 		e.preventDefault();
-		var pos = toDesign(e), h = hitTest(pos.x, pos.y, e.pointerType === 'touch');
+		var pos = toDesign(e);
+		if (tool !== 'select') {		/* パレットで種類を選んでいる間は、盤のクリックで置く */
+			if (placePart(tool, pos.x, pos.y) && !(e.shiftKey || $('chk-multi').checked)) setTool('select');
+			refreshUi();
+			return;
+		}
+		var h = hitTest(pos.x, pos.y, e.pointerType === 'touch');
 		if (!h) { sel = null; refreshUi(); dirty = true; return; }
 		sel = { kind: h.kind, i: h.i };
 		drag = { mode: h.mode, sx: pos.x, sy: pos.y, start: clone(partOf(sel)), snap: JSON.stringify(model), moved: false, id: e.pointerId };
@@ -472,12 +529,11 @@
 			box.appendChild(n);
 			return;
 		}
+		$('det-sel').open = true;		/* 部品を選んだら数値のカードをひらく */
 		var t = document.createElement('p');
 		t.className = 'sel-title';
-		t.textContent = KIND_NAME[sel.kind] + ' ' + (sel.i + 1) +
-			(sel.kind === 'bumper' && sel.i < BUMPER_ROLE.length ? '（' + BUMPER_ROLE[sel.i] + '）' :
-				sel.kind === 'bumper' ? '（足した分）' : sel.kind === 'target' ? (sel.i < 3 ? '（下側）' : sel.i < 6 ? '（上側）' : '（足した分）') :
-					'（' + (sel.i === 0 ? '左' : '右') + '）');
+		/* 番号だけ（バンパー・ターゲットは並びの順。サンプルの「下側の左」などの呼び名は、空の盤から置いた部品には合わないので付けない） */
+		t.textContent = KIND_NAME[sel.kind] + ' ' + (sel.i + 1) + (isFixedKind(sel.kind) ? '（' + (sel.i === 0 ? '左' : '右') + '）' : '');
 		box.appendChild(t);
 		var grid = document.createElement('div');
 		grid.className = 'grid3';
@@ -505,6 +561,19 @@
 			}
 		}
 		box.appendChild(grid);
+		if (isFixedKind(kind)) {		/* 狙い的・ランプは置く／消すで扱う（「使わない」の欄は出さない） */
+			var nf = document.createElement('p');
+			nf.className = 'note';
+			nf.textContent = '消すには「選んだ部品を消す」か Delete を押します（' + KIND_NAME[kind] + 'は 2 個まで）。';
+			box.appendChild(nf);
+			if (kind === 'ramp') {
+				var nr0 = document.createElement('p');
+				nr0.className = 'note';
+				nr0.textContent = '出口は盤の○印、出る速さは○から伸びる線の向きです（1 ステップあたりの 1/256 ドット。縦のマイナスが上向き）。';
+				box.appendChild(nr0);
+			}
+			return;
+		}
 		var lab = document.createElement('label');
 		lab.className = 'check';
 		var chk = document.createElement('input');
@@ -526,12 +595,6 @@
 			nt.className = 'note';
 			nt.textContent = '足した部品は「使わない」にできません（使わないなら消します）。';
 			box.appendChild(nt);
-		}
-		if (kind === 'ramp') {
-			var nr = document.createElement('p');
-			nr.className = 'note';
-			nr.textContent = '出口は盤の○印、出る速さは○から伸びる線の向きです（1 ステップあたりの 1/256 ドット。縦のマイナスが上向き）。';
-			box.appendChild(nr);
 		}
 	}
 	function updateSelValues() {		/* ドラッグ中などは、入力欄の値だけ更新する */
@@ -579,13 +642,47 @@
 	}
 	function updateButtons() {
 		$('btn-undo').disabled = trial || !undoStack.length;
-		$('btn-add-bumper').disabled = trial || model.bumpers.length >= C.BUMPERS_MAX;
-		$('btn-add-target').disabled = trial || model.targets.length >= C.TARGETS_MAX;
-		$('btn-del').disabled = trial || !(sel && (sel.kind === 'bumper' || sel.kind === 'target'));
+		$('btn-del').disabled = trial || !sel;
 		$('btn-reset').disabled = trial;
 		$('btn-import').disabled = trial;
-		$('btn-add-bumper').textContent = 'バンパーを足す（' + model.bumpers.length + '/' + C.BUMPERS_MAX + '）';
-		$('btn-add-target').textContent = 'ターゲットを足す（' + model.targets.length + '/' + C.TARGETS_MAX + '）';
+		$('btn-sample').disabled = trial;
+		$('btn-clear').disabled = trial;
+		Array.prototype.forEach.call($('palette').querySelectorAll('button'), function (b) {
+			var t = b.dataset.tool, on = t === tool;
+			if (t !== 'select') {
+				var max = t === 'bumper' ? C.BUMPERS_MAX : t === 'target' ? C.TARGETS_MAX : 2;
+				b.querySelector('.cnt').textContent = placedCount(t) + '/' + max;
+			}
+			b.disabled = trial && t !== 'select';
+			b.classList.toggle('cur', on);
+			b.setAttribute('aria-pressed', on ? 'true' : 'false');
+		});
+	}
+	/* パレットのアイコン：盤の描き方（draw の partLine・rampDraw・バンパー）と同じ色・形の小さな絵。背景は盤の色なので、ダーク/ライトどちらでも見える */
+	function drawIcons() {
+		Array.prototype.forEach.call($('palette').querySelectorAll('canvas.ico'), function (cvs) {
+			var t = cvs.parentNode.dataset.tool, g = cvs.getContext('2d'), S = 30;
+			g.clearRect(0, 0, S, S);
+			g.lineCap = 'round'; g.lineJoin = 'round';
+			if (t === 'bumper') {
+				g.lineWidth = 2; g.strokeStyle = '#ff9a5c'; g.fillStyle = 'rgba(255,154,92,0.35)';
+				g.beginPath(); g.arc(15, 15, 9, 0, 2 * Math.PI); g.fill(); g.stroke();
+			} else if (t === 'target' || t === 'aim') {
+				g.lineWidth = 4; g.strokeStyle = t === 'target' ? '#f0b84a' : '#4cc3ff';
+				g.beginPath(); g.moveTo(6, 15); g.lineTo(24, 15); g.stroke();
+			} else if (t === 'ramp') {
+				g.lineWidth = 4; g.strokeStyle = '#6fdc8c';
+				g.beginPath(); g.moveTo(5, 25); g.lineTo(18, 25); g.stroke();
+				g.lineWidth = 1; g.setLineDash([2, 3]); g.strokeStyle = 'rgba(111,220,140,0.8)';
+				g.beginPath(); g.moveTo(11, 25); g.lineTo(21, 9); g.stroke();
+				g.setLineDash([]); g.lineWidth = 2; g.strokeStyle = '#6fdc8c';
+				g.beginPath(); g.arc(21, 8, 4, 0, 2 * Math.PI); g.stroke();
+			} else {		/* 選択：矢印 */
+				g.fillStyle = '#ffffff'; g.strokeStyle = '#161c28'; g.lineWidth = 1;
+				g.beginPath(); g.moveTo(9, 5); g.lineTo(9, 24); g.lineTo(14, 19); g.lineTo(18, 27); g.lineTo(21, 25.5); g.lineTo(17, 18); g.lineTo(23, 18); g.closePath();
+				g.fill(); g.stroke();
+			}
+		});
 	}
 	function refreshUi() {
 		renderSel();
@@ -636,14 +733,27 @@
 		refreshUi();
 		jsay('読み込みました。' + (extraMsgs.length ? '範囲に丸めた所があります（検査の結果を見てください）。' : ''));
 	}
-	function doReset() {
+	/* 物理の 10 項目だけを標準の値に戻す（配置・名前はそのまま） */
+	function doResetPhys() {
 		if (trial) return;
-		if (!window.confirm('配置・物理・名前をすべて標準の盤に戻します。よろしいですか？（「元に戻す」で取り消せます）')) return;
-		edit(function () {
-			api.setDefault();
-			model = JSON.parse(api.toJson().text);
-			sel = null;
-		});
+		if (edit(function () { model.physics = clone(sampleModel.physics); })) say('物理の数値を標準の値に戻しました（「元に戻す」で取り消せます）。');
+	}
+	/* 作りかけがあるか（空の盤と違うか） */
+	function hasWork() { return JSON.stringify(model) !== JSON.stringify(emptyModel()); }
+	/* 盤ぜんぶ（配置・物理・名前）を置き換える。作りかけがある時は確認する。元に戻すで戻せる */
+	function replaceBoard(next, ask, done) {
+		if (trial) return;
+		if (JSON.stringify(model) === JSON.stringify(next)) { say('今の盤がすでにその状態です。'); return; }
+		if (hasWork() && !window.confirm(ask)) return;
+		edit(function () { model = clone(next); sel = null; });
+		setTool('select');
+		say(done);
+	}
+	function doSample() {
+		replaceBoard(sampleModel, '今の盤をサンプルの盤に置き換えます。よろしいですか？（「元に戻す」で取り消せます）', 'サンプルの盤を読み込みました（「元に戻す」で戻せます）。');
+	}
+	function doClear() {
+		replaceBoard(emptyModel(), '配置・物理・名前をすべて消して、空の盤にします。よろしいですか？（「元に戻す」で取り消せます）', '盤を空にしました（「元に戻す」で戻せます）。');
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -652,6 +762,7 @@
 	function setTrial(on) {
 		trial = on;
 		drag = null;
+		if (on) setTool('select');
 		if (on) sync(true);
 		api.start();
 		lastState = api.state();
@@ -739,6 +850,7 @@
 			return;
 		}
 		if (!isDown) return;
+		if (k === 'Escape' && tool !== 'select') { setTool('select'); say('選択に戻しました。'); return; }
 		if (k === 'Delete' || k === 'Backspace') { if (sel) { e.preventDefault(); delSel(); } return; }
 		var dx = k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1 : 0, dy = k === 'ArrowUp' ? -1 : k === 'ArrowDown' ? 1 : 0;
 		if (!(dx || dy) || !sel) return;
@@ -997,7 +1109,8 @@
 		}).then(function (a) {
 			api = a; C = a.C; FP = C.FP;
 			api.setDefault();
-			model = JSON.parse(api.toJson().text);
+			sampleModel = JSON.parse(api.toJson().text);
+			model = emptyModel();		/* 作りかけが無ければ、部品が 1 つも無い空の盤から始める */
 			var note = restore();
 			$('loading').hidden = true;
 			$('app').hidden = false;
@@ -1030,11 +1143,14 @@
 		window.addEventListener('blur', function () { keys.left = keys.right = keys.down = false; });
 		window.addEventListener('resize', function () { dirty = true; });
 		$('btn-trial').addEventListener('click', function () { setTrial(!trial); });
-		$('btn-add-bumper').addEventListener('click', function () { addPart('bumper'); });
-		$('btn-add-target').addEventListener('click', function () { addPart('target'); });
+		Array.prototype.forEach.call($('palette').querySelectorAll('button'), function (b) {
+			b.addEventListener('click', function () { setTool(b.dataset.tool); });
+		});
+		$('btn-sample').addEventListener('click', doSample);
+		$('btn-clear').addEventListener('click', doClear);
 		$('btn-del').addEventListener('click', delSel);
 		$('btn-undo').addEventListener('click', undo);
-		$('btn-reset').addEventListener('click', doReset);
+		$('btn-reset').addEventListener('click', doResetPhys);
 		$('btn-propose').addEventListener('click', doPropose);
 		$('btn-my-reload').addEventListener('click', loadMy);
 		$('btn-export').addEventListener('click', doExport);
@@ -1043,11 +1159,12 @@
 		bindText('in-name', 'cnt-name', 'name', C.NAME_MAX);
 		bindText('in-author', 'cnt-author', 'author', C.NAME_MAX);
 		bindText('in-desc', 'cnt-desc', 'description', C.DESC_MAX);
+		drawIcons();
 		bindPad('pad-left', 'left');
 		bindPad('pad-right', 'right');
 		bindPad('pad-down', 'down');
 		/* 画面の確認・テスト用の入口（ページの外からは使わない） */
-		window.__pbl = { get model() { return model; }, get state() { return lastState; }, get sel() { return sel; }, api: api };
+		window.__pbl = { get tool() { return tool; }, get model() { return model; }, get state() { return lastState; }, get sel() { return sel; }, api: api };
 	}
 
 	start();
