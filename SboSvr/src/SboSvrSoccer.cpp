@@ -2916,11 +2916,7 @@ static std::string StartAndReply(PCHARINFO pNpc)
 	case SOCCER_START_TOOMANY:
 		return SoccerConfigText ("replyTooMany");
 	case SOCCER_START_BUSY:
-		/* コートに人間が誰もいなければ（NPC だけの試合）、待たずにリセット（強制終了して片付け）を受け付ける */
-		if (SoccerMatchCanReset ()) {
-			ForceEnd (SOCCER_FORCED_RESET, NULL);
-			return SoccerConfigTextF ("talkReset", TextVars ());
-		}
+		/* 話しかけただけでは試合を終わらせない（NPC だけの試合でも）。止めたい時は「終了」「リセット」の発言（案内は talkBusyWait） */
 		if (CountHuman (GetCourtMap (), &nInCourt) > 0 && nInCourt > 0) {
 			return SoccerConfigTextF ("talkBusyCourt", TextVars ());
 		}

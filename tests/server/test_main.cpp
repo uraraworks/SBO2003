@@ -1956,11 +1956,18 @@ static void TestSoccerReception(TestSoccerEnv &E)
 		std::string strStart = SoccerReceptionGetLastTalk();
 		printf("soccerhear menu start handled=%d state=%d reply=%d end2=%d\n", bStartYes, SoccerMatchGetState(), strStart.find("試合を始めます。コートから離れて見ていてください。") != std::string::npos, strStart.size() >= 2 && strStart.compare(strStart.size() - 2, 2, "@2") == 0);
 		if (!bStartYes || SoccerMatchGetState() != SOCCERSTATE_ENTER || strStart.find("試合を始めます。") == std::string::npos) abort();
-		/* 試合中に話しかけると、メニューは出さず従来の案内（NPC だけの試合は片付く） */
+		/* 試合中に話しかけると、メニューは出さず案内だけ返る（NPC だけの試合でも終わらない。止めるには「終了」の発言） */
+		int nForced0 = SoccerMatchGetLastForcedEnd();
 		SoccerReceptionTalk(E.pHuman, pNpc);
 		std::string strBusy = SoccerReceptionGetLastTalk();
-		printf("soccerhear menu busy-talk idle=%d reply=%d no-menu=%d\n", SoccerMatchGetState() == SOCCERSTATE_IDLE, strBusy.find("試合を片付けました") != std::string::npos, strBusy.find("@m") == std::string::npos);
-		if (SoccerMatchGetState() != SOCCERSTATE_IDLE || strBusy.find("試合を片付けました") == std::string::npos || strBusy.find("@m") != std::string::npos) abort();
+		printf("soccerhear menu busy-talk idle=%d reply=%d no-menu=%d\n", SoccerMatchGetState() == SOCCERSTATE_IDLE, strBusy.find("近くで") != std::string::npos && strBusy.find("と話してください") != std::string::npos, strBusy.find("@m") == std::string::npos);
+		if (SoccerMatchGetState() == SOCCERSTATE_IDLE || SoccerMatchGetLastForcedEnd() != nForced0 || strBusy.find("と話してください") == std::string::npos || strBusy.find("@m") != std::string::npos) abort();
+		/* メニューの「試合を始める」を選んでも同じ（終わらない） */
+		TestSoccerTalkStart(E.pHuman, pNpc);
+		if (SoccerMatchGetState() == SOCCERSTATE_IDLE || SoccerMatchGetLastForcedEnd() != nForced0) abort();
+		/* 「終了」の発言では従来どおり中断できる */
+		SoccerReceptionHear(E.pHuman, "終了");
+		if (SoccerMatchGetState() != SOCCERSTATE_IDLE) abort();
 		/* 問い・項目名は texts で変えられる（再起動不要）。旧メニューの問い（talkMenuStart など）は受け付けるが効果なし */
 		FlagGroupApi("subGame", nSub, "{\"detail\":{\"texts\":{\"talkMenuAsk\":\"どうする？\",\"talkMenuItemStart\":\"開始\",\"talkMenuItemSheet\":\"登録\",\"talkMenuItemExplain\":\"説明\",\"talkMenuItemQuit\":\"閉じる\",\"talkMenuStart\":\"始める？\"}}}");
 		SoccerReceptionTalk(E.pHuman, pNpc);
@@ -3636,7 +3643,11 @@ static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1,
 		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
 		for (int k = 0; k < 10; k ++) TestSoccerTick(500);
 		SoccerReceptionTalk(R.E.pHuman, R.pReception);
-		int nEarly = (SoccerMatchGetState() == SOCCERSTATE_IDLE);			/* まだ 30 秒たっていないが、NPC だけなのですぐ片付く */
+		int nTalkKept = (SoccerMatchGetState() != SOCCERSTATE_IDLE);		/* 話しかけただけでは片付かない */
+		R.E.pHuman->dwX = 34; R.E.pHuman->dwY = 62;						/* 発言は受付の近く（hearRange 以内）で。コートの外 */
+		SoccerReceptionHear(R.E.pHuman, "リセット");
+		R.E.pHuman->dwX = 46; R.E.pHuman->dwY = 70;
+		int nEarly = nTalkKept && (SoccerMatchGetState() == SOCCERSTATE_IDLE);	/* まだ 30 秒たっていないが、NPC だけなので「リセット」の発言ですぐ片付く */
 		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
 		for (int k = 0; k < 70; k ++) TestSoccerTick(500);
 		R.E.pHuman->dwX = 35; R.E.pHuman->dwY = 65;						/* コートの床に人がいる */
@@ -3644,7 +3655,9 @@ static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1,
 		int nInCourt = (SoccerMatchGetState() != SOCCERSTATE_IDLE);
 		R.E.pHuman->dwX = 46; R.E.pHuman->dwY = 70;
 		int nCan = SoccerMatchCanReset();
-		SoccerReceptionTalk(R.E.pHuman, R.pReception);
+		R.E.pHuman->dwX = 34; R.E.pHuman->dwY = 62;
+		SoccerReceptionHear(R.E.pHuman, "リセット");
+		R.E.pHuman->dwX = 46; R.E.pHuman->dwY = 70;
 		int nOK = TestSoccerRealClean(R, nSaveEnv);
 		printf("real safety reset early-reset=%d in-court-refused=%d can=%d forced=%d clean=%d\n", nEarly, nInCourt, nCan, SoccerMatchGetLastForcedEnd(), nOK);
 		if (s_bRealStrict && (!nEarly || !nInCourt || !nCan || SoccerMatchGetLastForcedEnd() != SOCCER_FORCED_RESET || !nOK)) abort();
@@ -3694,14 +3707,17 @@ static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1,
 		int nOkB = TestSoccerRealClean(R, nSaveEnv);
 		printf("real safety end npc-only reset-word heard=%d idle=%d clean=%d\n", bResetB, SoccerMatchGetState() == SOCCERSTATE_IDLE, nOkB);
 		if (s_bRealStrict && (!bResetB || !nOkB)) abort();
-		/* NPC だけの試合で、受付に話しかけても（始まって 5 秒で）すぐ片付く */
+		/* NPC だけの試合で、受付に話しかけても片付かない（「終了」の発言で片付く） */
 		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
 		for (int k = 0; k < 10; k ++) TestSoccerTick(500);
+		int nForcedC = SoccerMatchGetLastForcedEnd();
 		SoccerReceptionTalk(pHuman, pReception);
 		std::string strTalk = SoccerReceptionGetLastTalk();
+		int nRunC = (SoccerMatchGetState() != SOCCERSTATE_IDLE) && SoccerMatchGetLastForcedEnd() == nForcedC;
+		SoccerReceptionHear(pHuman, "終了");
 		int nOkC = TestSoccerRealClean(R, nSaveEnv);
-		printf("real safety end npc-only talk idle=%d clean=%d msg=%d\n", SoccerMatchGetState() == SOCCERSTATE_IDLE, nOkC, strTalk.find("試合を片付けました") != std::string::npos);
-		if (s_bRealStrict && (!nOkC || strTalk.find("試合を片付けました") == std::string::npos)) abort();
+		printf("real safety end npc-only talk idle=%d clean=%d msg=%d\n", nRunC ? 0 : 1, nOkC, strTalk.find("近くで") != std::string::npos);
+		if (s_bRealStrict && (!nRunC || !nOkC || strTalk.find("近くで") == std::string::npos)) abort();
 
 		/* b) コートに人間がいる試合：コート外の人の「終了」「リセット」・話しかけは、180 秒を過ぎても効かない */
 		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
