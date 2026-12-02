@@ -352,6 +352,12 @@ void QuestOnKill(PCHARINFO pChar, PCHARINFO pEnemy)
 	}
 	pChar->awQuestCount[0] ++;
 	QuestSendState (pChar);										/* 本人とパーティに進み具合を送り直す */
+	if (KillQuestReached (pChar, pQuest)) {
+		/* 必要数に初めて届いた時だけ、その人に 1 回お知らせする（途中の数は目的の「（3/15）」で見える） */
+		char szTmp[MAX_QUESTNAME + 96];
+		snprintf (szTmp, sizeof (szTmp), "「%s」の数がそろいました！ ギルドに報告しましょう。", pQuest->szName);
+		SendCmdSYSMSG (pChar->pID, szTmp, SPEECHCMD_BATTLE1);
+	}
 }
 
 /* 達成の時刻を覚える（同じ依頼があれば上書き。無ければ空き。満杯なら一番古いものを押し出す） */

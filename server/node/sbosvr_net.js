@@ -652,6 +652,10 @@ Module['sboNet'] = (function () {
 		if (url === '/soccer-sim') {
 			url = '/soccer-sim.html';
 		}
+		/* サッカーの作戦の試し場（ログイン不要。soccer-sim.html を試し場のモードで開く。モードは soccer-sim.js が URL の /soccer-lab で見分ける） */
+		if (url === '/soccer-lab') {
+			url = '/soccer-sim.html';
+		}
 		if (Module['sboFeedback'] && Module['sboFeedback'].handleHttp(req, res, url)) {
 			return;
 		}
@@ -668,6 +672,10 @@ Module['sboNet'] = (function () {
 		}
 		if (Module['sboKobo'] && Module['sboKobo'].handleHttp(req, res, url)) {
 			return;
+		}
+		/* ピンボール盤工房のページ（盤を作って試し打ちする静的ページ。物理は pinball_lab.wasm。サーバーには何も送らない＝API なし） */
+		if (url === '/pinball-lab') {
+			url = '/pinball-lab.html';
 		}
 		/* 更新履歴のページと API（sbosvr_changes.js） */
 		if (url === '/changes') {

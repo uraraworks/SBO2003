@@ -1275,6 +1275,10 @@ Module['sboSoccerSheet'] = (function () {
 						out.frameMs = (r.frameMs || 250) * nStep;
 						out.court = r.court;
 						out.players = r.players;
+						out.teams = r.teams;			/* 試し場の画面が再生・数字の表を作るのに使う（チーム名・役割・集計・結果） */
+						out.stats = r.stats;
+						out.result = r.result;
+						out.seed = r.seed;
 						out.frames = nStep > 1 ? (r.frames || []).filter(function (f, i) { return i % nStep === 0; }) : (r.frames || []);
 					}
 					if ((bEvents || bFrames) && JSON.stringify(out).length > LAB_MAX_OUT) {

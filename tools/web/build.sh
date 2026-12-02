@@ -199,6 +199,8 @@ fi
 # ご意見箱（/feedback。プレイヤー用。サーバーの /api/feedback/* を使う）
 # サッカーの指示書の登録ページ（/soccer-sheet。ゲーム内のポップアップでも開く。サーバーの /api/soccer/sheets/* を使う）
 # サッカーの試せるページ（/soccer-sim。同じくポップアップでも開く。サーバーの /api/soccer/sim/* を使う）
+# サッカーの作戦の試し場（/soccer-lab。soccer-sim.html・soccer-sim.js をログイン不要で動かすモード。サーバーの /api/soccer/lab/* を使う）
+#   再生の絵（soccer-sim-court.png・soccer-sim-chars.png）は tools/soccer/make-soccer-court.py が作る
 # ドット絵工房（/kobo・/kobo-draw。プレイヤー用。管理ページのタブは admin-kobo.js。サーバーの /api/kobo/*・/api/admin/kobo/* を使う）
 # recover-admin.html は前の URL を /admin#recover へ送るだけ
 cp "$ROOT/web/account/admin.html" \
@@ -220,12 +222,24 @@ cp "$ROOT/web/account/admin.html" \
 	"$ROOT/web/account/soccer-sheet-ref.js" \
 	"$ROOT/web/account/soccer-sim.html" \
 	"$ROOT/web/account/soccer-sim.js" \
+	"$ROOT/web/account/soccer-sim-court.png" \
+	"$ROOT/web/account/soccer-sim-chars.png" \
+	"$ROOT/web/account/soccer-sim-court-front.png" \
+	"$ROOT/web/account/soccer-sim-objs.png" \
 	"$ROOT/web/account/recover-admin.html" \
 	"$DIST/"
 # ドット絵工房のページ（kobo.html・kobo.js・kobo-draw.html・kobo-draw.js ほか kobo*）
 for f in "$ROOT"/web/account/kobo*.html "$ROOT"/web/account/kobo*.js; do
 	[ -e "$f" ] && cp "$f" "$DIST/"
 done
+
+# ピンボール盤工房（/pinball-lab。盤を作って試し打ちする静的ページ。pinball-lab.html・pinball-lab-core.js・pinball-lab.js と、
+#   物理・盤 JSON の検査の wasm = pinball_lab.wasm（web/pinball-lab/pinball_lab.cpp。tools/pinball-lab/build.sh）。背景の絵は下の admin-grp/pinball_bg.png を借りる）
+for f in "$ROOT"/web/account/pinball-lab*.html "$ROOT"/web/account/pinball-lab*.js; do
+	[ -e "$f" ] && cp "$f" "$DIST/"
+done
+"$ROOT/tools/pinball-lab/build.sh" "$GEN/pinball-lab" >/dev/null
+cp "$GEN/pinball-lab/pinball_lab.wasm" "$DIST/"
 
 # 管理ページが読むゲームの画像（SboGrpData/grp の PNG を全部。日本語名のものも）
 #   ・「マップ資料」で全体図を描く（map0[1-5]・char[01][0-9]。admin-mapdoc.js が読む）

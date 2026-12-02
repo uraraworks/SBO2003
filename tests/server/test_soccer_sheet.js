@@ -533,6 +533,7 @@ var U = '/api/soccer/sheets/';
 	eq([aSimCalls[nCalls].maxSec, aSimCalls[nCalls].left.kind, aSimCalls[nCalls].right.name], [600, 'script', '押し継ぎ型'], 'C 側へ渡す：maxSec は既定 600・相手は基本の作戦');
 	r = await call(W + 'run', { script: SCRIPT1 + '\n# RICH', include: ['events', 'frames'], frameStep: 2, maxSec: 120, mySide: 'right' }, 'POST', { ip: newIp() });
 	eq([r.status, r.body.events.length, r.body.frames.length, r.body.frameMs, r.body.summary.mySide, r.body.summary.winner], [200, 4, 10, 500, 'right', 'opponent'], 'include で events・frames を返す（frameStep・mySide）');
+	eq([Array.isArray(r.body.teams), typeof r.body.stats, typeof r.body.result, typeof r.body.seed], [true, 'object', 'object', 'number'], 'frames を付けると、試し場の画面が再生に使う teams・stats・result・seed も付く');
 	eq([aSimCalls[aSimCalls.length - 1].maxSec, aSimCalls[aSimCalls.length - 1].right.kind], [120, 'script'], 'maxSec を短くできる・mySide=right なら自チームは右');
 	r = await call(W + 'run', { script: SCRIPT1, maxSec: 99999 }, 'POST', { ip: newIp() });
 	eq(aSimCalls[aSimCalls.length - 1].maxSec, 600, 'maxSec は上限（設定）に丸める');

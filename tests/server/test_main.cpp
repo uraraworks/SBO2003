@@ -10479,7 +10479,14 @@ static void TestQuest(const std::vector<int> &aLogin)
 			pOwner->awQuestCount[0] = 0;
 			/* 必要数に届いたら報告できて、報酬が出て、依頼が終わり、達成時刻が残る */
 			QuestSendCmd(pOwner, QUESTCMD_ACCEPT, 3, dwGuild);
-			for (int k = 0; k < 5; k ++) QuestOnKill(pOwner, pE);
+			/* 必要数に初めて届いた時だけ、お知らせ（システムメッセージ）が 1 回出る（持ち主は接続 1000） */
+			int nNotice0 = MockCmdCount(1000, CMD_SYSMSG);
+			QuestOnKill(pOwner, pE); QuestOnKill(pOwner, pE);
+			int nNotice1 = MockCmdCount(1000, CMD_SYSMSG);
+			QuestOnKill(pOwner, pE);
+			int nNotice2 = MockCmdCount(1000, CMD_SYSMSG);
+			for (int k = 0; k < 3; k ++) QuestOnKill(pOwner, pE);
+			printf("quest kill notice before=%d reach=%d after=%d\n", nNotice1 - nNotice0, nNotice2 - nNotice1, MockCmdCount(1000, CMD_SYSMSG) - nNotice2);
 			SvrSendCaptureBegin();
 			QuestSendCmd(pOwner, QUESTCMD_HANDIN, 0, dwGuild);
 			SvrSendCaptureEnd(aCap);

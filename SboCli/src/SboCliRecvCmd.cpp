@@ -4444,18 +4444,42 @@ void RecvDataProcQUEST(PBYTE pData, DWORD dwDataSize)
 		break;
 
 	case QUESTCMD_RESULT:
-		/* 結果はシステムメッセージにも出す */
-		if (pPara->szMsg[0]) {
-			AddSysMsg (pPara->szMsg, (pPara->byResult == QUESTRESULT_NG) ? RGB (255, 200, 200) : RGB (255, 255, 255));
+		{
+			/* 受けた時・達成した時の台詞は、一覧の子のメッセージ窓（導入のお話と同じ作り）で 1 ページずつ読ませる。
+			   一覧が閉じている・ほかのメッセージ窓が出ている・思い出の本・台詞が空の時は出せないので、システムメッセージに出す。
+			   取り消し・思い出・断り（NG）は今までどおりシステムメッセージと詳細欄 */
+			BOOL bMsgWnd = FALSE;
+
+			if (pPara->szMsg[0] && (pWndList != NULL) && (pWndList->pChild == NULL) && (g_dwQuestIntroMsgID == 0) && !g_bQuestBook &&
+				((pPara->byResult == QUESTRESULT_ACCEPT) || (pPara->byResult == QUESTRESULT_DONE))) {
+				std::string strMsg (pPara->szMsg);
+
+				/* 送り終わるまで待つ（最後が入力待ち・終わりでなければ入力待ちを足す） */
+				if ((strMsg.size () < 2) || (strMsg[strMsg.size () - 2] != '@') ||
+					((strMsg[strMsg.size () - 1] != '0') && (strMsg[strMsg.size () - 1] != '2'))) {
+					strMsg += "@0";
+				}
+				PWNDINFO pWndMsg = MakeWindowMSG ((LPSTR)strMsg.c_str (), TRUE);
+				pWndMsg->wMsgQuestIntro = pPara->wQuestID;		/* キャンセル（B・ESC）で閉じられるようにする（g_dwQuestIntroMsgID は 0 のままなので、閉じても確認は出ない） */
+				/* 一覧の子にして、閉じたら入力先が一覧に戻るようにする */
+				pWndMsg->pParent = pWndList;
+				pWndList->pChild = pWndMsg;
+				g_WndInfo.Add (pWndMsg);
+				g_dwActiveMsgID = pWndMsg->dwID;
+				bMsgWnd = TRUE;
+			}
+			if (!bMsgWnd && pPara->szMsg[0]) {
+				AddSysMsg (pPara->szMsg, (pPara->byResult == QUESTRESULT_NG) ? RGB (255, 200, 200) : RGB (255, 255, 255));
+			}
+			if (pWndList) {
+				/* 窓の詳細欄にも出して（メッセージ窓で出した時は空にして）、一覧を取り直す（印が変わるため） */
+				_snprintf (g_szQuestMsg, sizeof (g_szQuestMsg) - 1, "%s", bMsgWnd ? "" : pPara->szMsg);
+				g_szQuestMsg[sizeof (g_szQuestMsg) - 1] = 0;
+				pWndList->dwTimeDrawStart = 0;
+				SendCmdQUEST (g_bQuestBook ? QUESTCMD_STORYREQ : QUESTCMD_LISTREQ, 0, g_dwQuestGuildTblID);
+			}
+			g_bDraw = TRUE;
 		}
-		if (pWndList) {
-			/* 窓の詳細欄にも出して、一覧を取り直す（印が変わるため） */
-			_snprintf (g_szQuestMsg, sizeof (g_szQuestMsg) - 1, "%s", pPara->szMsg);
-			g_szQuestMsg[sizeof (g_szQuestMsg) - 1] = 0;
-			pWndList->dwTimeDrawStart = 0;
-			SendCmdQUEST (g_bQuestBook ? QUESTCMD_STORYREQ : QUESTCMD_LISTREQ, 0, g_dwQuestGuildTblID);
-		}
-		g_bDraw = TRUE;
 		break;
 	}
 }
