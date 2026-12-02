@@ -1269,6 +1269,26 @@ EM_JS(void, W32JsPopPaint, (int nID, const unsigned char *pRgba, int cx, int cy)
 	var img = ctx.createImageData(cx, cy);
 	img.data.set(HEAPU8.subarray(pRgba, pRgba + cx * cy * 4));
 	ctx.putImageData(img, 0, 0);
+	/* ブラウザ側で canvas の中身が消えた時に描き直せるよう、最後の絵を持っておく。
+	   小窓は再描画の依頼が無いと描き直されないので、消えると白いまま残る */
+	el.w32Img = img;
+	if (!Module['w32PopRepaint']) {
+		Module['w32PopRepaint'] = function () {
+			var all = Module['w32Html'] || {};
+			for (var k in all) {
+				var e = all[k];
+				if (e && e.w32Canvas && e.w32Img) {
+					e.w32Canvas.getContext('2d').putImageData(e.w32Img, 0, 0);
+				}
+			}
+		};
+	}
+	if (!cv.w32LostHook) {
+		cv.w32LostHook = true;
+		cv.addEventListener('contextrestored', function () {
+			Module['w32PopRepaint']();
+		});
+	}
 });
 
 /* メニューバー（JSON：[{t, id, sep, chk, dis, sub:[...]}]） */
