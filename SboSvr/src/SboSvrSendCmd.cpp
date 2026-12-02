@@ -513,6 +513,9 @@ void SendCmdMAPINFO(DWORD pIDSend, DWORD dwID)
 	/* 印で変わるマス（調べた時の文・渡す品を含む）はクライアントへ送らない。その人の分は CMD_MAPSWAP で別に送る */
 	pMapSend->bySwapCount = 0;
 	ZeroMemory (pMapSend->aSwap, sizeof (pMapSend->aSwap));
+	/* 印・数値で変わる範囲（レイヤー）も同じ。その人の分は CMD_MAPLAYER で別に送る */
+	pMapSend->byLayerCount = 0;
+	ZeroMemory (pMapSend->aLayer, sizeof (pMapSend->aLayer));
 	/* 管理者以外には、クライアントが読まない値を送らない（管理者の窓はメッセージ数などを読む） */
 	{
 		int nRecv = GetCharNo (pIDSend);
@@ -551,8 +554,8 @@ void SendCmdMAPINFO(DWORD pIDSend, DWORD dwID)
 	/* 探索マップ用の情報（テーマで作ったダンジョンがあるマップだけ。マップ情報で地図が消えるので、直後に送る） */
 	SendCmdDUNGEONMAP (pIDSend, pMap->dwID);
 
-	/* 印で変わるマスの、この人の分（マップ情報で新しく入ったクライアントの差し替えを作る） */
-	if (pMap->bySwapCount) {
+	/* 印で変わるマス・レイヤーの、この人の分（マップ情報で新しく入ったクライアントの差し替えを作る） */
+	if (pMap->bySwapCount || pMap->byLayerCount) {
 		int nChar = GetCharNo (pIDSend);
 		if (nChar >= 0) {
 			MapSwapSend (g_aCharInfo[nChar], pMap, FALSE);
@@ -1868,6 +1871,35 @@ void SendCmdMAPSWAP(DWORD pIDSend, DWORD dwMapID, const MAPSWAPSEND *paSwap, int
 	pSendData->wCount = (WORD)nCount;
 	if (nCount > 0) {
 		memcpy (pData + sizeof (CMDPARA_MAPSWAP), paSwap, nCount * sizeof (MAPSWAPSEND));
+	}
+	svrSock.SendTo (pIDSend, pData, nSize, SENDTIMEOUT);
+	delete [] pData;
+}
+
+/* ========================================================================= */
+/* 関数名：SendCmdMAPLAYER													 */
+/* 内容：コマンド送信(印・数値で変わる範囲＝レイヤーの一覧。その人にだけ)	 */
+/* 備考：pBody は nCount 件ぶんの「MAPLAYERSEND ＋（並びの時だけ）パーツ番号の並び」 */
+/* ========================================================================= */
+void SendCmdMAPLAYER(DWORD pIDSend, DWORD dwMapID, const BYTE *pBody, int nBodySize, int nCount)
+{
+	PBYTE pData;
+	PCMDPARA_MAPLAYER pSendData;
+	int nSize;
+
+	if ((pBody == NULL) || (nBodySize < 0) || (nCount < 0)) {
+		nBodySize = 0;
+		nCount = 0;
+	}
+	nSize = (int)sizeof (CMDPARA_MAPLAYER) + nBodySize;
+	pData = new BYTE[nSize];
+	ZeroMemory (pData, nSize);
+	pSendData = (PCMDPARA_MAPLAYER)pData;
+	pSendData->byCmd = CMD_MAPLAYER;
+	pSendData->dwMapID = dwMapID;
+	pSendData->wCount = (WORD)nCount;
+	if (nBodySize > 0) {
+		memcpy (pData + sizeof (CMDPARA_MAPLAYER), pBody, nBodySize);
 	}
 	svrSock.SendTo (pIDSend, pData, nSize, SENDTIMEOUT);
 	delete [] pData;

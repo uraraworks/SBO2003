@@ -654,19 +654,77 @@ static BOOL MapSwapIsExamineRow(const MAPSWAP *pSwap)
 	return (pSwap->byKind == MAPSWAPKIND_CHEST) && (pSwap->wChestNo < MAX_CHESTNO);
 }
 
-/* (x,y) のパーツ。pViewer の印で差し替えた後の番号（pViewer が NULL・プレイヤー以外ならベースのまま） */
+/* レイヤー 1 枚が、いま効いているか（印 ON/OFF・数値の比較。番号が範囲外なら効かない） */
+static BOOL MapLayerIsActive(const MAPLAYER *pLy, const PCHARINFO pViewer)
+{
+	int nVal;
+
+	switch (pLy->byCmp) {
+	case MAPLAYERCMP_FLAGON:
+		return (pLy->wNo < MAX_FLAGBIT) && FlagBitGet (pViewer->abyFlag, pLy->wNo);
+	case MAPLAYERCMP_FLAGOFF:
+		return (pLy->wNo < MAX_FLAGBIT) && !FlagBitGet (pViewer->abyFlag, pLy->wNo);
+	case MAPLAYERCMP_NUMGE:
+	case MAPLAYERCMP_NUMLE:
+	case MAPLAYERCMP_NUMEQ:
+		if (pLy->wNo >= MAX_FLAGNUM) {
+			return FALSE;
+		}
+		nVal = FlagNumGet (pViewer->abyFlagNum, pLy->wNo);
+		if (pLy->byCmp == MAPLAYERCMP_NUMGE) {
+			return nVal >= (int)pLy->wValue;
+		}
+		if (pLy->byCmp == MAPLAYERCMP_NUMLE) {
+			return nVal <= (int)pLy->wValue;
+		}
+		return nVal == (int)pLy->wValue;
+	}
+	return FALSE;
+}
+
+/* レイヤー 1 枚の (x,y) のパーツ。範囲の外・差し替えないマス（並びの 0）・存在しないパーツは -1 */
+static int MapLayerCellParts(const MAPLAYER *pLy, int x, int y)
+{
+	int dx = x - (int)pLy->wX;
+	int dy = y - (int)pLy->wY;
+	WORD wParts;
+
+	if ((dx < 0) || (dy < 0) || (dx >= (int)pLy->byW) || (dy >= (int)pLy->byH)) {
+		return -1;
+	}
+	if (pLy->byMode == MAPLAYERMODE_CELLS) {
+		wParts = pLy->awCells[dx + dy * pLy->byW];
+		if (wParts == 0) {
+			return -1;
+		}
+	} else {
+		wParts = pLy->wParts;
+	}
+	return (wParts < g_wCountMapParts) ? (int)wParts : -1;
+}
+
+/* (x,y) のパーツ。pViewer の印・数値で差し替えた後の番号（pViewer が NULL・プレイヤー以外ならベースのまま）。
+   ベース → レイヤー（番号の小さい順に重ねる＝大きいほうが上）→ 印で変わるマス（最後に効く） */
 WORD MapSwapParts(PMAPINFO pMap, PCHARINFO pViewer, int x, int y)
 {
 	WORD wBase;
 	int i;
 
 	wBase = pMap->pwMap[x + y * pMap->nCX];
-	if (pMap->bySwapCount == 0) {
+	if ((pMap->bySwapCount == 0) && (pMap->byLayerCount == 0)) {
 		return wBase;
 	}
 	pViewer = MapSwapViewer (pViewer);
 	if (pViewer == NULL) {
 		return wBase;
+	}
+	for (i = 0; i < pMap->byLayerCount && i < MAX_MAPLAYER; i ++) {
+		const MAPLAYER *pLy = &pMap->aLayer[i];
+		int nParts = MapLayerCellParts (pLy, x, y);
+
+		if ((nParts >= 0) && MapLayerIsActive (pLy, pViewer)) {
+			wBase = (WORD)nParts;
+		}
 	}
 	for (i = 0; i < pMap->bySwapCount && i < MAX_MAPSWAP; i ++) {
 		const MAPSWAP *pSwap = &pMap->aSwap[i];
@@ -679,6 +737,40 @@ WORD MapSwapParts(PMAPINFO pMap, PCHARINFO pViewer, int x, int y)
 		}
 	}
 	return wBase;
+}
+
+/* pChar のいま効いているレイヤーの一覧を本人にだけ送る（条件を満たすものだけ。番号の小さい順） */
+static void MapLayerSend(PCHARINFO pChar, PMAPINFO pMap)
+{
+	std::vector<BYTE> abyBody;
+	PCHARINFO pViewer = MapSwapViewer (pChar);
+	int i, nCount = 0;
+
+	for (i = 0; (pViewer != NULL) && (i < pMap->byLayerCount) && (i < MAX_MAPLAYER); i ++) {
+		const MAPLAYER *pLy = &pMap->aLayer[i];
+		MAPLAYERSEND Send;
+		size_t nOld, nCells;
+
+		if (!MapLayerIsActive (pLy, pViewer) || (pLy->wX >= pMap->nCX) || (pLy->wY >= pMap->nCY)) {
+			continue;
+		}
+		ZeroMemory (&Send, sizeof (Send));
+		Send.wX		= pLy->wX;
+		Send.wY		= pLy->wY;
+		Send.byW	= pLy->byW;
+		Send.byH	= pLy->byH;
+		Send.byMode	= pLy->byMode;
+		Send.wParts	= pLy->wParts;
+		nCells = (pLy->byMode == MAPLAYERMODE_CELLS) ? (size_t)pLy->byW * pLy->byH : 0;
+		nOld = abyBody.size ();
+		abyBody.resize (nOld + sizeof (Send) + nCells * sizeof (WORD));
+		memcpy (&abyBody[nOld], &Send, sizeof (Send));
+		if (nCells) {
+			memcpy (&abyBody[nOld + sizeof (Send)], pLy->awCells, nCells * sizeof (WORD));
+		}
+		nCount ++;
+	}
+	SendCmdMAPLAYER (pChar->pID, pMap->dwID, abyBody.empty () ? NULL : &abyBody[0], (int)abyBody.size (), nCount);
 }
 
 /* pChar の差し替え一覧を pMap について本人に送る。bForce=FALSE の時、送るものが無ければ何も送らない */
@@ -694,6 +786,13 @@ void MapSwapSend(PCHARINFO pChar, PMAPINFO pMap, BOOL bForce)
 	/* 開いていたリサイクル箱がこのマップに無ければ（マップを移った・箱を消した）、開いた記憶を捨てる */
 	if ((pChar->wRecycleBox != 0) && (RecycleFindRow (pMap, pChar->wRecycleBox) == NULL)) {
 		pChar->wRecycleBox = 0;
+	}
+	/* レイヤー（印・数値で変わる範囲）があるマップは、先にレイヤーの一覧を送る。
+	   クライアントはレイヤーを書く時に印で変わるマスの差し替えを戻すので、続けて必ず差し替え一覧も送る（下の早めの return に掛からない）。
+	   レイヤーを全部消した時は MapSwapSendMap が、先に空の一覧を送ってクライアントの分を戻す */
+	BOOL bLayer = (pMap->byLayerCount > 0) ? TRUE : FALSE;
+	if (bLayer) {
+		MapLayerSend (pChar, pMap);
 	}
 	pViewer = MapSwapViewer (pChar);
 	if (pViewer != NULL) {
@@ -719,14 +818,15 @@ void MapSwapSend(PCHARINFO pChar, PMAPINFO pMap, BOOL bForce)
 			nCount ++;
 		}
 	}
-	if ((nCount == 0) && !bForce && (pMap->bySwapCount == 0)) {
+	if ((nCount == 0) && !bForce && !bLayer && (pMap->bySwapCount == 0)) {
 		return;
 	}
 	SendCmdMAPSWAP (pChar->pID, pMap->dwID, aSend, nCount);
 }
 
-/* マップ pMap の中にいるプレイヤー全員に、差し替え一覧を送り直す（マップの表やパーツを書き換えた時） */
-void MapSwapSendMap(PMAPINFO pMap)
+/* マップ pMap の中にいるプレイヤー全員に、差し替え一覧を送り直す（マップの表やパーツを書き換えた時）。
+   bHadLayer=TRUE は、書き換える前にレイヤーがあった印（全部消した時に、空の一覧を先に送ってクライアントのレイヤーを戻す） */
+void MapSwapSendMap(PMAPINFO pMap, BOOL bHadLayer)
 {
 	int i;
 
@@ -736,6 +836,9 @@ void MapSwapSendMap(PMAPINFO pMap)
 		if ((pChar == NULL) || (pChar->pID == 0) || (pChar->byNpcType != NPCTYPE_INIT) ||
 			(pChar->byGameState < GAMESTATE_MOVE) || (pChar->dwMapID != pMap->dwID)) {
 			continue;
+		}
+		if (bHadLayer && (pMap->byLayerCount == 0)) {
+			SendCmdMAPLAYER (pChar->pID, pMap->dwID, NULL, 0, 0);
 		}
 		MapSwapSend (pChar, pMap, TRUE);
 	}
@@ -2434,10 +2537,12 @@ static void DoHandIn(PCHARINFO pChar, PCHARINFO pNpc)
 	/* 完了した時に立てる印・数値の動き（討伐チャレンジの 2 回目からは記録だけなので動かさない） */
 	if (bFlagMove) {
 		BYTE abyFlagBak[sizeof (pChar->abyFlag)];
+		BYTE abyNumBak[sizeof (pChar->abyFlagNum)];
 		CopyMemory (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak));
+		CopyMemory (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak));
 		FlagApplyQuestDone (pChar, pQuest);
-		/* 印が動いたら、印で見える・消えるNPCを見え直す（依頼で助けた人が、助けた後に町にいる、など） */
-		if (memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) {
+		/* 印・数値が動いたら、印で見える・消えるNPCや、印・数値で変わる範囲（レイヤー）を見え直す（依頼で助けた人が、助けた後に町にいる、など） */
+		if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) {
 			CharViewRefresh (pChar);
 		}
 	}
@@ -2705,10 +2810,12 @@ static int StoryTakeItems(PCHARINFO pChar, WORD wItem)
 static void StoryResetCore(PCHARINFO pChar, const std::vector<PSTORYINFO> &aTree, PSTORYINFO pCountStory, int *pnTake, int *pnChest)
 {
 	BYTE abyFlagBak[sizeof (pChar->abyFlag)];
+	BYTE abyNumBak[sizeof (pChar->abyFlagNum)];
 	size_t i;
 	int j, k, nTake = 0, nChest = 0;
 
 	CopyMemory (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak));
+	CopyMemory (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak));
 	for (i = 0; i < aTree.size (); i ++) {
 		const STORYINFO *p = aTree[i];
 
@@ -2753,7 +2860,7 @@ static void StoryResetCore(PCHARINFO pChar, const std::vector<PSTORYINFO> &aTree
 	}
 	/* 印が動いたら、印で見える・消えるNPCを見え直す */
 	/* 宝箱の記録が戻った時も、本人の「印で変わるマス」（宝箱の見た目）を送り直す（CharViewRefresh が差し替えも送る） */
-	if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (nChest > 0)) {
+	if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0) || (nChest > 0)) {
 		CharViewRefresh (pChar);
 	}
 	if (nTake > 0) {

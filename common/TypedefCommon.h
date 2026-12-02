@@ -434,6 +434,8 @@ enum {
 	CMD_BOTDECLARE,												/* BOT宣言（ゲームに入る前に送る。以後その接続のキャラは BOT 扱い。CMDPARA_BOTDECLARE） */
 /* 以下、プレイヤー用（マップの時間帯・季節。サーバー→そのマップにいる全員のみ。クライアントは送らない） */
 	CMD_MAPLOOK,												/* マップの時間帯・季節の切り替え通知（MAPINFO 全体を送り直さずこれだけ送る。CMDPARA_MAPLOOK） */
+/* 以下、プレイヤー用（印・数値で変わる範囲＝レイヤー。サーバー→本人だけ。クライアントは送らない） */
+	CMD_MAPLAYER,												/* いま効いているレイヤーの一覧（その人の分。直後に CMD_MAPSWAP が続く。CMDPARA_MAPLAYER） */
 	CMD_MAX
 };
 
@@ -2490,6 +2492,39 @@ typedef struct _MAPSWAP {
 #define MAPSWAP_BASESIZE	(offsetof (MAPSWAP, wNeedFlag))		/* 保存の aSwap の 1 行の大きさ(wNeedFlag より前) */
 #define MAPSWAP_LOCKSIZE	(sizeof (WORD) + MAX_MAPSWAPMSG)		/* 保存の aSwapLock の 1 行の大きさ(wNeedFlag と szLockMsg) */
 
+/* 印・数値で変わる範囲（レイヤー。サーバーだけが持つ。保存する）。
+   物語の進み具合（キャラごとの印 0〜1023・数値 0〜127 番の値 0〜255）で、マップの四角い範囲を、その人の画面だけ別のパーツに差し替える。
+   見た目と通れるか（当たり判定）の両方に効く（本人のサーバー側の移動判定も、その人の見え方で行う。敵 NPC は今までどおり元のマップ）。
+   「印で変わるマス」（MAPSWAP。1 マスずつ・印の ON/OFF だけ）より下に重なる（最後に効くのは MAPSWAP）。レイヤーどうしは番号の大きいほうが上。
+   中身は 2 通り。
+   (a) MAPLAYERMODE_FILL    範囲を wParts 1 種類で塗りつぶす（wParts=0 も「パーツ 0 にする」として効く）
+   (b) MAPLAYERMODE_CELLS   範囲ぶんのパーツ番号の並び awCells（左上から右へ・下へ。byW×byH 個）を丸ごと持つ。値 0 のマスは差し替えない（元のまま）
+   条件 byCmp は 5 種（wNo は印の番号 または 数値の番号。wValue は数値の比較の N）。条件を満たす人の画面だけ差し替わる */
+#define MAX_MAPLAYER		16										/* 1マップに置けるレイヤーの数 */
+#define MAX_MAPLAYERSIZE	32										/* レイヤーの幅・高さの上限（マス。下限は 1） */
+#define MAX_MAPLAYERCELL	(MAX_MAPLAYERSIZE * MAX_MAPLAYERSIZE)	/* 並びの最大の個数 */
+#define MAPLAYERCMP_FLAGON	0										/* 印 wNo が立っている */
+#define MAPLAYERCMP_FLAGOFF	1										/* 印 wNo が立っていない */
+#define MAPLAYERCMP_NUMGE	2										/* 数値 wNo ≧ wValue */
+#define MAPLAYERCMP_NUMLE	3										/* 数値 wNo ≦ wValue */
+#define MAPLAYERCMP_NUMEQ	4										/* 数値 wNo ＝ wValue */
+#define MAPLAYERCMP_MAX		4										/* byCmp の最大 */
+#define MAPLAYERMODE_FILL	0										/* 塗りつぶし */
+#define MAPLAYERMODE_CELLS	1										/* パーツ番号の並び */
+typedef struct _MAPLAYER {
+	WORD			wX;												/* 範囲の左上 X */
+	WORD			wY;												/* 範囲の左上 Y */
+	BYTE			byW;											/* 幅（1〜MAX_MAPLAYERSIZE） */
+	BYTE			byH;											/* 高さ（1〜MAX_MAPLAYERSIZE） */
+	BYTE			byCmp;											/* MAPLAYERCMP_* */
+	BYTE			byMode;											/* MAPLAYERMODE_* */
+	WORD			wNo;											/* 印の番号(0〜1023) または 数値の番号(0〜127) */
+	WORD			wValue;											/* 数値の比較の N（0〜255。印の条件では 0） */
+	WORD			wParts;											/* 塗りつぶすパーツ番号（MAPLAYERMODE_FILL。CELLS の時は 0） */
+	WORD			awCells[MAX_MAPLAYERCELL];						/* パーツ番号の並び（MAPLAYERMODE_CELLS。byW×byH 個。ここから後ろは FILL では使わず 0） */
+} MAPLAYER, *PMAPLAYER;
+#define MAPLAYER_HEADSIZE	(offsetof (MAPLAYER, awCells))			/* 保存の 1 件の先頭（awCells より前）の大きさ。CELLS の時だけ、この後ろに byW×byH 個の WORD が続く */
+
 /* マップ情報 */
 typedef struct _MAPINFO {
 	DWORD			dwID;											/* マップID */
@@ -2544,6 +2579,8 @@ typedef struct _MAPINFO {
 	BYTE			byAmbientBase;									/* マップ全体の薄い音の種類(AMBIENT_。0=なし) */
 	BYTE			byAmbientBaseVol;								/* その音量(0〜100) */
 	WORD			wChestHigh;										/* このマップで今までに使った宝箱の番号の最大+1（0=まだ無し。消した宝箱の番号を使い回さないための覚え。サーバーだけ。保存する） */
+	BYTE			byLayerCount;									/* 印・数値で変わる範囲（レイヤー）の数（サーバーだけ。クライアントへは 0 で送る） */
+	MAPLAYER		aLayer[MAX_MAPLAYER];							/* レイヤー（番号の大きいほうが上。MAPSWAP の下） */
 } MAPINFO, *PMAPINFO;
 
 /* 橋のパーツか（1=縦に渡る橋 2=横に渡る橋 0=橋ではない） */
@@ -4568,6 +4605,25 @@ typedef struct _CMDPARA_MAPSWAP {
 	DWORD		dwMapID;											/* マップID */
 	WORD		wCount;												/* 件数 */
 } CMDPARA_MAPSWAP, *PCMDPARA_MAPSWAP;
+
+/* 印・数値で変わる範囲（レイヤー）の、その人の分の一覧（サーバー→本人だけ。いま条件を満たしているレイヤーだけを番号の小さい順に。
+   前の一覧は取り消して置き換える。マップ ID が今のマップと違えば捨てる）。
+   この後ろに wCount 件の MAPLAYERSEND が続き、MAPLAYERMODE_CELLS のものは各 MAPLAYERSEND の直後に byW×byH 個の WORD が続く。
+   クライアントはこの一覧を手元のマップに書いた後、続けて届く CMD_MAPSWAP を上から重ねる（サーバーは必ずこの順で、MAPSWAP も一緒に送る） */
+typedef struct _MAPLAYERSEND {
+	WORD		wX;													/* 範囲の左上 X */
+	WORD		wY;													/* 範囲の左上 Y */
+	BYTE		byW;												/* 幅 */
+	BYTE		byH;												/* 高さ */
+	BYTE		byMode;												/* MAPLAYERMODE_* */
+	BYTE		byReserve;											/* 予備 */
+	WORD		wParts;												/* 塗りつぶすパーツ番号（MAPLAYERMODE_FILL の時） */
+} MAPLAYERSEND, *PMAPLAYERSEND;
+typedef struct _CMDPARA_MAPLAYER {
+	BYTE		byCmd;												/* コマンドID */
+	DWORD		dwMapID;											/* マップID */
+	WORD		wCount;												/* 件数 */
+} CMDPARA_MAPLAYER, *PCMDPARA_MAPLAYER;
 
 /* 探索マップ（テーマで作った気まぐれダンジョン）用の情報（サーバー→クライアント。保存しない・実行中だけ）。
    この後ろに wRoomCount 件の DUNGEONMAPROOM、続けて wLinkCount 件の DUNGEONMAPLINK が続く。座標は全部マップ座標。

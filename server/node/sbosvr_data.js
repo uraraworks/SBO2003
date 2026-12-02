@@ -66,6 +66,7 @@
  *   /api/admin/mapedit/partsambient/save {session, id(パーツ番号), ambient(0〜10)} → パーツ共通の音の種類を変える（全マップに効く。履歴 1 件、元に戻せる）
  *   /api/admin/mapedit/apply {session, id, cells:[[x, y, 前, 後]], note?, force?} → マップ確認の編集を反映（履歴 1 件）
  *   /api/admin/mapedit/swaps/save {session, id, swaps:[...]} → 印で変わるマス・宝箱・リサイクル箱をそのマップの分だけ置き換える（履歴 1 件。読むのは /api/admin/data/list の fields:["swaps"]、宝箱の一覧は /api/admin/data/chests）
+ *   /api/admin/mapedit/layers/save {session, id, layers:[{x,y,w,h,cmp,no,value?,parts|cells}]} → 印・数値で変わる範囲（レイヤー）をそのマップの分だけ置き換える（履歴 1 件。読むのは /api/admin/data/list の fields:["layers"]）
  *   /api/admin/mapedit/timeseason/save {session, id, timeZone, season, seasonParts:[{season,from,to}]} → そのマップの時間帯・季節・季節のパーツ置き換えを丸ごと置き換える（履歴 1 件）
  *   /api/admin/mapedit/ambient/save {session, id, partsAmbient:[{parts,ambient}], ambientSrc:[{x,y,kind,range,volume}], ambientBase, ambientBaseVol} → そのマップの環境音（パーツの音の上書き・マスに置く音源・マップ全体の薄い音）を丸ごと置き換える（履歴 1 件）
  *   /api/admin/mapedit/draft/get・list・save {session, id?, cells?} → 編集の下書き（SboWebMapDrafts.json）
@@ -1639,6 +1640,27 @@ Module['sboData'] = (function () {
 		return { ok: true, historyId: e.historyId, swaps: (aDone[0].after && aDone[0].after.swaps) || [], before: (before && before.swaps) || [] };
 	}
 
+	/* マップ確認の編集：印・数値で変わる範囲（map の layers）を、そのマップの分だけ丸ごと置き換える。履歴に 1 件（元に戻せる） */
+	function apiAdminMapLayersSave(body) {
+		var who = adminWho(body);
+		var id = checkId(body.id);
+		if (id >= count('map')) {
+			fail(404, 'not_found', 'map に ' + id + ' 番はありません');
+		}
+		if (!Array.isArray(body.layers)) {
+			fail(400, 'layers', 'layers は配列で指定してください');
+		}
+		var before = getRecord('map', id);
+		var r = applyC('map', id, { layers: body.layers }, false);
+		if (!r.ok) {
+			fail(400, 'invalid', r.error);
+		}
+		var aDone = applyAll('map', [{ id: id, changes: { layers: body.layers } }], who);
+		var e = addHistory({ op: 'update', kind: 'map', by: who.label, note: 'マップ確認：印・数値で変わる範囲（レイヤー）', items: aDone });
+		log(who.label + ' が map ' + id + ' のレイヤーを変更（履歴 ' + e.historyId + '）');
+		return { ok: true, historyId: e.historyId, layers: (aDone[0].after && aDone[0].after.layers) || [], before: (before && before.layers) || [] };
+	}
+
 	/* 時間帯・季節・季節のパーツ置き換えを丸ごと置き換える（マップ確認から） */
 	function apiAdminMapTimeSeasonSave(body) {
 		var who = adminWho(body);
@@ -2193,6 +2215,7 @@ Module['sboData'] = (function () {
 		/* マップ確認の編集モード（反映・下書き） */
 		'/api/admin/mapedit/apply': apiAdminMapEditApply,
 		'/api/admin/mapedit/swaps/save': apiAdminMapSwapsSave,
+		'/api/admin/mapedit/layers/save': apiAdminMapLayersSave,
 		'/api/admin/mapedit/timeseason/save': apiAdminMapTimeSeasonSave,
 		'/api/admin/mapedit/ambient/save': apiAdminMapAmbientSave,
 		'/api/admin/mapedit/draft/get': apiAdminMapEditDraftGet,

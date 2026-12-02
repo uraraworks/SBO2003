@@ -557,6 +557,7 @@ const RECVDATAPROC RecvDataProcTbl[] = {
 	NULL,								/* CMD_LANDSTATE(サーバー→クライアントのみ) */
 	RecvDataProcBOTDECLARE,				/* CMD_BOTDECLARE */
 	NULL,								/* CMD_MAPLOOK(サーバー→クライアントのみ) */
+	NULL,								/* CMD_MAPLAYER(サーバー→クライアントのみ) */
 
 	NULL
 };
@@ -14879,6 +14880,8 @@ void RecvDataProcADMINCHARFLAG(PBYTE pData, DWORD dwDataSize)
 			return;
 		}
 		FlagNumSet (pChar->abyFlagNum, pPara->wNo, pPara->wValue);
+		/* 数値で変わる範囲（レイヤー）を、その人にだけ見え直す */
+		CharViewRefresh (pChar);
 		QuestSendStateSelf (pChar);		/* 物語の「いまの目的」も送り直す */
 	} else {
 		SendAdminCharFlagResult (pID, pPara->dwTblID, 0, "種類は 0（印）か 1（数値）で指定してください。");

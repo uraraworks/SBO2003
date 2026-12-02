@@ -16,6 +16,7 @@
 #include "common/MazeTable.h"
 #include <string>
 #include <vector>
+#include <map>
 #include "SboCliRecvCmd.h"
 #include "../Common/Info/InfoJob.h"
 #include "../Common/Info/SubGame/InfoSubGameBase.h"
@@ -179,6 +180,7 @@ void	RecvDataProcADMINTRIALROOM			(PBYTE, DWORD);			/* 受信データ処理(管
 void	RecvDataProcADMINCHARFLAG			(PBYTE, DWORD);			/* 受信データ処理(管理者ウィンドウのキャラのフラグ) */
 void	RecvDataProcTALKMSG					(PBYTE, DWORD);			/* 受信データ処理(会話データで選ばれた台詞) */
 void	RecvDataProcMAPSWAP					(PBYTE, DWORD);			/* 受信データ処理(印で変わるマスの差し替え一覧) */
+void	RecvDataProcMAPLAYER				(PBYTE, DWORD);			/* 受信データ処理(印・数値で変わる範囲＝レイヤーの一覧) */
 void	RecvDataProcHASTE					(PBYTE, DWORD);			/* 受信データ処理(加速の状態) */
 void	RecvDataProcDGDEFSTATUS				(PBYTE, DWORD);			/* 受信データ処理(拠点防衛の状態) */
 void	RecvDataProcDGSTATUS				(PBYTE, DWORD);			/* 受信データ処理(番外編ダンジョンの状況パネル) */
@@ -503,6 +505,7 @@ const RECVDATAPROC RecvDataProcTbl[] = {
 	RecvDataProcLANDSTATE,				/* CMD_LANDSTATE */
 	NULL,								/* CMD_BOTDECLARE(クライアント→サーバーのみ) */
 	RecvDataProcMAPLOOK,				/* CMD_MAPLOOK */
+	RecvDataProcMAPLAYER,				/* CMD_MAPLAYER */
 	NULL
 };
 /* 番号とテーブルの並びがずれていないか */
@@ -4930,6 +4933,7 @@ void RecvDataProcMAPINFO(PBYTE pData, DWORD dwDataSize)
 		SAFE_DELETE_ARRAY (g_pMapInfo->pdwMapChar);
 	}
 	MapSwapReset ();		/* 印で変わるマスの差し替え（マップ情報を作り直すので、置き換えた記録は捨てる） */
+	MapLayerReset ();		/* レイヤーの差し替えも同じ */
 
 	/* 一度見た所の記録を消す(迷路の作り直しなどで形が変わるので) */
 	ResetMapViewSeen ();
@@ -6119,6 +6123,123 @@ void RecvDataProcMAPSWAP(PBYTE pData, DWORD dwDataSize)
 }
 
 /* ========================================================================= */
+/* 印・数値で変わる範囲（レイヤー）											 */
+/*   サーバーが送る、この人の分の一覧（いま条件を満たしているレイヤーだけ）を、	 */
+/*   印で変わるマスと同じく手元のマップ(pwMap)に直接書き込む。				 */
+/*   書き換えたマスの元のパーツは覚えておき、次の一覧が来た時・マップが変わる時に戻す。 */
+/*   必ずレイヤー → 印で変わるマスの順に重ねる（サーバーは一覧のあとに CMD_MAPSWAP を続けて送る） */
+/* ========================================================================= */
+static std::map<DWORD, WORD> s_mapLayerBase;		/* 書き換えたマスの位置 → 元のパーツ */
+
+/* レイヤーの差し替えを元に戻す（先に MapSwapRestore を呼ぶ。印で変わるマスの「元」はレイヤーを書いた後の絵なので） */
+void MapLayerRestore(void)
+{
+	std::map<DWORD, WORD>::iterator it;
+
+	for (it = s_mapLayerBase.begin (); it != s_mapLayerBase.end (); ++ it) {
+		if (g_pMapInfo && g_pMapInfo->pwMap && (it->first < (DWORD)(g_pMapInfo->nCX * g_pMapInfo->nCY))) {
+			g_pMapInfo->pwMap[it->first] = it->second;
+		}
+	}
+	s_mapLayerBase.clear ();
+}
+
+/* レイヤーの記録を捨てる（マップ情報を作り直す時。pwMap はもう無いので書き戻さない） */
+void MapLayerReset(void)
+{
+	s_mapLayerBase.clear ();
+}
+
+/* マップのパーツが書き換わった時。レイヤーで書き換え中のマスなら、元のパーツだけ覚え直して TRUE（pwMap は書かない） */
+BOOL MapLayerOnChg(int nX, int nY, WORD wMap)
+{
+	std::map<DWORD, WORD>::iterator it;
+
+	if (s_mapLayerBase.empty () || (g_pMapInfo == NULL) || (nX < 0) || (nY < 0) || (nX >= g_pMapInfo->nCX) || (nY >= g_pMapInfo->nCY)) {
+		return FALSE;
+	}
+	it = s_mapLayerBase.find ((DWORD)(nX + nY * g_pMapInfo->nCX));
+	if (it == s_mapLayerBase.end ()) {
+		return FALSE;
+	}
+	it->second = wMap;
+	return TRUE;
+}
+
+/* ========================================================================= */
+/* 関数名：RecvDataProcMAPLAYER												 */
+/* 内容：受信データ処理(印・数値で変わる範囲＝レイヤーの一覧)				 */
+/* ========================================================================= */
+void RecvDataProcMAPLAYER(PBYTE pData, DWORD dwDataSize)
+{
+	PCMDPARA_MAPLAYER pPara = (PCMDPARA_MAPLAYER)pData;
+	DWORD dwPos;
+	int i, nCount, x, y;
+
+	if ((g_pMapInfo == NULL) || (g_pMapInfo->pwMap == NULL) || (dwDataSize < sizeof (CMDPARA_MAPLAYER)) || (g_pMapInfo->dwID != pPara->dwMapID)) {
+		return;
+	}
+	nCount = pPara->wCount;
+	if (nCount > MAX_MAPLAYER) {
+		nCount = MAX_MAPLAYER;
+	}
+	MapSwapRestore ();			/* 印で変わるマスを先に戻す（このあとサーバーが差し替え一覧を続けて送る） */
+	MapLayerRestore ();
+	dwPos = sizeof (CMDPARA_MAPLAYER);
+	for (i = 0; i < nCount; i ++) {
+		MAPLAYERSEND Send;
+		const WORD *pawCells = NULL;
+		DWORD dwCells = 0;
+
+		if (dwPos + sizeof (MAPLAYERSEND) > dwDataSize) {
+			break;
+		}
+		memcpy (&Send, pData + dwPos, sizeof (MAPLAYERSEND));
+		dwPos += sizeof (MAPLAYERSEND);
+		if ((Send.byW < 1) || (Send.byW > MAX_MAPLAYERSIZE) || (Send.byH < 1) || (Send.byH > MAX_MAPLAYERSIZE)) {
+			break;
+		}
+		if (Send.byMode == MAPLAYERMODE_CELLS) {
+			dwCells = (DWORD)Send.byW * Send.byH;
+			if (dwPos + dwCells * sizeof (WORD) > dwDataSize) {
+				break;
+			}
+			pawCells = (const WORD *)(pData + dwPos);
+			dwPos += dwCells * sizeof (WORD);
+		}
+		for (y = 0; y < Send.byH; y ++) {
+			for (x = 0; x < Send.byW; x ++) {
+				int nMapX = Send.wX + x, nMapY = Send.wY + y;
+				WORD wParts;
+				DWORD dwMapPos;
+
+				if ((nMapX >= g_pMapInfo->nCX) || (nMapY >= g_pMapInfo->nCY)) {
+					continue;
+				}
+				if (pawCells) {
+					memcpy (&wParts, &pawCells[x + y * Send.byW], sizeof (WORD));
+					if (wParts == 0) {
+						continue;		/* 0 のマスは差し替えない */
+					}
+				} else {
+					wParts = Send.wParts;
+				}
+				if (wParts >= g_wCountMapParts) {
+					continue;
+				}
+				dwMapPos = (DWORD)(nMapX + nMapY * g_pMapInfo->nCX);
+				if (s_mapLayerBase.find (dwMapPos) == s_mapLayerBase.end ()) {
+					s_mapLayerBase[dwMapPos] = g_pMapInfo->pwMap[dwMapPos];		/* 最初に書く時だけ元を覚える（重なりは後の層が上） */
+				}
+				g_pMapInfo->pwMap[dwMapPos] = wParts;
+			}
+		}
+	}
+	g_bDraw = TRUE;
+	RequestCharPosInfo ();
+}
+
+/* ========================================================================= */
 /* 関数名：RecvDataProcCHGMAP												 */
 /* 内容：受信データ処理(マップ更新)											 */
 /* 日付：2003/05/31															 */
@@ -6130,8 +6251,9 @@ void RecvDataProcCHGMAP(PBYTE pData, DWORD dwDataSize)
 		return;
 	}
 
-	/* 印で変わるマスで差し替え中のマスは、差し替えたまま、元のパーツだけ覚え直す */
-	if (!MapSwapOnChg (pMap->nX, pMap->nY, pMap->wMap)) {
+	/* レイヤー・印で変わるマスで差し替え中のマスは、差し替えたまま、元のパーツだけ覚え直す
+	   （レイヤーのマスなら、その上の印で変わるマスの「元」はレイヤーの絵のままにしておく） */
+	if (!MapLayerOnChg (pMap->nX, pMap->nY, pMap->wMap) && !MapSwapOnChg (pMap->nX, pMap->nY, pMap->wMap)) {
 		g_pMapInfo->pwMap[pMap->nX + pMap->nY * g_pMapInfo->nCX] = pMap->wMap;
 	}
 	g_bDraw = TRUE;
@@ -6158,6 +6280,7 @@ void RecvDataProcADDDELMAP(PBYTE pData, DWORD dwDataSize)
 		return;
 	}
 	MapSwapRestore ();		/* 座標がずれるので、印で変わるマスの差し替えは元に戻す（サーバーが送り直す） */
+	MapLayerRestore ();		/* レイヤーも同じ（印で変わるマスを先に戻してから） */
 
 	switch (pMap->byType) {
 	case 0:

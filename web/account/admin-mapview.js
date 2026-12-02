@@ -219,12 +219,15 @@
 			work.W = t.W;
 			work.H = t.H;
 			work.mapId = t.mapId;
-			return api('/api/admin/data/list', { kind: 'map', match: { id: id }, fields: ['events', 'swaps', 'timeZone', 'season', 'seasonParts', 'partsAmbient', 'ambientSrc', 'ambientBase', 'ambientBaseVol'], limit: 1 });
+			return api('/api/admin/data/list', { kind: 'map', match: { id: id }, fields: ['events', 'swaps', 'layers', 'timeZone', 'season', 'seasonParts', 'partsAmbient', 'ambientSrc', 'ambientBase', 'ambientBaseVol'], limit: 1 });
 		}).then(function (r) {
 			if (my !== seq) throw 'stale';
 			if (!r.records) throw new Error(errText(r));
 			work.events = (r.records[0] && r.records[0].events) || [];
 			work.swaps = (r.records[0] && r.records[0].swaps) || [];
+			work.layers = lyCopy(r.records[0] && r.records[0].layers);
+			work.layersSaved = lyCopy(work.layers);
+			work.lyShow = [];
 			work.timeZone = (r.records[0] && r.records[0].timeZone) || 0;
 			work.season = (r.records[0] && r.records[0].season) || 0;
 			work.seasonParts = ((r.records[0] && r.records[0].seasonParts) || []).map(function (p) { return { season: p.season, from: p.from, to: p.to }; });
@@ -245,6 +248,7 @@
 			cur = work;
 			swSel = -1;
 			swapForm(null);
+			lyReset();
 			tsForm();
 			amForm();
 			loadSnapList();
@@ -271,7 +275,9 @@
 		return { no: no, p: parts[no] || parts[0] || { byHitType: 0 } };
 	}
 	function isBlocked(x, y) {
-		return !WALK_HIT[partAt(x, y).p.byHitType] || !!cur.evAt[x + ',' + y];
+		/* レイヤーを重ねて見ている時は、重ねた後のパーツで判定する */
+		var p = lyAnyShown() ? (parts[lyEffNo(x, y)] || parts[0] || { byHitType: 0 }) : partAt(x, y).p;
+		return !WALK_HIT[p.byHitType] || !!cur.evAt[x + ',' + y];
 	}
 
 	/* ---------------------------------------------------------------- */
@@ -333,6 +339,8 @@
 			return cv;
 		}
 		cvBase = make('');
+		cvLayer = make('mv-over');
+		cvLyBox = make('mv-over');
 		cvBlock = make('mv-over');
 		cvDirty = make('mv-over');
 		cvLines = make('mv-over');
@@ -347,6 +355,7 @@
 				drawOverCell(x, y);
 			}
 		}
+		lyDrawAll(true);		/* 通れない赤は上のループで描いた */
 		/* マス目の線（10 マスごとに少し濃く） */
 		var lc = cvLines.getContext('2d');
 		lc.lineWidth = 1;
@@ -498,6 +507,18 @@
 		/* 下の preventDefault で入力欄（パーツ一覧の検索など）から外れなくなるので、ここで外す（Ctrl+Z を効かせるため） */
 		var ae = document.activeElement;
 		if (ae && ae !== document.body && ae.blur) ae.blur();
+		if (lyDrawOn() && ev.pointerType !== 'touch') {
+			/* レイヤーのマスを描く（右クリックで拾う） */
+			ev.preventDefault();
+			if (ev.button === 0) {
+				try { cvTouch.setPointerCapture(ev.pointerId); } catch (e) { /* 無くても描ける */ }
+				lyStroke = { last: p };
+				lyPaint(p[0], p[1]);
+			} else if (ev.button === 2) {
+				lyPick(p);
+			}
+			return;
+		}
 		if (swapPickOn() && ev.pointerType !== 'touch') {
 			if (ev.button === 0) {
 				ev.preventDefault();
@@ -530,6 +551,10 @@
 			touchTap = null;
 		}
 		var p = cellFromEvent(ev);
+		if (lyStroke && p && (ev.buttons & 1)) {
+			linePoints(lyStroke.last, p).forEach(function (q) { lyPaint(q[0], q[1]); });
+			lyStroke.last = p;
+		}
 		if (stroke && p && (ev.buttons & 1)) {
 			/* 速く動かしても間が空かないよう、前のマスから線でつなぐ */
 			linePoints(stroke.last, p).forEach(function (q) { paintCell(q[0], q[1]); });
@@ -544,6 +569,11 @@
 		if (touchTap && ev.pointerId === touchTap.id) {
 			var p = touchTap.p;
 			touchTap = null;
+			if (lyDrawOn()) {
+				lyPaint(p[0], p[1]);
+				lyList();
+				return;
+			}
 			if (swapPickOn()) {
 				swapPick(p);
 				return;
@@ -558,7 +588,7 @@
 		endStroke();
 	}
 	function onLeave(ev) {
-		if (stroke && (ev.buttons & 1)) return;		/* 描いている途中は枠を残す */
+		if ((stroke || lyStroke) && (ev.buttons & 1)) return;		/* 描いている途中は枠を残す */
 		hover = null;
 		placeCursor();
 		showInfo();
@@ -639,6 +669,7 @@
 	}
 
 	function endStroke() {
+		lyEndStroke();
 		if (!stroke) return;
 		var s = stroke;
 		stroke = null;
@@ -1069,9 +1100,14 @@
 		$('mv-sizebox').hidden = !bEdit;
 		$('mv-snapbox').hidden = !bEdit;
 		$('mv-swapbox').hidden = !bEdit;
+		$('mv-lybox').hidden = !bEdit;
 		$('mv-tsbox').hidden = !bEdit;
 		$('mv-ambbox').hidden = !bEdit;
-		if (!bEdit) amPickRow = -1;
+		if (!bEdit) {
+			amPickRow = -1;
+			lyStroke = null;
+			if ($('mv-ly-draw')) $('mv-ly-draw').checked = false;
+		}
 		document.body.classList.toggle('mv-editing', bEdit);
 		if (bEdit) {
 			pin = null;
@@ -1184,6 +1220,7 @@
 		$('mv-sw-save').addEventListener('click', swapSave);
 		$('mv-sw-del').addEventListener('click', swapDelete);
 		$('mv-sw-clear').addEventListener('click', function () { swapForm(null); });
+		lyBind();
 		$('mv-ts-add').addEventListener('click', tsAdd);
 		$('mv-ts-save').addEventListener('click', tsSave);
 		amInit();
@@ -1334,7 +1371,7 @@
 		return '印 ' + s.wFlag + (s.byCmp === 1 ? ' が立っていない人' : ' が立っている人') + 'はパーツ ' + s.wParts;
 	}
 	function swapPickOn() {
-		return bEdit && (amPickRow >= 0 || (!!$('mv-sw-pick') && $('mv-sw-pick').checked));
+		return bEdit && !lyDrawOn() && (amPickRow >= 0 || (!!$('mv-sw-pick') && $('mv-sw-pick').checked));
 	}
 	function swapKindUi() {
 		var kind = $('mv-sw-kind').value;
@@ -1427,6 +1464,332 @@
 		}
 		return row;
 	}
+	/* ---------------------------------------------------------------- */
+	/* 印・数値で変わる範囲＝レイヤー（map の layers。丸ごと置き換えてすぐゲームに反映）	 */
+	/*   レイヤー {x, y, w, h, cmp, no, value?, parts | cells}。cmp 0=印ON 1=印OFF 2=数値≧N 3=数値≦N 4=数値＝N。		 */
+	/*   中身は parts（1 種類で塗りつぶす）か cells（w×h 個のパーツ番号。0 は差し替えない）。				 */
+	/*   編集中の表は cur.layers（保存するまでゲームには出ない）。重ねて見る印は cur.lyShow[番号]。		 */
+	/* ---------------------------------------------------------------- */
+	var LY_MAX = 16, LY_SIZE = 32;
+	var LY_CMP = ['印 N が立っている', '印 N が立っていない', '数値 N が V 以上', '数値 N が V 以下', '数値 N が V と同じ'];
+	var LY_COLOR = ['#ff5252', '#ffb300', '#7cb342', '#26c6da', '#5c6bc0', '#ab47bc', '#ec407a', '#8d6e63'];
+	var lySel = -1;					/* 選んでいるレイヤーの番号（-1=無し） */
+	var cvLayer = null, cvLyBox = null;
+	var lyStroke = null;			/* マスを描いている途中 {last:[x, y]} */
+
+	function lyCopy(a) {
+		return JSON.parse(JSON.stringify(a || []));
+	}
+	function lyIsNum(ly) {
+		return ly.cmp >= 2;
+	}
+	function lyText(ly, i) {
+		var cond = LY_CMP[ly.cmp] || '？';
+		cond = cond.replace('N', String(ly.no)).replace('V', String(ly.value != null ? ly.value : 0));
+		return '#' + i + ' (' + ly.x + ', ' + ly.y + ') ' + ly.w + '×' + ly.h + '・' + cond + '・' + (ly.cells ? 'マスを描いた中身' : 'パーツ ' + ly.parts + ' で塗りつぶし');
+	}
+	/* レイヤー ly の (x, y) のパーツ。範囲の外・差し替えないマスは -1 */
+	function lyPartAt(ly, x, y) {
+		var dx = x - ly.x, dy = y - ly.y;
+		if (dx < 0 || dy < 0 || dx >= ly.w || dy >= ly.h) return -1;
+		if (ly.cells) {
+			var v = ly.cells[dx + dy * ly.w];
+			return v ? v : -1;
+		}
+		return ly.parts;
+	}
+	/* 重ねて見る印が付いたレイヤーを上に重ねた後のパーツ番号（印の付いたものだけ。大きい番号が上） */
+	function lyEffNo(x, y) {
+		var no = (cur.tiles[y] || [])[x] || 0;
+		(cur.layers || []).forEach(function (ly, i) {
+			if (!cur.lyShow[i]) return;
+			var p = lyPartAt(ly, x, y);
+			if (p >= 0) no = p;
+		});
+		return no;
+	}
+	function lyAnyShown() {
+		return !!cur && (cur.lyShow || []).some(function (b, i) { return b && cur.layers[i]; });
+	}
+
+	/* 重ねた絵を 1 マスぶん描き直す */
+	function lyDrawCell(x, y) {
+		if (!cvLayer || !cur) return;
+		var S = T * scale();
+		var ctx = cvLayer.getContext('2d');
+		ctx.clearRect(x * S, y * S, S, S);
+		ctx.imageSmoothingEnabled = false;
+		(cur.layers || []).forEach(function (ly, i) {
+			if (!cur.lyShow[i]) return;
+			var p = lyPartAt(ly, x, y);
+			if (p >= 0) ctx.drawImage(tileImage(p, !$('mv-roof').checked), x * S, y * S, S, S);
+		});
+	}
+	/* 重ねた絵・範囲の枠を全部描き直す（通れない赤も重ねた後の絵に合わせる） */
+	function lyDrawAll(bSkipOver) {
+		if (!cvLayer || !cur) return;
+		var S = T * scale();
+		cvLayer.getContext('2d').clearRect(0, 0, cvLayer.width, cvLayer.height);
+		var bc = cvLyBox.getContext('2d');
+		bc.clearRect(0, 0, cvLyBox.width, cvLyBox.height);
+		var x, y;
+		(cur.layers || []).forEach(function (ly, i) {
+			if (!cur.lyShow[i]) return;
+			for (y = ly.y; y < ly.y + ly.h && y < cur.H; y++) {
+				for (x = ly.x; x < ly.x + ly.w && x < cur.W; x++) lyDrawCell(x, y);
+			}
+		});
+		(cur.layers || []).forEach(function (ly, i) {
+			var bSel = i === lySel;
+			if (!cur.lyShow[i] && !bSel) return;
+			bc.strokeStyle = bSel ? '#ffeb3b' : LY_COLOR[i % LY_COLOR.length];
+			bc.lineWidth = bSel ? 3 : 2;
+			bc.setLineDash(cur.lyShow[i] ? [] : [4, 3]);
+			bc.strokeRect(ly.x * S + 1.5, ly.y * S + 1.5, ly.w * S - 3, ly.h * S - 3);
+			bc.setLineDash([]);
+			bc.fillStyle = bSel ? '#ffeb3b' : LY_COLOR[i % LY_COLOR.length];
+			bc.font = 'bold ' + Math.max(10, Math.round(S * 0.6)) + 'px sans-serif';
+			bc.fillText('#' + i, ly.x * S + 3, ly.y * S + Math.max(10, Math.round(S * 0.6)) + 1);
+		});
+		if (bSkipOver) return;
+		for (y = 0; y < cur.H; y++) {
+			for (x = 0; x < cur.W; x++) drawOverCell(x, y);
+		}
+	}
+
+	function lyState() {
+		var st = $('mv-ly-state');
+		var bDirty = !!cur && JSON.stringify(cur.layers) !== JSON.stringify(cur.layersSaved);
+		st.textContent = cur ? (cur.layers.length + ' / ' + LY_MAX + ' 枚' + (bDirty ? '・保存していない変更があります' : '')) : '';
+		$('mv-ly-save').disabled = !bDirty;
+		$('mv-ly-revert').disabled = !bDirty;
+	}
+	function lyCondUi() {
+		$('mv-ly-valwrap').hidden = Number($('mv-ly-cmp').value) < 2;
+		$('mv-ly-no').max = Number($('mv-ly-cmp').value) < 2 ? '1023' : '127';
+	}
+	/* 入力欄に選んだレイヤーの中身を入れる（null なら入力は今のまま） */
+	function lyForm(ly) {
+		if (ly) {
+			$('mv-ly-x').value = String(ly.x);
+			$('mv-ly-y').value = String(ly.y);
+			$('mv-ly-w').value = String(ly.w);
+			$('mv-ly-h').value = String(ly.h);
+			$('mv-ly-cmp').value = String(ly.cmp);
+			$('mv-ly-no').value = String(ly.no);
+			$('mv-ly-value').value = String(ly.value != null ? ly.value : 0);
+		}
+		lyCondUi();
+	}
+	function lyList() {
+		var box = $('mv-ly-list');
+		box.textContent = '';
+		if (!cur) return;
+		cur.layers.forEach(function (ly, i) {
+			var row = el('div', 'mv-swrow' + (i === lySel ? ' sel' : ''));
+			var cb = document.createElement('input');
+			cb.type = 'checkbox';
+			cb.checked = !!cur.lyShow[i];
+			cb.title = '重ねて見る';
+			cb.addEventListener('click', function (ev) { ev.stopPropagation(); });
+			cb.addEventListener('change', function () {
+				cur.lyShow[i] = cb.checked;
+				lyDrawAll();
+			});
+			row.appendChild(cb);
+			row.appendChild(el('span', null, lyText(ly, i)));
+			row.addEventListener('click', function () {
+				lySelect(i);
+				scrollToCell(ly.x, ly.y);
+			});
+			box.appendChild(row);
+		});
+		if (!cur.layers.length) box.appendChild(el('div', 'sub-text', 'このマップには、印・数値で変わる範囲（レイヤー）はまだありません。'));
+		lyState();
+	}
+	function lySelect(i) {
+		lySel = i;
+		if (i >= 0 && cur.layers[i]) {
+			cur.lyShow[i] = true;			/* 選んだら重ねて見える */
+			lyForm(cur.layers[i]);
+		}
+		lyList();
+		lyDrawAll();
+	}
+	/* 読み込み直した時：選びを外し、重ねて見る印は全部外す */
+	function lyReset() {
+		lySel = -1;
+		lyStroke = null;
+		if (cur) cur.lyShow = cur.layers.map(function () { return false; });
+		$('mv-ly-draw').checked = false;
+		$('mv-ly-erase').checked = false;
+		$('mv-scroll').classList.remove('mv-picking');
+		lyCondUi();
+		lyList();
+	}
+	function lyReadForm() {
+		var ly = { x: Math.floor(Number($('mv-ly-x').value)), y: Math.floor(Number($('mv-ly-y').value)),
+			w: Math.floor(Number($('mv-ly-w').value)), h: Math.floor(Number($('mv-ly-h').value)),
+			cmp: Number($('mv-ly-cmp').value), no: Math.floor(Number($('mv-ly-no').value)) };
+		if (!isFinite(ly.x) || !isFinite(ly.y) || ly.x < 0 || ly.y < 0 || ly.x >= cur.W || ly.y >= cur.H) throw new Error('X・Y はマップの中（0〜' + (cur.W - 1) + ', 0〜' + (cur.H - 1) + '）で入れてください');
+		if (!isFinite(ly.w) || !isFinite(ly.h) || ly.w < 1 || ly.h < 1 || ly.w > LY_SIZE || ly.h > LY_SIZE) throw new Error('幅・高さは 1〜' + LY_SIZE + ' で入れてください');
+		if (ly.x + ly.w > cur.W || ly.y + ly.h > cur.H) throw new Error('範囲がマップの外に出ています（マップは ' + cur.W + '×' + cur.H + '）');
+		if (!isFinite(ly.no) || ly.no < 0 || ly.no > (ly.cmp < 2 ? 1023 : 127)) throw new Error('番号は ' + (ly.cmp < 2 ? '印の 0〜1023' : '数値の 0〜127') + ' で入れてください');
+		if (ly.cmp >= 2) {
+			ly.value = Math.floor(Number($('mv-ly-value').value));
+			if (!isFinite(ly.value) || ly.value < 0 || ly.value > 255) throw new Error('N は 0〜255 で入れてください');
+		}
+		return ly;
+	}
+	function lyAdd() {
+		if (!cur) return;
+		if (cur.layers.length >= LY_MAX) { setMsg('レイヤーは ' + LY_MAX + ' 枚までです。'); return; }
+		var ly;
+		try { ly = lyReadForm(); } catch (e) { setMsg(e.message); return; }
+		ly.parts = selPart;
+		cur.layers.push(ly);
+		cur.lyShow.push(true);
+		setMsg('レイヤーを足しました（パーツ ' + selPart + ' で塗りつぶし）。「レイヤーを保存」でゲームに反映されます。', true);
+		lySelect(cur.layers.length - 1);
+	}
+	function lyUpdate() {
+		if (!cur || lySel < 0 || !cur.layers[lySel]) { setMsg('先に一覧でレイヤーを選んでください。'); return; }
+		var nu;
+		try { nu = lyReadForm(); } catch (e) { setMsg(e.message); return; }
+		var old = cur.layers[lySel];
+		if (old.cells) {
+			/* 範囲を変えた時は、同じマップ座標のマスを引き継ぐ */
+			var cells = [];
+			for (var yy = 0; yy < nu.h; yy++) {
+				for (var xx = 0; xx < nu.w; xx++) {
+					var p = lyPartAt(old, nu.x + xx, nu.y + yy);
+					cells.push(p > 0 ? p : 0);
+				}
+			}
+			nu.cells = cells;
+		} else {
+			nu.parts = old.parts;
+		}
+		cur.layers[lySel] = nu;
+		setMsg('範囲・条件を直しました（まだ保存していません）。', true);
+		lyList();
+		lyDrawAll();
+	}
+	function lyDelete() {
+		if (!cur || lySel < 0 || !cur.layers[lySel]) { setMsg('先に一覧でレイヤーを選んでください。'); return; }
+		if (!confirm('レイヤー #' + lySel + ' を消します（「レイヤーを保存」を押すまでゲームには出ません）。よろしいですか？')) return;
+		cur.layers.splice(lySel, 1);
+		cur.lyShow.splice(lySel, 1);
+		lySel = -1;
+		lyList();
+		lyDrawAll();
+	}
+	function lyMove(d) {
+		if (!cur || lySel < 0 || !cur.layers[lySel]) { setMsg('先に一覧でレイヤーを選んでください。'); return; }
+		var j = lySel + d;
+		if (j < 0 || j >= cur.layers.length) return;
+		[cur.layers[lySel], cur.layers[j]] = [cur.layers[j], cur.layers[lySel]];
+		[cur.lyShow[lySel], cur.lyShow[j]] = [cur.lyShow[j], cur.lyShow[lySel]];
+		lySel = j;
+		lyList();
+		lyDrawAll();
+	}
+	function lyFill() {
+		if (!cur || lySel < 0 || !cur.layers[lySel]) { setMsg('先に一覧でレイヤーを選んでください。'); return; }
+		var ly = cur.layers[lySel];
+		delete ly.cells;
+		ly.parts = selPart;
+		cur.lyShow[lySel] = true;
+		lyList();
+		lyDrawAll();
+		setMsg('レイヤー #' + lySel + ' をパーツ ' + selPart + ' で塗りつぶしました（まだ保存していません）。', true);
+	}
+	function lyDrawOn() {
+		return bEdit && !!cur && !!$('mv-ly-draw') && $('mv-ly-draw').checked && lySel >= 0 && !!cur.layers[lySel];
+	}
+	/* 選んだレイヤーの (x, y) に、選んでいるパーツ（消しゴムなら 0）を置く */
+	function lyPaint(x, y) {
+		var ly = cur.layers[lySel];
+		var dx = x - ly.x, dy = y - ly.y;
+		if (dx < 0 || dy < 0 || dx >= ly.w || dy >= ly.h) return;
+		if (!ly.cells) {
+			/* 塗りつぶしのレイヤーに描く時は、まず全部同じパーツの並びにしてから 1 マスだけ変える */
+			ly.cells = [];
+			for (var i = 0; i < ly.w * ly.h; i++) ly.cells.push(ly.parts);
+			delete ly.parts;
+		}
+		var v = $('mv-ly-erase').checked ? 0 : selPart;
+		if (ly.cells[dx + dy * ly.w] === v) return;
+		ly.cells[dx + dy * ly.w] = v;
+		cur.lyShow[lySel] = true;
+		lyDrawCell(x, y);
+		drawOverCell(x, y);
+	}
+	function lyEndStroke() {
+		if (!lyStroke) return;
+		lyStroke = null;
+		lyList();
+	}
+	/* 右クリック：そのマスの、選んだレイヤーのパーツ（無ければ見えているパーツ）を拾う */
+	function lyPick(p) {
+		var ly = cur.layers[lySel];
+		var v = lyPartAt(ly, p[0], p[1]);
+		selectPart(v > 0 ? v : lyEffNo(p[0], p[1]));
+	}
+	function lyFromServer(layers) {
+		cur.layers = lyCopy(layers);
+		cur.layersSaved = lyCopy(layers);
+	}
+	function lySave() {
+		if (!cur) return;
+		var my = cur;
+		setMsg('レイヤーを保存しています…', true);
+		return api('/api/admin/mapedit/layers/save', { id: my.id, layers: my.layers }).then(function (r) {
+			if (!r.ok) throw new Error(errText(r));
+			if (cur === my) {
+				my.layersSaved = lyCopy(r.layers);
+				my.layers = lyCopy(r.layers);
+				if (lySel >= my.layers.length) lySel = -1;
+				while (my.lyShow.length < my.layers.length) my.lyShow.push(false);
+				my.lyShow.length = my.layers.length;
+				lyList();
+				lyDrawAll();
+			}
+			setMsg('レイヤーを保存しました（すぐゲームに反映されます。ログイン中の人の画面もすぐ変わります）。', true);
+		}).then(null, function (err) {
+			setMsg('レイヤーを保存できませんでした: ' + (err && err.message || err));
+		});
+	}
+	function lyRevert() {
+		if (!cur) return;
+		if (!confirm('保存していないレイヤーの変更を全部やめて、保存済みの姿に戻します。よろしいですか？')) return;
+		cur.layers = lyCopy(cur.layersSaved);
+		cur.lyShow = cur.layers.map(function () { return false; });
+		lySel = -1;
+		lyList();
+		lyDrawAll();
+	}
+	function lyShowAll(b) {
+		if (!cur) return;
+		cur.lyShow = cur.layers.map(function () { return b; });
+		lyList();
+		lyDrawAll();
+	}
+	function lyBind() {
+		$('mv-ly-cmp').addEventListener('change', lyCondUi);
+		$('mv-ly-add').addEventListener('click', lyAdd);
+		$('mv-ly-upd').addEventListener('click', lyUpdate);
+		$('mv-ly-del').addEventListener('click', lyDelete);
+		$('mv-ly-up').addEventListener('click', function () { lyMove(-1); });
+		$('mv-ly-down').addEventListener('click', function () { lyMove(1); });
+		$('mv-ly-fill').addEventListener('click', lyFill);
+		$('mv-ly-save').addEventListener('click', lySave);
+		$('mv-ly-revert').addEventListener('click', lyRevert);
+		$('mv-ly-showall').addEventListener('click', function () { lyShowAll(true); });
+		$('mv-ly-hideall').addEventListener('click', function () { lyShowAll(false); });
+		$('mv-ly-draw').addEventListener('change', function () { $('mv-scroll').classList.toggle('mv-picking', lyDrawOn()); });
+	}
+
 	/* ---------------------------------------------------------------- */
 	/* 時間帯・季節・季節のパーツ置き換え（map の timeZone・season・seasonParts。丸ごと置き換えてすぐゲームに反映）	 */
 	/* ---------------------------------------------------------------- */

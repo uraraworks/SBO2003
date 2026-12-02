@@ -5950,6 +5950,7 @@ static void TestViewFlagTalk(const std::vector<int> &aLogin);
 static void TestMapSwap(const std::vector<int> &aLogin);
 static void TestAdminChest(const std::vector<int> &aLogin);
 static void TestAdminSwap(const std::vector<int> &aLogin);
+static void TestMapLayer(const std::vector<int> &aLogin);
 static void TestMapSwapSave(const std::vector<int> &aLogin);
 static void TestMapPartsLight(void);
 static void TestMapSeason(const std::vector<int> &aLogin);
@@ -6623,6 +6624,8 @@ static void TestWorld(void)
 	TestAdminChest(aLogin);
 	/* AI. 管理者ウィンドウの「印で変わるマス・宝箱」（CMD_ADMINSWAP。足す・直す・消す・番号の自動振り・重なりと種類違いの拒否・送り直し・元に戻す） */
 	TestAdminSwap(aLogin);
+	/* AG6. 印・数値で変わる範囲（レイヤー。条件 5 種・塗りつぶし／並び・重なり順・印と数値が動いた時の送り直し・データ API の断り・保存） */
+	TestMapLayer(aLogin);
 	/* AD2. 転職で特技ショートカットを職業ごとに切り替え・特技の並べ替え・列の保存（保存の読み直しがあるので、K2 の前に流す） */
 	TestJobMagicKey(aLogin);
 	/* K2. 傭兵への回復・蘇生の特技（ゲームの乱数を使うので最後） */
@@ -18620,6 +18623,430 @@ static void TestMapSwapSave(const std::vector<int> &aLogin)
 		}
 	}
 	g_dwNewMapID = dwNewMapIDBak;
+}
+
+/* ------------------------------------------------------------------------- */
+/* AG6. 印・数値で変わる範囲（レイヤー。MAPLAYER）								 */
+/*    (a) 条件 5 種（印ON・印OFF・数値≧・≦・＝）と、本人だけ・管理者の全表示・NULL はベース	 */
+/*    (b) 中身：塗りつぶし／パーツ番号の並び（0 のマスは差し替えない）・範囲の端			 */
+/*    (c) 重なり順（番号の大きいレイヤーが上・印で変わるマス swaps はさらに上）と通れるか	 */
+/*    (d) 送信（レイヤー→差し替えの順・本人にだけ）と、印・数値が動いた時・表を書いた時の送り直し */
+/*    (e) データ API の断り（個数・範囲・条件・中身）・取り出して書き戻して同じ・名前の条件	 */
+/*    (f) 保存して読み直す（先頭の並びと塗りつぶし・古い形＝レイヤー無しはそのまま）		 */
+/* ------------------------------------------------------------------------- */
+static void TestMapLayer(const std::vector<int> &aLogin)
+{
+	printf("== AG6. MapLayer ==\n");
+	std::vector<std::pair<int, int> > aCell;
+	if (aLogin.size() < 3) {
+		return;
+	}
+	/* 後で戻す位置（ViewSetup は 3 人を動かすので、あとのテストが前提にしている位置に戻す） */
+	int anPosX[3], anPosY[3], anPosMap[3];
+	for (int i = 0; i < 3; i ++) {
+		anPosX[i] = (int)g_aCharInfo[aLogin[i]]->dwX; anPosY[i] = (int)g_aCharInfo[aLogin[i]]->dwY; anPosMap[i] = (int)g_aCharInfo[aLogin[i]]->dwMapID;
+	}
+	if (!ViewSetup(aLogin, aCell)) {
+		return;
+	}
+	PCHARINFO pA = g_aCharInfo[aLogin[0]], pB = g_aCharInfo[aLogin[1]], pC = g_aCharInfo[aLogin[2]];
+	int nMap = (int)pA->dwMapID;
+	PMAPINFO pMap = g_aMapInfo[nMap];
+	WORD wWalk = 0xFFFF, wBlock = 0xFFFF;
+	for (int i = 0; i < (int)g_wCountMapParts; i ++) {
+		if ((wWalk == 0xFFFF) && (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE) && (g_aMapPartsInfo[i].byDamage == 0)) wWalk = (WORD)i;
+		if ((wBlock == 0xFFFF) && (g_aMapPartsInfo[i].byHitType == PARTSHIT_BLOCK1)) wBlock = (WORD)i;
+	}
+	if ((wWalk == 0xFFFF) || (wBlock == 0xFFFF)) {
+		printf("maplayer no parts\n");
+		return;
+	}
+	MAPINFO Bak = *pMap;
+	char szAccBack[sizeof(pA->szAcc)];
+	strcpy(szAccBack, pA->szAcc);
+	strcpy(pA->szAcc, "layertest");
+	auto Api = [&](const std::string &strJson) { return SwapApi(nMap, strJson.c_str()); };
+	auto Ok = [](const std::string &s) { return (int)(s.find("\"ok\":true") != std::string::npos); };
+	auto Clear = [&](PCHARINFO p) { ZeroMemory(p->abyFlag, sizeof(p->abyFlag)); ZeroMemory(p->abyFlagNum, sizeof(p->abyFlagNum)); };
+	auto Base = [&](int x, int y) { return pMap->pwMap[x + y * pMap->nCX]; };
+	auto N = [](int n) { char sz[32]; snprintf(sz, sizeof(sz), "%d", n); return std::string(sz); };
+	Clear(pA); Clear(pB); Clear(pC);
+	pC->byViewAllNpc = 0;
+	/* 差し替え先のパーツ。元と違い、壁でも通れるパーツでもよいが、元のマスの番号とは別にする */
+	auto PickParts = [&](int x, int y, WORD wNot1, WORD wNot2) {
+		for (int i = 1; i < (int)g_wCountMapParts; i ++) {
+			if ((i != wNot1) && (i != wNot2) && (i != Base(x, y)) && (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE)) return (WORD)i;
+		}
+		return (WORD)0;
+	};
+
+	/* (a) 条件 5 種：セル 0〜4 に、それぞれ 1 マスのレイヤー（壁で塗りつぶす）。A の印・数値を動かして見る */
+	{
+		std::string strJson = "{\"layers\":[";
+		const char *apszCond[5] = { "\"cmp\":0,\"no\":20", "\"cmp\":1,\"no\":21", "\"cmp\":2,\"no\":5,\"value\":3", "\"cmp\":3,\"no\":5,\"value\":3", "\"cmp\":4,\"no\":5,\"value\":3" };
+		for (int i = 0; i < 5; i ++) {
+			if (i) strJson += ",";
+			strJson += "{\"x\":" + N(aCell[i].first) + ",\"y\":" + N(aCell[i].second) + ",\"w\":1,\"h\":1," + apszCond[i] + ",\"parts\":" + N(wBlock) + "}";
+		}
+		strJson += "]}";
+		std::string strRes = Api(strJson);
+		printf("maplayer cond api ok=%d count=%d\n", Ok(strRes), (int)pMap->byLayerCount);
+		auto Mask = [&](PCHARINFO p) {
+			std::string s;
+			for (int i = 0; i < 5; i ++) s += (MapSwapParts(pMap, p, aCell[i].first, aCell[i].second) == wBlock) ? "1" : "0";
+			return s;
+		};
+		auto Walk = [&](PCHARINFO p) {
+			std::string s;
+			for (int i = 0; i < 5; i ++) s += CheckCharBlockFor(p, (DWORD)nMap, (DWORD)aCell[i].first, (DWORD)aCell[i].second) ? "1" : "0";
+			return s;
+		};
+		printf("maplayer cond start a=%s b=%s walk_a=%s walk_b=%s (1=wall / 1=passable)\n", Mask(pA).c_str(), Mask(pB).c_str(), Walk(pA).c_str(), Walk(pB).c_str());
+		FlagBitSet(pA->abyFlag, 20, TRUE);
+		printf("maplayer cond flag20 on  a=%s b=%s\n", Mask(pA).c_str(), Mask(pB).c_str());
+		FlagBitSet(pA->abyFlag, 21, TRUE);
+		printf("maplayer cond flag21 on  a=%s\n", Mask(pA).c_str());
+		for (int nNum = 2; nNum <= 4; nNum ++) {
+			FlagNumSet(pA->abyFlagNum, 5, nNum);
+			printf("maplayer cond num5=%d     a=%s\n", nNum, Mask(pA).c_str());
+		}
+		FlagNumSet(pA->abyFlagNum, 5, 255);
+		printf("maplayer cond num5=255   a=%s\n", Mask(pA).c_str());
+		/* 別の番号の数値・印は効かない */
+		Clear(pA);
+		FlagNumSet(pA->abyFlagNum, 6, 3); FlagBitSet(pA->abyFlag, 5, TRUE);
+		printf("maplayer cond other nums a=%s\n", Mask(pA).c_str());
+		/* 管理者：印・数値のとおり。「印で隠れたNPCも表示」オンはベースのまま。プレイヤー以外（NULL）もベース */
+		Clear(pC);
+		FlagBitSet(pC->abyFlag, 20, TRUE);
+		std::string strAdmin = Mask(pC);
+		pC->byViewAllNpc = 1;
+		std::string strAll = Mask(pC);
+		pC->byViewAllNpc = 0;
+		printf("maplayer cond admin=%s viewall=%s null=%s\n", strAdmin.c_str(), strAll.c_str(), Mask(NULL).c_str());
+		Clear(pC);
+		Clear(pA);
+	}
+
+	/* (b) 中身：塗りつぶしと並び。2×2 の並び [壁,0,0,壁]（0 のマスは元のまま）と、左上の 1 マスを別の印で塗りつぶす */
+	{
+		int x = aCell[6].first, y = aCell[6].second;
+		std::string strJson = "{\"layers\":[{\"x\":" + N(x) + ",\"y\":" + N(y) + ",\"w\":2,\"h\":2,\"cmp\":0,\"no\":22,\"cells\":[" + N(wBlock) + ",0,0," + N(wBlock) + "]}]}";
+		std::string strRes = Api(strJson);
+		printf("maplayer cells api ok=%d count=%d mode=%d w=%d h=%d\n", Ok(strRes), (int)pMap->byLayerCount, (int)pMap->aLayer[0].byMode, (int)pMap->aLayer[0].byW, (int)pMap->aLayer[0].byH);
+		auto Cells = [&](PCHARINFO p) {
+			std::string s;
+			for (int dy = 0; dy < 2; dy ++) for (int dx = 0; dx < 2; dx ++) {
+				WORD w = MapSwapParts(pMap, p, x + dx, y + dy);
+				s += (w == wBlock) ? "B" : (w == Base(x + dx, y + dy)) ? "." : "?";
+			}
+			return s;
+		};
+		printf("maplayer cells off a=%s\n", Cells(pA).c_str());
+		FlagBitSet(pA->abyFlag, 22, TRUE);
+		printf("maplayer cells on  a=%s b=%s (B=layer .=base)\n", Cells(pA).c_str(), Cells(pB).c_str());
+		/* 範囲の外のマスは影響しない */
+		printf("maplayer cells outside=%d,%d,%d\n", (int)(MapSwapParts(pMap, pA, x + 2, y) == Base(x + 2, y)), (int)(MapSwapParts(pMap, pA, x - 1, y) == Base(x - 1, y)),
+			(int)(MapSwapParts(pMap, pA, x, y + 2) == Base(x, y + 2)));
+		Clear(pA);
+		/* 塗りつぶし：パーツ 0 も「0 にする」として効く（並びの 0 とは違う） */
+		strJson = "{\"layers\":[{\"x\":" + N(aCell[7].first) + ",\"y\":" + N(aCell[7].second) + ",\"w\":1,\"h\":1,\"cmp\":1,\"no\":23,\"parts\":0}]}";
+		strRes = Api(strJson);
+		printf("maplayer fill0 ok=%d a=%d (1=parts0)\n", Ok(strRes), (int)(MapSwapParts(pMap, pA, aCell[7].first, aCell[7].second) == 0));
+	}
+
+	/* (c) 重なり：セル 7 に 下(番号0)=壁・印 23、上(番号1)=別のパーツ・印 24。swaps（印 25）は最後に効く */
+	{
+		int x = aCell[7].first, y = aCell[7].second;
+		WORD wTop = PickParts(x, y, wBlock, 0);
+		WORD wSw = PickParts(x, y, wBlock, wTop);
+		std::string strJson = "{\"layers\":["
+			"{\"x\":" + N(x) + ",\"y\":" + N(y) + ",\"w\":1,\"h\":1,\"cmp\":0,\"no\":23,\"parts\":" + N(wBlock) + "},"
+			"{\"x\":" + N(x - 1) + ",\"y\":" + N(y) + ",\"w\":2,\"h\":1,\"cmp\":0,\"no\":24,\"parts\":" + N(wTop) + "}],"
+			"\"swaps\":[{\"kind\":0,\"x\":" + N(x) + ",\"y\":" + N(y) + ",\"wFlag\":25,\"byCmp\":0,\"wParts\":" + N(wSw) + "}]}";
+		std::string strRes = Api(strJson);
+		printf("maplayer stack api ok=%d layers=%d swaps=%d\n", Ok(strRes), (int)pMap->byLayerCount, (int)pMap->bySwapCount);
+		auto Which = [&](PCHARINFO p) {
+			WORD w = MapSwapParts(pMap, p, x, y);
+			return std::string((w == Base(x, y)) ? "base" : (w == wBlock) ? "low" : (w == wTop) ? "top" : (w == wSw) ? "swap" : "?");
+		};
+		printf("maplayer stack none=%s", Which(pA).c_str());
+		FlagBitSet(pA->abyFlag, 23, TRUE);
+		printf(" low=%s", Which(pA).c_str());
+		FlagBitSet(pA->abyFlag, 24, TRUE);
+		printf(" both=%s", Which(pA).c_str());
+		FlagBitSet(pA->abyFlag, 23, FALSE);
+		printf(" high_only=%s", Which(pA).c_str());
+		FlagBitSet(pA->abyFlag, 23, TRUE);
+		FlagBitSet(pA->abyFlag, 25, TRUE);
+		printf(" swap_on_top=%s", Which(pA).c_str());
+		printf(" b=%s\n", Which(pB).c_str());
+		/* 通れるか：壁のレイヤーだけが効いている人は通れず、元のままの人は通れる。上のレイヤーが通れるパーツなら通れる */
+		Clear(pA);
+		FlagBitSet(pA->abyFlag, 23, TRUE);
+		printf("maplayer stack walk low=%d", (int)CheckCharBlockFor(pA, (DWORD)nMap, (DWORD)x, (DWORD)y));
+		FlagBitSet(pA->abyFlag, 24, TRUE);
+		printf(" both=%d b=%d npc=%d (1=passable)\n", (int)CheckCharBlockFor(pA, (DWORD)nMap, (DWORD)x, (DWORD)y), (int)CheckCharBlockFor(pB, (DWORD)nMap, (DWORD)x, (DWORD)y),
+			(int)CheckCharBlock((DWORD)nMap, (DWORD)x, (DWORD)y));
+		Clear(pA);
+	}
+
+	/* (d) 送信：本人にだけ。レイヤーの一覧が先・続けて差し替えの一覧。印・数値が動いた時とマップに入った時にも */
+	{
+		int x = aCell[7].first, y = aCell[7].second;
+		WORD wTop = PickParts(x, y, wBlock, 0);
+		std::string strJson = "{\"layers\":["
+			"{\"x\":" + N(aCell[0].first) + ",\"y\":" + N(aCell[0].second) + ",\"w\":1,\"h\":1,\"cmp\":0,\"no\":20,\"parts\":" + N(wBlock) + "},"
+			"{\"x\":" + N(x) + ",\"y\":" + N(y) + ",\"w\":1,\"h\":1,\"cmp\":2,\"no\":5,\"value\":2,\"cells\":[" + N(wTop) + "]},"
+			"{\"x\":" + N(aCell[1].first) + ",\"y\":" + N(aCell[1].second) + ",\"w\":1,\"h\":1,\"cmp\":1,\"no\":21,\"parts\":" + N(wBlock) + "}],\"swaps\":[]}";
+		printf("maplayer send api ok=%d\n", Ok(Api(strJson)));
+		/* いま効くのは 3 枚目（印 21 は立っていない）だけ → 件数 1 */
+		std::vector<BYTE> aCap;
+		SvrSendCaptureBegin();
+		MapSwapSend(pA, pMap, FALSE);
+		BOOL bCap = SvrSendCaptureEnd(aCap);
+		if (bCap && aCap.size() >= sizeof(CMDPARA_MAPLAYER) && aCap[0] == CMD_MAPLAYER) {
+			PCMDPARA_MAPLAYER pP = (PCMDPARA_MAPLAYER)&aCap[0];
+			printf("maplayer send first=layer map=%d count=%d size_ok=%d\n", (int)(pP->dwMapID == pMap->dwID), (int)pP->wCount,
+				(int)(aCap.size() == sizeof(CMDPARA_MAPLAYER) + pP->wCount * sizeof(MAPLAYERSEND)));
+		} else {
+			printf("maplayer send first=none\n");
+		}
+		/* 印 20・数値 5 を動かした全部の場合：効くのは 3 枚（塗りつぶし 2 ＋ 並び 1。並びは 1 個）→ 先頭の件数・大きさ */
+		FlagBitSet(pA->abyFlag, 20, TRUE);
+		FlagNumSet(pA->abyFlagNum, 5, 2);
+		aCap.clear();
+		SvrSendCaptureBegin();
+		MapSwapSend(pA, pMap, FALSE);
+		bCap = SvrSendCaptureEnd(aCap);
+		if (bCap && aCap.size() >= sizeof(CMDPARA_MAPLAYER) && aCap[0] == CMD_MAPLAYER) {
+			PCMDPARA_MAPLAYER pP = (PCMDPARA_MAPLAYER)&aCap[0];
+			size_t nPos = sizeof(CMDPARA_MAPLAYER);
+			int nFill = 0, nCells = 0, nOk = 1;
+			for (int i = 0; i < pP->wCount && nPos + sizeof(MAPLAYERSEND) <= aCap.size(); i ++) {
+				MAPLAYERSEND S;
+				memcpy(&S, &aCap[nPos], sizeof(S));
+				nPos += sizeof(S);
+				if (S.byMode == MAPLAYERMODE_CELLS) { nCells ++; nPos += (size_t)S.byW * S.byH * sizeof(WORD); } else { nFill ++; }
+				if (S.byMode == MAPLAYERMODE_FILL && S.wParts != wBlock) nOk = 0;
+			}
+			printf("maplayer send all count=%d fill=%d cells=%d parts_ok=%d size_ok=%d\n", (int)pP->wCount, nFill, nCells, nOk, (int)(nPos == aCap.size()));
+		} else {
+			printf("maplayer send all none\n");
+		}
+		Clear(pA);
+		/* 印が動いたら、本人にだけ「レイヤー→差し替え」の順で届く（B・管理者には届かない） */
+		int a0 = SpCnt(pA, CMD_MAPLAYER), as0 = SpCnt(pA, CMD_MAPSWAP), b0 = SpCnt(pB, CMD_MAPLAYER), c0 = SpCnt(pC, CMD_MAPLAYER);
+		int nLen0 = MockCmdLen(1000);
+		ViewAdminFlag(pC, pA, 20, 1);
+		printf("maplayer send flag layer=%d swap=%d b=%d admin=%d order_layer_first=%d\n", SpCnt(pA, CMD_MAPLAYER) - a0, SpCnt(pA, CMD_MAPSWAP) - as0,
+			SpCnt(pB, CMD_MAPLAYER) - b0, SpCnt(pC, CMD_MAPLAYER) - c0, MockCmdBefore(1000, nLen0, CMD_MAPLAYER, CMD_MAPSWAP));
+		/* 数値が動いた時（管理者ウィンドウの数値の変更）も同じ */
+		a0 = SpCnt(pA, CMD_MAPLAYER); as0 = SpCnt(pA, CMD_MAPSWAP); b0 = SpCnt(pB, CMD_MAPLAYER);
+		{
+			CMDPARA_ADMINCHARFLAG Para;
+			ZeroMemory(&Para, sizeof(Para));
+			Para.byCmd = CMD_ADMINCHARFLAG;
+			Para.byCmdSub = ADMINCHARFLAG_SET;
+			Para.byKind = FLAGKIND_NUM;
+			Para.dwTblID = pA->dwTblID;
+			Para.wNo = 5;
+			Para.wValue = 7;
+			TestRecv(pC, &Para, sizeof(Para));
+		}
+		printf("maplayer send num layer=%d swap=%d b=%d num=%d\n", SpCnt(pA, CMD_MAPLAYER) - a0, SpCnt(pA, CMD_MAPSWAP) - as0, SpCnt(pB, CMD_MAPLAYER) - b0, (int)pA->abyFlagNum[5]);
+		/* 会話データで数値が動いた時も（話すと数値 5 を +1 する会話。印は動かない） */
+		{
+			PTALKINFO pTalk = new TALKINFO;
+			ZeroMemory(pTalk, sizeof(*pTalk));
+			pTalk->wID = 903; pTalk->byState = TALKSTATE_ON; pTalk->byLineCount = 1;
+			TalkTestLineInit(&pTalk->aLine[0], 1);
+			pTalk->aLine[0].byQuestStepMax = QUESTNPC_NOSTEP;
+			pTalk->aLine[0].abyActNo[0] = 5;
+			pTalk->aLine[0].abyActOp[0] = TALKNUMOP_ADD;
+			pTalk->aLine[0].abyActVal[0] = 1;
+			strcpy(pTalk->aLine[0].szSpeech, "数値を動かす");
+			g_aTalkInfo.Add(pTalk);
+			CHARINFO Npc;
+			char szSpeech[8];
+			ZeroMemory((PBYTE)&Npc, sizeof(CHARINFO));
+			strcpy(szSpeech, "@t903");
+			Npc.pszNpcSpeech = szSpeech;
+			Npc.dwTblID = 1;
+			int nNum0 = pA->abyFlagNum[5];
+			a0 = SpCnt(pA, CMD_MAPLAYER); as0 = SpCnt(pA, CMD_MAPSWAP);
+			TalkNpcTalk(pA, &Npc);
+			printf("maplayer send talk num+=%d layer=%d swap=%d\n", (int)pA->abyFlagNum[5] - nNum0, SpCnt(pA, CMD_MAPLAYER) - a0, SpCnt(pA, CMD_MAPSWAP) - as0);
+			g_aTalkInfo.RemoveAt(g_aTalkInfo.GetSize() - 1);
+			delete pTalk;
+		}
+		Clear(pA);
+		/* マップに入った時（マップ情報）：MAPINFO の中にレイヤーは入らず、本人にだけレイヤー→差し替えが届く */
+		a0 = SpCnt(pA, CMD_MAPLAYER); as0 = SpCnt(pA, CMD_MAPSWAP); b0 = SpCnt(pB, CMD_MAPLAYER);
+		aCap.clear();
+		SvrSendCaptureBegin();
+		SendCmdMAPINFO(pA->pID, pMap->dwID);
+		bCap = SvrSendCaptureEnd(aCap);
+		int nInfoLayer = -1;
+		if (bCap && aCap.size() >= sizeof(CMDPARA_MAPINFO) && aCap[0] == CMD_MAPINFO) {
+			nInfoLayer = ((PCMDPARA_MAPINFO)&aCap[0])->MapInfo.byLayerCount;
+		}
+		SendCmdMAPINFO(pA->pID, pMap->dwID);
+		printf("maplayer send mapinfo layercount_in_info=%d layer=%d swap=%d b=%d\n", nInfoLayer, SpCnt(pA, CMD_MAPLAYER) - a0, SpCnt(pA, CMD_MAPSWAP) - as0, SpCnt(pB, CMD_MAPLAYER) - b0);
+		/* 表を書き換えた時：そのマップのプレイヤー全員に。全部消した時は、空の一覧（件数 0）が先に届く */
+		a0 = SpCnt(pA, CMD_MAPLAYER); b0 = SpCnt(pB, CMD_MAPLAYER); as0 = SpCnt(pA, CMD_MAPSWAP);
+		Api(strJson);		/* 同じ中身を書き直すと変わらないので送り直さない */
+		printf("maplayer send api same layer a=%d b=%d\n", SpCnt(pA, CMD_MAPLAYER) - a0, SpCnt(pB, CMD_MAPLAYER) - b0);
+		a0 = SpCnt(pA, CMD_MAPLAYER); b0 = SpCnt(pB, CMD_MAPLAYER); as0 = SpCnt(pA, CMD_MAPSWAP);
+		std::string strOne = "{\"layers\":[{\"x\":" + N(aCell[0].first) + ",\"y\":" + N(aCell[0].second) + ",\"w\":1,\"h\":1,\"cmp\":1,\"no\":20,\"parts\":" + N(wBlock) + "}]}";
+		Api(strOne);
+		printf("maplayer send api change layer a=%d b=%d swap_a=%d\n", SpCnt(pA, CMD_MAPLAYER) - a0, SpCnt(pB, CMD_MAPLAYER) - b0, SpCnt(pA, CMD_MAPSWAP) - as0);
+		a0 = SpCnt(pA, CMD_MAPLAYER); b0 = SpCnt(pB, CMD_MAPLAYER); as0 = SpCnt(pA, CMD_MAPSWAP);
+		nLen0 = MockCmdLen(1000);
+		Api("{\"layers\":[]}");
+		printf("maplayer send api clear layer a=%d b=%d swap_a=%d order_layer_first=%d count=%d\n", SpCnt(pA, CMD_MAPLAYER) - a0, SpCnt(pB, CMD_MAPLAYER) - b0, SpCnt(pA, CMD_MAPSWAP) - as0,
+			MockCmdBefore(1000, nLen0, CMD_MAPLAYER, CMD_MAPSWAP), (int)pMap->byLayerCount);
+		/* レイヤーもマップも無い所は、印が動いても何も送らない（今までどおり） */
+		a0 = SpCnt(pA, CMD_MAPLAYER); as0 = SpCnt(pA, CMD_MAPSWAP);
+		ViewAdminFlag(pC, pA, 20, 0);
+		printf("maplayer send none layer=%d swap=%d\n", SpCnt(pA, CMD_MAPLAYER) - a0, SpCnt(pA, CMD_MAPSWAP) - as0);
+		Clear(pA);
+	}
+
+	/* (e) データ API：取り出して書き戻して同じ・名前の条件・断り */
+	{
+		int x = aCell[2].first, y = aCell[2].second;
+		std::string strJson = "{\"layers\":["
+			"{\"x\":" + N(x) + ",\"y\":" + N(y) + ",\"w\":2,\"h\":1,\"cmp\":\"numGe\",\"no\":3,\"value\":1,\"cells\":[" + N(wBlock) + ",0]},"
+			"{\"x\":" + N(x) + ",\"y\":" + N(y) + ",\"w\":1,\"h\":1,\"cmp\":\"flagOff\",\"no\":1023,\"parts\":" + N(wWalk) + "}]}";
+		std::string strRes = Api(strJson);
+		printf("maplayer api names ok=%d cmp=%d,%d\n", Ok(strRes), (int)pMap->aLayer[0].byCmp, (int)pMap->aLayer[1].byCmp);
+		std::string strGet = SboWebDataGet("map", nMap);
+		size_t nS = strGet.find("\"layers\":"), nE = strGet.find(",\"events\":");
+		std::string strLy = (nS != std::string::npos && nE != std::string::npos) ? strGet.substr(nS, nE - nS) : "";
+		printf("maplayer api get has=%d value_only_numeric=%d cells=%d\n", (int)(strLy.find("\"layers\":[{\"x\":") != std::string::npos),
+			(int)(strLy.find("\"value\":1") != std::string::npos && strLy.find("\"cmp\":1,\"no\":1023,\"parts\"") != std::string::npos),
+			(int)(strLy.find("\"cells\":[" + N(wBlock) + ",0]") != std::string::npos));
+		MAPINFO Before = *pMap;
+		std::string strRound = Api("{" + strLy + "}");
+		printf("maplayer api roundtrip ok=%d same=%d\n", Ok(strRound), (int)(Before.byLayerCount == pMap->byLayerCount && memcmp(Before.aLayer, pMap->aLayer, sizeof(Before.aLayer)) == 0));
+		/* 断り（どれも今の表は変わらない） */
+		MAPINFO Good = *pMap;
+		int ox = pMap->nCX - 1, oy = pMap->nCY - 1;
+		struct { const char *pszTitle; std::string strBody; } aBad[] = {
+			{ "x range",     "{\"layers\":[{\"x\":" + N(pMap->nCX) + ",\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1,\"parts\":1}]}" },
+			{ "y negative",  "{\"layers\":[{\"x\":0,\"y\":-1,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1,\"parts\":1}]}" },
+			{ "w zero",      "{\"layers\":[{\"x\":0,\"y\":0,\"w\":0,\"h\":1,\"cmp\":0,\"no\":1,\"parts\":1}]}" },
+			{ "w 33",        "{\"layers\":[{\"x\":0,\"y\":0,\"w\":33,\"h\":1,\"cmp\":0,\"no\":1,\"parts\":1}]}" },
+			{ "h 33",        "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":33,\"cmp\":0,\"no\":1,\"parts\":1}]}" },
+			{ "off map",     "{\"layers\":[{\"x\":" + N(ox) + ",\"y\":" + N(oy) + ",\"w\":2,\"h\":1,\"cmp\":0,\"no\":1,\"parts\":1}]}" },
+			{ "cmp 5",       "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":5,\"no\":1,\"parts\":1}]}" },
+			{ "cmp name",    "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":\"bogus\",\"no\":1,\"parts\":1}]}" },
+			{ "flag 1024",   "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1024,\"parts\":1}]}" },
+			{ "num 128",     "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":2,\"no\":128,\"value\":1,\"parts\":1}]}" },
+			{ "value 256",   "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":2,\"no\":1,\"value\":256,\"parts\":1}]}" },
+			{ "value miss",  "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":4,\"no\":1,\"parts\":1}]}" },
+			{ "value flag",  "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1,\"value\":1,\"parts\":1}]}" },
+			{ "cells size",  "{\"layers\":[{\"x\":0,\"y\":0,\"w\":2,\"h\":2,\"cmp\":0,\"no\":1,\"cells\":[1,1,1]}]}" },
+			{ "cells part",  "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1,\"cells\":[" + N(g_wCountMapParts) + "]}]}" },
+			{ "both",        "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1,\"parts\":1,\"cells\":[1]}]}" },
+			{ "neither",     "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1}]}" },
+			{ "parts range", "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1,\"parts\":" + N(g_wCountMapParts) + "}]}" },
+			{ "missing key", "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"parts\":1}]}" },
+			{ "unknown key", "{\"layers\":[{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1,\"parts\":1,\"bogus\":1}]}" },
+			{ "not array",   "{\"layers\":{}}" },
+			{ "not object",  "{\"layers\":[1]}" },
+			{ "float",       "{\"layers\":[{\"x\":0.5,\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1,\"parts\":1}]}" },
+		};
+		std::string strOkList, strNgList;
+		for (size_t i = 0; i < sizeof(aBad) / sizeof(aBad[0]); i ++) {
+			if (Ok(Api(aBad[i].strBody))) strOkList += std::string(" ") + aBad[i].pszTitle; else strNgList += "x";
+		}
+		printf("maplayer api refuse accepted=[%s] refused=%d\n", strOkList.c_str(), (int)strNgList.size());
+		{
+			std::string strMany = "{\"layers\":[";
+			for (int i = 0; i <= MAX_MAPLAYER; i ++) {
+				strMany += std::string(i ? "," : "") + "{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1,\"parts\":1}";
+			}
+			strMany += "]}";
+			printf("maplayer api over limit ok=%d\n", Ok(Api(strMany)));
+			strMany = "{\"layers\":[";
+			for (int i = 0; i < MAX_MAPLAYER; i ++) {
+				strMany += std::string(i ? "," : "") + "{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"cmp\":0,\"no\":1,\"parts\":1}";
+			}
+			strMany += "]}";
+			printf("maplayer api at limit ok=%d count=%d\n", Ok(Api(strMany)), (int)pMap->byLayerCount);
+			/* 上限の大きさ（32×32）の並び */
+			std::string strBig = "{\"layers\":[{\"x\":0,\"y\":0,\"w\":32,\"h\":32,\"cmp\":0,\"no\":1,\"cells\":[";
+			for (int i = 0; i < MAX_MAPLAYERCELL; i ++) strBig += std::string(i ? "," : "") + N(i % 3);
+			strBig += "]}]}";
+			std::string strBigRes = Api(strBig);
+			printf("maplayer api 32x32 ok=%d (map is %dx%d)\n", Ok(strBigRes), pMap->nCX, pMap->nCY);
+		}
+		/* 断りのあとも、書いていた表は変わらない */
+		Api(strJson);
+		MAPINFO Cur = *pMap;
+		Api(aBad[0].strBody);
+		printf("maplayer api refuse keeps=%d\n", (int)(Cur.byLayerCount == pMap->byLayerCount && memcmp(Cur.aLayer, pMap->aLayer, sizeof(Cur.aLayer)) == 0));
+		(void)Good;
+	}
+
+	/* (f) 保存して読み直す：塗りつぶし・並び（先頭・末尾の値）・条件。レイヤーの無いマップ（古い形）は 0 件で読める */
+	{
+		int nMaps = g_aMapInfo.GetSize();
+		int nMapNo = 0;
+		PMAPINFO pM0 = g_aMapInfo[nMapNo];
+		MAPINFO Bak0 = *pM0;
+		ZeroMemory(pM0->aLayer, sizeof(pM0->aLayer));
+		pM0->byLayerCount = 3;
+		pM0->aLayer[0].wX = 1; pM0->aLayer[0].wY = 2; pM0->aLayer[0].byW = 3; pM0->aLayer[0].byH = 2; pM0->aLayer[0].byCmp = MAPLAYERCMP_FLAGOFF; pM0->aLayer[0].wNo = 1023;
+		pM0->aLayer[0].byMode = MAPLAYERMODE_FILL; pM0->aLayer[0].wParts = 4;
+		pM0->aLayer[1].wX = 5; pM0->aLayer[1].wY = 6; pM0->aLayer[1].byW = 2; pM0->aLayer[1].byH = 2; pM0->aLayer[1].byCmp = MAPLAYERCMP_NUMEQ; pM0->aLayer[1].wNo = 127; pM0->aLayer[1].wValue = 255;
+		pM0->aLayer[1].byMode = MAPLAYERMODE_CELLS; pM0->aLayer[1].awCells[0] = 7; pM0->aLayer[1].awCells[1] = 0; pM0->aLayer[1].awCells[2] = 9; pM0->aLayer[1].awCells[3] = 11;
+		pM0->aLayer[2].wX = 0; pM0->aLayer[2].wY = 0; pM0->aLayer[2].byW = 1; pM0->aLayer[2].byH = 1; pM0->aLayer[2].byCmp = MAPLAYERCMP_NUMLE; pM0->aLayer[2].wNo = 0; pM0->aLayer[2].wValue = 0;
+		pM0->aLayer[2].byMode = MAPLAYERMODE_FILL; pM0->aLayer[2].wParts = 0;
+		extern BOOL SaveMapInfo(void);
+		extern BOOL LoadMapInfo(void);
+		BOOL bSaved = SaveMapInfo();
+		pM0->byLayerCount = Bak0.byLayerCount;
+		memcpy(pM0->aLayer, Bak0.aLayer, sizeof(pM0->aLayer));
+		DWORD dwNewMapIDBak = g_dwNewMapID;
+		BOOL bLoaded = LoadMapInfo();
+		int nAdded = g_aMapInfo.GetSize() - nMaps;
+		if (nAdded >= 1) {
+			PMAPINFO pL = g_aMapInfo[nMaps + nMapNo];
+			printf("maplayer save=%d load=%d added=%d count=%d\n", (int)bSaved, (int)bLoaded, nAdded, (int)pL->byLayerCount);
+			printf("maplayer save row0=%d,%d,%d,%d,%d,%d,%d,%d,%d row1=%d,%d,%d,%d,%d,%d,%d cells=%d,%d,%d,%d row2=%d,%d,%d,%d,%d\n",
+				(int)pL->aLayer[0].wX, (int)pL->aLayer[0].wY, (int)pL->aLayer[0].byW, (int)pL->aLayer[0].byH, (int)pL->aLayer[0].byCmp, (int)pL->aLayer[0].wNo, (int)pL->aLayer[0].byMode, (int)pL->aLayer[0].wParts, (int)pL->aLayer[0].wValue,
+				(int)pL->aLayer[1].wX, (int)pL->aLayer[1].wY, (int)pL->aLayer[1].byW, (int)pL->aLayer[1].byH, (int)pL->aLayer[1].byCmp, (int)pL->aLayer[1].wNo, (int)pL->aLayer[1].wValue,
+				(int)pL->aLayer[1].awCells[0], (int)pL->aLayer[1].awCells[1], (int)pL->aLayer[1].awCells[2], (int)pL->aLayer[1].awCells[3],
+				(int)pL->aLayer[2].byCmp, (int)pL->aLayer[2].byMode, (int)pL->aLayer[2].wParts, (int)pL->aLayer[2].wNo, (int)pL->aLayer[2].wValue);
+			if (nMaps >= 2) {
+				PMAPINFO pOrig = g_aMapInfo[1], pOld = g_aMapInfo[nMaps + 1];
+				printf("maplayer save old-format count=%d tiles_same=%d\n", (int)pOld->byLayerCount,
+					(int)(pOrig->nCX == pOld->nCX && pOrig->nCY == pOld->nCY && memcmp(pOrig->pwMap, pOld->pwMap, pOrig->nCX * pOrig->nCY * sizeof(WORD)) == 0));
+			}
+		} else {
+			printf("maplayer save=%d load=%d added=%d\n", (int)bSaved, (int)bLoaded, nAdded);
+		}
+		for (int i = g_aMapInfo.GetSize() - 1; i >= nMaps; i --) {
+			g_aMapInfo.RemoveAt(i);
+		}
+		g_dwNewMapID = dwNewMapIDBak;
+		/* 書き直す（保存し直す）：レイヤーの無い元のマップに戻して保存しておく（あとの読み直しに残さない） */
+		SaveMapInfo();
+	}
+
+	/* 後始末 */
+	pMap->byLayerCount = Bak.byLayerCount;
+	memcpy(pMap->aLayer, Bak.aLayer, sizeof(pMap->aLayer));
+	pMap->bySwapCount = Bak.bySwapCount;
+	memcpy(pMap->aSwap, Bak.aSwap, sizeof(pMap->aSwap));
+	pMap->wChestHigh = Bak.wChestHigh;
+	pMap->wBoxHigh = Bak.wBoxHigh;
+	Clear(pA); Clear(pB); Clear(pC);
+	strcpy(pA->szAcc, szAccBack);
+	for (int i = 0; i < 3; i ++) QuestMovePC(g_aCharInfo[aLogin[i]], anPosMap[i], anPosX[i], anPosY[i]);
 }
 
 #include "bow.inc"

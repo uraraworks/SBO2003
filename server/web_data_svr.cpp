@@ -2177,6 +2177,31 @@ static std::string MapJson(PMAPINFO pMap)
 	}
 	out += "]";
 
+	/* 印・数値で変わる範囲＝レイヤー（x,y,w,h の四角い範囲。cmp 0=印ON 1=印OFF 2=数値≧value 3=数値≦value 4=数値＝value、no は印または数値の番号。
+	 * 中身は parts（1 種類で塗りつぶす）か cells（w×h 個のパーツ番号。0 のマスは差し替えない）。番号の大きいレイヤーが上、swaps はさらに上） */
+	out += ",\"layers\":[";
+	for (i = 0; i < pMap->byLayerCount && i < MAX_MAPLAYER; i ++) {
+		const MAPLAYER *pLy = &pMap->aLayer[i];
+		if (i) out += ",";
+		out += "{\"x\":" + JsonNum(pLy->wX) + ",\"y\":" + JsonNum(pLy->wY) + ",\"w\":" + JsonNum(pLy->byW) + ",\"h\":" + JsonNum(pLy->byH) +
+				",\"cmp\":" + JsonNum(pLy->byCmp) + ",\"no\":" + JsonNum(pLy->wNo);
+		if (pLy->byCmp >= MAPLAYERCMP_NUMGE) {
+			out += ",\"value\":" + JsonNum(pLy->wValue);
+		}
+		if (pLy->byMode == MAPLAYERMODE_CELLS) {
+			out += ",\"cells\":[";
+			for (j = 0; j < (int)pLy->byW * pLy->byH && j < MAX_MAPLAYERCELL; j ++) {
+				if (j) out += ",";
+				out += JsonNum(pLy->awCells[j]);
+			}
+			out += "]";
+		} else {
+			out += ",\"parts\":" + JsonNum(pLy->wParts);
+		}
+		out += "}";
+	}
+	out += "]";
+
 	/* イベント */
 	out += ",\"events\":[";
 	for (i = 0; i < pMap->nEventCount && pMap->pEvent; i ++) {
@@ -3860,10 +3885,92 @@ static bool ParseMapSwaps(const JVal &sw, int nID, MAPINFO &w, std::string &strE
 	return MapSwapBuild(nID, w, aRow, "swaps", strErr) ? true : false;
 }
 
+/* layers（印・数値で変わる範囲）を w に読む。JSON を MAPLAYEREDITROW に直すだけで、範囲・個数・条件・中身の確かめは
+   MapLayerBuild（SboSvrMapSwapEdit.cpp）が行う */
+static bool ParseMapLayers(const JVal &ly, MAPINFO &w, std::string &strErr)
+{
+	static const char *apszKey[] = { "x", "y", "w", "h", "cmp", "no", "value", "parts", "cells", NULL };
+	static const char *apszCmp[] = { "flagOn", "flagOff", "numGe", "numLe", "numEq" };
+	long long n;
+	const long long nAny = 1LL << 40;		/* 型だけ確かめる（範囲は MapLayerBuild） */
+
+	if (ly.t != JVal::ARR) {
+		strErr = "layers は配列で指定してください";
+		return false;
+	}
+	if (ly.a.size() > MAX_MAPLAYER) {
+		strErr = "layers は " + JsonNum(MAX_MAPLAYER) + " 枚までです";
+		return false;
+	}
+	std::vector<MAPLAYEREDITROW> aRow(ly.a.size());
+	for (size_t i = 0; i < ly.a.size(); i ++) {
+		const JVal &e = ly.a[i];
+		std::string strP = "layers[" + JsonNum((long long)i) + "]";
+		MAPLAYEREDITROW &r = aRow[i];
+		if (e.t != JVal::OBJ) {
+			strErr = strP + " はオブジェクトで指定してください";
+			return false;
+		}
+		for (size_t k = 0; k < e.o.size(); k ++) {
+			bool bOk = false;
+			for (int m = 0; apszKey[m]; m ++) if (e.o[k].first == apszKey[m]) bOk = true;
+			if (!bOk) {
+				strErr = strP + ": 知らない項目です: " + e.o[k].first;
+				return false;
+			}
+		}
+		const JVal *px = e.Get("x"), *py = e.Get("y"), *pw = e.Get("w"), *ph = e.Get("h"), *pc = e.Get("cmp"), *pn = e.Get("no");
+		if (!px || !py || !pw || !ph || !pc || !pn) {
+			strErr = strP + " には x・y・w・h・cmp・no が要ります";
+			return false;
+		}
+		if (!GetInt(*px, -nAny, nAny, r.nX, strErr, strP + ".x")) return false;
+		if (!GetInt(*py, -nAny, nAny, r.nY, strErr, strP + ".y")) return false;
+		if (!GetInt(*pw, -nAny, nAny, r.nW, strErr, strP + ".w")) return false;
+		if (!GetInt(*ph, -nAny, nAny, r.nH, strErr, strP + ".h")) return false;
+		if (!GetInt(*pn, -nAny, nAny, r.nNo, strErr, strP + ".no")) return false;
+		if (pc->t == JVal::STR) {
+			r.nCmp = -1;
+			for (int m = 0; m < 5; m ++) if (pc->s == apszCmp[m]) r.nCmp = m;
+			if (r.nCmp < 0) {
+				strErr = strP + ".cmp は 0〜4（0=印ON 1=印OFF 2=数値≧ 3=数値≦ 4=数値＝）か \"flagOn\"・\"flagOff\"・\"numGe\"・\"numLe\"・\"numEq\" で指定してください";
+				return false;
+			}
+		} else if (!GetInt(*pc, -nAny, nAny, r.nCmp, strErr, strP + ".cmp")) {
+			return false;
+		}
+		const JVal *pv = e.Get("value"), *pp = e.Get("parts"), *pcell = e.Get("cells");
+		if (pv) {
+			if (!GetInt(*pv, -nAny, nAny, r.nValue, strErr, strP + ".value")) return false;
+			r.dwHas |= MAPLAYEREDIT_VALUE;
+		}
+		if (pp) {
+			if (!GetInt(*pp, -nAny, nAny, r.nParts, strErr, strP + ".parts")) return false;
+			r.dwHas |= MAPLAYEREDIT_PARTS;
+		}
+		if (pcell) {
+			if (pcell->t != JVal::ARR) {
+				strErr = strP + ".cells は数の配列で指定してください";
+				return false;
+			}
+			if (pcell->a.size() > (size_t)MAX_MAPLAYERCELL) {
+				strErr = strP + ".cells は " + JsonNum(MAX_MAPLAYERCELL) + " 個までです";
+				return false;
+			}
+			for (size_t j = 0; j < pcell->a.size(); j ++) {
+				if (!GetInt(pcell->a[j], -nAny, nAny, n, strErr, strP + ".cells[" + JsonNum((long long)j) + "]")) return false;
+				r.aCells.push_back(n);
+			}
+			r.dwHas |= MAPLAYEREDIT_CELLS;
+		}
+	}
+	return MapLayerBuild(w, aRow, "layers", strErr) ? true : false;
+}
+
 /* マップの変更（設定・イベント・店・メッセージ。配列は丸ごと置き換え） */
 static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr, std::string &strRecord)
 {
-	static const char *apszExtra[] = { "szName", "darkAreas", "lights", "partsLights", "seasonParts", "partsAmbient", "ambientSrc", "swaps", "events", "shops", "messages", "items", NULL };
+	static const char *apszExtra[] = { "szName", "darkAreas", "lights", "partsLights", "seasonParts", "partsAmbient", "ambientSrc", "swaps", "layers", "events", "shops", "messages", "items", NULL };
 	PMAPINFO pMap = g_aMapInfo[nID];
 	long long n;
 
@@ -4235,6 +4342,12 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 		return false;
 	}
 
+	/* 印・数値で変わる範囲＝レイヤー（丸ごと置き換え） */
+	const JVal *pLayers = chg.Get("layers");
+	if (pLayers && !ParseMapLayers(*pLayers, w, strErr)) {
+		return false;
+	}
+
 	std::vector<MAPEVWORK> aEvOld, aEv;
 	std::vector<MAPSHOPWORK> aShopOld, aShop;
 	std::vector<std::string> aMsgOld, aMsg;
@@ -4477,6 +4590,7 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 	pMap->byAmbientBaseVol		= w.byAmbientBaseVol;
 	/* 印で変わるマスが変わったら、マップ全体の送り直しは要らず、いるプレイヤーに差し替え一覧だけ送る */
 	bool bSwapChg = MapSwapChanged(*pMap, w) ? true : false;
+	BOOL bHadLayer = (pMap->byLayerCount > 0) ? TRUE : FALSE;
 	MapSwapSet(pMap, w);
 	SAFE_DELETE_ARRAY(pMap->pszName);
 	if (!strName.empty()) {
@@ -4572,7 +4686,7 @@ static bool MapApply(int nID, const JVal &chg, bool bApply, std::string &strErr,
 		ResendMapToPlayers(pMap, nID);
 	} else {
 		if (bSwapChg) {
-			MapSwapSendMap(pMap);
+			MapSwapSendMap(pMap, bHadLayer);
 		}
 		if (pShops) {
 			for (int i = 0; i < pMap->byCountShop; i ++) {
@@ -7679,6 +7793,10 @@ static void ShiftMapPos(PMAPINFO pMap, int dx, int dy, std::vector<char> &abyChg
 	for (i = 0; i < pMap->bySwapCount && i < MAX_MAPSWAP; i ++) {
 		pMap->aSwap[i].wX += dx;
 		pMap->aSwap[i].wY += dy;
+	}
+	for (i = 0; i < pMap->byLayerCount && i < MAX_MAPLAYER; i ++) {
+		pMap->aLayer[i].wX += dx;
+		pMap->aLayer[i].wY += dy;
 	}
 	for (i = 0; i < pMap->nItemCount && pMap->pItem; i ++) {
 		pMap->pItem[i].dwX += dx;
