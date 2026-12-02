@@ -4315,6 +4315,16 @@ void QuestStoryGreetEnd(DWORD dwMsgID)
 	g_bDraw = TRUE;
 }
 
+/* 窓口のあいさつの窓が出ていたら閉じる（導入・受けた/達成の台詞の窓が同じ場所に重なって、下にあいさつが透けるため） */
+static void QuestGreetClose(PWNDINFO pWndList)
+{
+	if ((pWndList != NULL) && (pWndList->pWndTmp != NULL)) {
+		EraseWindow ((PWNDINFO)pWndList->pWndTmp);
+		pWndList->pWndTmp = NULL;
+		g_bDraw = TRUE;
+	}
+}
+
 /* ========================================================================= */
 /* 関数名：RecvDataProcQUEST												 */
 /* 内容：受信データ処理(ギルドの仕事依頼：一覧・結果)						 */
@@ -4416,6 +4426,7 @@ void RecvDataProcQUEST(PBYTE pData, DWORD dwDataSize)
 					((strMsg[strMsg.size () - 1] != '0') && (strMsg[strMsg.size () - 1] != '2'))) {
 					strMsg += "@0";
 				}
+				QuestGreetClose (pWndList);
 				PWNDINFO pWndMsg = MakeWindowMSG ((LPSTR)strMsg.c_str (), TRUE);
 				pWndMsg->wMsgQuestIntro = pPara->wQuestID;
 				/* 一覧の子にして、閉じたら入力先が一覧に戻るようにする */
@@ -4446,6 +4457,7 @@ void RecvDataProcQUEST(PBYTE pData, DWORD dwDataSize)
 					((strMsg[strMsg.size () - 1] != '0') && (strMsg[strMsg.size () - 1] != '2'))) {
 					strMsg += "@0";
 				}
+				QuestGreetClose (pWndList);
 				PWNDINFO pWndMsg = MakeWindowMSG ((LPSTR)strMsg.c_str (), TRUE);
 				pWndMsg->wMsgQuestIntro = pPara->wQuestID;		/* キャンセル（B・ESC）で閉じられるようにする（g_dwQuestIntroMsgID は 0 のままなので、閉じても確認は出ない） */
 				/* 一覧の子にして、閉じたら入力先が一覧に戻るようにする */
