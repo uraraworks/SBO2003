@@ -673,6 +673,10 @@ Module['sboNet'] = (function () {
 		if (Module['sboKobo'] && Module['sboKobo'].handleHttp(req, res, url)) {
 			return;
 		}
+		/* ピンボール盤工房のページ（盤を作って試し打ちする静的ページ。物理は pinball_lab.wasm。サーバーには何も送らない＝API なし） */
+		if (url === '/pinball-lab') {
+			url = '/pinball-lab.html';
+		}
 		/* 更新履歴のページと API（sbosvr_changes.js） */
 		if (url === '/changes') {
 			url = '/changes.html';
