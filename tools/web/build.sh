@@ -227,6 +227,14 @@ for f in "$ROOT"/web/account/kobo*.html "$ROOT"/web/account/kobo*.js; do
 	[ -e "$f" ] && cp "$f" "$DIST/"
 done
 
+# ピンボール盤工房（/pinball-lab。盤を作って試し打ちする静的ページ。pinball-lab.html・pinball-lab-core.js・pinball-lab.js と、
+#   物理・盤 JSON の検査の wasm = pinball_lab.wasm（web/pinball-lab/pinball_lab.cpp。tools/pinball-lab/build.sh）。背景の絵は下の admin-grp/pinball_bg.png を借りる）
+for f in "$ROOT"/web/account/pinball-lab*.html "$ROOT"/web/account/pinball-lab*.js; do
+	[ -e "$f" ] && cp "$f" "$DIST/"
+done
+"$ROOT/tools/pinball-lab/build.sh" "$GEN/pinball-lab" >/dev/null
+cp "$GEN/pinball-lab/pinball_lab.wasm" "$DIST/"
+
 # 管理ページが読むゲームの画像（SboGrpData/grp の PNG を全部。日本語名のものも）
 #   ・「マップ資料」で全体図を描く（map0[1-5]・char[01][0-9]。admin-mapdoc.js が読む）
 #   ・「ドット絵工房」でお題の元の画像を選ぶ・採用した絵を貼る（admin-kobo.js が index.json の一覧から読む）
