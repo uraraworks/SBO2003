@@ -7,7 +7,9 @@
 <title>ピンボール盤工房｜スクラップブックオンライン</title>
 <!--
 	ピンボール盤工房（/pinball-lab）。ピンボールの盤（バンパー・ターゲット・狙い的・ランプの配置と物理）を作って、その場で試し打ちするページ。
-	・ログイン不要の静的ページ（この段階ではサーバーに何も送らない・保存しない）。作りかけはこの端末の localStorage に自動で残す
+	・編集・試し打ち・JSON の書き出しはログイン不要。作りかけはこの端末の localStorage に自動で残す
+	・「提案する」だけ、ゲームにログインした端末（localStorage の sbo_device_token。/kobo と同じ）が要る。提案の API は /api/pinball-lab/*（server/node/sbosvr_pinball_lab.js）
+	・管理者は /pinball-lab?proposal=<提案 id> で、提案された盤を管理ページのログイン（Cookie）で読み込んで試し打ちできる
 	・物理・盤 JSON の検査・すき間の検査は、ゲームと同じ C++（common/Pinball.h・PinballBoardJson.h・PinballGap.h）を wasm にしたもの
 	  （pinball_lab.wasm。橋渡しは pinball-lab-core.js、画面の動きは pinball-lab.js）。物理を JS で書き直してはいない
 	・盤 JSON の形式は docs/pinball-board-json.md、このページの構成・API は docs/pinball-lab.md
@@ -155,6 +157,15 @@
 	.msgs .ok { background: #1f3322; color: var(--ok); }
 	.msgs .info { background: #262a31; color: var(--panel-sub); }
 	.sel-title { font-weight: bold; margin: 0 0 4px; }
+	.my-item { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; background: var(--field); }
+	.my-item .head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+	.my-item .ttl { font-weight: bold; word-break: break-all; }
+	.my-item .st { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: #262a31; color: var(--panel-sub); }
+	.my-item .st.adopted { background: #1f3322; color: var(--ok); }
+	.my-item .st.declined { background: #3a2420; color: var(--ng); }
+	.my-item .rep { margin: 6px 0 0; padding: 6px 8px; border-left: 3px solid var(--accent); background: #1a1d23; white-space: pre-wrap; word-break: break-all; font-size: 13px; }
+	.my-item .meta { font-size: 11px; color: var(--panel-sub); }
+	.my-item .buttons button { padding: 7px 9px; }
 	#sync-ms { font-size: 11px; color: var(--panel-sub); }
 </style>
 </head>
@@ -165,7 +176,8 @@
 <main>
 	<h2>ピンボール盤工房</h2>
 	<p class="lead">ピンボールの盤を作って、その場で試し打ちできます。部品をドラッグして動かし、物理の値を変えて、よければ JSON で書き出せます。
-		この端末にだけ自動で残ります（まだ、ほかの人に出す機能はありません）。</p>
+		作りかけはこの端末にだけ自動で残ります。気に入った盤は、ゲームにログインしていれば「提案する」でゲームの運営に出せます（採用されないこともあります）。</p>
+	<div id="admin-banner" class="panel" hidden></div>
 	<div id="loading" class="panel">読み込み中です...</div>
 	<div id="app" class="layout" hidden>
 		<div class="col-board">
@@ -216,10 +228,37 @@
 				<h3>盤の名前など</h3>
 				<label class="f" for="in-name">名前（<span id="cnt-name">0</span>/31 バイト。全角なら 10 文字まで）</label>
 				<input type="text" id="in-name" autocomplete="off">
-				<label class="f" for="in-author">作者（<span id="cnt-author">0</span>/31 バイト。自己申告で、アカウントとは結びつきません）</label>
+				<label class="f" for="in-author">作者（<span id="cnt-author">0</span>/31 バイト。書き出す JSON にだけ入る自己申告です。「提案する」では使いません）</label>
 				<input type="text" id="in-author" autocomplete="off">
 				<label class="f" for="in-desc">ひとこと（<span id="cnt-desc">0</span>/200 バイト）</label>
 				<input type="text" id="in-desc" autocomplete="off">
+			</section>
+			<section class="panel" id="pr-panel">
+				<h3>提案する</h3>
+				<p class="note" style="margin:0 0 6px">この盤を、ゲームに加える盤の候補として運営に出します。名前とひとこと（上の「盤の名前など」）を一緒に送ります。
+					出した盤を見られるのは運営だけです。</p>
+				<div id="pr-login" class="note"></div>
+				<div id="pr-form" hidden>
+					<div class="sel-title">作者の表示</div>
+					<label class="check" style="margin-top:2px"><input type="radio" name="pr-anon" id="pr-anon0" value="0" checked><span>キャラ名で出す（<span id="pr-charname"></span>）</span></label>
+					<label class="check" style="margin-top:2px"><input type="radio" name="pr-anon" id="pr-anon1" value="1"><span>匿名で出す（みんなには「匿名さん」。運営にはだれの提案か分かります）</span></label>
+					<div class="sel-title" style="margin-top:10px">次のことに同意します</div>
+					<label class="check" style="align-items:flex-start"><input type="checkbox" id="pr-agree" style="flex:none;margin-top:2px"><span>
+						<ul style="margin:0;padding-left:1.2em">
+							<li>自分で作った（考えた）盤です</li>
+							<li>ゲームの一部として GPLv3 で配布されることがあります</li>
+							<li>採用されないこともあると分かっています</li>
+						</ul></span></label>
+					<ul class="msgs" id="pr-check" style="margin-top:8px"></ul>
+					<div class="buttons"><button id="btn-propose" type="button">提案する</button></div>
+					<p class="note" id="pr-msg" style="min-height:1.5em"></p>
+				</div>
+			</section>
+			<section class="panel" id="my-panel" hidden>
+				<h3>自分の提案</h3>
+				<div id="my-list"><p class="note">読み込み中です...</p></div>
+				<div class="buttons"><button id="btn-my-reload" class="sub" type="button">最新にする</button></div>
+				<p class="note">「盤を開く」は、その盤を編集欄に読み込みます（今の盤は「元に戻す」で戻せます）。提案中のものは取り下げられます。</p>
 			</section>
 			<section class="panel">
 				<h3>JSON</h3>

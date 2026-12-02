@@ -140,9 +140,9 @@ Windows 版のメッセージログウィンドウは、ブラウザ版ではペ
 
 ## ピンボール盤工房（/pinball-lab）
 
-ピンボールの盤（バンパー・ターゲット・狙い的・ランプの配置と物理）を作って、その場で試し打ちするページです（`web/account/pinball-lab.html`・`pinball-lab.js`・`pinball-lab-core.js`。ログイン不要の静的ページで、サーバーの API・保存はありません。作りかけはこの端末の localStorage だけ）。
+ピンボールの盤（バンパー・ターゲット・狙い的・ランプの配置と物理）を作って、その場で試し打ちするページです（`web/account/pinball-lab.html`・`pinball-lab.js`・`pinball-lab-core.js`。編集・試し打ちはログイン不要で、作りかけはこの端末の localStorage。「提案する」だけログインが要り、サーバーは `server/node/sbosvr_pinball_lab.js`、管理は `/admin` の「盤工房」タブ `admin-pinball.js`）。
 物理と盤 JSON の検査は、ゲームと同じ C++（`common/Pinball.h`・`PinballBoardJson.h`・`PinballGap.h`）を wasm にした `pinball_lab.wasm`（`web/pinball-lab/pinball_lab.cpp`。`tools/pinball-lab/build.sh`。`tools/web/build.sh` が一緒に作って `dist/` に置く）を使います。JS に物理は書き直していません。
-構成・API・確かめ方（wasm と C++ の比較 `node tools/pinball-lab/compare.js`）・これから作る提案の送信などは `docs/pinball-lab.md` を見てください。ページへのリンクはまだどこにも張っていません（URL を直接開く）。
+構成・API・提案の仕組み・確かめ方（wasm と C++ の比較 `node tools/pinball-lab/compare.js`、提案 API の `node tools/pinball-lab/test-api.js`）は `docs/pinball-lab.md` を見てください。ページへのリンクはまだどこにも張っていません（URL を直接開く）。
 
 ## ドット絵エディタ（/dot）
 

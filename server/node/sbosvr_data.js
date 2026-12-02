@@ -2349,8 +2349,41 @@ Module['sboData'] = (function () {
 		return true;
 	}
 
+	/*
+	 * 別のファイル（sbosvr_pinball_lab.js の盤工房の採用）が、データを 1 件だけ「足す／変える」入口。
+	 * 管理ページのレシピの保存（apiAdminRecipeSave）と同じ手順：検査（下見）→ 反映 → 変更履歴 1 件（元に戻せる）。
+	 * bAdd が真なら id は無視して、今の件数を番号にして足す。失敗は ApiError を投げる（呼び出し側が受ける）。
+	 * 戻り値 {id, added, historyId, record}。label は履歴の「誰が」（管理ページの「元に戻す」に出る名前）。
+	 */
+	function applyOne(kind, id, changes, bAdd, label, note) {
+		var who = { id: 'admin', label: label || '管理ページ', write: true, rateKey: 'admin' };
+		checkWritableKind(kind);
+		if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
+			fail(400, 'changes', 'changes はオブジェクトで指定してください');
+		}
+		var total = count(kind);
+		if (bAdd) {
+			var info = kindInfo(kind);
+			if (info && info.maxCount > 0 && total + 1 > info.maxCount) {
+				fail(400, 'too_many', kind + ' は ' + info.maxCount + ' 件までです');
+			}
+			id = total;
+		} else if (checkId(id) >= total) {
+			fail(400, 'id', kind + ' に ' + id + ' 番はありません');
+		}
+		var r = applyC(kind, id, changes, false);
+		if (!r.ok) {
+			fail(400, 'invalid', r.error);
+		}
+		var aDone = applyAll(kind, [{ id: id, changes: changes, added: !!bAdd }], who);
+		var e = addHistory({ op: bAdd ? 'add' : 'update', kind: kind, by: who.label, note: String(note || '').slice(0, 500), items: aDone });
+		log(who.label + ' が ' + kind + ' の ' + aDone[0].id + ' 番を' + (bAdd ? '追加' : '変更') + '（履歴 ' + e.historyId + '）');
+		return { id: aDone[0].id, added: !!bAdd, historyId: e.historyId, record: aDone[0].after };
+	}
+
 	/* 別のファイル（sbosvr_mapdesign.js のパーツ図鑑・配置案）が、同じキー・同じ MCP にツールを足すための入口 */
 	var ext = {
+		applyOne: applyOne,
 		fail: fail,
 		ApiError: ApiError,
 		checkId: checkId,
