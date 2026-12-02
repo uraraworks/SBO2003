@@ -17,6 +17,17 @@
  * ポップアップ（?popup=1）の時だけ「別タブで開く」も出す（同じページを popup 無しで別タブに開く。スクリプトを書きかけ・スマホの時は確認を出す）。
  * 指示書の編集画面からは、sessionStorage の sbo_soccer_sim_prefill（{side, kind:'mine'|'script', id|script,name}）で作戦を渡してくる。
  * ゲームの中のポップアップ（?popup=1。iframe）では、閉じるボタン・Esc で親（sbocli.html）に閉じてもらう。
+ *
+ * 試し場のモード（URL が /soccer-lab か ?lab=1。body.lab）：ログイン不要。サーバーの /api/soccer/lab/*（保存なし。接続元ごとの回数・同時数と全体の同時上限あり）を使う。
+ *   ・自分の作戦は編集欄（#lab-script）にスクリプトを書く（基本の作戦の元のスクリプトを読み込める・貼り付け可）。「書式チェック」は lab/check（エラーは行・桁つき）
+ *   ・相手は右の欄（基本の作戦／スクリプトを貼る）。「試合を始める」は lab/run（include events・frames で記録つき）→ 結果サマリ（text と主要数字）と再生・行動ログ
+ *   ・混み合い（503 busy）は retryAfterSec の目安を出して自動でやり直す（「今すぐ」「やめる」あり）。429 は理由と待ち時間を案内する（自動ではやり直さない）
+ *   ・書きかけは localStorage（sbo_soccer_lab_draft）に自動で控え、開き直すと戻す（使えなくても動く）
+ *   ・登録ページ（soccer-sheet）の「試し場で開く」からは sessionStorage/localStorage の sbo_soccer_lab_prefill（{script, name}）で渡してくる
+ *   ・書き方リファレンスと「AIに頼む用の文章」は soccer-sheet-ref.js の部品を流用する
+ *
+ * 再生の絵：マップ007のサッカー場は soccer-sim-court.png（実際のマップパーツで描いた絵）・選手は soccer-sim-chars.png（赤=キャラ画像 69・青=68。向き×歩き）。
+ *   tools/soccer/make-soccer-court.py が作る。画像が読めない時・別のコートの時は、従来の色塗りの絵に戻る。表示するのはコートと外周の壁（床の外 1 マス）まで
  */
 (function () {
 	'use strict';
@@ -54,6 +65,12 @@
 	function ssDel(k) {
 		try { window.sessionStorage.removeItem(k); } catch (e) { /* なし */ }
 	}
+	function lsSet(k, v) {
+		try { window.localStorage.setItem(k, v); return true; } catch (e) { return false; }
+	}
+	function lsDel(k) {
+		try { window.localStorage.removeItem(k); } catch (e) { /* なし */ }
+	}
 	function h(tag, attrs, kids) {
 		var el = document.createElement(tag);
 		Object.keys(attrs || {}).forEach(function (k) {
@@ -84,6 +101,10 @@
 
 	var bPopup = /[?&]popup=1(&|$)/.test(location.search);
 	var bFromEdit = /[?&]from=edit(&|$)/.test(location.search);
+	var bLab = /\/soccer-lab\/?$/.test(location.pathname) || /[?&]lab=1(&|$)/.test(location.search);
+	var LAB_DRAFT_KEY = 'sbo_soccer_lab_draft', LAB_PREV_KEY = 'sbo_soccer_lab_draft_prev', LAB_PREFILL_KEY = 'sbo_soccer_lab_prefill';
+	var LAB_SCRIPT_MAX = 24 * 1024;
+	var LAB_BUSY_TRIES = 8;			/* 混み合いで自動やり直しする回数の上限 */
 
 	/* ---- 状態 ---- */
 	var S = {
@@ -155,10 +176,13 @@
 		var o = S.opts || {};
 		return (kind === 'base' ? o.bases : kind === 'mine' ? o.mine : kind === 'public' ? o.public : null) || [];
 	}
+	function kindsOf() {
+		return bLab ? ['base', 'script'] : KINDS;		/* 試し場では、アカウントの指示書（自分・公開）は使えない */
+	}
 	function fillKind(i) {
 		var sel = $('kind-' + i);
 		sel.textContent = '';
-		KINDS.forEach(function (k) {
+		kindsOf().forEach(function (k) {
 			sel.appendChild(h('option', { value: k, text: KIND_LABEL[k] }));
 		});
 		sel.value = S.side[i].kind;
@@ -222,14 +246,20 @@
 		fillItems(i);
 	}
 	function getSide(i) {
+		if (bLab && i === 0) {
+			return { kind: 'script', item: '', script: $('lab-script').value, name: '' };
+		}
 		return { kind: S.side[i].kind, item: S.side[i].item, script: $('script-' + i).value, name: $('sname-' + i).value };
 	}
 	/* API へ渡す形。選べない時は文（理由） */
 	function sideRequest(i) {
 		var s = getSide(i), word = i === 0 ? '左' : '右';
+		if (bLab) {
+			word = i === 0 ? '自分' : '相手';
+		}
 		if (s.kind === 'script') {
 			if (!s.script.replace(/\s/g, '')) {
-				return { error: word + 'チームのスクリプトが空です。' };
+				return { error: word + (bLab ? 'の作戦' : 'チーム') + 'のスクリプトが空です。' };
 			}
 			var o = { kind: 'script', script: s.script };
 			if (s.name.trim()) {
@@ -238,7 +268,7 @@
 			return { req: o };
 		}
 		if (s.item === '') {
-			return { error: word + 'チームの作戦を選んでください。' };
+			return { error: word + (bLab ? 'の作戦' : 'チーム') + 'を選んでください。' };
 		}
 		return { req: { kind: s.kind, id: Number(s.item) } };
 	}
@@ -258,7 +288,7 @@
 	function openNewTab() {
 		var notes = [];
 		/* 書きかけのスクリプトは、別タブには引き継がれない */
-		var hasScript = [0, 1].some(function (i) { return S.side[i].kind === 'script' && $('script-' + i).value.trim() !== ''; });
+		var hasScript = !bLab && [0, 1].some(function (i) { return S.side[i].kind === 'script' && $('script-' + i).value.trim() !== ''; });		/* 試し場は書きかけを端末に控えるので、別タブにも引き継がれる */
 		if (hasScript) {
 			notes.push('書きかけのスクリプトは、別タブには引き継がれません（今の画面にだけ残ります）。');
 		}
@@ -298,10 +328,10 @@
 		el.appendChild(m);
 	}
 	/* スクリプトの書き間違い：何行目・何文字目・理由・ヒント・その行の文（問題の文字に印） */
-	function scriptErrorEl(d, text) {
+	function scriptErrorEl(d, text, prefix, id) {
 		var kids = [];
 		var where = d.line ? d.line + '行目' + (d.col ? ' ' + d.col + '文字目' : '') : 'スクリプト全体';
-		kids.push(h('div', { class: 'where', text: (d.side === 'left' ? '左チーム：' : d.side === 'right' ? '右チーム：' : '') + where }));
+		kids.push(h('div', { class: 'where', text: (prefix != null ? prefix : (d.side === 'left' ? '左チーム：' : d.side === 'right' ? '右チーム：' : '')) + where }));
 		kids.push(h('div', { class: 'why', text: d.reason || '' }));
 		if (d.hint) {
 			kids.push(h('div', { class: 'tip', text: '直し方：' + d.hint }));
@@ -320,10 +350,14 @@
 			}
 			kids.push(src);
 		}
-		return h('div', { class: 'scripterr', id: 'script-err', role: 'alert' }, kids);
+		return h('div', { class: 'scripterr', id: id || 'script-err', role: 'alert' }, kids);
 	}
 	function start() {
 		if (S.busy) {
+			return;
+		}
+		if (bLab) {
+			startLab(0);
 			return;
 		}
 		var l = sideRequest(0), r = sideRequest(1);
@@ -506,12 +540,21 @@
 		draw(fi);
 	}
 
+	/* 見せる範囲：コートの床と、その外 1 マス（外周の壁）まで */
+	function viewOf() {
+		var c = S.rec.court;
+		return { x0: c.x1 - 1, y0: c.y1 - 1, cols: c.x2 - c.x1 + 3, rows: c.y2 - c.y1 + 3 };
+	}
+	/* マップ007のサッカー場の絵（soccer-sim-court.png）が使えるか（別のコートの記録・読み込み失敗の時は従来の色塗り） */
+	function courtImgOk() {
+		var c = S.rec.court;
+		return !!(S.courtImg && S.courtImg.complete && S.courtImg.naturalWidth > 0 && c.x1 === 32 && c.y1 === 63 && c.x2 === 42 && c.y2 === 67);
+	}
 	function sizeCanvas() {
-		var m = S.rec && S.rec.court.map;
-		if (!m) {
+		if (!S.rec || !S.rec.court) {
 			return;
 		}
-		var rows = m.rows.length, cols = m.rows[0].length;
+		var v = viewOf(), rows = v.rows, cols = v.cols;
 		var w = cv.parentElement.clientWidth || 630, dpr = window.devicePixelRatio || 1;
 		var cs = Math.max(6, Math.floor(w * dpr / cols));
 		S.cs = cs;
@@ -525,57 +568,64 @@
 	}
 
 	function draw(fi) {
-		var rec = S.rec, c = rec.court, m = c.map, cs = S.cs, rows = m.rows.length, cols = m.rows[0].length;
+		var rec = S.rec, c = rec.court, m = c.map, cs = S.cs, v = viewOf(), rows = v.rows, cols = v.cols;
 		var x, y, k, a = fi.a, b = fi.b, f = fi.f;
 		if (!cs) {
 			return;
 		}
 		cx.clearRect(0, 0, cv.width, cv.height);
-		/* 床・壁・ゴール */
-		for (y = 0; y < rows; y++) {
-			for (x = 0; x < cols; x++) {
-				var ch = m.rows[y].charAt(x), gx = m.x0 + x, gy = m.y0 + y;
-				var inCourt = gx >= c.x1 && gx <= c.x2 && gy >= c.y1 && gy <= c.y2;
-				var px = x * cs, py = y * cs;
-				if (ch === '#') {
-					cx.fillStyle = '#2e2a33';
-					cx.fillRect(px, py, cs, cs);
-					cx.fillStyle = '#3d3844';
-					cx.fillRect(px, py, cs, Math.max(1, cs * 0.12));
-				} else if (ch === 'g') {
-					cx.fillStyle = '#d8d8d8';
-					cx.fillRect(px, py, cs, cs);
-					cx.strokeStyle = '#8a8a8a';
-					cx.lineWidth = 1;
-					cx.beginPath();
-					for (k = 1; k < 4; k++) {
-						cx.moveTo(px + k * cs / 4, py);
-						cx.lineTo(px + k * cs / 4, py + cs);
-						cx.moveTo(px, py + k * cs / 4);
-						cx.lineTo(px + cs, py + k * cs / 4);
+		if (courtImgOk()) {
+			/* 実際のマップパーツで描いたサッカー場（ゴール・壁・入口はマップのまま） */
+			cx.imageSmoothingEnabled = false;
+			cx.drawImage(S.courtImg, 0, 0, cols * cs, rows * cs);
+		} else {
+			/* 床・壁・ゴール（絵が使えない時の色塗り） */
+			for (y = 0; y < rows; y++) {
+				for (x = 0; x < cols; x++) {
+					var gx = v.x0 + x, gy = v.y0 + y;
+					var mr = m && m.rows[gy - m.y0], ch = mr ? mr.charAt(gx - m.x0) : '#';
+					var inCourt = gx >= c.x1 && gx <= c.x2 && gy >= c.y1 && gy <= c.y2;
+					var px = x * cs, py = y * cs;
+					if (ch === '#' || ch === '') {
+						cx.fillStyle = '#2e2a33';
+						cx.fillRect(px, py, cs, cs);
+						cx.fillStyle = '#3d3844';
+						cx.fillRect(px, py, cs, Math.max(1, cs * 0.12));
+					} else if (ch === 'g') {
+						cx.fillStyle = '#d8d8d8';
+						cx.fillRect(px, py, cs, cs);
+						cx.strokeStyle = '#8a8a8a';
+						cx.lineWidth = 1;
+						cx.beginPath();
+						for (k = 1; k < 4; k++) {
+							cx.moveTo(px + k * cs / 4, py);
+							cx.lineTo(px + k * cs / 4, py + cs);
+							cx.moveTo(px, py + k * cs / 4);
+							cx.lineTo(px + cs, py + k * cs / 4);
+						}
+						cx.stroke();
+					} else if (inCourt) {
+						cx.fillStyle = (gx + gy) % 2 ? '#3f8f4a' : '#3b8646';
+						cx.fillRect(px, py, cs, cs);
+					} else {
+						cx.fillStyle = (gx + gy) % 2 ? '#8b8068' : '#867b63';
+						cx.fillRect(px, py, cs, cs);
 					}
-					cx.stroke();
-				} else if (inCourt) {
-					cx.fillStyle = (gx + gy) % 2 ? '#3f8f4a' : '#3b8646';
-					cx.fillRect(px, py, cs, cs);
-				} else {
-					cx.fillStyle = (gx + gy) % 2 ? '#8b8068' : '#867b63';
-					cx.fillRect(px, py, cs, cs);
 				}
 			}
+			/* コートの線（外枠・センターライン） */
+			cx.strokeStyle = 'rgba(255,255,255,0.8)';
+			cx.lineWidth = Math.max(1, cs * 0.06);
+			cx.strokeRect((c.x1 - v.x0) * cs + 0.5, (c.y1 - v.y0) * cs + 0.5, (c.x2 - c.x1 + 1) * cs - 1, (c.y2 - c.y1 + 1) * cs - 1);
+			var midX = ((c.x1 + c.x2) / 2 - v.x0 + 0.5) * cs;
+			cx.beginPath();
+			cx.moveTo(midX, (c.y1 - v.y0) * cs);
+			cx.lineTo(midX, (c.y2 - v.y0 + 1) * cs);
+			cx.stroke();
 		}
-		/* コートの線（外枠・センターライン・センターマーク） */
-		cx.strokeStyle = 'rgba(255,255,255,0.8)';
-		cx.lineWidth = Math.max(1, cs * 0.06);
-		cx.strokeRect((c.x1 - m.x0) * cs + 0.5, (c.y1 - m.y0) * cs + 0.5, (c.x2 - c.x1 + 1) * cs - 1, (c.y2 - c.y1 + 1) * cs - 1);
-		var midX = ((c.x1 + c.x2) / 2 - m.x0 + 0.5) * cs;
-		cx.beginPath();
-		cx.moveTo(midX, (c.y1 - m.y0) * cs);
-		cx.lineTo(midX, (c.y2 - m.y0 + 1) * cs);
-		cx.stroke();
 		/* 得点板（ゴールの外の壁ぎわ。左の板が左チーム、右の板が右チーム） */
 		c.boards.forEach(function (bd, i) {
-			var px = (bd.x - m.x0) * cs, py = (bd.y - m.y0) * cs;
+			var px = (bd.x - v.x0) * cs, py = (bd.y - v.y0) * cs;
 			cx.fillStyle = '#111';
 			cx.fillRect(px, py, cs, cs);
 			cx.strokeStyle = COLORS[i];
@@ -589,7 +639,7 @@
 		});
 		/* ボール */
 		var ball = lerpPos(a, b, f, 5);
-		var bxp = (ball.x - m.x0 + 0.5) * cs, byp = (ball.y - m.y0 + 0.5) * cs;
+		var bxp = (ball.x - v.x0 + 0.5) * cs, byp = (ball.y - v.y0 + 0.5) * cs;
 		cx.beginPath();
 		cx.fillStyle = '#fff';
 		cx.strokeStyle = '#222';
@@ -601,32 +651,41 @@
 		var order = [];
 		for (k = 0; k < 6; k++) {
 			var p = lerpPos(a, b, f, 7 + k * 3);
-			order.push({ k: k, x: p.x, y: p.y, dir: a[9 + k * 3] });
+			var pb = b[7 + k * 3] !== a[7 + k * 3] || b[8 + k * 3] !== a[8 + k * 3];
+			order.push({ k: k, x: p.x, y: p.y, dir: a[9 + k * 3], moving: pb && f > 0 && Math.abs(b[7 + k * 3] - a[7 + k * 3]) + Math.abs(b[8 + k * 3] - a[8 + k * 3]) <= 2 });
 		}
 		order.sort(function (u, v) { return u.y - v.y; });
 		var fontPx = Math.max(10 * (window.devicePixelRatio || 1), Math.round(cs * 0.42));
 		order.forEach(function (o) {
 			var team = o.k < 3 ? 0 : 1, idx = o.k % 3;
-			var pxc = (o.x - m.x0 + 0.5) * cs, pyc = (o.y - m.y0 + 0.5) * cs, r = cs * 0.38;
-			cx.beginPath();
-			cx.fillStyle = COLORS[team];
-			cx.strokeStyle = '#fff';
-			cx.lineWidth = Math.max(1, cs * 0.07);
-			cx.arc(pxc, pyc, r, 0, Math.PI * 2);
-			cx.fill();
-			cx.stroke();
-			/* 向き（0=上 1=下 2=左 3=右）の印 */
-			var dx = o.dir === 2 ? -1 : o.dir === 3 ? 1 : 0, dy = o.dir === 0 ? -1 : o.dir === 1 ? 1 : 0;
-			cx.beginPath();
-			cx.fillStyle = '#fff';
-			cx.arc(pxc + dx * r * 0.62, pyc + dy * r * 0.62, Math.max(1.5, r * 0.22), 0, Math.PI * 2);
-			cx.fill();
-			/* 名前（A・B・C は役割の順） */
-			cx.font = 'bold ' + fontPx + 'px sans-serif';
-			cx.textAlign = 'center';
-			cx.textBaseline = 'middle';
-			cx.fillStyle = '#fff';
-			cx.fillText(String.fromCharCode(65 + idx), pxc, pyc + 1);
+			var pxc = (o.x - v.x0 + 0.5) * cs, pyc = (o.y - v.y0 + 0.5) * cs, r = cs * 0.38;
+			var bSprite = S.charsImg && S.charsImg.complete && S.charsImg.naturalWidth > 0;
+			if (bSprite) {
+				/* キャラ画像（赤=69・青=68）。向き 0=上 1=下 2=左 3=右。歩いている間は 2 コマを交互に */
+				var fr = o.moving ? Math.floor(S.t / 160) % 2 : 0, dd = o.dir >= 0 && o.dir <= 3 ? o.dir : 1;
+				cx.imageSmoothingEnabled = false;
+				cx.drawImage(S.charsImg, (dd * 2 + fr) * 32, team * 32, 32, 32, pxc - cs / 2, pyc - cs / 2, cs, cs);
+			} else {
+				cx.beginPath();
+				cx.fillStyle = COLORS[team];
+				cx.strokeStyle = '#fff';
+				cx.lineWidth = Math.max(1, cs * 0.07);
+				cx.arc(pxc, pyc, r, 0, Math.PI * 2);
+				cx.fill();
+				cx.stroke();
+				/* 向き（0=上 1=下 2=左 3=右）の印 */
+				var dx = o.dir === 2 ? -1 : o.dir === 3 ? 1 : 0, dy = o.dir === 0 ? -1 : o.dir === 1 ? 1 : 0;
+				cx.beginPath();
+				cx.fillStyle = '#fff';
+				cx.arc(pxc + dx * r * 0.62, pyc + dy * r * 0.62, Math.max(1.5, r * 0.22), 0, Math.PI * 2);
+				cx.fill();
+				/* 名前（A・B・C は役割の順） */
+				cx.font = 'bold ' + fontPx + 'px sans-serif';
+				cx.textAlign = 'center';
+				cx.textBaseline = 'middle';
+				cx.fillStyle = '#fff';
+				cx.fillText(String.fromCharCode(65 + idx), pxc, pyc + 1);
+			}
 			var nm = rec.players[o.k];
 			cx.font = Math.round(fontPx * 0.8) + 'px sans-serif';
 			cx.lineWidth = 3;
@@ -951,6 +1010,359 @@
 		}
 	}
 
+
+	/* ====================================================================== */
+	/* 試し場（ログイン不要。/api/soccer/lab/*）								 */
+	/* ====================================================================== */
+	function labApi(path, body) {
+		var opt = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method: 'GET' };
+		return fetch('/api/soccer/lab/' + path, opt).then(function (res) {
+			return res.json().catch(function () { return {}; }).then(function (data) {
+				return { status: res.status, data: data || {} };
+			});
+		}, function () {
+			return { status: 0, data: {} };
+		});
+	}
+	function labErrText(r, what) {
+		var d = r.data || {};
+		if (r.status === 0) {
+			return 'サーバーにつながりませんでした。';
+		}
+		if (d.message) {
+			return d.message;
+		}
+		if (r.status === 503) {
+			return '試し場の準備中です。少し待ってからやり直してください。';
+		}
+		return (what || '失敗しました') + '（' + (d.error || r.status) + '）';
+	}
+	function labBytes(t) {
+		try { return new TextEncoder().encode(t).length; } catch (e) { return t.length * 3; }
+	}
+	function labCount() {
+		var n = labBytes($('lab-script').value), el = $('lab-count');
+		el.textContent = 'スクリプト ' + n + '/' + LAB_SCRIPT_MAX + ' バイト';
+		el.className = 'count' + (n > LAB_SCRIPT_MAX ? ' over' : '');
+	}
+
+	/* ---- 書きかけの控え（localStorage。使えなくても動く） ---- */
+	var labSaveTimer = null;
+	function labDraftWrite() {
+		clearTimeout(labSaveTimer);
+		var o = { script: $('lab-script').value, kind: S.side[1].kind, item: S.side[1].item, oscript: $('script-1').value, side: $('lab-side').value, seed: $('seed').value, at: Date.now() };
+		lsSet(LAB_DRAFT_KEY, JSON.stringify(o));
+	}
+	function labDraftSoon() {
+		clearTimeout(labSaveTimer);
+		labSaveTimer = setTimeout(labDraftWrite, 400);
+	}
+	function labDraftRead() {
+		var raw = lsGet(LAB_DRAFT_KEY), o = null;
+		if (raw) {
+			try { o = JSON.parse(raw); } catch (e) { o = null; }
+		}
+		return o && typeof o === 'object' ? o : null;
+	}
+	function labNote(text) {
+		$('lab-draft-note').textContent = text || '';
+	}
+	/* いまの編集欄を「前の書きかけ」に置いてから、新しい中身を入れる（読み込み・登録ページからの受け取りで、書きかけが消えないように） */
+	function labSetScript(text, note) {
+		var cur = $('lab-script').value;
+		if (cur.trim() !== '' && cur !== text) {
+			lsSet(LAB_PREV_KEY, cur);
+			$('lab-restore').hidden = false;
+		}
+		$('lab-script').value = text;
+		labCount();
+		labDraftWrite();
+		$('lab-check-msg').textContent = '';
+		labNote(note);
+	}
+	function labRestoreSetup() {
+		$('lab-restore').hidden = !lsGet(LAB_PREV_KEY);
+	}
+
+	/* ---- 書式チェック ---- */
+	function labCheck() {
+		var text = $('lab-script').value, box = $('lab-check-msg');
+		box.textContent = '';
+		if (!text.replace(/\s/g, '')) {
+			box.appendChild(h('div', { class: 'msg ng', text: '自分の作戦のスクリプトが空です。' }));
+			return;
+		}
+		$('lab-check').disabled = true;
+		labApi('check', { script: text }).then(function (r) {
+			$('lab-check').disabled = false;
+			var d = r.data;
+			if (r.status === 200 && d.ok) {
+				box.appendChild(h('div', { class: 'msg ok', id: 'lab-check-ok', text: '書式は大丈夫です。作戦「' + d.name + '」・役割 ' + (d.roles || []).join('・') + '（' + (d.roles || []).length + ' 人）・ルール ' + d.ruleCount + ' 個。' }));
+			} else if (r.status === 400 && (d.line || d.reason)) {
+				box.appendChild(h('div', { class: 'msg ng' }, [h('div', { text: '書式に直すところがあります。' }), scriptErrorEl(d, text, '', 'lab-check-err')]));
+			} else {
+				box.appendChild(h('div', { class: 'msg ng', text: labErrText(r, '書式チェックできませんでした') }));
+			}
+		});
+	}
+
+	/* ---- 元のスクリプトを読み込む ---- */
+	function labLoadBase() {
+		var id = $('lab-base').value;
+		if (id === '') {
+			return;
+		}
+		$('lab-load').disabled = true;
+		labApi('base-script?id=' + encodeURIComponent(id)).then(function (r) {
+			$('lab-load').disabled = false;
+			if (r.status === 200 && typeof r.data.script === 'string') {
+				labSetScript(r.data.script, '基本の作戦「' + (r.data.name || '') + '」の元のスクリプトを読み込みました。これを書き換えて試せます。');
+			} else {
+				$('lab-check-msg').textContent = '';
+				$('lab-check-msg').appendChild(h('div', { class: 'msg ng', text: labErrText(r, '読み込めませんでした') }));
+			}
+		});
+	}
+
+	/* ---- 試合 ---- */
+	function labCancelWait() {
+		if (S.waitTimer) {
+			clearInterval(S.waitTimer);
+			S.waitTimer = null;
+		}
+	}
+	function labBusy(sec, tries) {
+		sec = Math.max(1, Math.min(120, sec | 0 || 5));
+		if (tries > LAB_BUSY_TRIES) {
+			setMsg('ng', '混み合いが続いています。しばらく待ってから、もう一度「試合を始める」を押してください。');
+			return;
+		}
+		var left = sec, txt = h('div', { id: 'lab-busy-text' });
+		var upd = function () {
+			txt.textContent = 'いま試し場が混み合っています（' + tries + ' 回目）。あと約 ' + left + ' 秒で自動でやり直します。';
+		};
+		setMsg('info', '', h('div', { id: 'lab-busy' }, [txt, h('div', { class: 'busyrow' }, [
+			h('button', { type: 'button', class: 'b small main', id: 'lab-retry-now', text: '今すぐやり直す', onclick: function () { labCancelWait(); startLab(tries); } }),
+			h('button', { type: 'button', class: 'b small', id: 'lab-retry-stop', text: 'やめる', onclick: function () { labCancelWait(); setMsg('', ''); } })
+		])]));
+		upd();
+		S.waitTimer = setInterval(function () {
+			left--;
+			if (left <= 0) {
+				labCancelWait();
+				startLab(tries);
+			} else {
+				upd();
+			}
+		}, 1000);
+	}
+	/* 429：自動ではやり直さない。理由と待ち時間を出し、その間は開始ボタンを止める */
+	function labLimited(d) {
+		var sec = Math.max(0, Math.min(300, d.retryAfterSec | 0));
+		setMsg('ng', (d.message || '試せる回数の上限に達しました。') + '\n（この制限は同じ回線（接続元）ごとです。書式チェックはそのまま使えます。）');
+		if (sec > 0) {
+			var btn = $('start'), left = sec;
+			btn.disabled = true;
+			btn.textContent = '試合を始める（あと ' + left + ' 秒）';
+			clearInterval(S.limTimer);
+			S.limTimer = setInterval(function () {
+				left--;
+				if (left <= 0) {
+					clearInterval(S.limTimer);
+					S.limTimer = null;
+					btn.disabled = false;
+					btn.textContent = '試合を始める';
+				} else {
+					btn.textContent = '試合を始める（あと ' + left + ' 秒）';
+				}
+			}, 1000);
+		}
+	}
+	function startLab(tries) {
+		labCancelWait();
+		if (S.busy || S.limTimer) {
+			return;
+		}
+		var l = sideRequest(0), r = sideRequest(1);
+		if (l.error || r.error) {
+			setMsg('ng', l.error || r.error);
+			return;
+		}
+		var mySide = $('lab-side').value === 'right' ? 'right' : 'left';
+		var body = { script: l.req.script, opponent: r.req, mySide: mySide, include: ['events', 'frames'] };
+		var sv = $('seed').value.trim();
+		if (sv !== '') {
+			var n = Number(sv);
+			if (!isFinite(n) || n < 0 || n > 4294967295 || Math.floor(n) !== n) {
+				setMsg('ng', '乱数の種は 0〜4294967295 の整数で入れてください（空欄ならおまかせ）。');
+				return;
+			}
+			body.seed = n;
+		}
+		S.busy = true;
+		S.playing = false;
+		$('start').disabled = true;
+		$('start').textContent = '試合を進めています…';
+		if (!tries) {
+			S.rec = null;
+			$('replay').classList.remove('on');
+			$('lab-result').hidden = true;
+		}
+		setMsg('info', 'サーバーで試合を最後まで進めています。少し待ってください。');
+		S.lastReq = mySide === 'left' ? { left: l.req, right: r.req } : { left: r.req, right: l.req };
+		S.lastMy = mySide;
+		labApi('run', body).then(function (res) {
+			S.busy = false;
+			var d = res.data;
+			if (!S.limTimer) {
+				$('start').disabled = false;
+				$('start').textContent = '試合を始める';
+			}
+			if (res.status === 200 && d.ok && d.summary) {
+				setMsg('', '');
+				renderLabSummary(d);
+				if (Array.isArray(d.frames) && d.frames.length && d.teams) {
+					loadRecord(d);
+				} else {
+					setMsg('info', d.omitted || '再生の記録は付いてきませんでした（結果サマリだけです）。');
+				}
+				$('lab-result').scrollIntoView({ block: 'start' });
+				return;
+			}
+			if (res.status === 503 && d.error === 'busy') {
+				labBusy(d.retryAfterSec, (tries || 0) + 1);
+				return;
+			}
+			if (res.status === 429) {
+				labLimited(d);
+				return;
+			}
+			if (res.status === 400 && (d.line || d.reason)) {
+				var side = d.side === 'right' ? 'right' : 'left', req = S.lastReq[side];
+				var mine = side === S.lastMy;
+				setMsg('ng', '試合を始められませんでした：' + (d.message || ''), scriptErrorEl(d, req && req.kind === 'script' ? req.script : null, (mine ? '自分の作戦：' : '相手の作戦：')));
+				var a = $('script-err');
+				if (a && a.scrollIntoView) {
+					a.scrollIntoView({ block: 'nearest' });
+				}
+				return;
+			}
+			setMsg('ng', labErrText(res, '試合を始められませんでした'));
+		});
+	}
+
+	/* ---- 結果サマリ（text と主要な数字） ---- */
+	function labCopy(text, okText) {
+		var st = $('lab-copy-status');
+		st.textContent = '';
+		if (navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(text).then(function () {
+				st.textContent = okText;
+			}, function () {
+				st.textContent = 'コピーできませんでした。下の「数字のぜんぶ」を開いて、選んでコピーしてください。';
+				$('lab-result').querySelector('details').open = true;
+			});
+		} else {
+			st.textContent = 'コピーできませんでした。下の「数字のぜんぶ」を開いて、選んでコピーしてください。';
+			$('lab-result').querySelector('details').open = true;
+		}
+	}
+	function renderLabSummary(d) {
+		var sm = d.summary, tb = $('lab-nums');
+		$('lab-result').hidden = false;
+		$('lab-text').textContent = d.text || '';
+		$('lab-json').textContent = JSON.stringify(sm, null, 2);
+		S.labLast = d;
+		var me = sm.teams[sm.mySide === 'left' ? 0 : 1], op = sm.teams[sm.mySide === 'left' ? 1 : 0];
+		function row(label, a, b) {
+			return h('tr', {}, [h('td', { text: label }), h('td', { text: String(a) }), h('td', { text: String(b) })]);
+		}
+		var rows = [
+			row('得点', me.score, op.score),
+			row('ボールを押していた割合', me.possessionPct + '%', op.possessionPct + '%'),
+			row('ボールを押した回数', me.push, op.push),
+			row('歩数（移動量）', me.steps, op.steps)
+		];
+		if (me.ballZonePct && op.ballZonePct) {
+			rows.push(row('ボールが相手陣の 1/3 にあった割合', me.ballZonePct.oppThird + '%', op.ballZonePct.oppThird + '%'));
+		}
+		var win = sm.winner === 'self' ? '自分の作戦の勝ち' : (sm.winner === 'opponent' ? '自分の作戦の負け' : '引き分け');
+		tb.textContent = '';
+		tb.appendChild(h('thead', {}, [h('tr', {}, [h('th', { text: win + '（試合 ' + sm.durationSec + ' 秒）' }), h('th', { text: '自分（' + me.label + '）' }), h('th', { text: '相手（' + op.label + '）' })])]));
+		tb.appendChild(h('tbody', {}, rows));
+	}
+
+	/* ---- 登録ページから渡された作戦（sessionStorage。別タブに開いた時のために localStorage にも 2 分だけ置いてある） ---- */
+	function labApplyPrefill() {
+		var raw = ssGet(LAB_PREFILL_KEY), o = null;
+		if (!raw) {
+			raw = lsGet(LAB_PREFILL_KEY);
+		}
+		ssDel(LAB_PREFILL_KEY);
+		lsDel(LAB_PREFILL_KEY);
+		if (!raw) {
+			return false;
+		}
+		try { o = JSON.parse(raw); } catch (e) { return false; }
+		if (!o || typeof o.script !== 'string' || !o.script || (o.at && Date.now() - o.at > 120000)) {
+			return false;
+		}
+		labSetScript(o.script, '登録ページの指示書' + (o.name ? '「' + o.name + '」' : '') + 'のスクリプトを持ってきました（保存はされません。直したものは登録ページに貼り直してください）。');
+		return true;
+	}
+	function labRestoreDraft() {
+		var o = labDraftRead();
+		if (!o) {
+			return;
+		}
+		if (typeof o.script === 'string' && o.script) {
+			$('lab-script').value = o.script;
+			labCount();
+			labNote('前回の書きかけを戻しました（この端末のブラウザに控えてあります）。');
+		}
+		if (o.side === 'right' || o.side === 'left') {
+			$('lab-side').value = o.side;
+		}
+		if (typeof o.seed === 'string') {
+			$('seed').value = o.seed;
+		}
+		if (o.kind === 'script') {
+			setSide(1, { kind: 'script', script: typeof o.oscript === 'string' ? o.oscript : '' });
+		} else if (o.kind === 'base' && itemsOf('base').some(function (it) { return String(it.id) === String(o.item); })) {
+			setSide(1, { kind: 'base', item: o.item });
+		}
+	}
+	function labInfoText(d) {
+		var lim = d.limits || {}, ld = d.load || {};
+		return '試せる回数：同じ回線から 1 分に ' + lim.ipPerMin + ' 回まで（同時 ' + lim.ipInflight + ' 件）・1 試合は最大 ' + lim.maxSec + ' 秒・書式チェックは 1 分に ' + lim.checkPerMin + ' 回まで。みんなで同時に走らせられるのは ' + lim.maxInflight + ' 件までで、いまは ' + (ld.inflight | 0) + ' 件（順番待ち ' + (ld.waiting | 0) + ' 件）です。';
+	}
+	function labBoot() {
+		var sel = $('lab-base');
+		labCount();
+		labRestoreSetup();
+		return labApi('info').then(function (r) {
+			if (r.status === 200 && Array.isArray(r.data.bases)) {
+				S.opts = { bases: r.data.bases };
+				$('lab-info').textContent = labInfoText(r.data);
+				sel.textContent = '';
+				r.data.bases.forEach(function (b) {
+					sel.appendChild(h('option', { value: String(b.id), text: b.name }));
+				});
+				fillItems(0);
+				fillItems(1);
+				if (itemsOf('base').length > 1) {
+					S.side[1].item = String(itemsOf('base')[1].id);
+					$('item-1').value = S.side[1].item;
+					showDesc(1);
+				}
+			} else {
+				setMsg('ng', labErrText(r, '試し場の情報を読めませんでした') + '\n（スクリプトの編集・書式チェックは、準備ができてから使えます）');
+			}
+			labRestoreDraft();
+			labApplyPrefill();
+		});
+	}
+
 	/* ====================================================================== */
 	/* 起動																	 */
 	/* ====================================================================== */
@@ -963,10 +1375,20 @@
 		$('back').textContent = '編集にもどる';
 	}
 	$('back').setAttribute('href', sheetUrl);
+	if (bLab) {
+		document.body.classList.add('lab');
+		document.title = '作戦の試し場｜スクラップブックオンライン';
+		$('title').textContent = '作戦の試し場';
+		$('back').textContent = '自分の登録ページへ';
+		$('back').setAttribute('href', 'soccer-sheet.html' + (bPopup ? '?popup=1' : ''));
+		$('side1-title').textContent = '相手の作戦';
+		$('lab-sheet-link').setAttribute('href', $('back').getAttribute('href'));
+		$('lab-sheet-link2').setAttribute('href', $('back').getAttribute('href'));
+	}
 	$('close').addEventListener('click', closePage);
 	$('newtab').addEventListener('click', openNewTab);
 	document.addEventListener('keydown', function (ev) {
-		if (ev.key === 'Escape') {
+		if (ev.key === 'Escape' && (bPopup || !bLab)) {		/* 試し場の単独のタブでは、書いている途中で Esc を押しても戻らない */
 			closePage();
 		}
 	});
@@ -1048,5 +1470,64 @@
 	/* テスト・確認用の入口 */
 	window.sboSoccerSimUi = { state: S, seekTo: seekTo, play: play, loadRecord: loadRecord };
 
-	loadOptions();
+	/* 再生の絵（サッカー場・選手の駒）。読めなければ従来の色塗りの絵 */
+	S.courtImg = new Image();
+	S.courtImg.onload = function () { if (S.rec) { refresh(); } };
+	S.courtImg.src = 'soccer-sim-court.png';
+	S.charsImg = new Image();
+	S.charsImg.onload = function () { if (S.rec) { refresh(); } };
+	S.charsImg.src = 'soccer-sim-chars.png';
+
+	if (bLab) {
+		/* 試し場：リファレンスと依頼文の部品、書きかけの控え */
+		var labTa = $('lab-script');
+		if (window.sboSoccerRefPanel) {
+			$('lab-ref').appendChild(window.sboSoccerRefPanel(labTa));
+		}
+		if (window.sboSoccerAiPanel && window.SBO_SOCCER_REF && window.SBO_SOCCER_REF.aiPrompt) {
+			var ai = window.sboSoccerAiPanel({ checkLabel: '書式チェック' });
+			$('lab-ai').appendChild(ai);
+			/* いまの編集欄のスクリプトを、依頼文の【元のスクリプト】に入れるボタン */
+			ai.appendChild(h('div', { class: 'row', style: 'margin:6px 0' }, [h('button', { type: 'button', class: 'b small', id: 'ai-insert', text: 'いまの編集欄のスクリプトを依頼文に入れる', onclick: function () {
+				var ta = $('ai-prompt'), t = labTa.value.replace(/\s+$/, '');
+				if (!t) {
+					return;
+				}
+				ta.value = ta.value.replace(/(【元のスクリプト】[^\n]*\n)(なし|[\s\S]*?)(\n\n【作りたい動き】)/, function (m0, a, b0, c0) { return a + t + c0; });
+				$('ai-details').open = true;
+			} })]));
+		}
+		labTa.addEventListener('input', function () {
+			labCount();
+			labDraftSoon();
+		});
+		['script-1', 'seed'].forEach(function (id) { $(id).addEventListener('input', labDraftSoon); });
+		['kind-1', 'item-1', 'lab-side'].forEach(function (id) { $(id).addEventListener('change', labDraftSoon); });
+		$('lab-check').addEventListener('click', labCheck);
+		$('lab-load').addEventListener('click', labLoadBase);
+		$('lab-clear').addEventListener('click', function () {
+			labSetScript('', '空にしました。');
+		});
+		$('lab-restore').addEventListener('click', function () {
+			var prev = lsGet(LAB_PREV_KEY);
+			if (prev) {
+				var cur = labTa.value;
+				labSetScript(prev, '前の書きかけに戻しました。');
+				lsDel(LAB_PREV_KEY);
+				if (cur.trim() !== '') {
+					lsSet(LAB_PREV_KEY, cur);
+				}
+				labRestoreSetup();
+			}
+		});
+		$('lab-copy-text').addEventListener('click', function () {
+			labCopy(S.labLast ? S.labLast.text : '', '要約をコピーしました。');
+		});
+		$('lab-copy-json').addEventListener('click', function () {
+			labCopy(S.labLast ? JSON.stringify(S.labLast.summary, null, 2) : '', '数字（JSON）をコピーしました。');
+		});
+		labBoot();
+	} else {
+		loadOptions();
+	}
 })();

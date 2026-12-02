@@ -7,6 +7,11 @@
  *   試合の記録は tests/server/fixtures/soccer-sim-record.json（本物の試合（C 側の SoccerSimRun）の記録。作り直し方は tests/server/README.md）を
  *   C 側の代わりの部品が返す。本物の試合を進める部分は tests/server/test_main.cpp の "sim" の行が確かめる。
  *   画面の写真は SHOT_DIR（既定 /mnt/project-files/_work/sbo2003-soccer-sim/）に PC 幅・スマホ幅で置く（deviceScaleFactor 1）。
+ *   試し場（/soccer-lab。ログイン不要のモード）：ログインの記憶なしで開く・基本の作戦の元のスクリプトを読み込む・編集→書式チェック（エラー行）→試合→再生と結果サマリ・
+ *   書き間違いの行表示・混み合い（503 busy）で目安を出して自動でやり直す／今すぐやり直す・429 の案内と開始ボタンの一時停止・書きかけの控えと復元・
+ *   localStorage が使えなくても動く・登録ページからの受け渡し（sessionStorage）と「前の書きかけに戻す」・リファレンスと依頼文・スマホ幅で崩れない。
+ *   混み合い・429 は画面側の処理を見るため、通信を差し替えて返す（本物の制限は tests/server/test_soccer_sheet.js が確かめる）。
+ *   試し場の写真は LAB_SHOT_DIR（既定 /mnt/project-files/_work/sbo2003-soccer-lab-ui/）。
  */
 var assert = require('assert');
 var fs = require('fs');
@@ -19,7 +24,9 @@ fs.mkdirSync(path.join(strDir, 'SBODATA'));
 global.FS = { cwd: function () { return strDir; } };
 global.Module = {};
 var strShotDir = process.env.SHOT_DIR || '/mnt/project-files/_work/sbo2003-soccer-sim';
+var strLabShotDir = process.env.LAB_SHOT_DIR || '/mnt/project-files/_work/sbo2003-soccer-lab-ui';
 try { fs.mkdirSync(strShotDir, { recursive: true }); } catch (e) { /* 無ければ写真は撮らない */ }
+try { fs.mkdirSync(strLabShotDir, { recursive: true }); } catch (e) { /* 無ければ写真は撮らない */ }
 var REC = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'soccer-sim-record.json'), 'utf8'));
 
 /* ---- ログインの代わり ---- */
@@ -30,6 +37,8 @@ TOKENS[TOK_B] = { account: 'acc-b', name: 'char-b' };
 TOKENS[TOK_C] = { account: 'acc-c', name: 'char-c' };		/* 1 分 5 回の数えは人ごとなので、指示書の画面との行き来は別の人（C）で */
 Module['sboAccount'] = {
 	tokenInfo: function (t) { return TOKENS[t] || null; },
+	isAdminSession: function (t) { return t === 'admin-ok'; },
+	withAdminCookie: function () {},
 	reply: function (res, status, obj) {
 		res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
 		res.end(JSON.stringify(obj));
@@ -53,6 +62,7 @@ global._SboWebSoccerSheetsLoad = function (pJson) { return ret({ ok: true, count
 global._SboWebSoccerScriptCompile = function (pScript, pName, pDesc) {
 	var script = aMem[pScript], name = aMem[pName];
 	var m = /^役割 (.*)$/m.exec(script);
+	if (script.indexOf('ここがだめ') >= 0) { return ret({ ok: false, error: '3行目 5文字目：テストの理由（テストのヒント）', line: 3, col: 5, reason: 'テストの理由', hint: 'テストのヒント' }); }
 	if (!m) { return ret({ ok: false, error: '「役割」の行がありません', line: 0, col: 0, reason: '「役割」の行がありません', hint: '' }); }
 	return ret({ ok: true, name: name, desc: '', tactic: { id: 0, name: name, desc: '', roles: m[1].split(/\s+/), params: {}, rules: [{ name: '通常', when: [], do: [{ act: 'wait' }] }] } });
 };
@@ -72,6 +82,11 @@ global._SboWebSoccerSimRun = function (pJson) {
 	o.seed = req.seed == null ? 1 : req.seed;
 	return ret(o);
 };
+global._SboWebSoccerBaseScript = function (nId, pName) {
+	var name = aMem[pName];
+	if (nId === 1 || name === '押し継ぎ型') { return ret({ ok: true, id: 1, name: '押し継ぎ型', script: '作戦 押し継ぎ型\n役割 a b c\n\nルール 通常\n  いつでも\n    a は 待つ\n' }); }
+	return ret({ ok: false, error: 'その基本の作戦はありません' });
+};
 global._SboWebSoccerSimBases = function () {
 	return ret([{ id: 1, name: '押し継ぎ型', desc: '追い手が押し、受け手が先回りします' }, { id: 2, name: '守り重視型', desc: 'ゴール前を固めます' }]);
 };
@@ -89,7 +104,7 @@ var server = http.createServer(function (req, res) {
 		return;
 	}
 	if (url === '/soccer-sheet') { url = '/soccer-sheet.html'; }
-	if (url === '/soccer-sim') { url = '/soccer-sim.html'; }
+	if (url === '/soccer-sim' || url === '/soccer-lab') { url = '/soccer-sim.html'; }
 	if (url === '/parent.html') {
 		/* ゲーム画面（sbocli.html）の代わり：ポップアップと同じ作りで iframe を重ねる */
 		res.writeHead(200, { 'Content-Type': MIME['.html'] });
@@ -130,10 +145,24 @@ server.listen(0, '127.0.0.1', async function () {
 	var port = server.address().port, base = 'http://127.0.0.1:' + port;
 	var pw = require('playwright');
 	var browser = await pw.chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1243/chrome-linux64/chrome', args: ['--no-sandbox'] });
+	/* 一覧の「くわしい編集」（折りたたみ）は、描かれるたびに開いておく（ふつうの操作は中のボタンを使うので）。閉じた初期状態は keepClosed: true で確かめる */
+	var OPEN_DETAILS = function () {
+		new MutationObserver(function () {
+			document.querySelectorAll('details.more').forEach(function (d) { if (!d.dataset.opened) { d.dataset.opened = '1'; d.open = true; } });
+		}).observe(document, { childList: true, subtree: true });
+	};
+	var origNewContext = browser.newContext.bind(browser);
+	browser.newContext = async function (o) {
+		var keep = o && o.keepClosed;
+		if (o) { o = Object.assign({}, o); delete o.keepClosed; }
+		var c = await origNewContext(o);
+		if (!keep) { await c.addInitScript(OPEN_DETAILS); }
+		return c;
+	};
 	var nShot = 0;
-	async function shot(page, name) {
+	async function shot(page, name, dir) {
 		nShot++;
-		await page.screenshot({ path: path.join(strShotDir, name + '.png'), fullPage: false });
+		await page.screenshot({ path: path.join(dir || strShotDir, name + '.png'), fullPage: false });
 	}
 	function ui(page) {
 		return page.evaluate(function () { var S = window.sboSoccerSimUi.state; return { t: S.t, playing: S.playing, speed: S.speed }; });
@@ -409,7 +438,7 @@ server.listen(0, '127.0.0.1', async function () {
 		var fr = pp.frameLocator('#fr');
 		await fr.locator('#sim-open').waitFor();
 		/* 一覧の「試す」→ 試せるページに自分の指示書が左に入る */
-		await fr.locator('.card:has-text("ためし") >> text=試す').click();
+		await fr.locator('.card:has-text("ためし") >> .try-btn').click();
 		await fr.locator('#item-0 option').first().waitFor({ state: 'attached' });
 		await pp.waitForFunction(function () {
 			var f = document.getElementById('fr').contentDocument;
@@ -424,7 +453,7 @@ server.listen(0, '127.0.0.1', async function () {
 		await fr.locator('#back').click();
 		await fr.locator('#sim-open').waitFor();
 		/* 編集画面：名前を変えて（保存せずに）「この指示書で試す」→ スクリプトで入る → 「編集にもどる」で変えた名前のまま */
-		await fr.locator('.card:has-text("ためし") >> text=編集').click();
+		await fr.locator('.card:has-text("ためし") >> .edit-btn').click();
 		await fr.locator('#try').waitFor();
 		await fr.locator('#name').fill('ためし改');
 		await fr.locator('#mode-json').click();
@@ -568,6 +597,275 @@ server.listen(0, '127.0.0.1', async function () {
 		eq(await pY.evaluate(function () { return document.documentElement.scrollWidth <= window.innerWidth; }), true, 'スマホ幅で横にはみ出さない（案内）');
 		await shot(pY, '17-mobile-direct-notoken');
 		await ctxY.close();
+
+		/* ================= 試し場（/soccer-lab。ログイン不要） ================= */
+		eq((await post(port, '/api/admin/soccer-lab/set', { session: 'admin-ok', limits: { ipPerMin: 120, ipInflight: 3 } })).status, 200, '（準備）回数の制限を上げる');
+		var nSimBefore = aSimCalls.length;
+		var LAB = base + '/soccer-lab';
+		var ctxL = await browser.newContext({ viewport: { width: 1100, height: 900 }, deviceScaleFactor: 1 });		/* ログインの記憶なし */
+		var pl = await ctxL.newPage();
+		var errL = [];
+		pl.on('pageerror', function (e) { errL.push(String(e)); });
+		await pl.goto(LAB);
+		await pl.waitForSelector('#lab-base option', { state: 'attached' });
+		eq(await pl.evaluate(function () { return document.body.classList.contains('lab'); }), true, '/soccer-lab は試し場のモード');
+		eq(await pl.title(), '作戦の試し場｜スクラップブックオンライン');
+		eq(await pl.locator('#msg .msg').count(), 0, 'ログインの記憶が無くても案内は出ない');
+		eq(await pl.locator('#start').isDisabled(), false, '試合を始められる');
+		eq(await pl.locator('#side-0').isVisible(), false, 'アカウント版の左の欄は出ない');
+		eq(await pl.locator('#kind-1 option').allInnerTexts(), ['基本の作戦', 'スクリプトを貼る'], '相手は基本の作戦かスクリプト（自分・公開の指示書は無い）');
+		eq(await pl.locator('#lab-base option').allInnerTexts(), ['押し継ぎ型', '守り重視型']);
+		eq((await pl.locator('#lab-info').innerText()).indexOf('1 分に 120 回まで') >= 0, true, '制限と混み具合の案内: ' + await pl.locator('#lab-info').innerText());
+		eq(await pl.locator('#lab-sheet-link').getAttribute('href'), 'soccer-sheet.html', '登録ページへのリンク');
+		eq(await pl.locator('#lab-next').isVisible(), true, '「できたら登録ページに貼って保存」の案内');
+		eq(await pl.locator('#newtab').isVisible(), false);
+		await shot(pl, '01-pc-lab-top', strLabShotDir);
+
+		/* 元のスクリプトを読み込む → 編集 → 書式チェック */
+		await pl.click('#lab-load');
+		await pl.waitForFunction(function () { return document.getElementById('lab-script').value.indexOf('作戦 押し継ぎ型') === 0; });
+		eq((await pl.locator('#lab-draft-note').innerText()).indexOf('基本の作戦「押し継ぎ型」') >= 0, true, '読み込んだ案内');
+		eq((await pl.locator('#lab-count').innerText()).indexOf('スクリプト ') === 0, true, '大きさの表示');
+		await pl.fill('#lab-script', '作戦 ためし場\n役割 a b c\n\nルール 通常\n  いつでも\n    a は 回り込んで押す\n');
+		await pl.click('#lab-check');
+		await pl.waitForSelector('#lab-check-ok');
+		eq(await pl.locator('#lab-check-ok').innerText(), '書式は大丈夫です。作戦「試し」・役割 a・b・c（3 人）・ルール 1 個。');
+		await pl.fill('#lab-script', '作戦 ためし場\n役割 a b c\nルール ここがだめ\n');
+		await pl.click('#lab-check');
+		await pl.waitForSelector('#lab-check-err');
+		var ce = await pl.locator('#lab-check-msg').innerText();
+		eq(['3行目 5文字目', 'テストの理由', '直し方：テストのヒント', 'ルール ここがだめ'].every(function (w) { return ce.indexOf(w) >= 0; }), true, '書式チェックのエラー行: ' + ce.replace(/\s+/g, ' '));
+		eq(await pl.locator('#lab-check-err mark').innerText(), 'こ', '問題の文字に印');
+		await shot(pl, '02-pc-lab-check-error', strLabShotDir);
+		await pl.fill('#lab-script', '');
+		await pl.click('#start');
+		eq((await pl.locator('#msg').innerText()).indexOf('自分の作戦のスクリプトが空です') >= 0, true, '空のまま始めようとすると案内');
+		eq(aSimCalls.length, nSimBefore, '空では API を呼ばない');
+
+		/* 試合：右（相手）は基本の 2 つ目。結果サマリ・再生・行動ログ */
+		var MYSCRIPT = '作戦 ためし場\n役割 a b c\n\nルール 通常\n  いつでも\n    a は 回り込んで押す\n';
+		await pl.fill('#lab-script', MYSCRIPT);
+		await pl.fill('#seed', '5');
+		await pl.click('#start');
+		await pl.waitForSelector('#replay.on');
+		eq(await pl.locator('#lab-result').isVisible(), true, '結果サマリが出る');
+		var lastCall = aSimCalls[aSimCalls.length - 1];
+		eq([lastCall.left.kind, lastCall.left.script, lastCall.right, lastCall.seed], ['script', MYSCRIPT, { kind: 'base', id: 2 }, 5], '自分のスクリプトは左・相手は基本の 2 番目で API へ');
+		var lt = await pl.locator('#lab-text').innerText();
+		eq(lt.indexOf('結果：自チーム') === 0, true, '日本語の要約（text）: ' + lt.slice(0, 40));
+		var nums = await pl.locator('#lab-nums').innerText();
+		eq(['得点', 'ボールを押していた割合', 'ボールを押した回数', '歩数'].every(function (w) { return nums.indexOf(w) >= 0; }), true, '主要な数字の表: ' + nums.replace(/\s+/g, ' '));
+		eq((await pl.locator('#lab-json').textContent()).indexOf('"possessionPct"') >= 0, true, '数字のぜんぶ（JSON）');
+		eq(await pl.locator('#play').innerText(), '一時停止', '開始すると自動で再生');
+		eq(await pl.locator('#name-0').innerText(), 'あか');
+		var pxl = await pl.evaluate(function () {
+			var c = document.getElementById('court'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, n = 0, i;
+			for (i = 0; i < d.length; i += 4) { if (d[i + 3] > 0) { n++; } }
+			return n === c.width * c.height;
+		});
+		eq(pxl, true, '再生の絵が描かれている');
+		await sleep(600);
+		eq((await ui(pl)).t > 300, true, '再生が進む');
+		await pl.evaluate(function () { window.sboSoccerSimUi.seekTo(30000); });
+		eq(await pl.locator('#actlog li:not(.empty)').count() > 5, true, '行動ログが出る');
+		eq(await pl.locator('#stats-table').count(), 1, '試合のあとの数字の表');
+		await pl.evaluate(function () { window.scrollTo(0, 0); document.getElementById('lab-result').scrollIntoView(); });
+		await shot(pl, '03-pc-lab-summary', strLabShotDir);
+		await pl.evaluate(function () { document.getElementById('replay').scrollIntoView(); });
+		await shot(pl, '04-pc-lab-replay', strLabShotDir);
+		/* 左右を入れ替える（自分の側＝右）→ 右に自分のスクリプトが渡る */
+		await pl.selectOption('#lab-side', 'right');
+		await pl.click('#start');
+		await pl.waitForFunction(function () { return document.getElementById('start').disabled === false; });
+		lastCall = aSimCalls[aSimCalls.length - 1];
+		eq([lastCall.right.kind, lastCall.right.script, lastCall.left], ['script', MYSCRIPT, { kind: 'base', id: 2 }], '自分の側を右にすると、右に自分のスクリプト');
+		await pl.selectOption('#lab-side', 'left');
+		/* 相手をスクリプトにする */
+		await pl.selectOption('#kind-1', 'script');
+		await pl.fill('#script-1', '役割 x y z\n');
+		await pl.click('#start');
+		await pl.waitForFunction(function () { return document.getElementById('start').disabled === false; });
+		lastCall = aSimCalls[aSimCalls.length - 1];
+		eq([lastCall.right.kind, lastCall.right.script], ['script', '役割 x y z\n'], '相手にスクリプトを貼れる');
+		await pl.selectOption('#kind-1', 'base');
+
+		/* 書き間違いのスクリプトで試合：行表示（自分の作戦） */
+		await pl.fill('#lab-script', '作戦 ためし場\n役割 a b c\nルール ここがだめ\n');
+		await pl.click('#start');
+		await pl.waitForSelector('#script-err');
+		var le = await pl.locator('#msg').innerText();
+		eq(['自分の作戦：3行目 5文字目', 'テストの理由', '直し方：テストのヒント', 'ルール ここがだめ'].every(function (w) { return le.indexOf(w) >= 0; }), true, '試合の書き間違い表示: ' + le.replace(/\s+/g, ' '));
+		eq(await pl.locator('#replay.on').count(), 0, '失敗すると前の再生は片づく');
+		await pl.fill('#lab-script', MYSCRIPT);
+
+		/* 混み合い（503 busy）：目安を出して自動でやり直す */
+		var nRoute = 0;
+		await pl.route('**/api/soccer/lab/run', function (route) {
+			nRoute++;
+			if (nRoute === 1) {
+				route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'busy', message: 'いま試し場が混み合っています', retryAfterSec: 2 }) });
+			} else {
+				route.continue();
+			}
+		});
+		var nCalls0 = aSimCalls.length;
+		await pl.click('#start');
+		await pl.waitForSelector('#lab-busy');
+		var bt = await pl.locator('#lab-busy-text').innerText();
+		eq(bt.indexOf('混み合っています') >= 0 && /あと約 [12] 秒/.test(bt), true, '待ち時間の目安: ' + bt);
+		eq(await pl.locator('#lab-retry-now').isVisible(), true, '「今すぐやり直す」');
+		await shot(pl, '05-pc-lab-busy', strLabShotDir);
+		await pl.waitForSelector('#replay.on', { timeout: 15000 });
+		eq([nRoute, aSimCalls.length - nCalls0], [2, 1], '自動でやり直して 2 回目で試合が走った');
+		eq(await pl.locator('#lab-busy').count(), 0, '成功したら混み合いの表示は消える');
+		/* 今すぐやり直す・やめる */
+		nRoute = 0;
+		await pl.unroute('**/api/soccer/lab/run');
+		await pl.route('**/api/soccer/lab/run', function (route) {
+			nRoute++;
+			if (nRoute === 1) {
+				route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'busy', retryAfterSec: 60 }) });
+			} else {
+				route.continue();
+			}
+		});
+		await pl.click('#start');
+		await pl.waitForSelector('#lab-busy');
+		eq(/あと約 (59|60) 秒/.test(await pl.locator('#lab-busy-text').innerText()), true, '60 秒の目安');
+		await pl.click('#lab-retry-now');
+		await pl.waitForFunction(function () { return window.sboSoccerSimUi.state.rec && !document.getElementById('lab-busy'); });
+		eq(nRoute, 2, '「今すぐやり直す」で 2 回目を送る');
+		nRoute = 0;
+		await pl.unroute('**/api/soccer/lab/run');
+		await pl.route('**/api/soccer/lab/run', function (route) {
+			route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'busy', retryAfterSec: 60 }) });
+		});
+		await pl.click('#start');
+		await pl.waitForSelector('#lab-busy');
+		await pl.click('#lab-retry-stop');
+		eq(await pl.locator('#lab-busy').count(), 0, '「やめる」で自動やり直しを止める');
+		eq(await pl.locator('#start').isDisabled(), false);
+		/* 429：理由と待ち時間。自動ではやり直さず、その間は開始ボタンを止める */
+		await pl.unroute('**/api/soccer/lab/run');
+		var n429 = 0;
+		await pl.route('**/api/soccer/lab/run', function (route) {
+			n429++;
+			route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: 'too_many_requests', message: '試せるのは 1 分に 6 回までです。2 秒ほど待ってください', retryAfterSec: 2 }) });
+		});
+		await pl.click('#start');
+		await pl.waitForSelector('#msg .msg.ng');
+		var m429 = await pl.locator('#msg').innerText();
+		eq(m429.indexOf('1 分に 6 回までです') >= 0 && m429.indexOf('接続元') >= 0, true, '429 の案内: ' + m429.replace(/\s+/g, ' '));
+		eq(await pl.locator('#start').isDisabled(), true, '待ち時間の間は開始ボタンを止める');
+		eq(/あと [12] 秒/.test(await pl.locator('#start').innerText()), true, '残り秒数: ' + await pl.locator('#start').innerText());
+		await shot(pl, '06-pc-lab-429', strLabShotDir);
+		await pl.waitForFunction(function () { return !document.getElementById('start').disabled; }, null, { timeout: 8000 });
+		eq([n429, await pl.locator('#start').innerText()], [1, '試合を始める'], '自動ではやり直さない・待てばまた押せる');
+		await pl.unroute('**/api/soccer/lab/run');
+
+		/* 書きかけの控えと復元（localStorage） */
+		await pl.fill('#lab-script', '役割 控え1 控え2 控え3\n');
+		await pl.selectOption('#kind-1', 'script');
+		await pl.fill('#script-1', '役割 相手1 相手2 相手3\n');
+		await pl.selectOption('#lab-side', 'right');
+		await pl.fill('#seed', '77');
+		await sleep(700);
+		var stored = await pl.evaluate(function () { return JSON.parse(localStorage.getItem('sbo_soccer_lab_draft')); });
+		eq([stored.script, stored.kind, stored.oscript, stored.side, stored.seed], ['役割 控え1 控え2 控え3\n', 'script', '役割 相手1 相手2 相手3\n', 'right', '77'], '書きかけを自動で控える');
+		await pl.reload();
+		await pl.waitForSelector('#lab-base option', { state: 'attached' });
+		await pl.waitForFunction(function () { return document.getElementById('lab-draft-note').textContent.indexOf('前回の書きかけ') >= 0; });
+		eq([await pl.inputValue('#lab-script'), await pl.inputValue('#kind-1'), await pl.inputValue('#script-1'), await pl.inputValue('#lab-side'), await pl.inputValue('#seed')], ['役割 控え1 控え2 控え3\n', 'script', '役割 相手1 相手2 相手3\n', 'right', '77'], '開き直すと書きかけが戻る');
+
+		/* 登録ページから渡された作戦（sessionStorage）。前の書きかけは「戻す」で取り戻せる */
+		await pl.evaluate(function () { sessionStorage.setItem('sbo_soccer_lab_prefill', JSON.stringify({ script: '役割 渡1 渡2 渡3\n', name: 'ほし', at: Date.now() })); });
+		await pl.reload();
+		await pl.waitForFunction(function () { return document.getElementById('lab-script').value.indexOf('役割 渡1') === 0; });
+		eq((await pl.locator('#lab-draft-note').innerText()).indexOf('登録ページの指示書「ほし」') >= 0, true, '受け取った案内');
+		eq(await pl.evaluate(function () { return [sessionStorage.getItem('sbo_soccer_lab_prefill'), localStorage.getItem('sbo_soccer_lab_prefill')]; }), [null, null], '受け取ったら渡しの控えは消える');
+		eq(await pl.locator('#lab-restore').isVisible(), true, '前の書きかけに戻すボタン');
+		await pl.click('#lab-restore');
+		eq(await pl.inputValue('#lab-script'), '役割 控え1 控え2 控え3\n', '前の書きかけに戻せる');
+		/* 別タブ（localStorage 経由）。2 分より古い渡しは使わない */
+		await pl.evaluate(function () { localStorage.setItem('sbo_soccer_lab_prefill', JSON.stringify({ script: '古い渡し', at: Date.now() - 300000 })); });
+		await pl.reload();
+		await pl.waitForSelector('#lab-base option', { state: 'attached' });
+		eq((await pl.inputValue('#lab-script')).indexOf('古い渡し'), -1, '古い渡しは使わない');
+		await pl.evaluate(function () { localStorage.setItem('sbo_soccer_lab_prefill', JSON.stringify({ script: '役割 別タブ1 b c\n', at: Date.now() })); });
+		await pl.reload();
+		await pl.waitForFunction(function () { return document.getElementById('lab-script').value.indexOf('役割 別タブ1') === 0; });
+		eq(await pl.evaluate(function () { return localStorage.getItem('sbo_soccer_lab_prefill'); }), null, 'localStorage 経由でも受け取れる');
+
+		/* リファレンス・依頼文 */
+		await pl.fill('#lab-script', '');
+		await pl.click('#ref-panel > summary');
+		await pl.locator('#ref-panel [data-sec=format] button', { hasText: /^役割 / }).first().click();
+		eq((await pl.inputValue('#lab-script')).indexOf('役割') >= 0, true, 'リファレンスの項目を押すと編集欄に入る');
+		eq(await pl.locator('#ai-copy').innerText(), 'AIに頼む用の文章をコピー', '依頼文のコピー');
+		await pl.click('#ai-insert');
+		eq((await pl.inputValue('#ai-prompt')).indexOf('【元のスクリプト】（改善したい時はここに貼る。新しく作る時は「なし」のままで。「なし」でなければ、これを出発点に【作りたい動き】のとおり直してください）\n役割') >= 0, true, '編集欄のスクリプトを依頼文の【元のスクリプト】に入れられる');
+		eq((await pl.locator('#ai-box').innerText()).indexOf('「書式チェック」') >= 0, true, '案内文のボタン名は試し場のもの');
+		await pl.evaluate(function () { document.getElementById('ref-panel').scrollIntoView(); });
+		await shot(pl, '07-pc-lab-reference', strLabShotDir);
+		eq(errL, [], 'ページのエラーなし（試し場 PC）');
+		await ctxL.close();
+
+		/* localStorage が使えない（読み書きで例外）でも動く */
+		var ctxS = await browser.newContext({ viewport: { width: 1100, height: 900 }, deviceScaleFactor: 1 });
+		await ctxS.addInitScript(function () {
+			Object.defineProperty(window, 'localStorage', { get: function () { throw new Error('blocked'); } });
+		});
+		var pS = await ctxS.newPage();
+		var errS = [];
+		pS.on('pageerror', function (e) { errS.push(String(e)); });
+		await pS.goto(LAB);
+		await pS.waitForSelector('#lab-base option', { state: 'attached' });
+		await pS.fill('#lab-script', MYSCRIPT);
+		await pS.click('#lab-check');
+		await pS.waitForSelector('#lab-check-ok');
+		await sleep(600);
+		await pS.click('#start');
+		await pS.waitForSelector('#replay.on');
+		eq(errS, [], 'localStorage が使えなくてもエラーなく動く（書式チェック・試合・控えの失敗）');
+		await ctxS.close();
+
+		/* スマホ幅 */
+		var ctxLM = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+		var plm = await ctxLM.newPage();
+		var errLM = [];
+		plm.on('pageerror', function (e) { errLM.push(String(e)); });
+		await plm.goto(LAB);
+		await plm.waitForSelector('#lab-base option', { state: 'attached' });
+		var NOOVER = function () { return document.documentElement.scrollWidth <= window.innerWidth; };
+		eq(await plm.evaluate(NOOVER), true, 'スマホ幅で横にはみ出さない（試し場の入口）');
+		await shot(plm, '08-mobile-lab-top', strLabShotDir);
+		await plm.click('#lab-load');
+		await plm.waitForFunction(function () { return document.getElementById('lab-script').value !== ''; });
+		await plm.click('#lab-check');
+		await plm.waitForSelector('#lab-check-ok');
+		await plm.fill('#lab-script', '作戦 ためし場\n役割 a b c\nルール ここがだめ\n');
+		await plm.click('#lab-check');
+		await plm.waitForSelector('#lab-check-err');
+		eq(await plm.evaluate(NOOVER), true, 'スマホ幅で横にはみ出さない（エラー行）');
+		await plm.evaluate(function () { document.getElementById('lab-check-msg').scrollIntoView(); });
+		await shot(plm, '09-mobile-lab-check-error', strLabShotDir);
+		await plm.fill('#lab-script', MYSCRIPT);
+		await plm.click('#start');
+		await plm.waitForSelector('#replay.on');
+		await plm.click('#play');
+		await plm.evaluate(function () { var r = document.getElementById('seek'); r.value = '70'; r.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('lab-result').scrollIntoView(); });
+		eq(await plm.evaluate(NOOVER), true, 'スマホ幅で横にはみ出さない（結果サマリ）');
+		await shot(plm, '10-mobile-lab-summary', strLabShotDir);
+		await plm.evaluate(function () { document.getElementById('replay').scrollIntoView(); });
+		var cwl = await plm.evaluate(function () { return document.getElementById('court').getBoundingClientRect().width; });
+		eq(cwl > 300 && cwl <= 390, true, 'コートは画面の幅に収まる（' + cwl + 'px）');
+		eq(await plm.evaluate(NOOVER), true, 'スマホ幅で横にはみ出さない（再生）');
+		await shot(plm, '11-mobile-lab-replay', strLabShotDir);
+		await plm.evaluate(function () { document.getElementById('ref-panel').scrollIntoView(); });
+		await plm.click('#ref-panel > summary');
+		eq(await plm.evaluate(NOOVER), true, 'スマホ幅で横にはみ出さない（リファレンス）');
+		eq(errLM, [], 'ページのエラーなし（試し場 スマホ）');
+		await ctxLM.close();
 	} finally {
 		await browser.close();
 		server.close();

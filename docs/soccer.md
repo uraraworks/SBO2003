@@ -492,7 +492,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 
 | 場所 | できること |
 | --- | --- |
-| 自分の指示書 | 一覧（名前・説明・公開／非公開・更新日。タブに `件数/上限`）。「新しく作る」（上限の 10 件では押せない）・編集・削除（確認の窓つき）・「スクリプトで書く」（スクリプトの欄で新しく作る。下の「指示書のスクリプト」） |
+| 自分の指示書 | **作ったスクリプトの管理**に絞った一覧（名前・説明・公開／非公開・更新日。タブに `件数/上限`）。作戦を作って試すのは **試し場（`/soccer-lab`。下の「作戦の試し場」）** で、ここは保存・管理の場所：①「作戦の試し場を開く」のリンク ②**「スクリプトを貼り付けて保存」**（名前・スクリプト・公開のチェック。「書式を確かめる」は保存せずに check だけ。書き間違いは何行目・何文字目・理由・ヒントとその行の文で出し、保存はしない。上限の 10 件では保存できない） ③各指示書のボタン：**試し場で開く**（その指示書のスクリプトを、ブラウザ内（`sessionStorage` の `sbo_soccer_lab_prefill`。別タブに開かれた時のために `localStorage` にも 2 分だけ置く）で試し場へ持っていく。フォーム・JSON の指示書は作戦表からスクリプトに書き出して渡す）・**元のスクリプトをコピー**（クリップボードへ。入れられない時は全部選んだ状態の欄を出す）・**公開する／非公開にする**・**コピー**（名前に番号を付けた非公開の複製。スクリプトの文章も写る）・削除（確認の窓つき）。④折りたたみの **「くわしい編集」**（一覧の上＝ゼロから作る「新しく作る」「スクリプトで書く」とアカウント版の「試合で試す」。各指示書の中＝フォーム・JSON・スクリプトで直す「編集」と「試す」）。フォーム・JSON の編集画面や「この指示書で試す」（アカウント版の試せるページ）は、ここへ移しただけで仕組みは変わらない（下の「新しく作る・編集」「指示書のスクリプト」） |
 | AIに頼む用の文章 | 「スクリプトで書く」の編集画面の上にある「AIに頼む用の文章をコピー」（`soccer-sheet-ref.js` の `sboSoccerAiPanel`）。押すと、AI 向けの依頼文（目的・書式・条件・行動・持ち場の項目・向きの語・用語・制限・例 2 つ・出力のルール・最後に「【作りたい動き】ここに書いてください」）が `navigator.clipboard` でコピーされる。コピーできない時は、依頼文の欄（折りたたみ。見て書き換えられる）を開いて全部選ぶ（スマホは長押し）。依頼文は `soccer-sheet-ref-data.js` の `aiPrompt` で、書式〜例は docs の表・スクリプトから `make-sheet-ref.py` が作る（docs と食い違わない。`--check` の対象）。貼り付けたあとは「変換して確かめる」（API の check）で、行番号つきのエラーが日本語で出る |
 | スクリプトの書き方リファレンス | 「スクリプトで書く」の編集画面の下に折りたためるパネル（`soccer-sheet-ref.js`）。書式・条件・行動・持ち場の項目と向きの語・用語・例・制限の早見で、検索の欄で絞れ、項目を押すと例を入力欄のカーソル位置に入れる。中身は `docs/soccer-script.md`・`docs/soccer-default-scripts.md` の表・文をそのまま写した `soccer-sheet-ref-data.js`（`python3 tools/soccer/make-sheet-ref.py` で作る。docs を直したら作り直す。`--check` で食い違いを確かめられ、`test_soccer_sheet_ui.js` も呼ぶ） |
 | 新しく作る・編集 | 名前（31 バイトまで。使ったバイト数を表示）・説明（200 バイトまで）・「公開する」のチェック・作戦表の中身。新しく作る時は、**はじめの作戦**を選んでコピーして始める（基本の作戦＝既定の 2 種と、サンプルの 2 種。元は [soccer-default-tactics.json](soccer-default-tactics.json)・[soccer-sample-tactics.json](soccer-sample-tactics.json) で、`python3 tools/soccer/make-sheet-bases.py` で `soccer-sheet-base.js` を作り直す） |
@@ -523,6 +523,18 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 - **書き出し（作戦表 → スクリプト）**：`SoccerScriptFromTacticJson`。読み直すと同じ作戦表になる（往復で一致）。基本の作戦・サンプル作戦の全部でテストしています。
 - **保存 API**（`server/node/sbosvr_soccer_sheet.js`）：`create`・`update` が `script`（テキスト）を受け取れる（作戦表 JSON を直接渡す従来の経路も同じ）。スクリプトで保存すると元の文章を `script` に残し（`get` で返る＝編集で戻る）、`tactic` は変換結果。作戦表で更新すると `script` は消える。`/api/soccer/sheets/check`（変換して確かめるだけ）・`/api/soccer/sheets/export`（作戦表 → スクリプト）も追加。
 - **テスト**：`tests/server/test_main.cpp` の `TestSoccerScript`（`script` の行。往復・書式・エラーの行番号・上限・不正語・文書の例）、`node tests/server/test_soccer_sheet.js`（script 保存の経路）、`node tests/server/test_soccer_sheet_ui.js`（スクリプトの画面）。
+
+## 作戦の試し場（`/soccer-lab`。ログイン不要）
+
+作戦づくり（スクリプトを書く・書式を確かめる・試合を走らせて見る・行動ログ・書き方リファレンス）は、**ログインしなくても使える「試し場」** で行います。自分のアカウントの登録ページ（`/soccer-sheet`）は、作ったスクリプトの **管理（一覧・貼り付け保存・公開・コピー・削除）と試し場へのリンク** です（上の「指示書の登録ページ」）。
+
+- ページは **`/soccer-sim` と同じファイル**（`web/account/soccer-sim.html`・`soccer-sim.js`）を **試し場のモード** で開いたもの：URL が `/soccer-lab`（`sbosvr_net.js` が `/soccer-sim.html` へ回す）か `?lab=1` の時、`body` に `lab` が付き、`.labonly` の部品だけが出て、`.simonly`（左チームの選び方・「右を左と同じにする」など）は隠れる。再生・行動ログ・数字の表・リファレンス（`soccer-sheet-ref.js` の `sboSoccerRefPanel`）・依頼文（`sboSoccerAiPanel`）は共通の部品。ゲーム内のポップアップ（`?popup=1`）の中でも同じ枠で開き、「自分の登録ページへ」で戻る
+- API は **`/api/soccer/lab/*`**（`info`・`base-script`・`check`・`run`。ログイン不要・保存なし。制限は [soccer-script.md](soccer-script.md) の「AIで改善ループを回す」）。`run` は `include: ['events','frames']` で呼び、`frames` を付けた時は再生の画面が使う **`teams`・`stats`・`result`・`seed`** も返す（`sbosvr_soccer_sheet.js` の `labRun`）
+- 画面：**自分の作戦**＝編集欄（基本の作戦の元のスクリプトを選んで読み込める。貼り付け可。使ったバイト数を表示）・「書式チェック」（`lab/check`。エラーは行・桁・理由・ヒントとその行の文）・「空にする」。**相手の作戦**＝基本の作戦／スクリプトを貼る（自分・公開の指示書は無い）。**自分の側**（左／右）・乱数の種。「試合を始める」→ **結果サマリ**（`text`＝日本語の要約、主要な数字の表＝得点・ボールを押していた割合・押した回数・歩数・相手陣の 1/3 にいた割合、「要約をコピー」「数字（JSON）をコピー」、数字のぜんぶ）→ 再生・出来事・行動ログ・試合のあとの数字。編集欄のスクリプトを依頼文の【元のスクリプト】に入れるボタンもある
+- **混み具合と制限**：`503 busy`（全体の同時上限）は、`retryAfterSec` の目安の秒を出して **自動でやり直す**（「今すぐやり直す」「やめる」。最大 8 回まで）。`429`（同じ回線ごとの回数・同時数）は、サーバーの文と待ち時間を出し、**自動ではやり直さず**、その間は開始ボタンを止める（書式チェックはそのまま使える）。ページの上にいまの制限と混み具合を出す
+- **書きかけは `localStorage`（`sbo_soccer_lab_draft`）に自動で控え**（0.4 秒おき）、開き直すと戻す（編集欄・相手の作戦・自分の側・種。使えない・失敗しても動く）。基本の作戦を読み込む・登録ページから受け取る・「空にする」で編集欄が置き換わる時は、前の中身を `sbo_soccer_lab_draft_prev` に置き、「前の書きかけに戻す」で取り戻せる
+- 「できたら自分の登録ページ（`/soccer-sheet`）のスクリプト欄に貼って保存」の案内と、登録ページへのリンクを出す
+- テスト：`node tests/server/test_soccer_sim_ui.js`（ログインの記憶なしで開く・読み込み→編集→チェック→試合→再生とサマリ・503/429（通信を差し替えて確かめる）・控えと復元・受け渡し・スマホ幅）。写真は `LAB_SHOT_DIR`（既定 `/mnt/project-files/_work/sbo2003-soccer-lab-ui/`）
 
 ## 試せるページ（シミュレーション）（段階3-d の 4 段目）
 
@@ -589,9 +601,11 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 
 **画面**（`soccer-sim.html`）：左右の作戦の選び方（基本・自分・公開・スクリプトを貼る）と乱数の種・「右を左と同じにする」・「左右を入れ替える」・「試合を始める」。始めると記録を再生します（Canvas に床・壁・ゴール・得点板・色分けして名前をつけた選手 6 人・ボール。選手の間は 250ms ごとの記録を直線でつなぐ）。再生／一時停止・1x/2x/4x/8x・シークバー・得点と経過時間・出来事の一覧（押すとそこへ飛ぶ）・**行動ログ**（下）・試合のあとの数字（移動距離・ボールを持っていた時間・押した回数・膠着・行動の使用回数）。スマホ幅でも使えます。
 
+**再生の絵**：マップ 007 のサッカー場は、**実際のマップパーツ画像で描いた静的な画像**（`web/account/soccer-sim-court.png`。床 x32〜42・y63〜67 と外周の壁 x31/x43・y62/y68 の 13×7 マス。ゴール・得点板の置き場・入口はマップのまま。得点の数字・選手・ボールは再生側が重ねて描く）を使い、表示する範囲もこのコートと外周の壁までです。選手の駒は **キャラ画像 69（赤チーム）・68（青チーム）**（`soccer-sim-chars.png`。向き 4×歩き 2 のコマ。向きは記録の向き 0=上 1=下 2=左 3=右、歩いている間は 2 コマを交互に）。画像が読めない時・別のコートの記録の時は、従来の色塗りの絵（丸い駒）に戻ります。画像は **`python3 tools/soccer/make-soccer-court.py`** で作り直せます（公開リポジトリの `SboGrpData/grp` の `map01〜05.png`・`char05.png` と、スクリプト内のパーツ番号の表だけで作る。マップ 007 を作り直した時は `--private` で非公開データから表を読み直す）。キャラ画像 N は `char(N/16+1).png` の上から `N%16` 番目の段（`SboCli/src/SboCliDrawScreen.cpp` の `MazeGrpSource` と同じ決まり）。他のマップの情報は含みません。
+
 **行動ログ**（再生欄の下）：「だれが・いつ・何をしたか」を 1 行ずつ、再生の進みに合わせて流します（最新の行まで自動でスクロール。「最新へ自動スクロール」を外すと動かしません。シークや巻き戻しでは、その時刻までを置き直します）。**行を押すとその時刻へ飛びます**（止まります）。出どころは、①記録の `events`（ゴール・笛・「...」・喜び・悲しみ・発言・システムメッセージ、と `rule`・`act`＝採用したルールと選手の行動の切り替わり）、②`frames` から割り出した **歩いた**（連続した歩きを 1 行にして出発点→着いた所）・**ボールを押した**（ボールが動いた時、手前で向き合っていた選手＞押したあと前へ進んだ選手＞隣にいた選手の順に決める）・**パス**（同じチームの別の選手が 3 秒以内に続けて押した時）です。**チーム**と **種類**（移動・キック・パス／ゴール・笛／作戦の判断／発言）で絞れます。割り出した行は 250ms ごとの記録から作るので、細かい時刻・押した選手の判定にずれがあります（目安）。`rule`・`act` が無い記録では、作戦の判断は出ず、その旨の注記が出ます。
 
-**指示書の画面との行き来**：指示書の登録ページ（`soccer-sheet.html`）の一覧に「試合で試す」と各指示書の「試す」、編集画面に **「この指示書で試す」**（保存しなくても、いまの中身で試せる。スクリプトの欄ならその文章、フォーム・JSON なら作戦表をスクリプトに書き出して渡す）。試せるページの **「編集にもどる」**（`?from=edit` で来た時）で、編集の続きに戻ります（編集の途中の中身は `sessionStorage` に控える）。受付の「指示書登録」のポップアップ（`?popup=1`）の中でも同じ枠の中で行き来できます。
+**指示書の画面との行き来**：指示書の登録ページ（`soccer-sheet.html`）では、一覧の上の折りたたみ「くわしい編集」の中に「試合で試す」、各指示書の「くわしい編集」の中に「試す」、編集画面に **「この指示書で試す」**（ここまでがアカウント版の試せるページ。作戦づくりの入口は上の「作戦の試し場」）（保存しなくても、いまの中身で試せる。スクリプトの欄ならその文章、フォーム・JSON なら作戦表をスクリプトに書き出して渡す）。試せるページの **「編集にもどる」**（`?from=edit` で来た時）で、編集の続きに戻ります（編集の途中の中身は `sessionStorage` に控える）。受付の「指示書登録」のポップアップ（`?popup=1`）の中でも同じ枠の中で行き来できます。
 
 **テスト**：`tests/server/test_main.cpp` の `TestSoccerSim`（`sim` の行。同じ seed で同じ記録・違う seed で違う記録・実行の前後で本番の状態が変わらない（本番の試合の最中でも）・時間の上限（`simMaxSec`）・同じ作戦を左右に置く・スクリプトの書き間違い・存在しない作戦・seed の不正）、`node tests/server/test_soccer_sheet.js`（API・1 分 5 回・同時 1 つ・順番待ちのあふれ）、`node tests/server/test_soccer_sim_ui.js`（Playwright。開始・再生・一時停止・倍速・シーク・出来事・行つきエラー・同じ作戦・指示書の画面との行き来）。
 
@@ -619,4 +633,5 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 - 指示書の登録ページ（段階3-d の 2 段目）：ページは `web/account/soccer-sheet.{html,js}`（`/soccer-sheet`。`sbosvr_net.js` が `/soccer-sheet.html` へ回す。`tools/web/build.sh` が配信フォルダへ写す）。ゲーム内のポップアップは `web/shell/sbocli.html` の `#sbo-sheet-pop`・`sboOpenSoccerSheet`。通知は `WEBACC_OPENSHEET`（`common/TypedefCommon.h`）・サーバー側 `SendCmdWEBACCOUNT`（`SboSvrSendCmd.cpp`）・`SoccerReceptionHear` の `SOCCERCMD_REGISTER`・クライアント側 `WebAccOpenSheet`。
 - 指示書のスクリプト（段階3-d の 3 段目）：汎用層は `SboSvrScript.{h,cpp}`、語彙表と変換・書き出しは `SboSvrSoccerScript.{h,cpp}`、検証つきの入口は `SboSvrSoccerConfig.cpp` の `SoccerScriptCompile`・`SoccerScriptToTacticJson`・`SoccerScriptFromTacticJson`（Node への入口は `web_data_svr.cpp` の `SboWebSoccerScriptCompile`・`SboWebSoccerScriptExport`）。詳細は上の「指示書のスクリプト」と [soccer-script.md](soccer-script.md)。
 - プレイヤーの指示書（段階3-d）：保存と API は `server/node/sbosvr_soccer_sheet.js`（`/api/soccer/sheets/*`）。検証・登録の写し・探し方は `SboSvrSoccerConfig.cpp` の `SoccerSheetCheck`・`SoccerSheetLoad`・`SoccerSheetFindMine`・`SoccerSheetFindPublic`・`SoccerSheetIsOthersPrivate`（`web_data_svr.cpp` の `SboWebSoccerSheetCheck`・`SboWebSoccerSheetsLoad` が Node から呼ばれる入口）。試合側は `SboSvrSoccer.cpp` の `Match::abSheet`・`aSheet`（作戦表の写し）・`TeamTactic`（チームの今の作戦表）・`SoccerReceptionHear` の `SOCCERCMD_SHEET`。テスト：`tests/server/test_main.cpp` の `TestSoccerSheet`（`sheet` の行。検証・登録の読み込み・解析・権限・再読み込み・同じ指示書同士の対戦）と、API の `node tests/server/test_soccer_sheet.js`。
+- 作戦の試し場（`/soccer-lab`）：`web/account/soccer-sim.{html,js}` の試し場のモード（上の「作戦の試し場」）。`sbosvr_net.js` が `/soccer-lab` を `/soccer-sim.html` へ回す。`tools/web/build.sh` が `soccer-sim-court.png`・`soccer-sim-chars.png` も配信フォルダへ写す。
 - 試せるページ（`SoccerSimRun`）：`SboSvrSoccer.cpp` 末尾の `SimScope`（本番の状態の取り分けと作り物のキャラ・マップの後始末）・`SoccerSimRun`（偽の時計で 20ms ずつ `SoccerMatchProc` を回す）。通信の抑止は `g_pSim` が立っている間の `!g_pSim` の分岐、要求の読み取り（`SoccerSimRunJson`）は `SboSvrSoccerConfig.cpp`。Node の API は `sbosvr_soccer_sheet.js`（`/api/soccer/sim/*`）。

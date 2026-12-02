@@ -652,6 +652,10 @@ Module['sboNet'] = (function () {
 		if (url === '/soccer-sim') {
 			url = '/soccer-sim.html';
 		}
+		/* サッカーの作戦の試し場（ログイン不要。soccer-sim.html を試し場のモードで開く。モードは soccer-sim.js が URL の /soccer-lab で見分ける） */
+		if (url === '/soccer-lab') {
+			url = '/soccer-sim.html';
+		}
 		if (Module['sboFeedback'] && Module['sboFeedback'].handleHttp(req, res, url)) {
 			return;
 		}
