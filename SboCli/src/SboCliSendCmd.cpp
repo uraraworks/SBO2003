@@ -432,7 +432,8 @@ void SendCmdCHARPOS(BYTE byDirection, BOOL bMovingFlg)
 					 (pCharTmp->byNpcType != NPCTYPE_USEMAGIC) &&
 					 (pCharTmp->byNpcType != NPCTYPE_USEMAGICPARENT) &&
 					 (pCharTmp->byNpcType != NPCTYPE_ATACK) &&
-					 (pCharTmp->byNpcType != NPCTYPE_NOBLOCK))) {
+					 (pCharTmp->byNpcType != NPCTYPE_NOBLOCK) &&
+					 (pCharTmp->byNpcType != NPCTYPE_SOCCER))) {	/* サッカー選手とは重なれる（助っ人・相手 NPC と押し合える） */
 					if ((pCharTmp->byNpcType != NPCTYPE_SEARCH) &&
 						(pCharTmp->byNpcType != NPCTYPE_SEARCH2) &&
 						(pCharTmp->byNpcType != NPCTYPE_MERCENARY) &&

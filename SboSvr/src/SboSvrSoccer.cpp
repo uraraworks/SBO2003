@@ -444,11 +444,11 @@ int g_nCoinFix = -1;											/* コイントスの結果を決め打つ（-1=�
 
 SoccerTeam SoccerTeamDefault(int nTeam)
 {
-	/* ユニフォームの絵は、標準の男(2)・女(3)の姿で分けておく（専用の絵ができたらここを替える） */
+	/* ユニフォームの絵は、赤チーム=キャラ画像 69・青チーム=キャラ画像 68 */
 	if (nTeam == 0) {
-		return SoccerTeam ("あか", 2, 1);
+		return SoccerTeam ("あか", 69, 1);
 	}
-	return SoccerTeam ("あお", 3, 2);
+	return SoccerTeam ("あお", 68, 2);
 }
 
 static const SOCCERCOURT &Court(void)
