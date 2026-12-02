@@ -2389,6 +2389,48 @@ adminswap lock info get=1 has=1 need=241 lockmsg=錠が固い。
 adminswap lock set need=300 lockmsg=錠が固い。
 adminswap lock restore need=241 lockmsg=錠が固い。 count=1
 adminswap lock rejected range_same=1 kind0_same=1
+== AG6. MapLayer ==
+viewflag cells=8
+maplayer cond api ok=1 count=5
+maplayer cond start a=01010 b=01010 walk_a=10101 walk_b=10101 (1=wall / 1=passable)
+maplayer cond flag20 on  a=11010 b=01010
+maplayer cond flag21 on  a=10010
+maplayer cond num5=2     a=10010
+maplayer cond num5=3     a=10111
+maplayer cond num5=4     a=10100
+maplayer cond num5=255   a=10100
+maplayer cond other nums a=01010
+maplayer cond admin=11010 viewall=00000 null=00000
+maplayer cells api ok=1 count=1 mode=1 w=2 h=2
+maplayer cells off a=....
+maplayer cells on  a=B..B b=.... (B=layer .=base)
+maplayer cells outside=1,1,1
+maplayer fill0 ok=1 a=1 (1=parts0)
+maplayer stack api ok=1 layers=2 swaps=1
+maplayer stack none=base low=low both=top high_only=top swap_on_top=swap b=base
+maplayer stack walk low=0 both=1 b=1 npc=1 (1=passable)
+maplayer send api ok=1
+maplayer send first=layer map=1 count=1 size_ok=1
+maplayer send all count=3 fill=2 cells=1 parts_ok=1 size_ok=1
+maplayer send flag layer=1 swap=1 b=0 admin=0 order_layer_first=1
+maplayer send num layer=1 swap=1 b=0 num=7
+maplayer send talk num+=1 layer=1 swap=1
+maplayer send mapinfo layercount_in_info=0 layer=1 swap=1 b=0
+maplayer send api same layer a=0 b=0
+maplayer send api change layer a=1 b=1 swap_a=1
+maplayer send api clear layer a=1 b=1 swap_a=1 order_layer_first=1 count=0
+maplayer send none layer=0 swap=0
+maplayer api names ok=1 cmp=2,1
+maplayer api get has=1 value_only_numeric=1 cells=1
+maplayer api roundtrip ok=1 same=1
+maplayer api refuse accepted=[] refused=23
+maplayer api over limit ok=0
+maplayer api at limit ok=1 count=16
+maplayer api 32x32 ok=1 (map is 53x135)
+maplayer api refuse keeps=1
+maplayer save=1 load=1 added=232 count=3
+maplayer save row0=1,2,3,2,1,1023,0,4,0 row1=5,6,2,2,4,127,255 cells=7,0,9,11 row2=3,0,0,0,0
+maplayer save old-format count=0 tiles_same=1
 == AD2. JobMagicKey ==
 jobkey ids=8
 jobkey A set key=1,2,0,0,0 item=0,0,77,0,0 saved=00000000

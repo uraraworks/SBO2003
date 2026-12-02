@@ -333,7 +333,8 @@ static void TalkLineApply(PCHARINFO pChar, const TALKLINEINFO *pLine)
 		TalkApplyLine (pLine, pChar->abyFlag, pChar->abyFlagNum);
 		TalkGiveGoldExp (pChar, pLine);
 	}
-	if (memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) {
+	/* 印・数値が動いたら、印で見える・消えるNPCや、印・数値で変わる範囲（レイヤー）も含めて見え直す */
+	if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) {
 		CharViewRefresh (pChar);
 	}
 	/* 印・数値が動いたら、物語の「いまの目的」も送り直す */
@@ -421,8 +422,8 @@ void TalkNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 	if (pGiveLine) {
 		TalkGiveGoldExp (pChar, pGiveLine);
 	}
-	/* 印が動いたら、印で見える・消えるNPCを、話した本人にだけ見え直す */
-	if (memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) {
+	/* 印・数値が動いたら、印で変わるマス・印・数値で変わる範囲（レイヤー）も含めて見え直す（レイヤーの条件には数値がある） */
+	if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) {
 		CharViewRefresh (pChar);
 	}
 	/* 印・数値が動いたら、物語の「いまの目的」も送り直す */

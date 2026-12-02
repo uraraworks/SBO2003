@@ -28,6 +28,7 @@ extern void SendCmdCHARINFO2			(DWORD, DWORD, int);							/* コマンド送信(
 extern void SendCmdCHARINFO3			(int);											/* コマンド送信(キャラ情報通知) */
 extern void SendCmdCHGDIRECTION			(DWORD, int);									/* コマンド送信(向き変更要求) */
 extern void SendCmdMAPSWAP				(DWORD, DWORD, const MAPSWAPSEND *, int);	/* コマンド送信(印で変わるマスの差し替え一覧) */
+extern void SendCmdMAPLAYER				(DWORD, DWORD, const BYTE *, int, int);		/* コマンド送信(印・数値で変わる範囲＝レイヤーの一覧。本体・バイト数・件数) */
 extern void SendCmdDUNGEONMAP			(DWORD, DWORD);									/* コマンド送信(探索マップ用の情報。そのマップのダンジョンの分) */
 extern void SendCmdDUNGEONMAPMAP		(DWORD);										/* コマンド送信(探索マップ用の情報をマップにいる全員へ) */
 extern void SendCmdDGDEFSTATUS			(DWORD, PCMDPARA_DGDEFSTATUS);					/* コマンド送信(番外編の拠点防衛：拠点HP・波の状態。その人にだけ) */

@@ -1576,6 +1576,22 @@ BOOL SaveMapInfo(void)
 				WriteData (hFile, "aSwapLock", abyLock.size (), &abyLock[0]);
 			}
 		}
+		/* 印・数値で変わる範囲＝レイヤー（無いマップは書かない。古いデータはそのまま読め、古いサーバーも読み飛ばせる）。
+		   1 件ずつ「先頭（MAPLAYER_HEADSIZE）＋ 並びの時だけ byW×byH 個の WORD」を続けて書く */
+		if (pMap->byLayerCount) {
+			std::vector<BYTE> abyLayer;
+			for (int nLy = 0; nLy < pMap->byLayerCount && nLy < MAX_MAPLAYER; nLy ++) {
+				const MAPLAYER *pLy = &pMap->aLayer[nLy];
+				size_t nCells = (pLy->byMode == MAPLAYERMODE_CELLS) ? (size_t)pLy->byW * pLy->byH : 0;
+				size_t nOld = abyLayer.size ();
+				abyLayer.resize (nOld + MAPLAYER_HEADSIZE + nCells * sizeof (WORD));
+				memcpy (&abyLayer[nOld], pLy, MAPLAYER_HEADSIZE);
+				if (nCells) {
+					memcpy (&abyLayer[nOld + MAPLAYER_HEADSIZE], pLy->awCells, nCells * sizeof (WORD));
+				}
+			}
+			WriteData (hFile, "aLayer", abyLayer.size (), &abyLayer[0]);
+		}
 		if (pMap->wChestHigh) {
 			WriteData (hFile, "wChestHigh", sizeof (pMap->wChestHigh), (PBYTE)&pMap->wChestHigh);
 		}
@@ -1933,6 +1949,31 @@ BOOL LoadMapInfo(void)
 							pMap->aSwap[nSw].wNeedFlag = FLAG_NOBIT;		/* 宝箱以外・範囲外の印は条件なしに戻す */
 							pMap->aSwap[nSw].szLockMsg[0] = 0;
 						}
+					}
+					dwFilePtr += dwSize;	continue;
+				} else if (strcmp (pszTmp, "aLayer") == 0) {				/* 印・数値で変わる範囲（レイヤー）。壊れた並び・範囲外の値は、そこまでで読むのをやめる */
+					DWORD dwPos = 0;
+					pMap->byLayerCount = 0;
+					while ((pMap->byLayerCount < MAX_MAPLAYER) && (dwPos + MAPLAYER_HEADSIZE <= dwSize)) {
+						PMAPLAYER pLy = &pMap->aLayer[pMap->byLayerCount];
+						ZeroMemory (pLy, sizeof (MAPLAYER));
+						memcpy (pLy, &pData[dwFilePtr + dwPos], MAPLAYER_HEADSIZE);
+						dwPos += MAPLAYER_HEADSIZE;
+						if ((pLy->byW < 1) || (pLy->byW > MAX_MAPLAYERSIZE) || (pLy->byH < 1) || (pLy->byH > MAX_MAPLAYERSIZE) ||
+							(pLy->byCmp > MAPLAYERCMP_MAX) || (pLy->byMode > MAPLAYERMODE_CELLS)) {
+							ZeroMemory (pLy, sizeof (MAPLAYER));
+							break;
+						}
+						if (pLy->byMode == MAPLAYERMODE_CELLS) {
+							DWORD dwCells = (DWORD)pLy->byW * pLy->byH;
+							if (dwPos + dwCells * sizeof (WORD) > dwSize) {
+								ZeroMemory (pLy, sizeof (MAPLAYER));
+								break;
+							}
+							memcpy (pLy->awCells, &pData[dwFilePtr + dwPos], dwCells * sizeof (WORD));
+							dwPos += dwCells * sizeof (WORD);
+						}
+						pMap->byLayerCount ++;
 					}
 					dwFilePtr += dwSize;	continue;
 				} else if (strcmp (pszTmp, "wChestHigh") == 0) {			/* 使った宝箱番号の最大+1 */

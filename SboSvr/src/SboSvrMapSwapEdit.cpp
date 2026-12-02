@@ -397,7 +397,8 @@ void MapSwapWireFromSwap(const MAPSWAP &Sw, ADMINSWAPROW &Wire)
 BOOL MapSwapChanged(const MAPINFO &Cur, const MAPINFO &w)
 {
 	return (Cur.bySwapCount != w.bySwapCount) || (Cur.wChestHigh != w.wChestHigh) || (Cur.wBoxHigh != w.wBoxHigh) ||
-		(memcmp (Cur.aSwap, w.aSwap, sizeof (Cur.aSwap)) != 0);
+		(memcmp (Cur.aSwap, w.aSwap, sizeof (Cur.aSwap)) != 0) ||
+		(Cur.byLayerCount != w.byLayerCount) || (memcmp (Cur.aLayer, w.aLayer, sizeof (Cur.aLayer)) != 0);
 }
 
 void MapSwapSet(PMAPINFO pMap, const MAPINFO &w)
@@ -406,4 +407,79 @@ void MapSwapSet(PMAPINFO pMap, const MAPINFO &w)
 	CopyMemory (pMap->aSwap, w.aSwap, sizeof (pMap->aSwap));
 	pMap->wChestHigh	= w.wChestHigh;
 	pMap->wBoxHigh		= w.wBoxHigh;
+	pMap->byLayerCount	= w.byLayerCount;
+	CopyMemory (pMap->aLayer, w.aLayer, sizeof (pMap->aLayer));
+}
+
+/* ========================================================================= */
+/* 関数名：MapLayerBuild													 */
+/* 内容：レイヤーの表を確かめて作る（範囲・個数・条件の番号と N・中身。通らなければ理由を返す）*/
+/* ========================================================================= */
+BOOL MapLayerBuild(MAPINFO &w, const std::vector<MAPLAYEREDITROW> &aRow, LPCSTR pszPrefix, std::string &strErr)
+{
+	if (aRow.size () > MAX_MAPLAYER) {
+		strErr = std::string (pszPrefix) + " は " + Num (MAX_MAPLAYER) + " 枚までです";
+		return FALSE;
+	}
+	ZeroMemory (w.aLayer, sizeof (w.aLayer));
+	w.byLayerCount = (BYTE)aRow.size ();
+	for (size_t i = 0; i < aRow.size (); i ++) {
+		const MAPLAYEREDITROW &e = aRow[i];
+		std::string strP = std::string (pszPrefix) + "[" + Num ((long long)i) + "]";
+		PMAPLAYER p = &w.aLayer[i];
+
+		if (!CheckRange (e.nX, 0, w.nCX - 1, strP + ".x", strErr)) return FALSE;
+		if (!CheckRange (e.nY, 0, w.nCY - 1, strP + ".y", strErr)) return FALSE;
+		if (!CheckRange (e.nW, 1, MAX_MAPLAYERSIZE, strP + ".w", strErr)) return FALSE;
+		if (!CheckRange (e.nH, 1, MAX_MAPLAYERSIZE, strP + ".h", strErr)) return FALSE;
+		if (e.nX + e.nW > w.nCX || e.nY + e.nH > w.nCY) {
+			strErr = strP + ": 範囲（x=" + Num (e.nX) + " y=" + Num (e.nY) + " w=" + Num (e.nW) + " h=" + Num (e.nH) + "）がマップの外に出ています（マップは " + Num (w.nCX) + "×" + Num (w.nCY) + "）";
+			return FALSE;
+		}
+		p->wX = (WORD)e.nX;
+		p->wY = (WORD)e.nY;
+		p->byW = (BYTE)e.nW;
+		p->byH = (BYTE)e.nH;
+		if (!CheckRange (e.nCmp, 0, MAPLAYERCMP_MAX, strP + ".cmp", strErr)) return FALSE;
+		p->byCmp = (BYTE)e.nCmp;
+		if (p->byCmp == MAPLAYERCMP_FLAGON || p->byCmp == MAPLAYERCMP_FLAGOFF) {
+			if (!CheckRange (e.nNo, 0, MAX_FLAGBIT - 1, strP + ".no（印の番号）", strErr)) return FALSE;
+			if (e.dwHas & MAPLAYEREDIT_VALUE) {
+				strErr = strP + ": 印の条件（cmp 0・1）に value は使えません（value は数値の条件 cmp 2〜4 の N です）";
+				return FALSE;
+			}
+		} else {
+			if (!CheckRange (e.nNo, 0, MAX_FLAGNUM - 1, strP + ".no（数値の番号）", strErr)) return FALSE;
+			if (!(e.dwHas & MAPLAYEREDIT_VALUE)) {
+				strErr = strP + " には value（数値の条件の N。0〜255）が要ります";
+				return FALSE;
+			}
+			if (!CheckRange (e.nValue, 0, 255, strP + ".value", strErr)) return FALSE;
+			p->wValue = (WORD)e.nValue;
+		}
+		p->wNo = (WORD)e.nNo;
+		if ((e.dwHas & MAPLAYEREDIT_PARTS) && (e.dwHas & MAPLAYEREDIT_CELLS)) {
+			strErr = strP + ": parts（塗りつぶし）と cells（パーツ番号の並び）は同時に指定できません";
+			return FALSE;
+		}
+		if (e.dwHas & MAPLAYEREDIT_CELLS) {
+			if ((long long)e.aCells.size () != e.nW * e.nH) {
+				strErr = strP + ".cells は w×h＝" + Num (e.nW * e.nH) + " 個で指定してください（今は " + Num ((long long)e.aCells.size ()) + " 個）";
+				return FALSE;
+			}
+			p->byMode = MAPLAYERMODE_CELLS;
+			for (size_t j = 0; j < e.aCells.size (); j ++) {
+				if (!CheckRange (e.aCells[j], 0, (long long)g_wCountMapParts - 1, strP + ".cells[" + Num ((long long)j) + "]", strErr)) return FALSE;
+				p->awCells[j] = (WORD)e.aCells[j];
+			}
+		} else if (e.dwHas & MAPLAYEREDIT_PARTS) {
+			if (!CheckRange (e.nParts, 0, (long long)g_wCountMapParts - 1, strP + ".parts", strErr)) return FALSE;
+			p->byMode = MAPLAYERMODE_FILL;
+			p->wParts = (WORD)e.nParts;
+		} else {
+			strErr = strP + " には parts（塗りつぶすパーツ）か cells（パーツ番号の並び）のどちらかが要ります";
+			return FALSE;
+		}
+	}
+	return TRUE;
 }

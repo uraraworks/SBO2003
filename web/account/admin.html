@@ -1179,6 +1179,45 @@
 				</div>
 				<div class="mv-swaplist" id="mv-chest-list"></div>
 			</details>
+			<details class="mv-sizebox" id="mv-lybox" hidden>
+				<summary>印・数値で変わる範囲（レイヤー）</summary>
+				<p class="sub-text">
+					物語の進み具合（印・数値）に合わせて、四角い範囲の見た目と通れるかを、その人の画面だけ別のパーツに差し替えます。
+					例：物語を進めていない人には、塔の「剣の部屋」の入口が壁に見えて入れない。1 マップ 16 枚まで・幅と高さは 1〜32 マス。番号の大きいレイヤーが上に重なり、「印で変わるマス」（上の枠）はさらにその上に効きます。
+					一覧で選んだレイヤーを、「選んでいるパーツで塗りつぶす」か、マップの上に「マスを描く」で中身にします（描いた 0 のマスは差し替えません）。変更は「レイヤーを保存」を押すまでゲームには出ません。
+				</p>
+				<div class="mv-swaplist" id="mv-ly-list"></div>
+				<div class="mv-sizerow">
+					<label>X<input type="number" id="mv-ly-x" min="0" max="254" value="0" style="width:5em"></label>
+					<label>Y<input type="number" id="mv-ly-y" min="0" max="254" value="0" style="width:5em"></label>
+					<label>幅（1〜32）<input type="number" id="mv-ly-w" min="1" max="32" value="1" style="width:5em"></label>
+					<label>高さ（1〜32）<input type="number" id="mv-ly-h" min="1" max="32" value="1" style="width:5em"></label>
+				</div>
+				<div class="mv-sizerow">
+					<label>条件<select id="mv-ly-cmp"><option value="0">印が立っている</option><option value="1">印が立っていない</option><option value="2">数値が N 以上</option><option value="3">数値が N 以下</option><option value="4">数値が N と同じ</option></select></label>
+					<label>印・数値の番号<input type="number" id="mv-ly-no" min="0" max="1023" value="0" style="width:6em"></label>
+					<label id="mv-ly-valwrap">N（0〜255）<input type="number" id="mv-ly-value" min="0" max="255" value="0" style="width:5em"></label>
+				</div>
+				<div class="mv-sizerow">
+					<button type="button" id="mv-ly-add">レイヤーを足す</button>
+					<button type="button" class="sub" id="mv-ly-upd">選んだレイヤーの範囲・条件を直す</button>
+					<button type="button" class="sub" id="mv-ly-del">選んだレイヤーを消す</button>
+					<button type="button" class="sub" id="mv-ly-up">上へ（下に重ねる側）</button>
+					<button type="button" class="sub" id="mv-ly-down">下へ（上に重ねる側）</button>
+				</div>
+				<div class="mv-sizerow">
+					<button type="button" class="sub" id="mv-ly-fill">選んだレイヤーを、選んでいるパーツで塗りつぶす</button>
+					<label style="display:flex;align-items:center;gap:4px;margin:0;font-weight:normal"><input type="checkbox" id="mv-ly-draw">マスを描く（選んだレイヤーの範囲に、選んでいるパーツを置く。右クリックで拾う）</label>
+					<label style="display:flex;align-items:center;gap:4px;margin:0;font-weight:normal"><input type="checkbox" id="mv-ly-erase">消しゴム（描いたマスを「差し替えない」に戻す）</label>
+				</div>
+				<div class="mv-sizerow">
+					<button type="button" class="sub" id="mv-ly-showall">全部重ねて見る</button>
+					<button type="button" class="sub" id="mv-ly-hideall">全部外す</button>
+					<button type="button" id="mv-ly-save">レイヤーを保存（すぐゲームに反映）</button>
+					<button type="button" class="sub" id="mv-ly-revert">保存していない変更をやめる</button>
+					<span class="sub-text" id="mv-ly-state"></span>
+				</div>
+			</details>
 			<details class="mv-sizebox" id="mv-sizebox" hidden>
 				<summary>マップを広げる・新しいマップを足す</summary>
 				<div class="mv-sizerow">

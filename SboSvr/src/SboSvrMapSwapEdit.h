@@ -47,6 +47,31 @@ typedef struct _MAPSWAPEDITROW {
 	_MAPSWAPEDITROW() : nKind (0), nX (0), nY (0), nParts (0), dwHas (0), nFlag (0), nCmp (0), nChestNo (0), nBoxNo (0), nGiveItem (0), nNeedFlag (FLAG_NOBIT) {}
 } MAPSWAPEDITROW, *PMAPSWAPEDITROW;
 
+/* ------------------------------------------------------------------------- */
+/* 印・数値で変わる範囲（レイヤー。MAPINFO の aLayer）。入口はデータ API（map の layers）。				 */
+/* 範囲・個数・条件・中身の確かめは MapLayerBuild だけに書く。反映は MapSwapChanged / MapSwapSet に含まれる	 */
+/* （同じ「差し替え」の仲間なので、保存・全員への送り直し MapSwapSendMap も同じ順で行う）					 */
+/* ------------------------------------------------------------------------- */
+#define MAPLAYEREDIT_VALUE		(0x0001)						/* nValue を指定した（数値の条件では必須。印の条件では指定できない） */
+#define MAPLAYEREDIT_PARTS		(0x0002)						/* nParts を指定した（塗りつぶし） */
+#define MAPLAYEREDIT_CELLS		(0x0004)						/* aCells を指定した（パーツ番号の並び） */
+typedef struct _MAPLAYEREDITROW {
+	long long		nX;											/* 範囲の左上 X */
+	long long		nY;											/* 範囲の左上 Y */
+	long long		nW;											/* 幅 */
+	long long		nH;											/* 高さ */
+	long long		nCmp;										/* MAPLAYERCMP_* */
+	long long		nNo;										/* 印の番号 または 数値の番号 */
+	long long		nValue;										/* 数値の比較の N */
+	long long		nParts;										/* 塗りつぶすパーツ */
+	std::vector<long long>	aCells;								/* パーツ番号の並び（幅×高さ個） */
+	DWORD			dwHas;										/* 指定した欄（MAPLAYEREDIT_*） */
+	_MAPLAYEREDITROW() : nX (0), nY (0), nW (0), nH (0), nCmp (0), nNo (0), nValue (0), nParts (0), dwHas (0) {}
+} MAPLAYEREDITROW, *PMAPLAYEREDITROW;
+/* レイヤーの表を確かめて w.aLayer・w.byLayerCount に作る（w は変更後のマップ。範囲はその w.nCX・w.nCY）。
+   pszPrefix はエラーの行の呼び名（"layers" なら "layers[3].w は…"）。失敗したら strErr に理由を入れて FALSE（w の表は不定） */
+BOOL	MapLayerBuild			(MAPINFO &w, const std::vector<MAPLAYEREDITROW> &aRow, LPCSTR pszPrefix, std::string &strErr);
+
 /* 表を確かめて w.aSwap・w.bySwapCount・w.wChestHigh・w.wBoxHigh に作る。
    w は変更後のマップ（番号の高さは今の値から始まる）。nMapNo はそのマップの番号（ほかのマップとの重なりを調べる）。
    pszPrefix はエラーの行の呼び名（"swaps" なら "swaps[3].x は…"）。失敗したら strErr に理由を入れて FALSE（w の表は不定） */
