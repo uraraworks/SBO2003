@@ -2212,6 +2212,52 @@ static void TestSoccerPractice(TestSoccerEnv &E)
 		TestSoccerTuneClear(NULL);
 	}
 
+	/* 人間がボールを押した時は、NPC 選手の押しと同じに「押した最後のチーム」（nPusher）になる（作戦の条件 pusherEnemy 等が、人間の押しにも効く）。
+	   人間は左 1 人（35,65）・右 1 人（40,65）。押すのは RecvDataProcCHARPUSH と同じ「CharPushByChar → 押せたら SoccerNotifyBallPushed」。
+	   観戦者（始めたあとで床に入った人）・コートの外へ出た人の押しでは変わらない。NPC から見た「押した側」は、nPusher==自分のチームなら味方・違えば敵 */
+	{
+		extern void genrand_get_state(unsigned long *pMt, int *pnMti);
+		extern void genrand_set_state(const unsigned long *pMt, int nMti);
+		unsigned long aMtBack[624];
+		int nMtiBack = 0;
+		genrand_get_state(aMtBack, &nMtiBack);												/* 押すとサイコロの目で乱数を使うので、あとのテストの出目が動かないよう、終わりに戻す */
+		aH.clear(); aH.push_back(XY(35, 65)); aH.push_back(XY(40, 65));
+		if (TestSoccerPracticeStart("pusher", aH, aKeep, Def0, Def1) != SOCCER_START_OK) abort();
+		for (int nTick = 0; nTick < 300 && SoccerMatchGetState() != SOCCERSTATE_PLAY; nTick ++) TestSoccerTick(500);
+		if (SoccerMatchGetState() != SOCCERSTATE_PLAY) abort();
+		PCHARINFO pL = aKeep[0], pR = aKeep[1];
+		PCHARINFO pLate = TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, 36, 64);			/* 始めたあとで床に入った人（選手ではない） */
+		auto doPush = [&](PCHARINFO p, int nDX) -> int {
+			E.pBall->dwXBack = E.pBall->dwX = p->dwX + nDX; E.pBall->dwYBack = E.pBall->dwY = p->dwY;
+			E.pBall->dwLastDotMove = 0;
+			BOOL b = CharPushByChar(p, E.pBall);
+			if (b) SoccerNotifyBallPushed(p, E.pBall);
+			return b ? 1 : 0;
+		};
+		int nPushR = doPush(pR, -1);														/* 右の人間が押す → チーム 1 */
+		int nAfterR = SoccerMatchGetPusher();
+		int nPushLate = doPush(pLate, 1);													/* 観戦者が押す → 変わらない */
+		int nAfterLate = SoccerMatchGetPusher();
+		DWORD dwLX = pL->dwX, dwLY = pL->dwY;
+		pL->dwX = 46; pL->dwY = 70;															/* 左の人間がコートの外へ出て、押したことにする → 変わらない */
+		SoccerNotifyBallPushed(pL, E.pBall);
+		int nAfterOut = SoccerMatchGetPusher();
+		pL->dwX = dwLX; pL->dwY = dwLY;
+		int nPushL = doPush(pL, 1);															/* 左の人間が押す → チーム 0 */
+		int nAfterL = SoccerMatchGetPusher();
+		int nEnemyOfR = (nAfterL < 0) ? -1 : ((nAfterL == 1) ? 0 : 1);						/* チーム 1 の NPC から見た押した側（0=味方 1=敵）：左の人間が押したので敵 */
+		int nEnemyOfL = (nAfterR < 0) ? -1 : ((nAfterR == 0) ? 0 : 1);						/* チーム 0 の NPC から見た（右の人間が押した時点）：敵 */
+		SoccerNotifyBallPushed(E.pBall, E.pBall);											/* ボール自身・NPC の選手は人間ではない → 変わらない */
+		SoccerNotifyBallPushed(SoccerMatchGetPlayer(1, 0), E.pBall);
+		int nAfterNpc = SoccerMatchGetPusher();
+		printf("practice human push right=%d pusher=%d late=%d pusher=%d out pusher=%d left=%d pusher=%d enemy-of-right=%d enemy-of-left=%d npc-notify pusher=%d\n",
+			nPushR, nAfterR, nPushLate, nAfterLate, nAfterOut, nPushL, nAfterL, nEnemyOfR, nEnemyOfL, nAfterNpc);
+		if (!nPushR || nAfterR != 1 || !nPushLate || nAfterLate != 1 || nAfterOut != 1 || !nPushL || nAfterL != 0 || nEnemyOfR != 1 || nEnemyOfL != 1 || nAfterNpc != 0) abort();
+		TestSoccerKillHuman(pLate);
+		TestSoccerPracticeEnd(aKeep);
+		genrand_set_state(aMtBack, nMtiBack);
+	}
+
 	/* 受付から：「試合」の発言で練習試合・返事に人数と目印・作戦の切り替え（埋め NPC の作戦）・4 人は断る・受付に直接話しかけても始まる */
 	{
 		PCHARINFO pNpc = TestSoccerNewChar(NPCTYPE_SCORE, GAMESTATE_NPC, 35, 70);

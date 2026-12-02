@@ -481,6 +481,8 @@ practice leave r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あ�
 practice leave play-ticks=17 grace-state=3 back-state=3 finish-ticks=21 finish=1 forced=4 idle=1 players=0 score=3
 practice full r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA（助）,あかB（助）,あおA,あおB,あおC
 practice full state=7 forced=0 out=0 played=1 acts=1
+practice pusher r=0 practice=1 humans=1/1 npc=2/2 helpers=2/2 state=1 names=あかA（助）,あかB（助）,あおA（助）,あおB（助）
+practice human push right=1 pusher=1 late=1 pusher=1 out pusher=1 left=1 pusher=0 enemy-of-right=1 enemy-of-left=1 npc-notify pusher=0
 practice reception start heard=1 practice=1 state=1 humans=1/0 reply=練習試合を始めます。あか（人1・NPC2）対 あお（人0・NPC3）。人が足りない側は、名前に（助）が付いた味方NPCが入ります。
 practice reception tactics=2/1 reply=あおの作戦を押し継ぎ型に変えました。
 practice reception talk practice=1 has-reply=1

@@ -355,6 +355,9 @@ struct Match {
 	int			nCoin;											/* コイントスの目（0=表・1=裏。表ならチーム 0 が先攻） */
 	bool		bPractice;										/* 練習試合（始める時にコートの床に人間がいた） */
 	int			anHuman[2];										/* 練習試合で、始める時に各チームの側にいた人間の数 */
+	int			nHumanList;										/* 練習試合で、始める時にコートの床にいた人間（選手になっている人）の数 */
+	DWORD		adwHumanID[SOCCER_TEAM_MAX * 2];				/* その人間のキャラ番号 */
+	int			anHumanTeam[SOCCER_TEAM_MAX * 2];				/* その人間のチーム（始める時の位置の左右。中央の列は人数の少ない側へ。anHuman と同じ分け方） */
 	bool		abSheet[2];										/* チームの作戦はプレイヤーの指示書（受付の「<チーム名>指示書<名前>」）。true の間は aSheet を使う（nTacticID は見ない） */
 	SOCCERTACTIC aSheet[2];										/* 指示書の作戦表の写し（その時点の中身。あとで指示書が直されても消されても、この試合は変わらない。両チームが同じ指示書でも別々の写し） */
 	std::string	astrSheetName[2];								/* 指示書の名前 */
@@ -397,6 +400,9 @@ struct Match {
 		nCoin = 0;
 		bPractice = false;
 		anHuman[0] = anHuman[1] = 0;
+		nHumanList = 0;
+		ZeroMemory (adwHumanID, sizeof (adwHumanID));
+		ZeroMemory (anHumanTeam, sizeof (anHumanTeam));
 		bNoHuman = false;
 		dwNoHumanTime = 0;
 		nRetTeam = nRetIdx = -1;
@@ -500,12 +506,15 @@ static int CountHuman(PMAPINFO pMap, int *pnInCourt = NULL)
 
 /* コートの床にいる人間を、左右のチームの側に分けて数える（練習試合の人数）。中央の列より左＝チーム 0・右＝チーム 1。
    中央の列の人は、左右が決まった後で人間が少ない側へ（同数なら左）。戻り値は床にいる人間の合計 */
-static int CountHumanSides(PMAPINFO pMap, int *panSide)
+static int CountHumanSides(PMAPINFO pMap, int *panSide, DWORD *padwID = NULL, int *panTeam = NULL, int *pnList = NULL)
 {
-	int i, nMid = (Court ().nX1 + Court ().nX2) / 2, nCenter = 0;
+	int i, nMid = (Court ().nX1 + Court ().nX2) / 2, nCenter = 0, nList = 0, nCenterAt[SOCCER_TEAM_MAX * 2], nCenterList = 0, nMine;
 	PCHARINFO pCharTmp;
 
 	panSide[0] = panSide[1] = 0;
+	if (pnList) {
+		*pnList = 0;
+	}
 	if ((pMap == NULL) || (pMap->paTblNoPC == NULL)) {
 		return 0;
 	}
@@ -517,16 +526,33 @@ static int CountHumanSides(PMAPINFO pMap, int *panSide)
 		if ((pCharTmp->byNpcType != NPCTYPE_INIT) || (pCharTmp->byGameState < GAMESTATE_MOVE) || !SoccerInCourt ((int)pCharTmp->dwX, (int)pCharTmp->dwY)) {
 			continue;
 		}
+		nMine = -1;
+		if (padwID && (nList < SOCCER_TEAM_MAX * 2)) {					/* 名簿（誰がどちらの側か。人数が多すぎる時は呼び出し側が始めないので、あふれた分は書かない） */
+			nMine = nList ++;
+			padwID[nMine] = pCharTmp->dwTblID;
+			panTeam[nMine] = -1;
+		}
 		if ((int)pCharTmp->dwX < nMid) {
 			panSide[0] ++;
+			if (nMine >= 0) panTeam[nMine] = 0;
 		} else if ((int)pCharTmp->dwX > nMid) {
 			panSide[1] ++;
+			if (nMine >= 0) panTeam[nMine] = 1;
 		} else {
 			nCenter ++;
+			if ((nMine >= 0) && (nCenterList < SOCCER_TEAM_MAX * 2)) nCenterAt[nCenterList ++] = nMine;
 		}
 	}
-	for (; nCenter > 0; nCenter --) {
-		panSide[(panSide[1] < panSide[0]) ? 1 : 0] ++;
+	for (i = 0; nCenter > 0; nCenter --, i ++) {
+		int nSide = (panSide[1] < panSide[0]) ? 1 : 0;
+
+		panSide[nSide] ++;
+		if (padwID && (i < nCenterList)) {
+			panTeam[nCenterAt[i]] = nSide;
+		}
+	}
+	if (pnList) {
+		*pnList = nList;
 	}
 	return panSide[0] + panSide[1];
 }
@@ -1686,6 +1712,45 @@ BOOL SoccerMatchIsPlayer(PCHARINFO pChar)
 	return FALSE;
 }
 
+/* 人間（プレイヤー）がボールを押して動かした：「誰が押したか」を、押したのが人間でも NPC 選手と同じ nPusher・dwPusherTime に残す。
+   作戦の条件「敵が押した／味方が押した／誰も押していない」（pusherEnemy 等）はこの値から作るので、これが無いと
+   人間がボールを押しても相手の NPC が「敵が押している」の押し返し・ボールカットのルールに入らない。
+   更新するのは、練習試合のプレイ中に、始める時からコートの床にいた人間（名簿 adwHumanID にいて、いまもコートの床にいる人）が、
+   試合のボールを押した時だけ。観戦者・コートの外の人・名簿に無い人・NPC だけの試合では何もしない。
+   押し回数（anPushCount）・ボール保持の集計は、これまでどおり NPC の押しだけを数える（人間の押しは数えない。
+   保持の集計は nPusher を見るので、人間が押している間は人間側のチームの保持として数える）。
+   NPC 選手の押し（JudgeTeam・押し戻し）は呼ばない。人間（プレイヤー）の押す要求（RecvDataProcCHARPUSH）から、押せた時だけ呼ぶ */
+void SoccerNotifyBallPushed(PCHARINFO pPusher, PCHARINFO pPushed)
+{
+	int i, nTeam = -1;
+
+	if ((pPusher == NULL) || (pPushed == NULL) || !g_Match.bPractice || (g_Match.nState != SOCCERSTATE_PLAY)) {
+		return;
+	}
+	if ((pPusher->byNpcType != NPCTYPE_INIT) || (pPushed->byNpcType != NPCTYPE_BLOCK2) || (pPushed->dwTblID != g_Match.dwBallTblID)) {
+		return;
+	}
+	if (!SoccerInCourt ((int)pPusher->dwX, (int)pPusher->dwY)) {
+		return;
+	}
+	for (i = 0; i < g_Match.nHumanList; i ++) {
+		if (g_Match.adwHumanID[i] == pPusher->dwTblID) {
+			nTeam = g_Match.anHumanTeam[i];
+			break;
+		}
+	}
+	if ((nTeam < 0) || (nTeam > 1)) {
+		return;
+	}
+	g_Match.nPusher = nTeam;
+	g_Match.dwPusherTime = timeGetTime ();
+}
+
+int SoccerMatchGetPusher(void)
+{
+	return g_Match.nPusher;
+}
+
 /* ========================================================================= */
 /* 開始																		 */
 /* ========================================================================= */
@@ -1696,6 +1761,8 @@ static int MatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1, BOOL bPr
 	PMAPINFO pMap;
 	int nInCourt = 0, t, i, x, y, k;
 	int anSide[2] = {0, 0}, anNpc[2] = {SOCCER_TEAM_MAX, SOCCER_TEAM_MAX};
+	DWORD adwHumanID[SOCCER_TEAM_MAX * 2] = {0};
+	int anHumanTeam[SOCCER_TEAM_MAX * 2] = {0}, nHumanList = 0;
 	PCHARINFO pBall, pChar;
 	DWORD dwNow = timeGetTime ();
 	int nWin;
@@ -1719,7 +1786,7 @@ static int MatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1, BOOL bPr
 	}
 	if (nInCourt > 0) {
 		/* 練習試合：左右の人間の数を決める（片側が 4 人以上なら始めない）。人間がいない側は指示書の NPC 3 体、いる側は足りない分を味方 NPC で埋める（helperMode=0 なら埋めない） */
-		CountHumanSides (pMap, anSide);
+		CountHumanSides (pMap, anSide, adwHumanID, anHumanTeam, &nHumanList);	/* 名簿は g_Match.Clear () の後に写す */
 		if ((anSide[0] > SOCCER_TEAM_MAX) || (anSide[1] > SOCCER_TEAM_MAX)) {
 			return SOCCER_START_TOOMANY;
 		}
@@ -1775,6 +1842,11 @@ static int MatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1, BOOL bPr
 	g_Match.bPractice = (nInCourt > 0);
 	g_Match.anHuman[0] = anSide[0];
 	g_Match.anHuman[1] = anSide[1];
+	g_Match.nHumanList = (nInCourt > 0) ? nHumanList : 0;
+	for (i = 0; i < g_Match.nHumanList; i ++) {
+		g_Match.adwHumanID[i] = adwHumanID[i];
+		g_Match.anHumanTeam[i] = anHumanTeam[i];
+	}
 	g_Match.dwReception = g_dwStartReception;
 	/* コイントス：表ならチーム 0・裏ならチーム 1 が先攻（最初のキックオフ）。投げる目は開始時刻から決める */
 	g_Match.nCoin = (g_nCoinFix >= 0) ? (g_nCoinFix ? 1 : 0) : (int)(((dwNow * 2654435761u) >> 20) & 1);

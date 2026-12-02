@@ -113,6 +113,8 @@ extern int  SoccerMatchStartPractice(const SoccerTeam &Team0, const SoccerTeam &
 extern void SoccerMatchProc(void);												/* 周期処理（メインループから毎回呼ぶ。判断は judgeMs ごと） */
 extern void SoccerMatchAbort(void);												/* 試合を今すぐ片付ける（選手を消してボールを定位置へ） */
 extern BOOL SoccerMatchIsPlayer(PCHARINFO pChar);								/* 試合中の選手か（試合中の選手は指揮役に従う） */
+extern void SoccerNotifyBallPushed(PCHARINFO pPusher, PCHARINFO pPushed);		/* 人間（プレイヤー）がボールを押して動かした：練習試合のプレイ中に、選手になっている人間（始める時から床にいた人）が試合のボールを押した時だけ、「押した最後のチーム」をその人間のチームにする（作戦の条件 pusherEnemy 等に効く）。NPC 選手の押しは呼ばない */
+extern int  SoccerMatchGetPusher(void);											/* 押した最後のチーム（0・1。-1=誰も。テスト用） */
 
 /* 練習試合（段階3-c）。受付で開始する時にコートの床に人間がいると、その位置から左右の人間のチームを決める（床の中央の列より左＝チーム 0・右＝チーム 1。
  *   中央の列の人は、その時点で人間が少ない側へ（同数なら左）。人間は選手ではなくプレイヤーのままボールを押す）。
