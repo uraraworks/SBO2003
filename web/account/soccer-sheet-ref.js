@@ -11,6 +11,7 @@
  *     {役割}・{持ち場} は、いま入力欄に書いてある「役割」「持ち場」の最初の名前に置き換える（まだ無ければ「役割名」「持ち場名」）。
  *     行ごとの例（block）は行の頭に、語（word）は前後に空白を足して入れる
  *   ・開いているか閉じているかは、この端末のブラウザに覚える（localStorage。使えなくても動く）
+ * 試し場（soccer-sim.html の /soccer-lab モード）でも使う。window.sboSoccerAiPanel({checkLabel}) の checkLabel は、案内文の中のボタン名（既定は登録ページの「変換して確かめる」）
  * 使い方：window.sboSoccerRefPanel(textarea) が <details> の要素を返す。入れた時は textarea に input を飛ばす（文字数の表示などが更新される）
  */
 (function () {
@@ -213,7 +214,8 @@
 	/* 「AIに頼む用の文章をコピー」：REF.aiPrompt（make-sheet-ref.py が docs から作った依頼文）を、
 	 * navigator.clipboard でコピーする。使えない・失敗した時は、依頼文の欄を開いて全部選ぶ（スマホは長押しでコピーできる）。
 	 * 依頼文の欄は、見て・書き換えられる（「作りたい動き」はここに書いてからコピーしてもよい）。コピーするのは欄の今の中身。 */
-	window.sboSoccerAiPanel = function () {
+	window.sboSoccerAiPanel = function (opt) {
+		var sCheck = (opt && opt.checkLabel) || '変換して確かめる';
 		var status = h('p', { class: 'hint', id: 'ai-status', role: 'status' });
 		var ta = h('textarea', { class: 'json', id: 'ai-prompt', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', 'aria-label': 'AIに頼む用の文章' });
 		ta.value = promptText();
@@ -237,14 +239,14 @@
 			status.textContent = '';
 			if (navigator.clipboard && navigator.clipboard.writeText) {
 				navigator.clipboard.writeText(text).then(function () {
-					status.textContent = 'コピーしました（' + text.length + ' 文字）。AIに貼り付けて、「【作りたい動き】」を書き足して送ってください。返ってきたスクリプトを下の欄へ貼り付け、「変換して確かめる」を押します。';
+					status.textContent = 'コピーしました（' + text.length + ' 文字）。AIに貼り付けて、「【作りたい動き】」を書き足して送ってください。返ってきたスクリプトを下の欄へ貼り付け、「' + sCheck + '」を押します。';
 				}, fallback);
 			} else {
 				fallback();
 			}
 		}
 		return h('div', { class: 'sec', id: 'ai-box' }, [
-			h('p', { class: 'hint', text: 'AIでスクリプトを作る手順：①「AIに頼む用の文章をコピー」→ ②ChatGPT・Claude などに貼り付け、「【作りたい動き】」に作りたい動きを書いて送る → ③返ってきたスクリプトを下の欄に貼り付ける → ④「変換して確かめる」で間違いを確かめる。（サーバーではAIは使いません。あなたのAIに頼みます）' }),
+			h('p', { class: 'hint', text: 'AIでスクリプトを作る手順：①「AIに頼む用の文章をコピー」→ ②ChatGPT・Claude などに貼り付け、「【作りたい動き】」に作りたい動きを書いて送る → ③返ってきたスクリプトを下の欄に貼り付ける → ④「' + sCheck + '」で間違いを確かめる。（サーバーではAIは使いません。あなたのAIに頼みます）' }),
 			h('div', { class: 'row', style: 'margin:6px 0' }, [h('button', { type: 'button', class: 'b main', id: 'ai-copy', text: 'AIに頼む用の文章をコピー', onclick: copy })]),
 			status,
 			box
