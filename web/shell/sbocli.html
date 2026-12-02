@@ -38,6 +38,36 @@
 		line-height: 0;
 		max-width: 100%;
 	}
+	/* PC：ゲーム画面の上に出す「移動つまみ」。ここを引っぱると画面ごと動かせる */
+	#sbo-move-bar {
+		display: none;
+	}
+	body:not(.sbo-pad) #sbo-move-bar {
+		display: block;
+		position: absolute;
+		left: 50%;
+		bottom: 100%;
+		transform: translateX(-50%);
+		margin-bottom: 4px;
+		padding: 2px 14px;
+		line-height: 1.4;
+		font-size: 11px;
+		color: #b4bac2;
+		background: rgba(255, 255, 255, 0.08);
+		border-radius: 8px;
+		cursor: move;
+		touch-action: none;
+		user-select: none;
+		opacity: 0.35;
+		transition: opacity 0.15s;
+	}
+	#sbo-screen:hover #sbo-move-bar,
+	#sbo-move-bar:hover {
+		opacity: 1;
+	}
+	#sbo-move-bar.sbo-moved {
+		opacity: 1;
+	}
 	#canvas {
 		display: block;
 		max-width: calc(100vw - 32px);
@@ -2733,6 +2763,7 @@
 </header>
 <div id="sbo-wrap">
 	<div id="sbo-screen">
+		<div id="sbo-move-bar" title="引っぱるとゲーム画面を動かせます（ダブルクリックで元の位置）">⠿ 画面を移動</div>
 		<canvas id="canvas" tabindex="0" width="480" height="480" oncontextmenu="event.preventDefault()"></canvas>
 		<canvas id="sbo-sharp" aria-hidden="true"></canvas>
 		<div id="sbo-overlay" style="position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;"></div>
@@ -4367,6 +4398,58 @@
 		window.addEventListener('resize', fit);
 		/* マップに入って表示された時にも収める */
 		new MutationObserver(fit).observe(document.body, {attributes: true, attributeFilter: ['class']});
+	})();
+
+	/* ---- PC のゲーム画面：上のつまみで移動（ダブルクリックで元の位置へ）----
+	   中央寄せのまま transform でずらすだけなので、マウス座標（getBoundingClientRect）はそのまま合う */
+	(function () {
+		var KEY = 'sbo_screen_offset';
+		var screenEl = document.getElementById('sbo-screen');
+		var bar = document.getElementById('sbo-move-bar');
+		if (!screenEl || !bar) { return; }
+		var ox = 0, oy = 0;
+		function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+		/* 画面の一部（つまみを含む上端）が必ずウィンドウ内に残るよう収める */
+		function apply() {
+			if (document.body.classList.contains('sbo-pad')) {
+				screenEl.style.transform = '';
+				return;
+			}
+			var r = screenEl.getBoundingClientRect();
+			if (r.width === 0) { return; }
+			var bx = r.left - ox, by = r.top - oy;	/* ずらす前の位置 */
+			var keep = 60;
+			ox = clamp(ox, keep - r.width - bx, window.innerWidth - keep - bx);
+			oy = clamp(oy, 24 - by, window.innerHeight - keep - by);
+			screenEl.style.transform = (ox || oy) ? 'translate(' + ox + 'px,' + oy + 'px)' : '';
+			bar.classList.toggle('sbo-moved', !!(ox || oy));
+		}
+		function save() {
+			try { localStorage.setItem(KEY, JSON.stringify({x: ox, y: oy})); } catch (e) { /* 保存できなくても動く */ }
+		}
+		try {
+			var g = JSON.parse(localStorage.getItem(KEY) || 'null');
+			if (g && isFinite(g.x) && isFinite(g.y)) { ox = g.x; oy = g.y; }
+		} catch (e) { /* 読めなければ中央 */ }
+		bar.addEventListener('pointerdown', function (ev) {
+			if (ev.button !== 0) { return; }
+			ev.preventDefault();
+			var sx = ev.clientX, sy = ev.clientY, x0 = ox, y0 = oy;
+			function move(e) { ox = x0 + e.clientX - sx; oy = y0 + e.clientY - sy; apply(); }
+			function up() {
+				window.removeEventListener('pointermove', move);
+				window.removeEventListener('pointerup', up);
+				window.removeEventListener('pointercancel', up);
+				save();
+			}
+			window.addEventListener('pointermove', move);
+			window.addEventListener('pointerup', up);
+			window.addEventListener('pointercancel', up);
+		});
+		bar.addEventListener('dblclick', function () { ox = 0; oy = 0; apply(); save(); });
+		window.addEventListener('resize', apply);
+		new MutationObserver(apply).observe(document.body, {attributes: true, attributeFilter: ['class']});
+		apply();
 	})();
 
 	/* ---- 発言の中の URL ----
