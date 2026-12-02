@@ -747,7 +747,7 @@ server.listen(0, '127.0.0.1', async function () {
 		await pl.evaluate(function () { window.sboSoccerSimUi.play(false); });
 		var dBefore = await pl.evaluate(function (t) { return window.__drawAt(t); }, tBefore);
 		var dAfter = await pl.evaluate(function (t) { return window.__drawAt(t); }, tAfter);
-		var names = dAfter.map(function (d) { return d[0]; });
+		var names = dAfter.map(function (d) { return d[0]; }).filter(function (n) { return n !== 'soccer-sim-balloons.png'; });		/* 吹き出しの絵は網より上（ゲームと同じく選手・網の上に描く） */
 		eq([names[0], names[names.length - 1]], ['soccer-sim-court.png', 'soccer-sim-court-front.png'], '重ね順：背景が最初・ゴールの網（手前）が最後（選手・ボールの上）');
 		eq(names.indexOf('soccer-sim-objs.png') > 0 && names.lastIndexOf('soccer-sim-chars.png') < names.length - 1, true, '得点板・ボール・選手は背景と手前の間');
 		function boards(d) { return d.filter(function (x) { return x[0] === 'soccer-sim-objs.png' && x[2] === 32; }).map(function (x) { return x[1] / 32; }); }
@@ -772,6 +772,56 @@ server.listen(0, '127.0.0.1', async function () {
 		}, [(iMove - 1) * recL.fm, (iMove + 1) * recL.fm]);
 		eq(bpos.length, 2, 'ボールの絵を 2 回描いた');
 		eq(bpos[0].join() !== bpos[1].join(), true, 'ボールが動くと絵の位置も動く: ' + JSON.stringify(bpos));
+		/* 吹き出し：笛・喜び・悲しみは、ゲームの吹き出しの絵（soccer-sim-balloons.png）を選手の頭の上に描く（番号 19＝絵 47・25＝絵 24・26＝絵 25。絵は 32×32 ドット・8 コマ幅）。出す時間は「待ち×100ms」の合計 */
+		var balloonAt = function (t) {
+			return pl.evaluate(function (tt) {
+				var out = [], orig = CanvasRenderingContext2D.prototype.drawImage;
+				CanvasRenderingContext2D.prototype.drawImage = function (img) {
+					if (img && img.src && /balloons/.test(img.src) && this.canvas.id === 'court') { out.push(Array.prototype.slice.call(arguments, 1)); }
+					return orig.apply(this, arguments);
+				};
+				window.sboSoccerSimUi.seekTo(tt);
+				CanvasRenderingContext2D.prototype.drawImage = orig;
+				return { out: out, cs: window.sboSoccerSimUi.state.cs };
+			}, t);
+		};
+		var evL = await pl.evaluate(function () { return window.sboSoccerSimUi.state.allEvents; });
+		var evW = evL.filter(function (e) { return e.kind === 'whistle'; })[0], evC = evL.filter(function (e) { return e.kind === 'cheer'; })[0], evS = evL.filter(function (e) { return e.kind === 'sad'; })[0], evD = evL.filter(function (e) { return e.kind === 'dots'; })[0];
+		var bW = await balloonAt(evW.t + 200);
+		eq(bW.out.length >= 1 && bW.out[0].slice(0, 4).join() === [7 * 32, 5 * 32, 32, 32].join() && bW.out[0][6] === bW.cs, true, '笛は絵 47（番号 19）を選手の大きさで描く: ' + JSON.stringify(bW.out));
+		eq((await balloonAt(evW.t + 1400)).out.length >= 1, true, '笛の吹き出しは 1.5 秒（待ち 15×100ms）出る');
+		eq((await balloonAt(evW.t + 1600)).out.some(function (a) { return a[0] === 7 * 32 && a[1] === 5 * 32; }), false, '1.5 秒を過ぎると笛の吹き出しは消える');
+		var bC = await balloonAt(evC.t + 200);
+		eq(bC.out.some(function (a) { return a[0] === 0 && a[1] === 3 * 32; }) && bC.out.some(function (a) { return a[0] === 32 && a[1] === 3 * 32; }), true, '喜び（25＝絵 24）と悲しみ（26＝絵 25）の吹き出し: ' + JSON.stringify(bC.out));
+		eq((await balloonAt(evD.t + 1500)).out.some(function (a) { return a[0] === 6 * 32 && a[1] === 0; }), true, '「...」（75）は 3 コマ（絵 5・6・7）が 1 秒ずつ変わる（1.5 秒目は 2 コマ目＝絵 6）');
+		/* 位置：選手のマスの上端から 1.25 マス上 */
+		var posW = await pl.evaluate(function (t) {
+			var u = window.sboSoccerSimUi, S = u.state, out = [], orig = CanvasRenderingContext2D.prototype.drawImage;
+			CanvasRenderingContext2D.prototype.drawImage = function (img) {
+				var a = Array.prototype.slice.call(arguments, 1);
+				if (img && img.src && /chars/.test(img.src) && this.canvas.id === 'court') { out.push(['c', a[4], a[5]]); }
+				if (img && img.src && /balloons/.test(img.src) && this.canvas.id === 'court') { out.push(['b', a[4], a[5]]); }
+				return orig.apply(this, arguments);
+			};
+			u.seekTo(t);
+			CanvasRenderingContext2D.prototype.drawImage = orig;
+			return { out: out, cs: S.cs };
+		}, evW.t + 200);
+		var wb = posW.out.filter(function (x) { return x[0] === 'b'; })[0];
+		eq(posW.out.some(function (x) { return x[0] === 'c' && Math.abs(x[1] - wb[1]) < 1 && Math.abs((x[2] - wb[2]) - 1.25 * posW.cs) < 1; }), true, '吹き出しは選手の真上（駒の上端から 1.25 マス上）: ' + JSON.stringify(posW));
+		/* 絵・番号が使えない時は、今までの白い箱に文字へ戻る */
+		var fb = await pl.evaluate(function (t) {
+			var u = window.sboSoccerSimUi, saved = window.SBO_SOCCER_BALLOONS, rects = 0, orig = CanvasRenderingContext2D.prototype.rect, nb = 0, od = CanvasRenderingContext2D.prototype.drawImage;
+			window.SBO_SOCCER_BALLOONS = { cell: 32, cols: 8, frames: {} };
+			CanvasRenderingContext2D.prototype.rect = function () { rects++; return orig.apply(this, arguments); };
+			CanvasRenderingContext2D.prototype.drawImage = function (img) { if (img && img.src && /balloons/.test(img.src)) { nb++; } return od.apply(this, arguments); };
+			u.seekTo(t);
+			CanvasRenderingContext2D.prototype.rect = orig;
+			CanvasRenderingContext2D.prototype.drawImage = od;
+			window.SBO_SOCCER_BALLOONS = saved;
+			return { rects: rects, nb: nb };
+		}, evW.t + 200);
+		eq([fb.rects >= 1, fb.nb], [true, 0], '吹き出しの表が無い番号は、白い箱の吹き出しに戻る');
 		await pl.evaluate(function (t) { window.sboSoccerSimUi.seekTo(t); document.getElementById('replay').scrollIntoView(); }, tBefore);
 		await shot(pl, '12-pc-lab-before-goal', strLabShotDir);
 		await pl.evaluate(function (t) { window.sboSoccerSimUi.seekTo(t); }, tAfter);

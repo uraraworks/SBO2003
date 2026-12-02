@@ -19,6 +19,7 @@
 	・試し場の並び：①作戦を用意する（#lab-mine。かんたんスタート・編集欄・書き間違いチェック・リファレンス・AI）→ ②試合で試す（対戦相手・［試合を始める］・
 	  くわしい設定）→ ③結果を見る（#lab-result。点数→再生→主な数字→折りたたみ）→ ④次にやること（#lab-next）。
 	  アカウント版と共有する部品（#replay・#replay-more・#seed・#kind-1・#msg）は、試し場のモードのときだけ soccer-sim.js が置き場所を移す（DOM の id は変えない）
+	・再生の吹き出しの絵は soccer-sim-balloons.png・soccer-sim-balloons.js（tools/soccer/make-soccer-balloons.py が作る）。
 	・再生の絵は soccer-sim-court.png（サッカー場）・soccer-sim-chars.png（選手の駒）。tools/soccer/make-soccer-court.py が作る
 -->
 <style>
@@ -1092,6 +1093,7 @@
 		<p id="lab-next-status" class="hint" role="status"></p>
 	</section>
 </main>
+<script src="soccer-sim-balloons.js"></script>
 <script src="soccer-sheet-ref-data.js"></script>
 <script src="soccer-sheet-ref.js"></script>
 <script src="soccer-sim.js"></script>
