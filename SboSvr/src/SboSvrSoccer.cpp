@@ -335,6 +335,7 @@ struct Match {
 	DWORD		dwBallMoveTime;									/* ボールが最後に動いた時刻 */
 	bool		bNotice1, bNotice2;								/* 残り時間の案内を済ませた */
 	bool		abTapDone[2][SOCCER_TEAM_MAX];
+	DWORD		adwPushAt[2][SOCCER_TEAM_MAX];					/* 押す反応の遅れ（pushReactMs）：押せる状態になって、この時刻（g_dwTime）になったら押す。0=まだ押せる状態になっていない */
 	int			nStall;											/* 仕切り直した回数 */
 	int			nWinner;										/* 終了時の勝ち（-1=引き分け） */
 	int			nWinScore;										/* この試合の先取点（試合開始時の設定。途中で設定を変えても変わらない） */
@@ -422,6 +423,7 @@ struct Match {
 				adwTblID[i][j] = (DWORD)-1;
 				anLineX[i][j] = anLineY[i][j] = 0;
 				abTapDone[i][j] = false;
+				adwPushAt[i][j] = 0;
 				abHelper[i][j] = false;
 				abGreetPending[i][j] = false;
 				adwGreetAt[i][j] = 0;
@@ -1769,6 +1771,35 @@ int SoccerMatchStartPractice(const SoccerTeam &Team0, const SoccerTeam &Team1)
 /* プレイ中の判断															 */
 /* ========================================================================= */
 
+/* 選手 NPC の押しの反応の遅れ（設定の rules.pushReactMs）。押せる状態（ボールの 300ms の制限が切れていて、選手の歩きの間隔も来ている）に
+   なった最初の見回りで「押す時刻」を決め、その時刻になるまで押さない。押せる状態が途切れたら（ボールが動いた・別の行動になった）数え直す。
+   遅れは pushReactMs の ±30% の幅でばらける（乱数は genrand。試せるページでは試合の seed の列なので、同じ seed なら同じ結果）。
+   これがないと NPC は押せる状態の約 10ms 後に必ず押し直すので、通信の遅れのある人間は割り込めない。
+   戻り値：今、押してよいなら TRUE */
+static BOOL PushReactReady(int nTeam, int nIndex, PCHARINFO pBall, BOOL bDue)
+{
+	DWORD dwBase = SoccerConfigTune (SOCCERTUNE_PUSH_REACT_MS);
+	DWORD &dwAt = g_Match.adwPushAt[nTeam][nIndex];
+	DWORD dwSpan, dwDelay;
+
+	if (!bDue || ((DWORD)(g_dwTime - pBall->dwLastDotMove) < 300)) {
+		dwAt = 0;													/* まだ押せる状態ではない（押せるようになった時から数える） */
+		return FALSE;
+	}
+	if (dwBase == 0) {
+		return TRUE;												/* 遅れなし（今までと同じ） */
+	}
+	if (dwAt == 0) {
+		dwSpan = dwBase * 30 / 100;
+		dwDelay = dwBase - dwSpan + (DWORD)((unsigned long)genrand () % (dwSpan * 2 + 1));
+		dwAt = g_dwTime + dwDelay;
+		if (dwAt == 0) {
+			dwAt = 1;
+		}
+	}
+	return ((int)(g_dwTime - dwAt) >= 0) ? TRUE : FALSE;
+}
+
 /* チーム 1 つの判断と実行（今回の 1 行動を各選手へ） */
 static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 {
@@ -1860,6 +1891,9 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 		if (aMove[i].nAct != SACT_TAP) {
 			g_Match.abTapDone[nTeam][nIndex] = false;
 		}
+		if (aMove[i].nKind != SMOVE_PUSH) {
+			g_Match.adwPushAt[nTeam][nIndex] = 0;					/* 押す行動でなくなったら、反応の遅れは数え直し */
+		}
 		switch (aMove[i].nKind) {
 		case SMOVE_TURN:
 			TurnChar (pChar, aMove[i].nDir);						/* 向きを変えるだけなら時間はかからない（次の見回りですぐ歩く） */
@@ -1870,7 +1904,8 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 			}
 			break;
 		case SMOVE_PUSH:
-			if (bDue && CharPushByChar (pChar, pBall)) {
+			if (PushReactReady (nTeam, nIndex, pBall, bDue) && CharPushByChar (pChar, pBall)) {
+				g_Match.adwPushAt[nTeam][nIndex] = 0;
 				g_Match.anPushCount[nTeam] ++;
 				g_Match.nPusher = nTeam;
 				g_Match.dwPusherTime = dwNow;
@@ -1907,6 +1942,7 @@ static void BeginLineup(PCHARINFO pBall, DWORD dwNow)
 				PlaceChar (pChar, g_Match.anLineX[t][i], g_Match.anLineY[t][i]);
 			}
 			g_Match.abTapDone[t][i] = false;
+			g_Match.adwPushAt[t][i] = 0;
 		}
 	}
 	SoccerResetBall (pBall, FALSE);
@@ -1999,6 +2035,7 @@ static void BeginReturn(PCHARINFO pBall, DWORD dwNow)
 	for (t = 0; t < 2; t ++) {
 		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
 			g_Match.abTapDone[t][i] = false;
+			g_Match.adwPushAt[t][i] = 0;
 		}
 	}
 	g_Match.nRetTeam = g_Match.nRetIdx = -1;

@@ -1982,7 +1982,7 @@ typedef SUBGAME_JANJANINFO SUBGAME_JANJANINFOSAVE, *PSUBGAME_JANJANINFOSAVE;
 #define SOCCERCFG_TEAMS_JSON		(1024)							/* チームの JSON（終端含む） */
 #define SOCCERCFG_TACTICS_JSON		(65536)							/* 作戦の表の JSON（終端含む） */
 #define SOCCERCFG_TEXTS_JSON		(4096)							/* 受付・選手の台詞（texts の JSON オブジェクト。既定から変えた項目だけ。終端含む） */
-#define SOCCERCFG_TUNE_MAX			(25)								/* 調整値（rules の judgeMs・stalemateSec など。SboSvrSoccerConfig.h の SOCCERTUNE_*）の枠の数。今は 25 個すべて使っている（増やすとメモリ上の形が変わる。保存は JSON なので保存データには影響しない） */
+#define SOCCERCFG_TUNE_MAX			(26)								/* 調整値（rules の judgeMs・stalemateSec など。SboSvrSoccerConfig.h の SOCCERTUNE_*）の枠の数。今は 26 個すべて使っている（増やすとメモリ上の形が変わる。保存は JSON なので保存データには影響しない） */
 typedef struct _SUBGAME_SOCCERINFO {
 	DWORD		dwMapID;										/* コートのマップ（map の dwID） */
 	WORD		wX1, wY1, wX2, wY2;								/* 床の範囲（両端を含む） */

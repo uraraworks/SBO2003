@@ -57,7 +57,8 @@ enum {
 	SOCCERTUNE_SCOREBOARD_MAX_SEC,								/* scoreboardMaxSec：歩いて書き換える動きの上限の秒数（超えたら従来の自動書き換えに退避。0=最初から自動。既定 30） */
 	SOCCERTUNE_STEP_MS,											/* stepMs：選手の 1 歩の間隔（ミリ秒。選手ごとに前の 1 歩から数える。クライアントが 1 マスを歩ききる約 280ms に合わせる。既定 280） */
 	SOCCERTUNE_END_RETURN_BALL,									/* endReturnBall：試合が終わったあと、ボールが中央になければ、選手が押して中央へ戻してから退場するか（0=従来どおり退場の始まりでワープ・1=押し戻す。既定 1。上限は ballReturnSec） */
-	SOCCERTUNE_SIM_MAX_SEC,										/* simMaxSec：試せるページ（シミュレーション）で進める試合時間の上限の秒数（試合時間がこれより長くても、この秒数で打ち切る。既定 600。調整値の枠 SOCCERCFG_TUNE_MAX の最後の 1 つ） */
+	SOCCERTUNE_SIM_MAX_SEC,										/* simMaxSec：試せるページ（シミュレーション）で進める試合時間の上限の秒数（試合時間がこれより長くても、この秒数で打ち切る。既定 600） */
+	SOCCERTUNE_PUSH_REACT_MS,									/* pushReactMs：選手 NPC がボールを押せる状態（ボールの 300ms の制限が切れた・歩きの間隔が来た）になってから、実際に押すまでの反応の遅れ（ミリ秒。選手ごと・押すたびに ±30% ばらける。0=遅れなし。既定 250。調整値の枠 SOCCERCFG_TUNE_MAX の最後の 1 つ） */
 	SOCCERTUNE_MAX
 };
 extern DWORD SoccerConfigTune(int nIndex);																			/* 調整値の今の値（範囲外の番号は 0） */
