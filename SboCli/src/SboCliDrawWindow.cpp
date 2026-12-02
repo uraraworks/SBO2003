@@ -4787,6 +4787,19 @@ static LPCSTR GetEquTypeLabel(BYTE byEquType)
 	return "効果：";
 }
 
+/* 回復量の説明を作る（固定幅は「30〜50」、割合は「最大HPの30%」） */
+static void MakeHealText(char *pszDst, size_t nSize, const char *pszName, BYTE byRate, WORD wMin, WORD wMax)
+{
+	if (byRate) {
+		snprintf (pszDst, nSize, "最大%sの%d%%", pszName, (int)wMin);
+	} else if (wMax <= wMin) {
+		snprintf (pszDst, nSize, "%d", (int)wMin);
+	} else {
+		snprintf (pszDst, nSize, "%d〜%d", (int)wMin, (int)wMax);
+	}
+}
+
+
 /* ========================================================================= */
 /* 関数名：DrawWindowITEMINFO												 */
 /* 内容：ウィンドウの描画(アイテム情報)										 */
@@ -5170,6 +5183,33 @@ void DrawWindowITEMINFO(PWNDINFO pWnd)
 			strcpy (szTmp, (pItem->bySexDistinction == SEXDISTINCTION_FEMALE) ? "女性のみ" : "男性のみ");
 			TextOut2 (hDC, 16 + ITEMINFO_LINE * 3, 16 + ITEMINFO_LINE * 4, szTmp,
 				bOk ? RGB (150, 255, 200) : RGB (255, 130, 130));
+		}
+	}
+
+	/* 回復の道具：回復量（HP・Mana。固定幅か最大値に対する割合） */
+	if (!bForge && pItem->pData) {
+		char szHeal[64];
+		int nRow = 2;
+
+		if (pItem->byType == ITEMTYPE_HPUP) {
+			PITEMINFO_HPUP pInfo = (PITEMINFO_HPUP)pItem->pData;
+			MakeHealText (szHeal, sizeof (szHeal), "HP", pInfo->byRate, pInfo->wMin, pInfo->wMax);
+			TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * nRow, "HP回復：", RGB (200, 200, 200));
+			TextOut2 (hDC, 16 + ITEMINFO_LINE * 4, 16 + ITEMINFO_LINE * nRow, szHeal, RGB (150, 255, 200));
+		} else if (pItem->byType == ITEMTYPE_MANAUP) {
+			PITEMINFO_MANAUP pInfo = (PITEMINFO_MANAUP)pItem->pData;
+			MakeHealText (szHeal, sizeof (szHeal), "Mana", pInfo->byRate, pInfo->wMin, pInfo->wMax);
+			TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * nRow, "Mana回復：", RGB (200, 200, 200));
+			TextOut2 (hDC, 16 + ITEMINFO_LINE * 5, 16 + ITEMINFO_LINE * nRow, szHeal, RGB (150, 255, 200));
+		} else if (pItem->byType == ITEMTYPE_HPMANAUP) {
+			PITEMINFO_HPMANAUP pInfo = (PITEMINFO_HPMANAUP)pItem->pData;
+			MakeHealText (szHeal, sizeof (szHeal), "HP", pInfo->byRateHP, pInfo->wMinHP, pInfo->wMaxHP);
+			TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * nRow, "HP回復：", RGB (200, 200, 200));
+			TextOut2 (hDC, 16 + ITEMINFO_LINE * 4, 16 + ITEMINFO_LINE * nRow, szHeal, RGB (150, 255, 200));
+			nRow ++;
+			MakeHealText (szHeal, sizeof (szHeal), "Mana", pInfo->byRateMana, pInfo->wMinMana, pInfo->wMaxMana);
+			TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * nRow, "Mana回復：", RGB (200, 200, 200));
+			TextOut2 (hDC, 16 + ITEMINFO_LINE * 5, 16 + ITEMINFO_LINE * nRow, szHeal, RGB (150, 255, 200));
 		}
 	}
 

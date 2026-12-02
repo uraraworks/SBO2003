@@ -646,6 +646,9 @@ static void SimNote(const char *pszKind, int nTeam, int nIdx, const char *pszTex
 	g_pSim->aEvent.push_back (E);
 }
 
+/* 受付キャラ（定義は後ろ）。SayKind より前から呼ぶので前方宣言 */
+static PCHARINFO GetReception(void);
+
 /* 全員へのお知らせ。試せるページの最中は誰にも送らず、種類（goal・finish・restart・forced・msg）つきで記録だけする */
 static void SayKind(const char *pszKind, int nTeam, const char *pszText)
 {
@@ -656,7 +659,34 @@ static void SayKind(const char *pszKind, int nTeam, const char *pszText)
 		return;
 	}
 	snprintf (szTmp, sizeof (szTmp), "SYSTEM:%s", pszText);
-	SendCmdSYSMSG (URARASOCK_SENDALL, szTmp);
+	/* 試合のお知らせは受付の見える範囲（画面内）の人だけへ（ほかのコートや別マップのログを流さない）。
+	   受付がいない時だけ、コートのマップにいる人全員へ */
+	PMAPINFO pMap = GetCourtMap ();
+	PCHARINFO pRecv = GetReception ();
+	int i;
+
+	if (pMap == NULL) {
+		return;
+	}
+	for (i = 0; i < (int)pMap->dwCountTblNoPC; i ++) {
+		PCHARINFO pDst;
+
+		if (pMap->paTblNoPC[i] == (DWORD)-1) {
+			break;
+		}
+		pDst = g_aCharInfo[pMap->paTblNoPC[i]];
+		if ((pDst == NULL) || (pDst->pID == 0) || (pDst->byGameState < GAMESTATE_MOVE)) {
+			continue;
+		}
+		if (pRecv && pRecv->dwMapID == pMap->dwID) {
+			if ((pDst->dwSpaceID != pRecv->dwSpaceID) ||
+				(abs ((int)pDst->dwX - (int)pRecv->dwX) > DRAW_PARTS_X + 3) ||
+				(abs ((int)pDst->dwY - (int)pRecv->dwY) > DRAW_PARTS_Y + 3)) {
+				continue;
+			}
+		}
+		SendCmdSYSMSG (pDst->pID, szTmp);
+	}
 }
 
 static void Say(const char *pszText)
