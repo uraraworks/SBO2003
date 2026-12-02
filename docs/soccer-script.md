@@ -490,7 +490,7 @@ curl -s -X POST $LAB/run -H 'Content-Type: application/json' \
 | ボールが壁際 | `ballWall` | | ちょん押し | `tap` |
 | ボールが中央 | `ballCenter` | | 先回り | `receive` |
 | 押したのは味方 | `pusherOwn` | | 押し替える | `switchPush` |
-| 押したのは敵 | `pusherEnemy` | | 戻り球を待つ | `waitReturn` |
+| 押したのは敵（練習試合では人間の押しも） | `pusherEnemy` | | 戻り球を待つ | `waitReturn` |
 | 押した者なし | `pusherNone` | | 持ち場に残る | `hold` |
 | ボールに一番近いのは | `nearest` | | 折り返しを切る | `cutBack` |
 | 残り ○秒以下 | `remainLe` | | 横へ逃がす | `sidePush` |

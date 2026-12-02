@@ -114,7 +114,7 @@ const TextDef s_aTextDef[] = {
 	/* 受付に話しかけた時の、試合の状態に応じた案内 */
 	{"talkReset",		"試合を片付けました。もう一度話しかけると、新しい試合を始められます。", SOCCERCFG_TEXT_SENT_MAX, false},
 	{"talkBusyCourt",	"いまは試合中です。コートの人が「{cmdEnd}」と話すと中断できます。",	SOCCERCFG_TEXT_SENT_MAX, false},
-	{"talkBusyWait",	"いまは試合中です。終わるまで待ってください。",				SOCCERCFG_TEXT_SENT_MAX, false},
+	{"talkBusyWait",	"いまは試合中です。止めたい時は、近くで「{cmdEnd}」と話してください。",				SOCCERCFG_TEXT_SENT_MAX, false},
 	{"talkCourtHuman",	"コートに人がいるので始められません。コートから出てください。", SOCCERCFG_TEXT_SENT_MAX, false},
 	{"talkNoSpace",		"選手の入り口がふさがっているので始められません。",			SOCCERCFG_TEXT_SENT_MAX, false},
 	{"greetPlayer",		"よろしくお願いします",									SOCCERCFG_TEXT_SENT_MAX, false},

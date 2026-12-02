@@ -454,7 +454,7 @@ soccerhear menu quit=1 late=0 nothing-sent=1 idle=1
 soccerhear menu far-answer handled=1 idle=1
 soccerhear menu timeout handled=1 idle=1
 soccerhear menu start handled=1 state=1 reply=1 end2=1
-soccerhear menu busy-talk idle=1 reply=1 no-menu=1
+soccerhear menu busy-talk idle=0 reply=1 no-menu=1
 soccerhear menu custom [どうする？@m開始
 登録
 説明
@@ -481,6 +481,8 @@ practice leave r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あ�
 practice leave play-ticks=17 grace-state=3 back-state=3 finish-ticks=21 finish=1 forced=4 idle=1 players=0 score=3
 practice full r=0 practice=1 humans=1/0 npc=2/3 helpers=2/0 state=1 names=あかA（助）,あかB（助）,あおA,あおB,あおC
 practice full state=7 forced=0 out=0 played=1 acts=1
+practice pusher r=0 practice=1 humans=1/1 npc=2/2 helpers=2/2 state=1 names=あかA（助）,あかB（助）,あおA（助）,あおB（助）
+practice human push right=1 pusher=1 late=1 pusher=1 out pusher=1 left=1 pusher=0 enemy-of-right=1 enemy-of-left=1 npc-notify pusher=0
 practice reception start heard=1 practice=1 state=1 humans=1/0 reply=練習試合を始めます。あか（人1・NPC2）対 あお（人0・NPC3）。人が足りない側は、名前に（助）が付いた味方NPCが入ります。
 practice reception tactics=2/1 reply=あおの作戦を押し継ぎ型に変えました。
 practice reception talk practice=1 has-reply=1
@@ -649,7 +651,7 @@ real safety reset early-reset=1 in-court-refused=1 can=1 forced=3 clean=1
 real safety reset restart=0
 real safety end npc-only after=5s resetAfterSec=180 heard=1 can=1 idle=1 forced=3 reply=[試合を中断しました。] clean=1
 real safety end npc-only reset-word heard=1 idle=1 clean=1
-real safety end npc-only talk idle=1 clean=1 msg=1
+real safety end npc-only talk idle=0 clean=1 msg=1
 real safety end human-in-court outside early heard=1 run=1[いまは中断できません。試合に出ている人（コートにいる人）が「終了」と話すと中断できます。] after200s run=1 late heard=1 run=1 can=0 talk run=1
 real safety end human-in-court inside heard=1 idle=1 forced=3 reply=[試合を中断しました。] clean=1
 real safety end human-left heard-before=1 run=1 heard-after=1 idle=1 clean=1
