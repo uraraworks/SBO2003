@@ -223,6 +223,10 @@ EM_JS(int, W32JsRefreshPending, (void), {
 	if (Module['w32Refresh'] || !Module['w32LastFull'] || now - Module['w32LastFull'] > 3000) {
 		Module['w32Refresh'] = false;
 		Module['w32LastFull'] = now;
+		/* 小窓（吹き出しウィンドウなど）の canvas も描き直す */
+		if (Module['w32PopRepaint']) {
+			Module['w32PopRepaint']();
+		}
 		return 1;
 	}
 	return 0;
