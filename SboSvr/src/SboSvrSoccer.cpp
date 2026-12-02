@@ -656,11 +656,34 @@ static void SayKind(const char *pszKind, int nTeam, const char *pszText)
 		return;
 	}
 	snprintf (szTmp, sizeof (szTmp), "SYSTEM:%s", pszText);
-	/* 試合のお知らせはコートのマップにいる人だけへ（ほかのマップのログを流さない） */
-	if (GetCourtMap () == NULL) {
+	/* 試合のお知らせは受付の見える範囲（画面内）の人だけへ（ほかのコートや別マップのログを流さない）。
+	   受付がいない時だけ、コートのマップにいる人全員へ */
+	PMAPINFO pMap = GetCourtMap ();
+	PCHARINFO pRecv = GetReception ();
+	int i;
+
+	if (pMap == NULL) {
 		return;
 	}
-	SendCmdSYSMSGMAP (Court ().dwMapID, szTmp);
+	for (i = 0; i < (int)pMap->dwCountTblNoPC; i ++) {
+		PCHARINFO pDst;
+
+		if (pMap->paTblNoPC[i] == (DWORD)-1) {
+			break;
+		}
+		pDst = g_aCharInfo[pMap->paTblNoPC[i]];
+		if ((pDst == NULL) || (pDst->pID == 0) || (pDst->byGameState < GAMESTATE_MOVE)) {
+			continue;
+		}
+		if (pRecv && pRecv->dwMapID == pMap->dwID) {
+			if ((pDst->dwSpaceID != pRecv->dwSpaceID) ||
+				(abs ((int)pDst->dwX - (int)pRecv->dwX) > DRAW_PARTS_X + 3) ||
+				(abs ((int)pDst->dwY - (int)pRecv->dwY) > DRAW_PARTS_Y + 3)) {
+				continue;
+			}
+		}
+		SendCmdSYSMSG (pDst->pID, szTmp);
+	}
 }
 
 static void Say(const char *pszText)
