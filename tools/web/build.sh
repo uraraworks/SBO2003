@@ -224,6 +224,8 @@ cp "$ROOT/web/account/admin.html" \
 	"$ROOT/web/account/soccer-sim.js" \
 	"$ROOT/web/account/soccer-sim-court.png" \
 	"$ROOT/web/account/soccer-sim-chars.png" \
+	"$ROOT/web/account/soccer-sim-court-front.png" \
+	"$ROOT/web/account/soccer-sim-objs.png" \
 	"$ROOT/web/account/recover-admin.html" \
 	"$DIST/"
 # ドット絵工房のページ（kobo.html・kobo.js・kobo-draw.html・kobo-draw.js ほか kobo*）

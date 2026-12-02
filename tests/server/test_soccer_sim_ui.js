@@ -212,13 +212,13 @@ server.listen(0, '127.0.0.1', async function () {
 			var c = document.getElementById('court'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, n = 0, red = 0, blue = 0, i;
 			for (i = 0; i < d.length; i += 4) {
 				if (d[i + 3] > 0) { n++; }
-				if (d[i] > 200 && d[i + 1] < 110 && d[i + 2] < 110) { red++; }
-				if (d[i + 2] > 230 && d[i] < 100) { blue++; }
+				if (d[i + 1] > 120 && d[i] < 100 && d[i + 2] < 100) { red++; }		/* コートの緑の床 */
+				if (d[i] > 230 && d[i + 1] > 230 && d[i + 2] > 230) { blue++; }		/* ラインの白 */
 			}
 			return { w: c.width, h: c.height, n: n, red: red, blue: blue };
 		});
 		eq(px.n, px.w * px.h, 'Canvas の全体が塗られている');
-		eq(px.red > 50 && px.blue > 50, true, 'あか・あおの選手の色が出ている');
+		eq(px.red > 5000 && px.blue > 200, true, '実際のサッカー場の絵（緑の床・白いライン）が出ている');
 		/* 再生が進む */
 		await sleep(700);
 		var s1 = await ui(page);
@@ -673,6 +673,52 @@ server.listen(0, '127.0.0.1', async function () {
 		await shot(pl, '03-pc-lab-summary', strLabShotDir);
 		await pl.evaluate(function () { document.getElementById('replay').scrollIntoView(); });
 		await shot(pl, '04-pc-lab-replay', strLabShotDir);
+		/* 再生の絵の重ね順と部品：背景 ＜ 得点板・ボール・選手 ＜ 手前（ゴールの網）。得点板はキャラ画像でゴールの前後に番号が変わり、ボールは動く */
+		await pl.evaluate(function () {
+			window.__draws = [];
+			var orig = CanvasRenderingContext2D.prototype.drawImage;
+			CanvasRenderingContext2D.prototype.drawImage = function (img) {
+				var a = Array.prototype.slice.call(arguments);
+				if (img && img.src && this.canvas && this.canvas.id === 'court') { window.__draws.push([img.src.split('/').pop(), a[1], a[2]]); }
+				return orig.apply(this, arguments);
+			};
+			window.__drawAt = function (t) { window.__draws = []; window.sboSoccerUi = window.sboSoccerSimUi; window.sboSoccerSimUi.seekTo(t); return window.__draws; };
+		});
+		var recL = await pl.evaluate(function () { var r = window.sboSoccerSimUi.state.rec; return { frames: r.frames, fm: r.frameMs }; });
+		var iGoal = recL.frames.findIndex(function (fr) { return fr[3] !== recL.frames[0][3] || fr[4] !== recL.frames[0][4]; });
+		var tBefore = (iGoal - 2) * recL.fm, tAfter = (iGoal + 1) * recL.fm;
+		await pl.evaluate(function () { window.sboSoccerSimUi.play(false); });
+		var dBefore = await pl.evaluate(function (t) { return window.__drawAt(t); }, tBefore);
+		var dAfter = await pl.evaluate(function (t) { return window.__drawAt(t); }, tAfter);
+		var names = dAfter.map(function (d) { return d[0]; });
+		eq([names[0], names[names.length - 1]], ['soccer-sim-court.png', 'soccer-sim-court-front.png'], '重ね順：背景が最初・ゴールの網（手前）が最後（選手・ボールの上）');
+		eq(names.indexOf('soccer-sim-objs.png') > 0 && names.lastIndexOf('soccer-sim-chars.png') < names.length - 1, true, '得点板・ボール・選手は背景と手前の間');
+		function boards(d) { return d.filter(function (x) { return x[0] === 'soccer-sim-objs.png' && x[2] === 32; }).map(function (x) { return x[1] / 32; }); }
+		var fB = recL.frames[Math.floor(tBefore / recL.fm)], fA = recL.frames[Math.floor(tAfter / recL.fm)];
+		eq(boards(dBefore), [fB[3], fB[4]], 'ゴール前の得点板はキャラ画像の番号のコマ');
+		eq(boards(dAfter), [fA[3], fA[4]], 'ゴールのあとは得点板の番号が変わる');
+		eq(boards(dBefore).join() !== boards(dAfter).join(), true, 'ゴールの前後で得点板が変わる');
+		eq(dAfter.filter(function (x) { return x[0] === 'soccer-sim-objs.png' && x[2] === 0; }).length, 1, 'ボールもキャラ画像');
+		/* ボールが動く：ボールの位置が変わる 2 つの時刻で、ボールの絵を描く位置が変わる */
+		var iMove = recL.frames.findIndex(function (fr, i) { return i > 0 && (fr[5] !== recL.frames[i - 1][5] || fr[6] !== recL.frames[i - 1][6]); });
+		var bpos = await pl.evaluate(function (a) {
+			var out = [];
+			var orig = CanvasRenderingContext2D.prototype.drawImage;
+			CanvasRenderingContext2D.prototype.drawImage = function (img) {
+				if (img && img.src && /objs/.test(img.src) && arguments[2] === 0 && this.canvas.id === 'court') { out.push([arguments[5], arguments[6]]); }
+				return orig.apply(this, arguments);
+			};
+			window.sboSoccerSimUi.seekTo(a[0]);
+			window.sboSoccerSimUi.seekTo(a[1]);
+			CanvasRenderingContext2D.prototype.drawImage = orig;
+			return out;
+		}, [(iMove - 1) * recL.fm, (iMove + 1) * recL.fm]);
+		eq(bpos.length, 2, 'ボールの絵を 2 回描いた');
+		eq(bpos[0].join() !== bpos[1].join(), true, 'ボールが動くと絵の位置も動く: ' + JSON.stringify(bpos));
+		await pl.evaluate(function (t) { window.sboSoccerSimUi.seekTo(t); document.getElementById('replay').scrollIntoView(); }, tBefore);
+		await shot(pl, '12-pc-lab-before-goal', strLabShotDir);
+		await pl.evaluate(function (t) { window.sboSoccerSimUi.seekTo(t); }, tAfter);
+		await shot(pl, '13-pc-lab-after-goal', strLabShotDir);
 		/* 左右を入れ替える（自分の側＝右）→ 右に自分のスクリプトが渡る */
 		await pl.selectOption('#lab-side', 'right');
 		await pl.click('#start');

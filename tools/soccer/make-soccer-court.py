@@ -11,6 +11,11 @@
 # 出力（web/account/ に置く。soccer-sim.js が読む）:
 #   soccer-sim-court.png   コート周辺（床 x32〜42・y63〜67 と、外周の壁 x31/x43・y62/y68）を 1 マス 32 ドット（元の画像の 2 倍）で描いた絵（13×7 マス）。
 #                          ゴール・得点板の置き場・入口はマップのまま（得点の数字・選手・ボールは再生側が重ねて描く）
+#   soccer-sim-court-front.png  ゴールの網（手前の層）だけを描いた透過の絵（上と同じ大きさ）。本物のゲームでは「隠れる系」の当たり判定のパーツ
+#                          （3・4・8・9・18）の本体の絵がキャラより手前に描かれる（背景画像には描かない）ので、再生ではボール・選手の上に重ねる
+#   soccer-sim-objs.png    ボールと得点板の絵（キャラ画像 22・24 = char02.png の 7・9 段目。1 コマ 32×32 ドット）。上の段がボール 8 コマ（NPCTYPE_BLOCK2。
+#                          コマは byEfect）、下の段が得点板 0〜7（NPCTYPE_SCORE。表示の番号 byEfect＝得点。サッカーでは 0〜5 を使う）。
+#                          マップ007のボールは npcId 442（(37,65)・キャラ画像 22）、得点板は npcId 340・341（(35,62)・(39,62)・キャラ画像 24）
 #   soccer-sim-chars.png   選手の駒。上の段が赤チーム（キャラ画像 69）・下の段が青チーム（キャラ画像 68）。
 #                          1 段は 向き 4（0=上 1=下 2=左 3=右）× 歩きのコマ 2 を 1 コマ 32×32 ドットで並べたもの（横 8 コマ×縦 2 段）。黒は透明
 #
@@ -35,6 +40,7 @@ T = 16
 MAP_ID = 7
 X0, Y0, X1, Y1 = 31, 62, 43, 68			# 描く範囲（マス。両端を含む）
 CHAR_RED, CHAR_BLUE = 69, 68			# 赤チーム・青チームのキャラ画像
+CHAR_BALL, CHAR_BOARD = 22, 24			# ボール・得点板のキャラ画像
 HIDE_MAIN = (3, 4, 8, 9, 18)
 
 # マップ007の x31〜43・y62〜68 のパーツ番号（上の行が y62）
@@ -140,25 +146,49 @@ def main():
 		s, i = no // 256, no % 256
 		return sheets[s].crop(((i % 16) * T, (i // 16) * T, (i % 16) * T + T, (i // 16) * T + T))
 
+	def main_cell(g, lv):
+		c = cell(g)
+		if lv:
+			a = np.array(c)
+			a[:, :, 3] = (a[:, :, 3] * (lv / 100.0)).astype('uint8')
+			c = Image.fromarray(a)
+		return c
+
 	def tile(no):
 		g, bk, lv, ht = PARTS[no]
 		im = Image.new('RGBA', (T, T), (0, 0, 0, 255))
 		im.alpha_composite(cell(bk if bk else g))
 		if ht not in HIDE_MAIN:
-			c = cell(g)
-			if lv:
-				a = np.array(c)
-				a[:, :, 3] = (a[:, :, 3] * (lv / 100.0)).astype('uint8')
-				c = Image.fromarray(a)
-			im.alpha_composite(c)
+			im.alpha_composite(main_cell(g, lv))
+		return im
+
+	def front_tile(no):
+		g, bk, lv, ht = PARTS[no]
+		im = Image.new('RGBA', (T, T))
+		if ht in HIDE_MAIN:
+			im.alpha_composite(main_cell(g, lv))
 		return im
 
 	court = Image.new('RGBA', (T * (X1 - X0 + 1), T * (Y1 - Y0 + 1)))
 	for y, row in enumerate(COURT_ROWS):
 		for x, no in enumerate(row):
 			court.paste(tile(no), (x * T, y * T))
+	front = Image.new('RGBA', court.size)
+	for y, row in enumerate(COURT_ROWS):
+		for x, no in enumerate(row):
+			front.paste(front_tile(no), (x * T, y * T))
 	court = court.resize((court.width * 2, court.height * 2), Image.NEAREST)
 	court.convert('RGB').save(os.path.join(OUT, 'soccer-sim-court.png'), optimize=True)
+	front = front.resize((front.width * 2, front.height * 2), Image.NEAREST)
+	front.save(os.path.join(OUT, 'soccer-sim-court-front.png'), optimize=True)
+
+	objs = Image.new('RGBA', (8 * 32, 2 * 32))
+	for row, grp in enumerate((CHAR_BALL, CHAR_BOARD)):
+		sheet = keyed(os.path.join(GRP, 'char%02d.png' % (grp // 16 + 1)))
+		for k in range(8):
+			c = sheet.crop((k * T, (grp % 16) * T, k * T + T, (grp % 16) * T + T)).resize((32, 32), Image.NEAREST)
+			objs.paste(c, (k * 32, row * 32))
+	objs.save(os.path.join(OUT, 'soccer-sim-objs.png'), optimize=True)
 
 	chars = Image.new('RGBA', (8 * 32, 2 * 32))
 	for row, grp in enumerate((CHAR_RED, CHAR_BLUE)):
@@ -167,7 +197,7 @@ def main():
 			c = sheet.crop((k * T, (grp % 16) * T, k * T + T, (grp % 16) * T + T)).resize((32, 32), Image.NEAREST)
 			chars.paste(c, (k * 32, row * 32))
 	chars.save(os.path.join(OUT, 'soccer-sim-chars.png'), optimize=True)
-	print('web/account/soccer-sim-court.png・soccer-sim-chars.png を作りました')
+	print('web/account/ の soccer-sim-court.png・soccer-sim-court-front.png・soccer-sim-objs.png・soccer-sim-chars.png を作りました')
 
 
 main()

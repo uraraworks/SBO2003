@@ -26,7 +26,7 @@
  *   ・登録ページ（soccer-sheet）の「試し場で開く」からは sessionStorage/localStorage の sbo_soccer_lab_prefill（{script, name}）で渡してくる
  *   ・書き方リファレンスと「AIに頼む用の文章」は soccer-sheet-ref.js の部品を流用する
  *
- * 再生の絵：マップ007のサッカー場は soccer-sim-court.png（実際のマップパーツで描いた絵）・選手は soccer-sim-chars.png（赤=キャラ画像 69・青=68。向き×歩き）。
+ * 再生の絵：マップ007のサッカー場は soccer-sim-court.png（実際のマップパーツで描いた絵）・選手は soccer-sim-chars.png（赤=キャラ画像 69・青=68。向き×歩き）。ボール（キャラ画像 22）・得点板（24。得点のコマ）は soccer-sim-objs.png。ゴールの網は手前の層 soccer-sim-court-front.png で、選手・ボールの上に重ねる（背景＜得点板・ボール・選手＜手前）。
  *   tools/soccer/make-soccer-court.py が作る。画像が読めない時・別のコートの時は、従来の色塗りの絵に戻る。表示するのはコートと外周の壁（床の外 1 マス）まで
  */
 (function () {
@@ -624,8 +624,15 @@
 			cx.stroke();
 		}
 		/* 得点板（ゴールの外の壁ぎわ。左の板が左チーム、右の板が右チーム） */
+		var bObjs = S.objsImg && S.objsImg.complete && S.objsImg.naturalWidth > 0;
 		c.boards.forEach(function (bd, i) {
 			var px = (bd.x - v.x0) * cs, py = (bd.y - v.y0) * cs;
+			if (bObjs) {
+				/* 本物の得点板（キャラ画像 24。表示の番号＝得点のコマ） */
+				cx.imageSmoothingEnabled = false;
+				cx.drawImage(S.objsImg, Math.max(0, Math.min(7, a[3 + i] | 0)) * 32, 32, 32, 32, px, py, cs, cs);
+				return;
+			}
 			cx.fillStyle = '#111';
 			cx.fillRect(px, py, cs, cs);
 			cx.strokeStyle = COLORS[i];
@@ -637,16 +644,22 @@
 			cx.textBaseline = 'middle';
 			cx.fillText(String(a[3 + i]), px + cs / 2, py + cs / 2 + 1);
 		});
-		/* ボール */
+		/* ボール（本物のボール＝キャラ画像 22。動いた分だけコマを回す） */
 		var ball = lerpPos(a, b, f, 5);
 		var bxp = (ball.x - v.x0 + 0.5) * cs, byp = (ball.y - v.y0 + 0.5) * cs;
-		cx.beginPath();
-		cx.fillStyle = '#fff';
-		cx.strokeStyle = '#222';
-		cx.lineWidth = Math.max(1, cs * 0.07);
-		cx.arc(bxp, byp, cs * 0.26, 0, Math.PI * 2);
-		cx.fill();
-		cx.stroke();
+		if (bObjs) {
+			var bf = ((Math.floor((ball.x + ball.y) * 4) % 8) + 8) % 8;
+			cx.imageSmoothingEnabled = false;
+			cx.drawImage(S.objsImg, bf * 32, 0, 32, 32, bxp - cs / 2, byp - cs / 2, cs, cs);
+		} else {
+			cx.beginPath();
+			cx.fillStyle = '#fff';
+			cx.strokeStyle = '#222';
+			cx.lineWidth = Math.max(1, cs * 0.07);
+			cx.arc(bxp, byp, cs * 0.26, 0, Math.PI * 2);
+			cx.fill();
+			cx.stroke();
+		}
 		/* 選手（下の人を手前に） */
 		var order = [];
 		for (k = 0; k < 6; k++) {
@@ -696,6 +709,11 @@
 			o.px = pxc;
 			o.py = pyc;
 		});
+		/* 手前の層（ゴールの網。ボール・選手の上に重ねる＝ゴールに入ったボールは網の奥に見える） */
+		if (courtImgOk() && S.frontImg && S.frontImg.complete && S.frontImg.naturalWidth > 0) {
+			cx.imageSmoothingEnabled = false;
+			cx.drawImage(S.frontImg, 0, 0, cols * cs, rows * cs);
+		}
 		/* 吹き出し（発言・笛・「...」・歓声。直近の分だけ） */
 		var shown = {};
 		for (k = S.allEvents.length - 1; k >= 0; k--) {
@@ -1474,6 +1492,12 @@
 	S.courtImg = new Image();
 	S.courtImg.onload = function () { if (S.rec) { refresh(); } };
 	S.courtImg.src = 'soccer-sim-court.png';
+	S.frontImg = new Image();
+	S.frontImg.onload = function () { if (S.rec) { refresh(); } };
+	S.frontImg.src = 'soccer-sim-court-front.png';
+	S.objsImg = new Image();
+	S.objsImg.onload = function () { if (S.rec) { refresh(); } };
+	S.objsImg.src = 'soccer-sim-objs.png';
 	S.charsImg = new Image();
 	S.charsImg.onload = function () { if (S.rec) { refresh(); } };
 	S.charsImg.src = 'soccer-sim-chars.png';
