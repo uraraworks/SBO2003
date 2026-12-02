@@ -8658,8 +8658,12 @@ void KeyProcQUEST(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 			_snprintf (szTmp, sizeof (szTmp) - 1, "「%s」が終わりました。報酬を受け取りますか？", pItem->szName);
 			break;
 		default:
-			/* 受けられない */
-			_snprintf (g_szQuestMsg, sizeof (g_szQuestMsg) - 1, "この依頼は、いまは受けられません。");
+			/* 受けられない：理由（あと○時間・別の依頼を受けている・仲間が別の依頼を受けている）はサーバーが知っているので、
+			   受ける操作を送って、断りの返事（QUESTCMD_RESULT）を詳細欄に出してもらう。受けられる状態になっていた時は
+			   そのまま受けてしまうので、サーバー側の「受けられない」の条件と一覧の鍵の条件は同じにしてある
+			   （どちらも：別の依頼を受けている・仲間の依頼と食い違う・再受注の待ち） */
+			SendCmdQUEST (QUESTCMD_ACCEPT, pItem->wQuestID, g_dwQuestGuildTblID);
+			_snprintf (g_szQuestMsg, sizeof (g_szQuestMsg) - 1, "……");
 			pWnd->dwTimeDrawStart = 0;
 			g_bDraw = TRUE;
 			DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);

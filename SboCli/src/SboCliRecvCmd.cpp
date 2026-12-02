@@ -4222,15 +4222,14 @@ PWNDINFO QuestListOpen(BOOL bBook)
 /* ========================================================================= */
 static BOOL s_bQuestGreetBook = FALSE;							/* 台詞を送り終えたら開く一覧が、思い出の本の一覧か（FALSE=ギルドの一覧） */
 
-/* ギルドの窓口の台詞を出す（一覧を開く前）。NPC の台詞「@gNN」の NN の後ろに文があればそれを、無ければ
-   サーバーが添えた一言（pszDefault。レベルで依頼を絞った人にだけ届く）を出す。どちらも無ければ出さずにすぐ一覧。
-   送り終えたら（閉じたら）ギルドの一覧を開く */
-static void QuestGuildGreet(DWORD dwNpcTblID, const char *pszDefault)
+/* ギルドの窓口の台詞を、一覧の窓といっしょに出す（お店と同じ：台詞を出したまま一覧を操作できる）。
+   NPC の台詞「@gNN」の NN の後ろに文があればそれを、無ければサーバーが添えた一言（pszDefault。レベルで依頼を絞った人にだけ届く）を出す。
+   どちらも無ければ出さない。台詞の窓は一覧の汎用窓（pWndTmp）に持たせ、一覧を閉じる時にいっしょに消える。入力は一覧のまま */
+static void QuestGuildGreet(DWORD dwNpcTblID, const char *pszDefault, PWNDINFO pWndList)
 {
 	std::string strMsg;
 	int nNo;
 
-	g_dwQuestStoryMsgID = 0;
 	nNo = GetCharNo2 (dwNpcTblID);
 	if ((nNo >= 0) && (g_aCharInfo[nNo]->pszNpcSpeech != NULL) &&
 		(g_aCharInfo[nNo]->pszNpcSpeech[0] == '@') && (g_aCharInfo[nNo]->pszNpcSpeech[1] == 'g')) {
@@ -4243,25 +4242,19 @@ static void QuestGuildGreet(DWORD dwNpcTblID, const char *pszDefault)
 	if (strMsg.empty ()) {
 		strMsg = pszDefault;
 	}
-	if (strMsg.empty ()) {
+	if (strMsg.empty () || (pWndList == NULL) || (pWndList->pWndTmp != NULL)) {
 		return;
 	}
-	/* 送るまで待つ（台詞の最後が入力待ちでなければ足す） */
-	if ((strMsg.size () < 2) || (strMsg[strMsg.size () - 2] != '@') ||
-		((strMsg[strMsg.size () - 1] != '0') && (strMsg[strMsg.size () - 1] != '2'))) {
-		strMsg += "@0";
+	/* 入力待ちにはせず、出したままにする（台詞の最後が @0・@2 なら @2 にそろえ、無ければ足す） */
+	if ((strMsg.size () >= 2) && (strMsg[strMsg.size () - 2] == '@') &&
+		((strMsg[strMsg.size () - 1] == '0') || (strMsg[strMsg.size () - 1] == '2'))) {
+		strMsg.resize (strMsg.size () - 2);
 	}
-	s_bQuestGreetBook = FALSE;
-	nNo = GetWindowID (g_dwMsgIDCommand);
-	if (nNo >= 0) {
-		EraseWindow ((PWNDINFO)g_WndInfo[nNo]);
-	}
-	g_dwMsgIDCommand = 0;
-	g_dwQuestWaitTime = 0;
+	strMsg += "@2";
 	PWNDINFO pWndMsg = MakeWindowMSG ((LPSTR)strMsg.c_str (), TRUE);
 	g_WndInfo.Add (pWndMsg);
-	g_dwActiveMsgID = pWndMsg->dwID;
-	g_dwQuestStoryMsgID = pWndMsg->dwID;
+	pWndList->pWndTmp = pWndMsg;
+	g_dwActiveMsgID = pWndList->dwID;
 	g_bDraw = TRUE;
 }
 
@@ -4322,6 +4315,16 @@ void QuestStoryGreetEnd(DWORD dwMsgID)
 	g_bDraw = TRUE;
 }
 
+/* 窓口のあいさつの窓が出ていたら閉じる（導入・受けた/達成の台詞の窓が同じ場所に重なって、下にあいさつが透けるため） */
+static void QuestGreetClose(PWNDINFO pWndList)
+{
+	if ((pWndList != NULL) && (pWndList->pWndTmp != NULL)) {
+		EraseWindow ((PWNDINFO)pWndList->pWndTmp);
+		pWndList->pWndTmp = NULL;
+		g_bDraw = TRUE;
+	}
+}
+
 /* ========================================================================= */
 /* 関数名：RecvDataProcQUEST												 */
 /* 内容：受信データ処理(ギルドの仕事依頼：一覧・結果)						 */
@@ -4376,16 +4379,6 @@ void RecvDataProcQUEST(PBYTE pData, DWORD dwDataSize)
 			}
 		}
 		if (pWndList == NULL) {
-			/* ギルドの窓口の台詞があれば（NPC 自前の台詞か、サーバーが添えた一言）、先に出して、送ったら一覧を開く。
-			   一覧の続きのデータは、台詞を出している間もここで溜めておく */
-			if ((pPara->byType == QUESTCMD_LISTITEM) && (pPara->byIndex == 0) &&
-				((g_dwQuestStoryMsgID == 0) || (GetWindowID (g_dwQuestStoryMsgID) < 0))) {
-				QuestGuildGreet (pPara->dwNpcTblID, pPara->szMsg);
-			}
-			if ((pPara->byType == QUESTCMD_LISTITEM) && (g_dwQuestStoryMsgID != 0) && (GetWindowID (g_dwQuestStoryMsgID) >= 0)) {
-				g_bDraw = TRUE;
-				return;
-			}
 			if (pPara->byType == QUESTCMD_STORYITEM) {
 				/* 語り部に話した最初の返事：先に語り部の台詞を出し、送ったら（閉じたら）一覧を開く。
 				   一覧の続きのデータは、台詞を出している間もここで溜めておく */
@@ -4399,6 +4392,10 @@ void RecvDataProcQUEST(PBYTE pData, DWORD dwDataSize)
 			}
 			/* ギルドの人に話した返事：一覧の窓を開く */
 			pWndList = QuestListOpen (pPara->byType == QUESTCMD_STORYITEM);
+			/* ギルドの窓口の台詞は、一覧を開くのといっしょに出す（先頭のデータが来た時だけ） */
+			if ((pPara->byType == QUESTCMD_LISTITEM) && (pPara->byIndex == 0)) {
+				QuestGuildGreet (pPara->dwNpcTblID, pPara->szMsg, pWndList);
+			}
 		}
 		/* カーソルと表示位置を一覧の中に収める */
 		if (pWndList->nData1 >= g_nQuestListCount) {
@@ -4429,6 +4426,7 @@ void RecvDataProcQUEST(PBYTE pData, DWORD dwDataSize)
 					((strMsg[strMsg.size () - 1] != '0') && (strMsg[strMsg.size () - 1] != '2'))) {
 					strMsg += "@0";
 				}
+				QuestGreetClose (pWndList);
 				PWNDINFO pWndMsg = MakeWindowMSG ((LPSTR)strMsg.c_str (), TRUE);
 				pWndMsg->wMsgQuestIntro = pPara->wQuestID;
 				/* 一覧の子にして、閉じたら入力先が一覧に戻るようにする */
@@ -4459,6 +4457,7 @@ void RecvDataProcQUEST(PBYTE pData, DWORD dwDataSize)
 					((strMsg[strMsg.size () - 1] != '0') && (strMsg[strMsg.size () - 1] != '2'))) {
 					strMsg += "@0";
 				}
+				QuestGreetClose (pWndList);
 				PWNDINFO pWndMsg = MakeWindowMSG ((LPSTR)strMsg.c_str (), TRUE);
 				pWndMsg->wMsgQuestIntro = pPara->wQuestID;		/* キャンセル（B・ESC）で閉じられるようにする（g_dwQuestIntroMsgID は 0 のままなので、閉じても確認は出ない） */
 				/* 一覧の子にして、閉じたら入力先が一覧に戻るようにする */
