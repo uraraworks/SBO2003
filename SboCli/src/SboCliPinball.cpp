@@ -31,6 +31,22 @@
 #define PINBALL_OVER_LOCK_MS	(1500)		/* ゲームオーバー直後、座っているのと同じ扱いにする時間（押していたキーで歩かない） */
 #define PINBALL_CAM_MS			(90)		/* 窓がボールに寄る速さ（残りの差が半分以下になるのに約この時間×0.7。小さいほど速い） */
 #define PINBALL_SNAP_PX			(24)		/* 作り直しでこれ以上ずれたら、寄せずに飛ばす */
+#define PINBALL_SE_GAP_MS		(60)		/* 同じ種類の効果音をこれ以内に重ねて鳴らさない */
+
+/* 効果音の割り当て（PINBALLSE_* → 既存の効果音 SOUND_*。新しい音源は作らず、ゲーム内の既存の SE を使う。差し替えはこの表だけ）。
+   音は台の位置に関係なく、盤が見える距離にいる人に同じ大きさで鳴る */
+static const DWORD s_adwSeSound[PINBALLSE_MAX] = {
+	0,
+	SOUND_HIT68,		/* PINBALLSE_BUMPER：バンパー（hit68：打撃音の短いもの） */
+	SOUND_BOX,			/* PINBALLSE_TARGET：ターゲット（kachi23：宝箱を開けるカチッ） */
+	SOUND_PI52,			/* PINBALLSE_AIM：狙い的（pi52：アイテムドロップのピッ） */
+	SOUND_SWING14,		/* PINBALLSE_RAMP_IN：ランプに入る（swing14：風を切る音） */
+	SOUND_SWING36_B,	/* PINBALLSE_RAMP_OUT：ランプから出る（swing36_b：風を切る音） */
+	SOUND_SWING32,		/* PINBALLSE_FLIPPER：フリッパー（swing32：短い素振り） */
+	SOUND_ATACKMISS,	/* PINBALLSE_DRAIN：球が落ちた（fm004：ミス） */
+	SOUND_PUSH40,		/* PINBALLSE_LAUNCH：打ち出し（push40：押し出す音） */
+};
+static DWORD s_adwSeLast[PINBALLSE_MAX];	/* 種類ごとに最後に鳴らした時刻 */
 
 typedef struct _PBPRED {
 	DWORD		dwTime;						/* 押した（離した）時刻 */
@@ -43,7 +59,9 @@ typedef struct _PBSAMPLE {
 	DWORD		dwTime;						/* 届いた時刻 */
 	int			nX, nY;
 	BYTE		byPhase, byAngL, byAngR;
-	BYTE		byRamp;						/* ランプの中（球は描かない・補間しない） */
+	BYTE		byRamp;						/* ランプの中（普通の球は描かない・補間しない。入口から出口へ運ぶ絵は RampBallFill） */
+	BYTE		byRampNo;					/* byRamp の時、どのランプか（0・1） */
+	BYTE		byRampLeft;					/* byRamp の時、その標本の時点の残りステップ数（1〜PB_RAMP_STEPS） */
 } PBSAMPLE;
 
 typedef struct _PBVIEW {
@@ -286,6 +304,39 @@ static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
 	pView->nArt = nArt;
 }
 
+/* 効果音を鳴らす（同じ種類は PINBALL_SE_GAP_MS 以内に重ねない）。dwDelayMs は観戦の絵の遅れに合わせる分 */
+static void SePlay(BYTE bySe, DWORD dwDelayMs)
+{
+	DWORD dwNow = timeGetTime ();
+
+	if ((bySe == 0) || (bySe >= PINBALLSE_MAX) || (s_adwSeSound[bySe] >= SOUND_MAX) || (aSoundTbl[s_adwSeSound[bySe]] == NULL)) {
+		return;
+	}
+	if ((s_adwSeLast[bySe] != 0) && ((DWORD)(dwNow - s_adwSeLast[bySe]) < PINBALL_SE_GAP_MS)) {
+		return;
+	}
+	s_adwSeLast[bySe] = dwNow ? dwNow : 1;
+	DXAudio.PlaySecoundary (&aSoundTbl[s_adwSeSound[bySe]], dwDelayMs);
+}
+
+/* ピンボールの効果音（サーバーから）：その台の盤を持っている（=盤が見える距離にいる）人だけが鳴らす。
+   フリッパーの音は、座っている本人には送られない（本人は押した時に SendKey で鳴らす）。本人の台の球の音は、本人の絵が先読みで動くので遅らせず、
+   観戦の人は絵を PINBALL_INTERP_MS 遅らせて補間するので、同じだけ遅らせて鳴らす */
+void RecvDataProcPINBALLSE(PBYTE pData, DWORD dwDataSize)
+{
+	PCMDPARA_PINBALLSE pPara = (PCMDPARA_PINBALLSE)pData;
+	PBVIEW *pView;
+
+	if (dwDataSize < sizeof (CMDPARA_PINBALLSE)) {
+		return;
+	}
+	pView = ViewFind (pPara->dwNpc, FALSE);
+	if ((pView == NULL) || pView->St.byIdle || pView->bSelect) {
+		return;		/* 盤を持っていない・待機中（リプレイ再生を含む）・選択中は鳴らさない */
+	}
+	SePlay (pPara->bySe, Predictable (pView) ? 0 : PINBALL_INTERP_MS);
+}
+
 void RecvDataProcPINBALLSTATE(PBYTE pData, DWORD dwDataSize)
 {
 	PCMDPARA_PINBALLSTATE pPara = (PCMDPARA_PINBALLSTATE)pData;
@@ -385,6 +436,8 @@ void RecvDataProcPINBALLSTATE(PBYTE pData, DWORD dwDataSize)
 			pView->aHist[pView->nHist].byAngL = pPara->byAngL;
 			pView->aHist[pView->nHist].byAngR = pPara->byAngR;
 			pView->aHist[pView->nHist].byRamp = (BYTE)((pPara->byHeld & PB_HELD_RAMP) ? 1 : 0);
+			pView->aHist[pView->nHist].byRampNo = (BYTE)((pPara->byHeld & PB_HELD_RAMP_R) ? 1 : 0);
+			pView->aHist[pView->nHist].byRampLeft = (BYTE)((pPara->sVx > 0) ? ((pPara->sVx > PB_RAMP_STEPS) ? PB_RAMP_STEPS : pPara->sVx) : 1);
 			pView->nHist ++;
 		}
 		break;
@@ -493,6 +546,9 @@ static void SendKey(PBVIEW *pView, BYTE byKey)
 	if (byKey == PINBALLKEY_LEAVE) {
 		return;
 	}
+	if (((byKey == PINBALLKEY_LEFT_DOWN) || (byKey == PINBALLKEY_RIGHT_DOWN)) && Predictable (pView)) {
+		SePlay (PINBALLSE_FLIPPER, 0);		/* 本人のフリッパーの音は押した時にすぐ鳴らす（サーバーは本人には送らない） */
+	}
 	if (byKey == PINBALLKEY_LAUNCH_DOWN) {
 		/* 溜め始め（打ち出しレーンで待っている時だけ。サーバーへは常に送る） */
 		if (pView->bSim && (pView->Sim.nPhase == PB_PHASE_READY)) {
@@ -594,6 +650,28 @@ void PinballKeyPoll(const BYTE *abyKeyState)
 	s_bL = bL; s_bR = bR; s_bD = bD; s_bEsc = bEsc;
 }
 
+/* ランプの中の球を、入口から出口へ運ぶ途中の位置に置く（描画だけ。物理の球の位置・先読み・補間は変えない）。
+   nLeft は残りステップ数（PB_RAMP_STEPS で入口・0 で出口）。入口は球の止まっている位置（nEntX/Y）、出口は盤の形のランプの出口。
+   位置はゆるやかに加減速（smoothstep）し、持ち上がりは途中で最大の放物線にする（入口と出口で 0） */
+static void RampBallFill(const PBVIEW *pView, PPINBALLDRAW pOut, int nRampNo, int nEntX, int nEntY, int nLeft)
+{
+	const PinballShape &Sh = pView->Shape;
+	int nProg, nSm, nExX, nExY;
+
+	if ((nRampNo < 0) || (nRampNo >= PB_RAMPS)) {
+		return;
+	}
+	nLeft = PbiClampInt (nLeft, 0, PB_RAMP_STEPS);
+	nProg = (PB_RAMP_STEPS - nLeft) * 1000 / PB_RAMP_STEPS;		/* 進み具合（0〜1000） */
+	nSm = nProg * nProg * (3000 - 2 * nProg) / 1000000;			/* smoothstep（0〜1000） */
+	nExX = PbX (Sh.aRampOx[nRampNo]);
+	nExY = PbY (Sh.aRampOy[nRampNo]);
+	pOut->nBallX = nEntX + (int)((long long)(nExX - nEntX) * nSm / 1000);
+	pOut->nBallY = nEntY + (int)((long long)(nExY - nEntY) * nSm / 1000);
+	pOut->nRampLift = 5 * 4 * nProg * (1000 - nProg) / 1000000;	/* 最大 5 ドット */
+	pOut->bRampBall = TRUE;
+}
+
 /* 観戦：描画を遅らせた時刻のボール位置を補間する */
 static void Interpolate(PBVIEW *pView, DWORD dwNow, PPINBALLDRAW pOut)
 {
@@ -620,6 +698,11 @@ static void Interpolate(PBVIEW *pView, DWORD dwNow, PPINBALLDRAW pOut)
 	pOut->nBallX = pView->aHist[nOld].nX;
 	pOut->nBallY = pView->aHist[nOld].nY;
 	pOut->bBallShow = ((pView->aHist[nOld].byPhase == PB_PHASE_PLAY) || (pView->aHist[nOld].byPhase == PB_PHASE_READY)) && !pView->aHist[nOld].byRamp;		/* ランプの中の球は描かない */
+	if (pView->aHist[nOld].byRamp && (pView->aHist[nOld].byPhase == PB_PHASE_PLAY)) {
+		/* ランプの中：標本の時点の残りステップ数から、経過した時間ぶん減らして進み具合を出す（出口から出る時はサーバーが知らせないので、0 で止めて次の標本を待つ） */
+		int nElapsed = ((int)(dwRt - pView->aHist[nOld].dwTime) > 0) ? (int)(dwRt - pView->aHist[nOld].dwTime) * PB_STEP_HZ / 1000 : 0;
+		RampBallFill (pView, pOut, pView->aHist[nOld].byRampNo, pView->aHist[nOld].nX, pView->aHist[nOld].nY, (int)pView->aHist[nOld].byRampLeft - nElapsed);
+	}
 	if ((nOld + 1 < pView->nHist) && (pView->aHist[nOld].byPhase == PB_PHASE_PLAY) && (pView->aHist[nOld + 1].byPhase == PB_PHASE_PLAY) &&
 		!pView->aHist[nOld].byRamp && !pView->aHist[nOld + 1].byRamp) {
 		const PBSAMPLE &A = pView->aHist[nOld], &B = pView->aHist[nOld + 1];
@@ -865,7 +948,10 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 		bPlay = (pView->Sim.nPhase == PB_PHASE_PLAY);
 		bReady = (pView->Sim.nPhase == PB_PHASE_READY);
 		bRamp = (pView->Sim.nRamp > 0);
-		if (bRamp) pOut->nInRamp = pView->Sim.nRampNo + 1;
+		if (bRamp) {
+			pOut->nInRamp = pView->Sim.nRampNo + 1;
+			RampBallFill (pView, pOut, pView->Sim.nRampNo, pView->Sim.nX + pView->nOffX, pView->Sim.nY + pView->nOffY, pView->Sim.nRamp);
+		}
 		pOut->nAngL = pView->Sim.nAngL;
 		pOut->nAngR = pView->Sim.nAngR;
 		pOut->nTargetMask = pView->Sim.nTargetMask;

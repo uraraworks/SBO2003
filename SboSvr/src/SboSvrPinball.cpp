@@ -64,6 +64,7 @@
 #define PINBALL_NEAR			(3)			/* 座る場所のマスからこれ以上離れたら席を立たせる（マス） */
 #define PINBALL_WATCH_MS		(250)		/* 台の近くにいる人（観戦）を見直す間隔(ms) */
 #define PINBALL_SEND_MS			(100)		/* 状態を送る間隔(ms) */
+#define PINBALL_SE_GAP_MS		(60)		/* 同じ種類の効果音をこれ以内に重ねて送らない(ms) */
 #define PINBALL_KEY_BUCKET		(8)			/* キー入力に伴う即時の送信のバケツ（連打で観戦者へ送りすぎない） */
 #define PINBALL_KEY_FILL_MS		(25)
 #define PINBALL_OVER_SHOW_MS	(3000)		/* ゲームオーバーの字を出している時間(ms) */
@@ -126,6 +127,7 @@ typedef struct _PINBALLTABLE {
 	DWORD		dwOverTime;					/* ゲームオーバーになった時刻 */
 	DWORD		dwOverScore;				/* ゲームオーバーの得点（字と一緒に出す） */
 	std::vector<PINBALLWATCH>	aWatch;		/* 盤面を送ってある人 */
+	DWORD		adwSeLast[PINBALLSE_MAX] = {};	/* 効果音の種類ごとに最後に送った時刻（PINBALL_SE_GAP_MS 以内には重ねない） */
 	/* 対戦 */
 	BOOL		bVs;						/* 対戦中（カウントダウン中を含む） */
 	BOOL		bAllowVs;					/* 乱入を受け付けるか（座る前に選ぶ。FALSE ならペアの台に座った人は乱入できず、ひとりで遊ぶ） */
@@ -997,6 +999,60 @@ static void Leave(int nTable, BOOL bOver, BOOL bNotifySelf, BOOL bSolo = TRUE)
 	}
 }
 
+/* 台の盤を見ている人（座っている人・対戦相手・近くの人）に効果音を知らせる。pSkip には送らない。
+   同じ種類の音は PINBALL_SE_GAP_MS 以内に重ねない（連打でうるさくならないように）。
+   リプレイ再生の仮想の台と盤工房は、この関数を通らないので無音のまま。
+   球の動きに伴う音（バンパー・ターゲット・ランプ・落ちた・打ち出し）は本人にも送る（本人の絵は先読みだが、音の元になる出来事はサーバーの結果だけ）。
+   フリッパーを上げた音だけ、本人には送らない（本人のクライアントは押した時にすぐ鳴らす） */
+static void SendSe(int nTable, BYTE bySe, PCHARINFO pSkip)
+{
+	PINBALLTABLE &Table = s_aTable[nTable];
+	int i;
+
+	if ((bySe == 0) || (bySe >= PINBALLSE_MAX)) {
+		return;
+	}
+	if ((Table.adwSeLast[bySe] != 0) && ((DWORD)(g_dwTime - Table.adwSeLast[bySe]) < PINBALL_SE_GAP_MS)) {
+		return;
+	}
+	Table.adwSeLast[bySe] = g_dwTime ? g_dwTime : 1;
+	for (i = 0; i < (int)Table.aWatch.size (); i ++) {
+		PCHARINFO pChar = WatchChar (Table.aWatch[i]);
+		if ((pChar == NULL) || (pChar == pSkip)) {
+			continue;
+		}
+		SendCmdPINBALLSE (pChar->pID, bySe, Table.dwNpc);
+	}
+}
+
+/* ゲームを進めた結果の出来事から効果音を送る（HandleEvents の先頭。台が片付く前に送る）。
+   当たった印（nFlash）は、出来事が起きたら HandleEvents がすぐ SendTable で送って 0 に戻すので、狙い的かどうかは印で見分けられる */
+static void SendEventSe(int nTable, int nEv)
+{
+	const PinballGame &g = s_aTable[nTable].Game;
+	unsigned int nAimBits = 0;
+	int a;
+
+	if (nEv & PB_EV_BUMPER) {
+		SendSe (nTable, PINBALLSE_BUMPER, NULL);
+	}
+	if (nEv & PB_EV_TARGET) {
+		for (a = 0; a < PB_AIMS; a ++) {
+			nAimBits |= 1u << PbFlashSlot (PB_TARGETS + a);
+		}
+		SendSe (nTable, (g.nFlash & nAimBits) ? PINBALLSE_AIM : PINBALLSE_TARGET, NULL);
+	}
+	if (nEv & PB_EV_RAMP) {
+		SendSe (nTable, PINBALLSE_RAMP_IN, NULL);
+	}
+	if (nEv & PB_EV_DRAIN) {
+		SendSe (nTable, PINBALLSE_DRAIN, NULL);
+	}
+	if (nEv & PB_EV_LAUNCH) {
+		SendSe (nTable, PINBALLSE_LAUNCH, NULL);
+	}
+}
+
 /* ゲームを進めた結果の出来事を処理する。台が片付いたら（ゲームオーバー）FALSE */
 static BOOL HandleEvents(int nTable, int nEv)
 {
@@ -1007,6 +1063,7 @@ static BOOL HandleEvents(int nTable, int nEv)
 	if (pChar == NULL) {
 		return TRUE;
 	}
+	SendEventSe (nTable, nEv);
 	if (nEv & PB_EV_SAVE) {
 		SendCmdSYSMSG (pChar->pID, "ボールセーブ！ もう一度打ち出せます。");
 	} else if ((nEv & PB_EV_DRAIN) && !(nEv & PB_EV_OVER) && !Table.bVs) {
@@ -1034,12 +1091,16 @@ static BOOL Advance(int nTable)
 	PINBALLTABLE &Table = s_aTable[nTable];
 	DWORD dwDt = (DWORD)(g_dwTime - Table.dwLastTick);
 	int nEv;
+	int nRampBefore = Table.Game.nRamp;
 
 	Table.dwLastTick = g_dwTime;
 	if (dwDt == 0) {
 		return TRUE;
 	}
 	nEv = Table.Game.Update (dwDt);
+	if ((nRampBefore > 0) && (Table.Game.nRamp == 0) && (Table.Game.nPhase == PB_PHASE_PLAY) && (SeatChar (Table) != NULL)) {
+		SendSe (nTable, PINBALLSE_RAMP_OUT, NULL);		/* ランプから出た（出口から出る時は Update が出来事を返さないので、残りが 0 になったことで見る） */
+	}
 	return nEv ? HandleEvents (nTable, nEv) : TRUE;
 }
 
@@ -1759,9 +1820,9 @@ void PinballKey(PCHARINFO pChar, BYTE byKey, DWORD dwSerial)
 	PINBALLTABLE &Table = s_aTable[nTable];
 	PinballGame &g = Table.Game;
 	switch (byKey) {
-	case PINBALLKEY_LEFT_DOWN:	g.SetFlipper (0, 1);	Table.Rec.Add (g.dwStep, PBR_KEY_LEFT_DOWN, 0);		bSend = TRUE;	break;
+	case PINBALLKEY_LEFT_DOWN:	g.SetFlipper (0, 1);	Table.Rec.Add (g.dwStep, PBR_KEY_LEFT_DOWN, 0);		bSend = TRUE;	SendSe (nTable, PINBALLSE_FLIPPER, pChar);	break;
 	case PINBALLKEY_LEFT_UP:	g.SetFlipper (0, 0);	Table.Rec.Add (g.dwStep, PBR_KEY_LEFT_UP, 0);		bSend = TRUE;	break;
-	case PINBALLKEY_RIGHT_DOWN:	g.SetFlipper (1, 1);	Table.Rec.Add (g.dwStep, PBR_KEY_RIGHT_DOWN, 0);	bSend = TRUE;	break;
+	case PINBALLKEY_RIGHT_DOWN:	g.SetFlipper (1, 1);	Table.Rec.Add (g.dwStep, PBR_KEY_RIGHT_DOWN, 0);	bSend = TRUE;	SendSe (nTable, PINBALLSE_FLIPPER, pChar);	break;
 	case PINBALLKEY_RIGHT_UP:	g.SetFlipper (1, 0);	Table.Rec.Add (g.dwStep, PBR_KEY_RIGHT_UP, 0);		bSend = TRUE;	break;
 	case PINBALLKEY_LAUNCH_DOWN:
 		if ((g.nPhase == PB_PHASE_READY) && !Table.bCharging) {
@@ -1801,7 +1862,9 @@ void PinballKey(PCHARINFO pChar, BYTE byKey, DWORD dwSerial)
 		Table.nKeyTokens --;
 		SendTable (nTable, PINBALLSTATE_FULL);
 	}
-	(void)nEv;
+	if (nEv & PB_EV_LAUNCH) {
+		SendSe (nTable, PINBALLSE_LAUNCH, NULL);
+	}
 }
 
 /* 待機中の台を新しく表に載せる：人のいるマップの台NPC（席が空）のうち、近くに人がいるものだけ */

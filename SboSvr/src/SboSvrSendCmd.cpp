@@ -2083,6 +2083,21 @@ void SendCmdPUZZLESE(DWORD pIDSend, BYTE bySe, DWORD dwNpc)
 }
 
 /* ========================================================================= */
+/* 関数名：SendCmdPINBALLSE													 */
+/* 内容：コマンド送信(ピンボールの効果音。台の盤を見ている人に)				 */
+/* ========================================================================= */
+void SendCmdPINBALLSE(DWORD pIDSend, BYTE bySe, DWORD dwNpc)
+{
+	CMDPARA_PINBALLSE Para;
+
+	ZeroMemory (&Para, sizeof (Para));
+	Para.byCmd = CMD_PINBALLSE;
+	Para.bySe = bySe;
+	Para.dwNpc = dwNpc;
+	svrSock.SendTo (pIDSend, (PBYTE)&Para, sizeof (Para), SENDTIMEOUT);
+}
+
+/* ========================================================================= */
 /* 関数名：SendCmdDGDEFMAP													 */
 /* 内容：コマンド送信(番外編の拠点防衛：全体地図。その人にだけ)				 */
 /* 備考：CMDPARA_DGDEFMAP＋仲間の位置＋敵の座標を呼び出し側で組み立てて渡す	 */
