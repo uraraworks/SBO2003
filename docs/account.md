@@ -164,7 +164,7 @@
 | `web/account/rename.html` | キャラ名の変更ページ（`/rename`。プレイヤー用） |
 | `web/account/feedback.html` | ご意見箱（`/feedback`。プレイヤー用） |
 | `server/node/sbosvr_feedback.js` | ご意見箱の保存・API（`/api/feedback/*`・`/api/admin/feedback/*`） |
-| `web/account/soccer-sheet.html`・`soccer-sheet.js`・`soccer-sheet-base.js`・`soccer-sheet-ref.js`・`soccer-sheet-ref-data.js` | サッカーの指示書の登録ページ（`/soccer-sheet`。作ったスクリプトの管理（一覧・貼り付け保存・公開切替・コピー・削除）と、ログイン不要の試し場 `/soccer-lab` へのリンク・「試し場で開く」。「スクリプトで書く」に「AIに頼む用の文章をコピー」があり、サーバーでは AI を使わず、自分の AI で書かせたスクリプトを貼り付ける。ゲームの受付に「指示書登録」と話すとゲーム画面の上のポップアップで開く。`docs/soccer.md` の「指示書の登録ページ」） |
+| `web/account/soccer-sheet.html`・`soccer-sheet.js`・`soccer-sheet-base.js`・`soccer-sheet-ref.js`・`soccer-sheet-ref-data.js` | サッカーの指示書の登録ページ（`/soccer-sheet`。作ったスクリプトの管理（一覧・貼り付け保存〔「書き間違いチェック」。試し場の「登録ページに保存する」から `sbo_soccer_sheet_prefill` で受け取る〕・公開切替・複製する・削除）と、ログイン不要の試し場 `/soccer-lab` へのリンク（ログインの記憶が無い時の案内にも）・「試し場で開く」。「スクリプトで書く」に「AIに頼む用の文章をコピー」があり、サーバーでは AI を使わず、自分の AI で書かせたスクリプトを貼り付ける。ゲームの受付に「指示書登録」と話すとゲーム画面の上のポップアップで開く。`docs/soccer.md` の「指示書の登録ページ」） |
 | `web/account/soccer-sim.html`・`soccer-sim.js`・`soccer-sim-court.png`・`soccer-sim-court-front.png`・`soccer-sim-objs.png`・`soccer-sim-chars.png` | サッカーの試せるページ（`/soccer-sim`。ログインして使う）と、同じファイルを試し場のモードで開く **作戦の試し場（`/soccer-lab`。ログイン不要。`/api/soccer/lab/*`）**。絵の画像は `tools/soccer/make-soccer-court.py` が作る（`docs/soccer.md` の「作戦の試し場」） |
 | `server/node/sbosvr_soccer_sheet.js` | サッカーのプレイヤーの指示書の保存・API（`/api/soccer/sheets/*`。作戦表の JSON かスクリプトで保存する。`docs/soccer.md` の「プレイヤーの指示書」「指示書のスクリプト」） |
 | `server/node/sbosvr_stats.js` | 利用環境（OS・ブラウザ・端末）の分類・記録・集計と API（`/api/admin/stats/env`） |

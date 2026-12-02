@@ -16,6 +16,9 @@
 	・画面の動きは soccer-sim.js
 	・同じページを「作戦の試し場」（/soccer-lab。ログイン不要）のモードでも使う（URL が /soccer-lab か ?lab=1 の時、body に lab が付く）。
 	  .labonly は試し場のモードだけ、.simonly はアカウント版（/soccer-sim）だけ出す。試し場は /api/soccer/lab/*（保存なし・回数と同時数に制限）を使う
+	・試し場の並び：①作戦を用意する（#lab-mine。かんたんスタート・編集欄・書き間違いチェック・リファレンス・AI）→ ②試合で試す（対戦相手・［試合を始める］・
+	  くわしい設定）→ ③結果を見る（#lab-result。点数→再生→主な数字→折りたたみ）→ ④次にやること（#lab-next）。
+	  アカウント版と共有する部品（#replay・#replay-more・#seed・#kind-1・#msg）は、試し場のモードのときだけ soccer-sim.js が置き場所を移す（DOM の id は変えない）
 	・再生の絵は soccer-sim-court.png（サッカー場）・soccer-sim-chars.png（選手の駒）。tools/soccer/make-soccer-court.py が作る
 -->
 <style>
@@ -541,15 +544,125 @@
 		flex: 1 1 12em;
 	}
 	#lab-info {
-		margin: 0 0 8px;
+		margin: 8px 0 0;
 		font-size: 12px;
 		color: var(--sub);
 	}
 	#lab-result {
-		margin-top: 12px;
+		margin-top: 18px;
 	}
-	#lab-result, #replay {
+	#lab-result, #replay, #lab-mine, #lab-play, #lab-next {
 		scroll-margin-top: 56px;
+	}
+	h2.labsec {
+		margin: 18px 0 8px;
+		font-size: 17px;
+	}
+	#lab-mine > h2 {
+		font-size: 17px;
+		margin-bottom: 8px;
+	}
+	/* 進み具合（①〜④） */
+	#lab-steps {
+		list-style: none;
+		margin: 0 0 12px;
+		padding: 0;
+		display: none;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	body.lab #lab-steps {
+		display: flex;
+	}
+	#lab-steps li a {
+		display: inline-block;
+		padding: 3px 10px;
+		border: 1px solid var(--border);
+		border-radius: 14px;
+		font-size: 12px;
+		color: var(--fg);
+		text-decoration: none;
+		background: var(--panel);
+	}
+	.lead strong {
+		color: var(--fg);
+	}
+	/* かんたんスタート（編集欄が空の時だけ） */
+	#lab-quick {
+		margin: 0 0 12px;
+	}
+	#lab-quick h3 {
+		margin: 0 0 6px;
+		font-size: 14px;
+	}
+	#lab-quick .qcards {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 8px;
+	}
+	.qcard {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		min-width: 0;
+		padding: 10px 12px;
+		background: var(--bg);
+		border: 1px solid var(--border);
+		border-radius: 10px;
+	}
+	.qcard b {
+		font-size: 14px;
+	}
+	.qcard .qd {
+		flex: 1;
+		font-size: 12px;
+		color: var(--sub);
+	}
+	.qcard .row {
+		margin: 0;
+	}
+	.qcard .row label {
+		display: none;
+	}
+	#lab-base-slot .row {
+		margin: 0 0 8px;
+	}
+	.advbody {
+		padding: 0 12px 10px;
+	}
+	.advbody .row {
+		margin: 6px 0;
+	}
+	.seed select {
+		flex: none;
+	}
+	.row.startrow {
+		margin: 12px 0 0;
+	}
+	/* 試合の結果 */
+	#lab-headline {
+		margin: 0 0 10px;
+		padding: 8px 12px;
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-left: 4px solid var(--border);
+		border-radius: 8px;
+		font-size: 15px;
+	}
+	#lab-headline.win {
+		border-left-color: var(--ok);
+	}
+	#lab-headline.lose {
+		border-left-color: var(--ng);
+	}
+	#lab-headline b {
+		font-size: 17px;
+	}
+	#lab-replay-slot #replay {
+		margin-top: 0;
+	}
+	#lab-nums {
+		margin-top: 12px;
 	}
 	#lab-text {
 		margin: 0;
@@ -576,15 +689,50 @@
 		white-space: pre-wrap;
 		word-break: break-all;
 	}
-	#lab-next {
-		margin: 12px 0 0;
+	#lab-more > summary {
 		padding: 8px 12px;
+		cursor: pointer;
+		font-weight: bold;
+	}
+	#lab-more .morebody {
+		padding: 0 12px 10px;
+	}
+	#lab-more h3:first-child {
+		margin-top: 4px;
+	}
+	/* ④ 次にやること */
+	#lab-next {
+		margin: 18px 0 0;
+		padding: 10px 12px 12px;
 		border: 1px solid var(--accent);
-		border-radius: 8px;
+		border-radius: 10px;
 		font-size: 13px;
+	}
+	#lab-next h2 {
+		margin: 0 0 8px;
+		font-size: 17px;
+	}
+	#lab-next .nextbtns {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin: 0 0 8px;
+	}
+	#lab-next .nextbtns button {
+		flex: 1 1 12em;
+	}
+	#lab-next p {
+		margin: 4px 0;
 	}
 	.lead a, #lab-next a {
 		color: var(--accent);
+	}
+	.hl {
+		outline: 2px solid var(--accent);
+		box-shadow: 0 0 0 4px rgba(240, 184, 74, 0.25);
+	}
+	.scripterr .gotoline {
+		margin-top: 6px;
 	}
 	.msg .busyrow {
 		display: flex;
@@ -699,6 +847,13 @@
 		textarea {
 			min-height: 120px;
 		}
+		textarea.json#lab-script {
+			min-height: 160px;
+			max-height: 40vh;
+		}
+		.qcards {
+			grid-template-columns: 1fr !important;
+		}
 		button.b {
 			padding: 8px 10px;
 		}
@@ -716,29 +871,61 @@
 </header>
 <main>
 	<p class="lead simonly">左右の作戦を選んで「試合を始める」を押すと、本番とは別の作り物のコートで、試合を最後まで素早く進めて見せます（本番の試合・選手には何も届きません）。乱数の種が同じなら、同じ試合になります。</p>
-	<p class="lead labonly">ログインしなくても、スクリプトを書いて・確かめて・試合を走らせて見られます（本番の試合・選手には何も届きません。<strong>ここでは何も保存されません</strong>。書きかけはこの端末のブラウザに控えます）。できあがったら、<a id="lab-sheet-link2" href="soccer-sheet.html">自分の登録ページ</a>のスクリプト欄に貼って保存します。</p>
-	<div id="lab-info" class="labonly"></div>
+	<div class="labonly" id="lab-intro">
+		<p class="lead">NPC の選手 3 人の動き方（作戦）を書いて、その場で試合させて確かめるページです。ログインはいりません（<strong>ここでは何も保存されません</strong>。書きかけはこの端末に残ります）。</p>
+		<p class="lead" id="lab-words"><strong>作戦</strong>＝選手の動き方の決まり。<strong>スクリプト</strong>＝作戦を文字で書いたもの。<strong>指示書</strong>＝登録ページに保存した作戦。</p>
+		<ol id="lab-steps" aria-label="進み具合">
+			<li><a href="#lab-mine">① 作戦を用意</a></li>
+			<li><a href="#lab-play">② 試合で試す</a></li>
+			<li><a href="#lab-result">③ 結果を見る</a></li>
+			<li><a href="#lab-next">④ 保存／AIに頼む</a></li>
+		</ol>
+	</div>
 	<div id="form">
 		<section class="side labonly" id="lab-mine">
-			<h2>自分の作戦（スクリプト）</h2>
-			<div class="row">
-				<label class="f" for="lab-base" style="margin:0">元のスクリプトを読み込む</label>
-				<select id="lab-base" aria-label="基本の作戦から読み込む"></select>
-				<button class="b small" id="lab-load" type="button">読み込む</button>
+			<h2>① 作戦を用意する</h2>
+			<div id="lab-quick">
+				<h3>かんたんスタート</h3>
+				<div class="qcards">
+					<div class="qcard"><b>お手本から始める</b><span class="qd">いちばん手早い方法。お手本の作戦を読み込んで、少しずつ書き換えます。</span><div id="lab-quick-base"></div></div>
+					<div class="qcard"><b>AIに書いてもらう</b><span class="qd">ChatGPT・Claude などに頼む文章をコピーして、返ってきたスクリプトを下の欄に貼ります。</span><div class="row"><button class="b small" id="lab-quick-ai" type="button">依頼文をコピーする</button></div></div>
+					<div class="qcard"><b>自分で書く・貼る</b><span class="qd">空の欄に書くか、前に作ったスクリプトを貼ります。</span><div class="row"><button class="b small" id="lab-quick-write" type="button">欄に書く</button></div></div>
+				</div>
 			</div>
-			<label class="f" for="lab-script">スクリプト（貼り付けてもかまいません。書き方は下のリファレンス）</label>
-			<textarea id="lab-script" class="json" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="役割 追い手 受け手 守り&#10;&#10;持ち場 追い手 距離 4 行 65&#10;&#10;ルール 通常&#10;  いつでも&#10;    追い手 は 回り込んで押す"></textarea>
+			<div id="lab-base-slot">
+				<div class="row" id="lab-base-row">
+					<label class="f" for="lab-base" style="margin:0">お手本の作戦から始める</label>
+					<select id="lab-base" aria-label="お手本の作戦から読み込む"></select>
+					<button class="b small" id="lab-load" type="button">読み込む</button>
+				</div>
+			</div>
+			<label class="f" for="lab-script">スクリプト（貼り付けてもかまいません。書き方は下の「困ったとき」）</label>
+			<textarea id="lab-script" class="json" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="（ここにスクリプトを書くか貼ります。上の「お手本から始める」がかんたんです）"></textarea>
+			<div class="hint" id="lab-empty-note">いまは空です。上の「かんたんスタート」で始められます。</div>
 			<div class="count" id="lab-count"></div>
 			<div class="row">
-				<button class="b" id="lab-check" type="button">書式チェック</button>
+				<button class="b" id="lab-check" type="button">書き間違いチェック</button>
 				<button class="b small" id="lab-clear" type="button">空にする</button>
 				<button class="b small" id="lab-restore" type="button" hidden>前の書きかけに戻す</button>
 			</div>
 			<div id="lab-draft-note" class="hint"></div>
 			<div id="lab-check-msg" role="status"></div>
+			<details class="refpanel" id="lab-four">
+				<summary>書き方を 4 行で</summary>
+				<ul class="hint" style="margin:0;padding:0 12px 8px 28px">
+					<li><strong>役割</strong> … 選手 3 人の呼び名（例：追い手・受け手・守り）</li>
+					<li><strong>持ち場</strong> … 立つ場所に付ける名前</li>
+					<li><strong>ルール</strong> … 「<strong>もし</strong> ○○ <strong>なら</strong>、だれが何をする」の決まり。上から順に見て、最初に当てはまったものを使う</li>
+					<li><strong>いつでも</strong> … 条件なしのルール。いちばん下に置く</li>
+				</ul>
+			</details>
 			<div id="lab-ref"></div>
-			<div id="lab-ai"></div>
+			<details class="refpanel" id="lab-ai-fold">
+				<summary>AIに書いてもらう：依頼文を見る・コピー</summary>
+				<div id="lab-ai" style="padding:0 12px 8px"></div>
+			</details>
 		</section>
+		<h2 class="labsec labonly" id="lab-play">② 試合で試す</h2>
 		<div class="sides">
 			<section class="side simonly" id="side-0">
 				<h2>左チーム（あか）</h2>
@@ -756,7 +943,7 @@
 			</section>
 			<section class="side" id="side-1">
 				<h2 id="side1-title">右チーム（あお）</h2>
-				<label class="f" for="kind-1">作戦の選び方</label>
+				<label class="f" for="kind-1" id="kind-label-1">作戦の選び方</label>
 				<select id="kind-1"></select>
 				<label class="f" for="item-1" id="item-label-1">作戦</label>
 				<select id="item-1"></select>
@@ -769,21 +956,43 @@
 				</div>
 			</section>
 		</div>
-		<div class="row">
+		<div class="row startrow">
 			<button class="b main" id="start" type="button">試合を始める</button>
 			<button class="b small simonly" id="copy-left" type="button">右を左と同じにする</button>
 			<button class="b small simonly" id="swap" type="button">左右を入れ替える</button>
-			<label class="seed labonly" for="lab-side">自分の側 <select id="lab-side"><option value="left">左（あか）</option><option value="right">右（あお）</option></select></label>
 			<label class="seed" for="seed">乱数の種 <input type="number" id="seed" min="0" max="4294967295" step="1" placeholder="おまかせ" inputmode="numeric"></label>
 		</div>
+		<div id="msg" role="status"></div>
+		<p id="lab-info" class="labonly"></p>
+		<details class="refpanel labonly" id="lab-adv">
+			<summary>くわしい設定：チームの色・試合の番号・相手を自分で書く</summary>
+			<div class="advbody">
+				<div id="lab-adv-opp"></div>
+				<div class="row"><label class="seed" for="lab-side">自分のチームの色 <select id="lab-side"><option value="left">あか（左のゴールを守る）</option><option value="right">あお（右のゴールを守る）</option></select></label></div>
+				<div class="row" id="lab-adv-seed"></div>
+				<p class="hint">試合の番号：同じ番号なら同じ試合になります。空ならおまかせ（毎回ちがう試合）。</p>
+			</div>
+		</details>
+		<details class="refpanel labonly" id="lab-info-box">
+			<summary>試せる回数のめやす・いまの混み具合</summary>
+			<p class="hint" id="lab-info-more" style="padding:0 12px 8px;margin:0"></p>
+		</details>
 	</div>
-	<div id="msg" role="status"></div>
-	<section id="lab-result" class="labonly" hidden aria-label="試合の結果サマリ">
-		<h3>結果サマリ</h3>
-		<pre id="lab-text"></pre>
+		<section id="lab-result" class="labonly" hidden aria-label="試合の結果">
+		<h2 class="labsec" style="margin-top:0">③ 結果を見る</h2>
+		<div id="lab-headline"></div>
+		<div id="lab-replay-slot"></div>
 		<table class="stats" id="lab-nums"></table>
-		<div class="row"><button class="b small" id="lab-copy-text" type="button">要約をコピー（AIに貼る用）</button><button class="b small" id="lab-copy-json" type="button">数字（JSON）をコピー</button><span id="lab-copy-status" class="hint" role="status"></span></div>
-		<details><summary>数字のぜんぶ（JSON）</summary><pre id="lab-json"></pre></details>
+		<details id="lab-more" class="refpanel">
+			<summary>くわしい記録：文章の要約・出来事・行動ログ・数字</summary>
+			<div class="morebody">
+				<h3>文章の要約</h3>
+				<pre id="lab-text"></pre>
+				<div class="row"><button class="b small" id="lab-copy-text" type="button">要約をコピー</button><button class="b small" id="lab-copy-json" type="button">数字をコピー（JSON）</button><span id="lab-copy-status" class="hint" role="status"></span></div>
+				<div id="lab-more-slot"></div>
+				<details><summary>数字のぜんぶ（JSON）</summary><pre id="lab-json"></pre></details>
+			</div>
+		</details>
 	</section>
 	<section id="replay" aria-label="試合の再生">
 		<div class="scorebar">
@@ -803,6 +1012,7 @@
 		</div>
 		<p class="hint">再生は試合が始まる直前からです。入場・あいさつから見るには「入場から見る」か、シークバーを左端へ（出来事の「試合を始めます」の行を押してもその頃へ）。</p>
 		<input type="range" id="seek" min="0" max="0" value="0" step="1" aria-label="再生位置">
+		<div id="replay-more">
 		<h3>出来事</h3>
 		<ul id="events"></ul>
 		<h3>行動ログ</h3>
@@ -819,8 +1029,19 @@
 		<p id="actlog-note"></p>
 		<h3>試合のあとの数字</h3>
 		<div id="stats"></div>
+		</div>
 	</section>
-	<p id="lab-next" class="labonly">いい作戦ができたら、<a id="lab-sheet-link" href="soccer-sheet.html">自分の登録ページ（/soccer-sheet）</a>のスクリプト欄に貼り付けて保存します。保存すると、受付で「（チーム名）指示書（名前）」と話して使えます。</p>
+		<section id="lab-next" class="labonly" aria-label="次にやること">
+		<h2>④ 次にやること</h2>
+		<div class="nextbtns">
+			<button class="b" id="lab-again" type="button">作戦を直してもう一度</button>
+			<button class="b" id="lab-ai-ask" type="button">AIに改善を頼む</button>
+			<button class="b" id="lab-save" type="button">登録ページに保存する</button>
+		</div>
+		<p>いい作戦ができたら［登録ページに保存する］。保存すると、受付で「（チーム名）指示書（名前）」と話して試合で使えます。<br>うまくいかない時は［AIに改善を頼む］（スクリプトと結果の要約をまとめてコピーします）。</p>
+		<p class="hint">※ <a id="lab-sheet-link" href="soccer-sheet.html">登録ページ（/soccer-sheet）</a>は、ゲームにログインしたことのある端末で開けます。</p>
+		<p id="lab-next-status" class="hint" role="status"></p>
+	</section>
 </main>
 <script src="soccer-sheet-ref-data.js"></script>
 <script src="soccer-sheet-ref.js"></script>

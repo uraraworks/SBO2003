@@ -21,6 +21,8 @@
  *   スクリプトの貼り付け保存（書式エラーは行つき）・各指示書の「試し場で開く」（スクリプトを sessionStorage/localStorage の sbo_soccer_lab_prefill で渡す）・
  *   「元のスクリプトをコピー」・公開／非公開の切り替え・コピー（複製）・削除。フォーム・JSON・スクリプトの編集画面と「この指示書で試す」（アカウント版の sim）は、
  *   折りたたみの「くわしい編集」（一覧の上のまとまりと、各指示書の中）にまとめてある（機能はそのまま）
+ *   名前の呼び方は試し場と同じ：作戦＝選手の動き方の決まり／スクリプト＝作戦を文字で書いたもの／指示書＝ここに保存した作戦。「書き間違いチェック」（旧：書式を確かめる）・「スクリプトをコピー」・「複製する」。
+ *   試し場の④［登録ページに保存する］からは、sessionStorage/localStorage の sbo_soccer_sheet_prefill（{script, name, at}。2 分以内）で来て、貼り付け欄に入れて名前の欄へ移る（ログインの記憶が無い時は受け取らない）
  * 保存時は API（/api/soccer/sheets/*）の検証結果（400 の message）をそのまま出す。
  * 本人確認は localStorage の sbo_device_token（ゲームにログインした時にサーバーが渡す端末トークン）。
  * ゲームの中のポップアップ（?popup=1。iframe）では、閉じるボタン・Esc で親（sbocli.html）に閉じてもらう。
@@ -195,6 +197,8 @@
 		if (!bPopup) {
 			kids.push(h('div', { class: 'row' }, [h('a', { class: 'b main', href: '/', text: 'ゲームを開く' })]));
 		}
+		/* ログインしなくても使える試し場へ（行き止まりにしない） */
+		kids.push(h('p', { class: 'hint', id: 'lab-guest' }, ['ログインしなくても、', h('a', { id: 'lab-guest-link', href: 'soccer-lab' + (bPopup ? '?popup=1' : ''), text: '作戦の試し場' }), 'で作って試せます（保存はされません）。']));
 		return h('div', { id: 'login-guide' }, kids);
 	}
 
@@ -318,6 +322,29 @@
 		}
 		location.href = 'soccer-lab' + (bPopup ? '?popup=1' : '');
 	}
+	/* 試し場の④［登録ページに保存する］から渡されたスクリプトを、貼り付け欄に入れる（2 分以内。ログインの記憶が無い時は受け取らず、試し場の控えに残す） */
+	var SHEET_PREFILL_KEY = 'sbo_soccer_sheet_prefill';
+	function acceptLabScript() {
+		if (!token()) {
+			return;
+		}
+		var raw = ssGet(SHEET_PREFILL_KEY), o = null;
+		if (!raw) {
+			raw = lsGet(SHEET_PREFILL_KEY);
+		}
+		ssDel(SHEET_PREFILL_KEY);
+		try { window.localStorage.removeItem(SHEET_PREFILL_KEY); } catch (e) { /* なし */ }
+		if (!raw) {
+			return;
+		}
+		try { o = JSON.parse(raw); } catch (e2) { return; }
+		if (!o || typeof o.script !== 'string' || !o.script || (o.at && Date.now() - o.at > 120000)) {
+			return;
+		}
+		S.paste = { name: typeof o.name === 'string' ? o.name : '', script: o.script, public: false, err: null, msg: null };
+		S.pasteFromLab = true;		/* 案内を出す（保存するまで） */
+		S.pasteFocus = true;		/* 一覧を描いたら、貼り付け欄の名前へ移る（1 回だけ） */
+	}
 	/* 保存してある指示書のスクリプト（スクリプトで保存したものは元の文章。フォーム・JSON のものは作戦表から書き出す）を取る。{name, script} */
 	function sheetScript(id) {
 		return api('get', { id: id }).then(function (r) {
@@ -363,7 +390,7 @@
 		sheetScript(s.id).then(function (o) {
 			S.busy = false;
 			var showFallback = function () {
-				S.fallback = { title: '「' + o.name + '」の元のスクリプト（コピーできなかったので、ここから全部選んでコピーしてください）', text: o.script };
+				S.fallback = { title: '「' + o.name + '」のスクリプト（コピーできなかったので、ここから全部選んでコピーしてください）', text: o.script };
 				setMsg('ng', 'クリップボードに入れられませんでした。下の欄の文章をコピーしてください（スマホは長押し）。');
 				render();
 				var ta = document.getElementById('fallback-text');
@@ -375,7 +402,7 @@
 			if (navigator.clipboard && navigator.clipboard.writeText) {
 				navigator.clipboard.writeText(o.script).then(function () {
 					S.fallback = null;
-					setMsg('ok', '「' + o.name + '」の元のスクリプトをコピーしました（' + o.script.length + ' 文字）。');
+					setMsg('ok', '「' + o.name + '」のスクリプトをコピーしました（' + o.script.length + ' 文字）。');
 					render();
 				}, showFallback);
 			} else {
@@ -401,7 +428,7 @@
 			return loadMine();
 		}).then(render);
 	}
-	/* 自分の指示書をコピー（複製）して、名前に番号をつけた非公開の指示書にする */
+	/* 自分の指示書を複製して、名前に番号をつけた非公開の指示書にする */
 	function duplicateSheet(s) {
 		if (S.busy) {
 			return;
@@ -415,7 +442,7 @@
 			return tryCreateCopy(sh.name, sh.desc || '', sh.tactic, 2, typeof sh.script === 'string' ? sh.script : null);
 		}).then(function (name) {
 			S.busy = false;
-			setMsg('ok', '「' + name + '」としてコピーしました（コピーは非公開です）。');
+			setMsg('ok', '「' + name + '」として複製しました（複製は非公開です）。');
 			return loadMine();
 		}).then(render, function (e) {
 			S.busy = false;
@@ -568,7 +595,8 @@
 		chk.checked = !!pa.public;
 		return h('div', { class: 'sec', id: 'paste-box' }, [
 			h('h2', { text: 'スクリプトを貼り付けて保存' }),
-			h('p', { class: 'hint', text: '試し場やAIで作ったスクリプトを貼り付けます。「書式を確かめる」で書き間違いを行番号つきで確かめられます（保存はされません）。保存すると、あなたの指示書になります。' }),
+			S.pasteFromLab ? h('p', { class: 'msg ok', id: 'paste-from-lab', text: '試し場で作ったスクリプトを持ってきました。名前を付けて「保存する」を押すと、あなたの指示書になります。' }) : null,
+			h('p', { class: 'hint', text: '試し場やAIで作ったスクリプトを貼り付けます。「書き間違いチェック」で書き間違いを行番号つきで確かめられます（保存はされません）。保存すると、あなたの指示書になります。' }),
 			h('label', { class: 'f', for: 'paste-name' }, ['名前 ', h('small', { text: '（受付で「チーム名指示書名前」と話すので、話して言える名前に。31バイト＝日本語でほぼ10文字まで）' })]),
 			inName,
 			h('label', { class: 'f', for: 'paste-script', text: 'スクリプト' }),
@@ -578,7 +606,7 @@
 			pa.msg ? h('div', { class: 'msg ' + pa.msg.kind, id: 'paste-msg', role: 'status', text: pa.msg.text }) : null,
 			pa.err ? scriptErrorEl(pa.err, pa.script, 'paste-script', 'paste-err') : null,
 			h('div', { class: 'row' }, [
-				h('button', { type: 'button', class: 'b', id: 'paste-check', text: '書式を確かめる', onclick: pasteCheck }),
+				h('button', { type: 'button', class: 'b', id: 'paste-check', text: '書き間違いチェック', onclick: pasteCheck }),
 				h('button', { type: 'button', class: 'b main', id: 'paste-save', text: '保存する', disabled: !bFull, onclick: pasteSave })
 			])
 		]);
@@ -587,9 +615,11 @@
 		var pa = S.paste, d = r.data || {};
 		if (r.status === 400 && d.error === 'invalid' && typeof d.reason === 'string' && (d.line | 0) > 0) {
 			pa.err = { line: d.line | 0, col: d.col | 0, reason: d.reason, hint: d.hint || '' };
-		} else {
-			pa.err = null;
+			/* 同じ内容を 2 回出さない：上の帯は 1 行だけにして、行・理由・直し方は下の行つきの箱に 1 回だけ出す */
+			pa.msg = { kind: 'ng', text: (what === '保存できませんでした' ? '保存できませんでした。' : '') + '下の書き間違いを直してください。' };
+			return;
 		}
+		pa.err = null;
 		pa.msg = { kind: 'ng', text: errText(r, what) };
 	}
 	function pasteCheck() {
@@ -608,9 +638,9 @@
 			S.busy = false;
 			if (r.status === 200 && r.data.ok && r.data.tactic) {
 				pa.err = null;
-				pa.msg = { kind: 'ok', text: '書式は大丈夫です。（役割 ' + r.data.tactic.roles.length + ' 人・ルール ' + r.data.tactic.rules.length + ' 個）「保存する」で保存できます。' };
+				pa.msg = { kind: 'ok', text: '書き間違いはありません（役割 ' + r.data.tactic.roles.length + ' 人・ルール ' + r.data.tactic.rules.length + ' 個）。「保存する」で保存できます。' };
 			} else {
-				pasteResult(r, '書式を確かめられませんでした');
+				pasteResult(r, '書き間違いチェックができませんでした');
 			}
 			render();
 		});
@@ -632,6 +662,7 @@
 			if (r.status === 200 && r.data.ok) {
 				var sh = r.data.sheet || {};
 				S.paste = { name: '', script: '', public: false, err: null, msg: null };
+				S.pasteFromLab = false;
 				setMsg('ok', '「' + (sh.name || pa.name) + '」を保存しました。');
 				render();
 				return loadMine().then(render);
@@ -648,6 +679,7 @@
 		}
 		var list = S.mine.sheets, nMax = S.mine.max, bFull = list.length >= nMax;
 		elApp.appendChild(h('p', { class: 'lead', text: '作った指示書の管理です。試合中に受付の近くで「（チーム名）指示書（名前）」と話すと、そのチームの作戦になります。作戦を作って試すのは「作戦の試し場」で（ログイン不要。保存はされません）、できたスクリプトをここに貼って保存します。' }));
+		elApp.appendChild(h('p', { class: 'hint', id: 'words', text: '作戦＝選手の動き方の決まり。スクリプト＝作戦を文字で書いたもの。指示書＝ここに保存した作戦。' }));
 		elApp.appendChild(h('div', { class: 'row', style: 'margin:0 0 12px' }, [
 			h('button', { type: 'button', class: 'b main', id: 'lab-open', text: '作戦の試し場を開く', onclick: function () { openLab(null); } })
 		]));
@@ -681,11 +713,12 @@
 				h('h3', {}, [s.name, h('span', { class: 'badge' + (s.public ? ' pub' : ''), text: s.public ? '公開' : '非公開' })]),
 				s.desc ? h('p', { class: 'desc', text: s.desc }) : null,
 				h('p', { class: 'meta', text: '更新 ' + dateText(s.updatedAt) }),
+				h('p', { class: 'meta usage', text: '試合で使う：受付の近くで「あか指示書' + s.name + '」のように話します（あかの側のとき）。' }),
 				h('div', { class: 'row' }, [
 					h('button', { type: 'button', class: 'b main lab-btn', text: '試し場で開く', title: 'この指示書のスクリプトを、ログイン不要の試し場へ持っていく（保存はされません）', onclick: function () { labOpenFrom(s); } }),
-					h('button', { type: 'button', class: 'b copyscript-btn', text: '元のスクリプトをコピー', onclick: function () { copyScriptOf(s); } }),
+					h('button', { type: 'button', class: 'b copyscript-btn', text: 'スクリプトをコピー', onclick: function () { copyScriptOf(s); } }),
 					h('button', { type: 'button', class: 'b public-btn', text: s.public ? '非公開にする' : '公開する', onclick: function () { togglePublic(s); } }),
-					h('button', { type: 'button', class: 'b dup-btn', text: 'コピー', title: 'この指示書をコピーして、名前に番号をつけた非公開の指示書を作る', disabled: bFull, onclick: function () { duplicateSheet(s); } }),
+					h('button', { type: 'button', class: 'b dup-btn', text: '複製する', title: 'この指示書を複製して、名前に番号をつけた非公開の指示書を作る', disabled: bFull, onclick: function () { duplicateSheet(s); } }),
 					h('button', { type: 'button', class: 'b danger', text: '削除', onclick: function () { confirmDelete(s); } })
 				]),
 				h('details', { class: 'more' }, [
@@ -697,6 +730,16 @@
 				])
 			]));
 		});
+		if (S.pasteFocus) {
+			S.pasteFocus = false;
+			setTimeout(function () {
+				var n = document.getElementById('paste-name');
+				if (n) {
+					n.scrollIntoView({ block: 'center' });
+					n.focus({ preventScroll: true });
+				}
+			}, 0);
+		}
 	}
 
 	function confirmDelete(s) {
@@ -1548,6 +1591,7 @@
 	} else {
 		ssDel(DRAFT_KEY);
 	}
+	acceptLabScript();
 	render();
 	if (token()) {
 		loadMine().then(render);

@@ -798,18 +798,20 @@ server.listen(0, '127.0.0.1', async function () {
 		await pk.fill('#paste-script', '役割 p q r\nルール 通常\n  もし ボールが近い なら\n');
 		await pk.click('#paste-check');
 		await pk.waitForSelector('#paste-err');
+		eq(await pk.locator('#paste-check').innerText(), '書き間違いチェック', '登録ページも「書き間違いチェック」');
 		var pe = await pk.locator('#paste-box').innerText();
 		eq(['3行目', '「ボールが近い」は使えない条件です', '直し方：近い書き方：'].every(function (w) { return pe.indexOf(w) >= 0; }), true, '書式エラーの行表示: ' + pe.replace(/\s+/g, ' ').slice(0, 120));
 		eq((await pk.locator('#paste-err pre.src').innerText()).replace(/\s+/g, ' ').indexOf('3 もし ボールが近い なら') === 0, true, 'その行の文');
 		await pk.click('#paste-save');
 		await pk.waitForSelector('#paste-err');
+		eq((await pk.locator('#paste-msg').innerText()).indexOf('3行目') < 0 && (await pk.locator('#paste-err').innerText()).indexOf('3行目') >= 0, true, 'エラーの行・理由は下の箱に 1 回だけ（上の帯は短い 1 行）');
 		eq((await post(port, '/api/soccer/sheets/mine', { token: TOK_C })).body.sheets.length, 0, '書式エラーのままでは保存されない');
 		eq(await pk.inputValue('#paste-script'), '役割 p q r\nルール 通常\n  もし ボールが近い なら\n', 'エラーでも貼った中身は残る');
 		await shot(pk, '21-pc-paste-error', strLabShotDir);
 		await pk.fill('#paste-script', '役割 p q r\n');
 		await pk.click('#paste-check');
 		await pk.waitForSelector('#paste-msg.ok');
-		eq((await pk.locator('#paste-msg').innerText()).indexOf('書式は大丈夫です') === 0, true, '通ると案内');
+		eq((await pk.locator('#paste-msg').innerText()).indexOf('書き間違いはありません') === 0, true, '通ると案内');
 		await pk.check('#paste-public');
 		await pk.click('#paste-save');
 		await pk.waitForSelector('.msg.ok:has-text("「ぬりえ」を保存しました")');
@@ -820,6 +822,10 @@ server.listen(0, '127.0.0.1', async function () {
 		eq(await pk.inputValue('#paste-script'), '', '保存したら貼り付け欄は空になる');
 		/* 公開切替 */
 		var CARD = '.card[data-id="' + idK + '"]';
+		eq(await pk.locator(CARD + ' .dup-btn').innerText(), '複製する', 'ボタン名：複製する');
+		eq(await pk.locator(CARD + ' .copyscript-btn').innerText(), 'スクリプトをコピー', 'ボタン名：スクリプトをコピー');
+		eq((await pk.locator(CARD + ' .usage').innerText()).indexOf('受付の近くで「あか指示書ぬりえ」') >= 0, true, 'カードに受付での使い方の例');
+		eq((await pk.locator('#words').innerText()).indexOf('指示書＝ここに保存した作戦') >= 0, true, '作戦・スクリプト・指示書の関係の 1 行');
 		eq((await pk.locator(CARD + ' .badge').innerText()), '公開');
 		await pk.click(CARD + ' .public-btn');
 		await pk.waitForSelector(CARD + ' .badge:has-text("非公開")');
@@ -830,21 +836,21 @@ server.listen(0, '127.0.0.1', async function () {
 		eq((await post(port, '/api/soccer/sheets/get', { token: TOK_C, id: idK })).body.sheet.public, true, '公開にできる');
 		/* コピー（複製）：名前に番号・非公開・スクリプトも写る */
 		await pk.click(CARD + ' .dup-btn');
-		await pk.waitForSelector('.msg.ok:has-text("「ぬりえ2」としてコピーしました")');
+		await pk.waitForSelector('.msg.ok:has-text("「ぬりえ2」として複製しました")');
 		mineK = (await post(port, '/api/soccer/sheets/mine', { token: TOK_C })).body.sheets;
 		var dup = mineK.filter(function (x) { return x.name === 'ぬりえ2'; })[0];
 		eq([mineK.length, dup.public], [2, false], 'コピーは非公開');
 		eq((await post(port, '/api/soccer/sheets/get', { token: TOK_C, id: dup.id })).body.sheet.script, '役割 p q r\n', 'コピーにスクリプトの文章も写る');
 		/* 元のスクリプトをコピー（クリップボード）。フォームで作ったものは書き出して渡す */
 		await pk.click(CARD + ' .copyscript-btn');
-		await pk.waitForSelector('.msg.ok:has-text("元のスクリプトをコピーしました")');
+		await pk.waitForSelector('.msg.ok:has-text("のスクリプトをコピーしました")');
 		eq(await pk.evaluate(function () { return navigator.clipboard.readText(); }), '役割 p q r\n', 'クリップボードに元のスクリプトが入る');
 		var rF = await post(port, '/api/soccer/sheets/create', { token: TOK_C, name: 'フォーム型', tactic: tB });
 		eq(rF.status, 200);
 		await pk.reload();
 		await pk.waitForSelector('.card[data-id="' + rF.body.sheet.id + '"]');
 		await pk.click('.card[data-id="' + rF.body.sheet.id + '"] .copyscript-btn');
-		await pk.waitForSelector('.msg.ok:has-text("元のスクリプトをコピーしました")');
+		await pk.waitForSelector('.msg.ok:has-text("のスクリプトをコピーしました")');
 		eq((await pk.evaluate(function () { return navigator.clipboard.readText(); })).indexOf('役割 a b c') === 0, true, 'フォーム・JSON の指示書はスクリプトに書き出してコピー');
 		/* クリップボードに入れられない時は、選んだ状態の欄を出す */
 		await pk.evaluate(function () { navigator.clipboard.writeText = function () { return Promise.reject(new Error('no')); }; });
@@ -875,6 +881,31 @@ server.listen(0, '127.0.0.1', async function () {
 		await pk.waitForFunction(function (id) { return !document.querySelector('.card[data-id="' + id + '"]'); }, dup.id);
 		eq(errK, [], 'ページのエラーなし（一覧の整理）');
 		await ctxK.close();
+		/* 試し場の④［登録ページに保存する］から来た：貼り付け欄にスクリプトと名前が入り、名前の欄にフォーカス。受け取ったら控えは消える */
+		var ctxPF = await browser.newContext({ viewport: { width: 1100, height: 900 }, deviceScaleFactor: 1 });
+		await ctxPF.addInitScript(CTOKEN, TOK_C);
+		var pkL = await ctxPF.newPage();
+		await pkL.goto(base + '/soccer-sheet.html');
+		await pkL.evaluate(function () { sessionStorage.setItem('sbo_soccer_sheet_prefill', JSON.stringify({ script: '役割 m n o\n', name: 'もらい', at: Date.now() })); });
+		await pkL.reload();
+		await pkL.waitForSelector('#paste-from-lab');
+		eq([await pkL.inputValue('#paste-script'), await pkL.inputValue('#paste-name')], ['役割 m n o\n', 'もらい'], '試し場から来たスクリプトと名前が貼り付け欄に入る');
+		await pkL.waitForFunction(function () { return document.activeElement && document.activeElement.id === 'paste-name'; });
+		eq(await pkL.evaluate(function () { return [sessionStorage.getItem('sbo_soccer_sheet_prefill'), localStorage.getItem('sbo_soccer_sheet_prefill')]; }), [null, null], '受け取ったら控えは消える');
+		await shot(pkL, '26-pc-from-lab', strLabShotDir);
+		await pkL.evaluate(function () { localStorage.setItem('sbo_soccer_sheet_prefill', JSON.stringify({ script: '古い', name: 'x', at: Date.now() - 300000 })); });
+		await pkL.reload();
+		await pkL.waitForSelector('#paste-box');
+		eq([await pkL.locator('#paste-from-lab').count(), await pkL.inputValue('#paste-script')], [0, ''], '2 分より古い渡しは使わない');
+		await ctxPF.close();
+		/* ログインの記憶が無い：試し場へのリンクを出す（受け取りはしない） */
+		var ctxNT = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+		var pNT = await ctxNT.newPage();
+		await pNT.goto(base + '/soccer-sheet.html');
+		await pNT.waitForSelector('#login-guide');
+		eq([await pNT.locator('#lab-guest-link').getAttribute('href'), (await pNT.locator('#lab-guest').innerText()).indexOf('ログインしなくても') === 0], ['soccer-lab', true], 'ログインの記憶が無くても試し場へ行ける');
+		await shot(pNT, '27-mobile-notoken', strLabShotDir);
+		await ctxNT.close();
 		/* ゲーム内ポップアップ：試し場へも同じ枠のまま切り替わり、戻れる。スマホ幅で崩れない */
 		var ctxQ = await browser.newContext({ viewport: { width: 900, height: 760 }, deviceScaleFactor: 1 });
 		await ctxQ.addInitScript(CTOKEN, TOK_C);
