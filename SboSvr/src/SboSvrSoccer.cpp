@@ -210,6 +210,7 @@ struct SimEvent {
 	std::string	strKind;										/* goal / finish / restart / forced / msg / whistle / dots / cheer / sad / speech / rule（採用ルールの切り替わり）/ act（選手の行動の切り替わり） */
 	int			nTeam, nIdx;									/* チームと選手の番号（-1=なし） */
 	std::string	strText;
+	int			nBalloon;										/* 吹き出しの番号（COMEFC。笛・「...」・喜び・悲しみ・そのほかの吹き出しの時だけ。0=なし）。再生が絵を選ぶ */
 };
 struct SimRec {
 	std::vector<SimEvent>	aEvent;
@@ -639,6 +640,7 @@ static void SimNote(const char *pszKind, int nTeam, int nIdx, const char *pszTex
 	E.nTeam = nTeam;
 	E.nIdx = nIdx;
 	E.strText = pszText ? pszText : "";
+	E.nBalloon = 0;
 	g_pSim->aEvent.push_back (E);
 }
 
@@ -719,6 +721,7 @@ static bool Emote(PCHARINFO pChar, int nBalloon)
 			for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
 				if (g_Match.adwTblID[t][i] == pChar->dwTblID) {
 					SimNote (pszKind, t, i, "");
+					g_pSim->aEvent.back ().nBalloon = nBalloon;
 					return true;
 				}
 			}
@@ -3940,7 +3943,12 @@ BOOL SoccerSimRun(const SoccerSimSide &SideL, const SoccerSimSide &SideR, DWORD 
 			SimInt (o, E.nTeam);
 			o += ",\"idx\":";
 			SimInt (o, E.nIdx);
-			o += ",\"text\":" + SimQ (E.strText) + "}";
+			o += ",\"text\":" + SimQ (E.strText);
+			if (E.nBalloon > 0) {
+				o += ",\"balloon\":";
+				SimInt (o, E.nBalloon);
+			}
+			o += "}";
 		}
 		o += "],\"result\":{\"score\":[";
 		SimInt (o, St.anScore[0]);
