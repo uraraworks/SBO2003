@@ -348,9 +348,6 @@ struct Match {
 	DWORD		dwStalemateStart;								/* 膠着とみなした時刻 */
 	int			nStalemateCount;								/* 膠着とみなした回数（試合の間の合計） */
 	int			nStalemateBase;									/* 膠着で最初に押し手を引くチーム */
-	int			nDeadX, nDeadY;									/* 「押し出せない場所」の判定を済ませたボールのマス（-1=まだ） */
-	bool		bDeadCell;										/* そのマスは、ここからどう押してもゴールに届かない場所（隅・壁ぎわ） */
-	DWORD		dwDeadStart;									/* ボールが押し出せない場所に来た時刻（0=来ていない） */
 	int			anActCount[2][SACT_MAX];						/* 作戦で採用した行動の延べ回数（チームごと。テスト用） */
 	int			anPushCount[2];									/* ボールを押せた回数（プレイ中の判断での押し。チームごと。試せるページの統計用） */
 	int			nRestartRun;									/* ゴール無しで仕切り直した連続回数 */
@@ -396,9 +393,6 @@ struct Match {
 		dwMatchStart = dwAnchorTime = dwStalemateStart = 0;
 		nAnchorX = nAnchorY = 0;
 		bStalemate = false;
-		nDeadX = nDeadY = -1;
-		bDeadCell = false;
-		dwDeadStart = 0;
 		nStalemateCount = nStalemateBase = nRestartRun = 0;
 		ZeroMemory (anActCount, sizeof (anActCount));
 		anPushCount[0] = anPushCount[1] = 0;
@@ -2026,64 +2020,6 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 	}
 }
 
-/* ボールがこのマスから、選手が押して（押す側のマスは歩ける床・行き先はボールの通れるマス）ゴールの口へ届くか。
-   コートの壁ぎわの行（本番のコートは上端 y63・下端 y67）は、押す側が壁の外に立てないので内側へ押し返せず、横にしか動かせない。
-   四隅は 4 方向とも押せない。そういう場所のボールは、誰がどう押してもゴールにならない（地形だけで見る。選手の位置は見ない） */
-static bool BallCanReachGoal(DWORD dwMapID, int nX, int nY)
-{
-	static const int anDX[4] = { 0, 0, -1, 1 }, anDY[4] = { -1, 1, 0, 0 };
-	std::vector<int> vQueue;
-	std::vector<char> vSeen;
-	const int nW = Court ().nX2 - Court ().nX1 + 1, nH = Court ().nY2 - Court ().nY1 + 1;
-	size_t nHead = 0;
-	int k, nCx, nCy, nNx, nNy;
-
-	if ((nW <= 0) || (nH <= 0) || !SoccerInCourt (nX, nY)) {
-		return true;
-	}
-	if (SoccerIsGoalCell (nX, nY)) {
-		return true;
-	}
-	vSeen.assign ((size_t)nW * nH, 0);
-	vSeen[(size_t)(nX - Court ().nX1) + (size_t)(nY - Court ().nY1) * nW] = 1;
-	vQueue.push_back (nX);
-	vQueue.push_back (nY);
-	while (nHead < vQueue.size ()) {
-		nCx = vQueue[nHead ++];
-		nCy = vQueue[nHead ++];
-		for (k = 0; k < 4; k ++) {
-			nNx = nCx + anDX[k];
-			nNy = nCy + anDY[k];
-			if (!SoccerInCourt (nNx, nNy) || !SoccerBallTerrain (dwMapID, nNx, nNy) ||
-				!SoccerInCourt (nCx - anDX[k], nCy - anDY[k]) || !SoccerCellTerrain (dwMapID, nCx - anDX[k], nCy - anDY[k])) {
-				continue;
-			}
-			if (SoccerIsGoalCell (nNx, nNy)) {
-				return true;
-			}
-			if (!vSeen[(size_t)(nNx - Court ().nX1) + (size_t)(nNy - Court ().nY1) * nW]) {
-				vSeen[(size_t)(nNx - Court ().nX1) + (size_t)(nNy - Court ().nY1) * nW] = 1;
-				vQueue.push_back (nNx);
-				vQueue.push_back (nNy);
-			}
-		}
-	}
-	return false;
-}
-
-/* ボールが「押し出せない場所」にあるか（ボールのマスが変わった時だけ調べ直す）。
-   定位置からもゴールに届かない作りのコート（確認用の作り物など）では、判定が成り立たないので常に false */
-static bool BallIsDead(PCHARINFO pBall)
-{
-	if (((int)pBall->dwX != g_Match.nDeadX) || ((int)pBall->dwY != g_Match.nDeadY)) {
-		g_Match.nDeadX = (int)pBall->dwX;
-		g_Match.nDeadY = (int)pBall->dwY;
-		g_Match.bDeadCell = !BallCanReachGoal (pBall->dwMapID, g_Match.nDeadX, g_Match.nDeadY) &&
-							BallCanReachGoal (pBall->dwMapID, Court ().nBallX, Court ().nBallY);
-	}
-	return g_Match.bDeadCell;
-}
-
 /* 膠着の見張りを最初からにする（ボールがこのマスにいる） */
 static void ResetStalemate(int nX, int nY, DWORD dwNow)
 {
@@ -2116,7 +2052,6 @@ static void BeginLineup(PCHARINFO pBall, DWORD dwNow)
 	g_Match.nBallX = Court ().nBallX;
 	g_Match.nBallY = Court ().nBallY;
 	g_Match.dwBallMoveTime = dwNow;
-	g_Match.dwDeadStart = 0;
 	ResetStalemate (Court ().nBallX, Court ().nBallY, dwNow);
 	SetState (SOCCERSTATE_LINEUP, dwNow);
 }
@@ -2503,7 +2438,6 @@ static void StartPlay(PCHARINFO pBall, DWORD dwNow)
 	g_Match.nBallX = (int)pBall->dwX;
 	g_Match.nBallY = (int)pBall->dwY;
 	g_Match.dwBallMoveTime = dwNow;
-	g_Match.dwDeadStart = 0;
 	ResetStalemate (g_Match.nBallX, g_Match.nBallY, dwNow);
 	SetState (SOCCERSTATE_PLAY, dwNow);
 }
@@ -2589,20 +2523,6 @@ static void ProcPlay(PCHARINFO pBall, DWORD dwNow)
 	} else if ((dwNow - g_Match.dwBallMoveTime) >= (DWORD)SOCCER_STALL_MS) {
 		RestartPlay (pBall, dwNow, "ボールが動かないので仕切り直します。");
 		return;
-	}
-	/* 隅・壁ぎわ（どう押してもゴールに届かず、内側へも押し返せない場所）にボールが来たら、stalemateSec 秒（既定 6 秒）待って仕切り直す。
-	   人間が押して寄せたボールは、NPC には押し出せない（壁の外に立てない）ので、ボールが動かない 20 秒（stallSec）を待たず早めに切り上げる。
-	   壁ぎわを横にすべっている間も数え続ける（すべった先の隅で止まるだけなので） */
-	if (BallIsDead (pBall)) {
-		if (g_Match.dwDeadStart == 0) {
-			g_Match.dwDeadStart = dwNow;
-		} else if ((dwNow - g_Match.dwDeadStart) >= SoccerConfigTune (SOCCERTUNE_STALEMATE_SEC) * 1000) {
-			g_Match.dwDeadStart = 0;
-			RestartPlay (pBall, dwNow, "ボールが隅に入って動かせないので仕切り直します。");
-			return;
-		}
-	} else {
-		g_Match.dwDeadStart = 0;
 	}
 	/* 押し合いで動いていても、狭い範囲から出ないまま長く経ったら「膠着」：片方が押し手を引き、もう片方が横へ逃がす。それでも続くなら仕切り直す */
 	if (abs ((int)pBall->dwX - g_Match.nAnchorX) + abs ((int)pBall->dwY - g_Match.nAnchorY) > (int)SoccerConfigTune (SOCCERTUNE_STALEMATE_RANGE)) {
