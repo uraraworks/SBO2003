@@ -646,6 +646,9 @@ static void SimNote(const char *pszKind, int nTeam, int nIdx, const char *pszTex
 	g_pSim->aEvent.push_back (E);
 }
 
+/* 受付キャラ（定義は後ろ）。SayKind より前から呼ぶので前方宣言 */
+static PCHARINFO GetReception(void);
+
 /* 全員へのお知らせ。試せるページの最中は誰にも送らず、種類（goal・finish・restart・forced・msg）つきで記録だけする */
 static void SayKind(const char *pszKind, int nTeam, const char *pszText)
 {
