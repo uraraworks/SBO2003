@@ -5794,6 +5794,7 @@ void RecvDataProcSPEECH(PBYTE pData, DWORD dwDataSize)
 	int nNo = GetCharNo (((PCMDPARA_DATA1)pData)->pID);
 	BOOL bFlg = FALSE;
 	BOOL bSpeech = FALSE;		/* プレイヤーの発言（発言の音を鳴らす） */
+	int nLogKind = 1;			/* メッセージログの種類（0=システム 1=周り 2=PT。普通のキャラ発言は周り） */
 
 	LPSTR pszTmp = (LPSTR)new BYTE[pPara->wSize + 1], pszTmp2;
 	ZeroMemory (pszTmp, pPara->wSize + 1);
@@ -5812,11 +5813,13 @@ void RecvDataProcSPEECH(PBYTE pData, DWORD dwDataSize)
 	COLORREF cl = RGB(255, 255, 255);
 	/* 全員に配信メッセージ？ */
 	if (pPara->byType == SPEECHCMD_ALL) {
+		nLogKind = 0;
 		cl = RGB (0, 200, 255);
 		bFlg = TRUE;
 		bSpeech = TRUE;
 
 	} else if (pPara->byType == SPEECHCMD_GM) {
+		nLogKind = 0;
 		cl = RGB (255, 255, 255);
 		bFlg = TRUE;
 
@@ -5842,6 +5845,7 @@ void RecvDataProcSPEECH(PBYTE pData, DWORD dwDataSize)
 
 	/* 仲間のパーティ発言？（文字は「[PT]名前：発言」で届く。仲間にはどこにいても届く） */
 	} else if (pPara->byType == SPEECHCMD_PARTY) {
+		nLogKind = 2;
 		bFlg = TRUE;
 		bSpeech = TRUE;
 		cl = pPara->color;
@@ -5894,7 +5898,7 @@ void RecvDataProcSPEECH(PBYTE pData, DWORD dwDataSize)
 		AddSysMsg (pszTmp, cl);
 	}
 
-	AddMsgLog (pszTmp, cl);
+	AddMsgLog (pszTmp, cl, nLogKind);
 
 	/* 発言の音（SBOP2 と同じく、キャラの発言と全体発言で鳴らす。お知らせ類は鳴らさない） */
 	if (bSpeech) {
@@ -6737,12 +6741,12 @@ void RecvDataProcSYSMSG(PBYTE pData, DWORD dwDataSize)
 
 	case SPEECHCMD_SCREEN:	/* 画面内放送 */
 		AddSysMsg (pszTmp, RGB (255, 255, 255));
-		AddMsgLog (pszTmp, RGB (255, 255, 255));
+		AddMsgLog (pszTmp, RGB (255, 255, 255), 0);
 		break;
 
 	default:
 		AddSysMsg (pszTmp, RGB (0, 200, 255));
-		AddMsgLog (pszTmp, RGB (0, 200, 255));
+		AddMsgLog (pszTmp, RGB (0, 200, 255), 0);
 		break;
 	}
 	SAFE_DELETE_ARRAY (pszTmp);

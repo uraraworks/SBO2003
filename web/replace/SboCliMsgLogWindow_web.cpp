@@ -7,7 +7,7 @@
  * ブラウザ版では小窓を作らず、シェル HTML のチャット欄（PC は画面横のパネル、
  * スマホは画面下のログ欄＋入力用のシート）に出す。
  *
- *  - AddMsgLog   … 時刻と色付きの 1 行を window.sboChatLogAdd へ渡す（UTF-8）
+ *  - AddMsgLog   … 時刻と色付きの 1 行を window.sboChatLogAdd へ渡す（UTF-8。種類 0=システム 1=周り 2=PT）
  *  - 発言        … チャット欄の入力を SboWebChatSubmit で受け取り ChatMsgProc へ
  *                  （Enter で開くゲーム内の発言欄も SboWebSpeechSubmit からシェルの
  *                    分割送信に渡し、長い発言を分けて送る）
@@ -39,13 +39,13 @@ extern "C" void SboWebChatSubmit(const char *pszUtf8, int nKeyMod);
 /* 発言した時の Shift/Ctrl（SboCliKeyProc.cpp。-1 ならキーの状態を見る） */
 extern int g_nWebSpeechKeyMod;
 
-EM_JS(void, SboJsChatLogAdd, (const char *pszTime, const char *pszText, int nColor), {
+EM_JS(void, SboJsChatLogAdd, (const char *pszTime, const char *pszText, int nColor, int nKind), {
 	if (typeof window === 'undefined' || typeof window['sboChatLogAdd'] !== 'function') {
 		return;
 	}
 	var r = nColor & 0xFF, g = (nColor >> 8) & 0xFF, b = (nColor >> 16) & 0xFF;
 	var color = 'rgb(' + r + ',' + g + ',' + b + ')';
-	window['sboChatLogAdd'](UTF8ToString(pszTime), UTF8ToString(pszText), color);
+	window['sboChatLogAdd'](UTF8ToString(pszTime), UTF8ToString(pszText), color, nKind);
 });
 
 /* 仮想パッドを出しているか（スマホなど） */
@@ -108,7 +108,7 @@ void MakeMsgLogWindow(void)
 /* 関数名：AddMsgLog														 */
 /* 内容：メッセージログ追加													 */
 /* ========================================================================= */
-void AddMsgLog(LPSTR lpStr, COLORREF cl)
+void AddMsgLog(LPSTR lpStr, COLORREF cl, int nKind)
 {
 	SYSTEMTIME sysTime;
 	char szTime[32];
@@ -122,7 +122,7 @@ void AddMsgLog(LPSTR lpStr, COLORREF cl)
 		cl = RGB (255, 255, 255);
 	}
 	std::string strText = W32TextToUtf8Str (lpStr, -1);
-	SboJsChatLogAdd (szTime, strText.c_str (), (int)cl);
+	SboJsChatLogAdd (szTime, strText.c_str (), (int)cl, nKind);
 }
 
 /* ========================================================================= */

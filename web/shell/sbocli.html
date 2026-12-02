@@ -231,7 +231,7 @@
 		position: fixed;
 		right: 16px;
 		bottom: 16px;
-		width: 360px;
+		width: 460px;
 		max-width: calc(100vw - 32px);
 		z-index: 900;
 		flex-direction: column;
@@ -259,6 +259,105 @@
 		color: var(--accent);
 		font-weight: bold;
 		font-size: 12px;
+	}
+	/* 見出しの「ログ ▾」（発言の種類で絞り込むメニューを開く）。見出しのドラッグはボタンの上では始まらない */
+	#sbo-chat-filter,
+	#sbo-sheet-filter {
+		background: none;
+		border: 1px solid transparent;
+		border-radius: 6px;
+		color: var(--accent);
+		font: bold 12px/1 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;
+		padding: 3px 6px;
+		margin-left: -6px;
+		cursor: pointer;
+		white-space: nowrap;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	#sbo-chat-filter:hover,
+	#sbo-chat-filter.sbo-open,
+	#sbo-sheet-filter.sbo-open,
+	#sbo-sheet-filter.sbo-filtered {
+		border-color: var(--accent);
+	}
+	#sbo-sheet-logbar {
+		flex: none;
+		display: flex;
+		margin: 0 0 4px;
+	}
+	#sbo-sheet-filter {
+		margin-left: 0;
+		min-width: 0;
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		padding: 5px 8px;
+		font-size: 13px;
+		border-color: var(--border);
+	}
+	#sbo-chat-sheet.sbo-tab-balloon #sbo-sheet-logbar {
+		display: none;
+	}
+	/* 絞り込みのポップオーバー（ボタンの下に出す） */
+	#sbo-kind-menu {
+		display: none;
+		position: fixed;
+		z-index: 3000;
+		min-width: 120px;
+		padding: 6px;
+		background: rgba(24, 28, 36, 0.98);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+		color: var(--fg);
+		font: 13px/1.2 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;
+	}
+	#sbo-kind-menu.sbo-open {
+		display: block;
+	}
+	#sbo-kind-menu label {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 10px;
+		border-radius: 6px;
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+		user-select: none;
+	}
+	#sbo-kind-menu label:hover {
+		background: rgba(240, 184, 74, 0.15);
+	}
+	#sbo-kind-menu input {
+		width: 16px;
+		height: 16px;
+		margin: 0;
+		accent-color: var(--accent);
+	}
+	#sbo-kind-menu label.sbo-last {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
+	/* 縦持ちのログ欄：絞り込み中だけ欄の右上に出す。タップで全部表示に戻す */
+	#sbo-chat-kind-badge {
+		display: none;
+		position: absolute;
+		right: calc(10px + env(safe-area-inset-right));
+		top: 4px;
+		z-index: 2;
+		padding: 3px 9px;
+		border: 1px solid var(--accent);
+		border-radius: 12px;
+		background: rgba(30, 34, 42, 0.95);
+		color: var(--accent);
+		font: bold 11px/1.2 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;
+		-webkit-tap-highlight-color: transparent;
+		cursor: pointer;
+	}
+	#sbo-chat-box.sbo-kind-filtered #sbo-chat-kind-badge {
+		display: block;
 	}
 	#sbo-chat-fold {
 		background: none;
@@ -2217,9 +2316,10 @@
 	   PC … チャットパネルの見出しのボタンでダウンロード
 	   スマホ … パッドのカメラボタンで共有シート（「画像を保存」で写真へ）
 	   =================================================================== */
-	/* 見出しは幅 360px に「ログ」とボタン 4 つと ▼ を 1 行で収める（はみ出すと ▼ が隠れる） */
+	/* 見出しは幅 460px に「ログ ▾」（絞り込み中は「ログ（周り・PT）」）とボタン 4 つと ▼ を 1 行で収める（はみ出すと ▼ が隠れる） */
 	#sbo-chat-tools {
 		display: flex;
+		flex: none;
 		align-items: center;
 		gap: 4px;
 	}
@@ -3031,6 +3131,8 @@
 		<!-- ログの最後の行のように置く。一番下まで見ている（＝新しい行に追従している）時だけ見える -->
 		<button type="button" id="sbo-chat-bar" disabled><span class="sbo-chat-bar-icon"><svg class="sbo-ic" aria-hidden="true"><use href="#sbo-ic-chat"/></svg></span><span class="sbo-chat-bar-text">発言する…</span></button>
 	</div>
+	<!-- 絞り込み中だけ出す。タップで全部表示に戻す -->
+	<button type="button" id="sbo-chat-kind-badge" title="タップで全部表示に戻します"></button>
 	<!-- 上に遡っている間だけ出す -->
 	<button type="button" id="sbo-chat-latest">↓ 最新へ</button>
 </div>
@@ -3053,10 +3155,13 @@
 	<button type="button" class="sbo-magic-btn" data-slot="4"></button>
 </div>
 
+<!-- ログの絞り込み（見出しの「ログ ▾」から開くポップオーバー。中身は JS で作る） -->
+<div id="sbo-kind-menu" role="group" aria-label="表示する発言の種類"></div>
+
 <!-- PC のチャットパネル -->
 <div id="sbo-chat-panel">
 	<div id="sbo-chat-head">
-		<span id="sbo-chat-title" title="メッセージログ">ログ</span>
+		<button id="sbo-chat-filter" type="button" title="表示する発言の種類を選びます" aria-haspopup="true"><span id="sbo-chat-title">ログ</span> ▾</button>
 		<span id="sbo-chat-tools">
 			<button id="sbo-log-pop" type="button" title="メッセージログを別のウィンドウで開きます（閉じると元に戻ります）"><svg class="sbo-ic" aria-hidden="true"><use href="#sbo-ic-popout"/></svg>別窓</button>
 			<button id="sbo-log-pc" type="button" title="メッセージログをテキストファイルで保存します"><svg class="sbo-ic" aria-hidden="true"><use href="#sbo-ic-save"/></svg>ログ保存</button>
@@ -3121,6 +3226,8 @@
 			<button id="sbo-sheet-close" type="button" title="閉じる">✕</button>
 		</span>
 	</div>
+	<!-- ログの見出し（押すと表示する発言の種類を選べる） -->
+	<div id="sbo-sheet-logbar"><button id="sbo-sheet-filter" type="button" title="表示する発言の種類を選びます" aria-haspopup="true">ログ ▾</button></div>
 	<div id="sbo-sheet-log"></div>
 	<!-- 吹き出しタブ：押すとすぐ出してシートを閉じる -->
 	<div id="sbo-sheet-balloon">
@@ -4307,13 +4414,32 @@
 	var sheetScrollLock = 0;
 	var chatOpenBtn = document.getElementById('sbo-chat-open');
 
+	/* ---- 発言の種類での絞り込み ----
+	   種類は 0=システム 1=周り 2=PT（ゲーム側 AddMsgLog の第 3 引数）。
+	   チェック状態は別のキーに覚える（既定は全部表示）。種類の無い昔のログ・日付などの区切りは常に表示 */
+	var CHAT_KIND_NAMES = ['システム', '周り', 'PT'];
+	var CHAT_KIND_KEY = 'sbo_chat_log_kinds';
+	var chatKindOn = [true, true, true];
+	try {
+		var kindSaved = JSON.parse(window.localStorage.getItem(CHAT_KIND_KEY) || 'null');
+		if (Array.isArray(kindSaved) && kindSaved.length === 3) {
+			chatKindOn = kindSaved.map(function (v) { return v !== false; });
+			if (!chatKindOn[0] && !chatKindOn[1] && !chatKindOn[2]) {
+				chatKindOn = [true, true, true];	/* 全部消えた状態は許さない */
+			}
+		}
+	} catch (e) { /* 使えない環境では毎回全部表示 */ }
+	function chatKindShown(entry) {
+		return !!entry.sep || typeof entry.kind !== 'number' || chatKindOn[entry.kind] !== false;
+	}
+
 	/* ---- PC のログウィンドウ：ヘッダーで移動・右下の角でリサイズ ----
 	   動かすまでは右下に固定。動かしたら left/top 基準にして、位置と大きさを覚える */
 	(function () {
 		var KEY = 'sbo_chat_panel_geom';
 		var head = document.getElementById('sbo-chat-head');
 		var grip = document.getElementById('sbo-chat-grip');
-		var MIN_W = 360, MIN_LOG_H = 60;
+		var MIN_W = 460, MIN_LOG_H = 60;
 		var pinned = false;
 		function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 		/* 右下基準 → 左上基準へ切り替える（見た目は動かさない） */
@@ -4570,6 +4696,9 @@
 	   縦持ちのログ欄は下端に「発言する…」があるので、それが見えている＝追従している */
 	function appendTo(box, entry) {
 		var sc = scrollerOf(box);
+		if (!chatKindShown(entry)) {
+			return;
+		}
 		var follow = box === sheetLog ? sheetFollow : atBottom(sc);
 		box.appendChild(makeLine(entry, box.ownerDocument));
 		while (box.children.length > CHAT_LOG_MAX) {
@@ -4586,7 +4715,9 @@
 	function renderAll(box) {
 		box.textContent = '';
 		for (var i = 0; i < chatLogs.length; i ++) {
-			box.appendChild(makeLine(chatLogs[i], box.ownerDocument));
+			if (chatKindShown(chatLogs[i])) {
+				box.appendChild(makeLine(chatLogs[i], box.ownerDocument));
+			}
 		}
 		var sc = scrollerOf(box);
 		sc.scrollTop = sc.scrollHeight;
@@ -4670,6 +4801,9 @@
 			if (!e.sep && typeof e.date === 'string') {
 				entry.date = e.date;
 			}
+			if (!e.sep && typeof e.kind === 'number' && e.kind >= 0 && e.kind < CHAT_KIND_NAMES.length) {
+				entry.kind = e.kind;
+			}
 			chatLogs.push(entry);
 			chatSaveLines.push(entry.sep ? entry.text : entry.time + ' ' + entry.text);
 		}
@@ -4698,7 +4832,7 @@
 		}
 		storeChatLogLater();
 	}
-	window.sboChatLogAdd = function (time, text, color) {
+	window.sboChatLogAdd = function (time, text, color, kind) {
 		if (chatSepPending) {
 			chatSepPending = false;
 			pushChatEntry({sep: true, text: '―― ここまで前回のログ ――'});
@@ -4709,8 +4843,148 @@
 			chatLastDate = date;
 			pushChatEntry({sep: true, text: chatDateLabel(now)});
 		}
-		pushChatEntry({time: time, text: text, color: color || '#fff', date: date});
+		var entry = {time: time, text: text, color: color || '#fff', date: date};
+		if (typeof kind === 'number' && kind >= 0 && kind < CHAT_KIND_NAMES.length) {
+			entry.kind = kind;
+		}
+		pushChatEntry(entry);
 	};
+
+	/* ---- 絞り込みのメニュー（PC の見出しとスマホのシートの「ログ ▾」） ---- */
+	(function () {
+		var menu = document.getElementById('sbo-kind-menu');
+		var btnPc = document.getElementById('sbo-chat-filter');
+		var btnSheet = document.getElementById('sbo-sheet-filter');
+		var titlePc = document.getElementById('sbo-chat-title');
+		var badge = document.getElementById('sbo-chat-kind-badge');
+		var boxes = [];
+		var anchor = null;
+		for (var i = 0; i < CHAT_KIND_NAMES.length; i ++) {
+			var lab = document.createElement('label');
+			var cb = document.createElement('input');
+			cb.type = 'checkbox';
+			cb.setAttribute('data-kind', String(i));
+			lab.appendChild(cb);
+			lab.appendChild(document.createTextNode(CHAT_KIND_NAMES[i]));
+			menu.appendChild(lab);
+			boxes.push(cb);
+		}
+		function shownNames() {
+			var names = [];
+			for (var k = 0; k < chatKindOn.length; k ++) {
+				if (chatKindOn[k]) { names.push(CHAT_KIND_NAMES[k]); }
+			}
+			return names;
+		}
+		/* 見出し・バッジ・チェックの見た目を今の状態に合わせる */
+		function updateUi() {
+			var names = shownNames();
+			var filtered = names.length < chatKindOn.length;
+			var label = filtered ? 'ログ（' + names.join('・') + '）' : 'ログ';
+			titlePc.textContent = label;
+			btnSheet.textContent = label + ' ▾';
+			btnPc.title = filtered ? label + '：表示する発言の種類を選びます' : '表示する発言の種類を選びます';
+			btnPc.classList.toggle('sbo-filtered', filtered);
+			btnSheet.classList.toggle('sbo-filtered', filtered);
+			chatBox.classList.toggle('sbo-kind-filtered', filtered);
+			badge.textContent = names.join('・') + 'だけ表示中';
+			for (var k = 0; k < boxes.length; k ++) {
+				boxes[k].checked = chatKindOn[k];
+				/* 最後の 1 個は外せない */
+				var last = chatKindOn[k] && names.length === 1;
+				boxes[k].disabled = last;
+				boxes[k].parentNode.classList.toggle('sbo-last', last);
+			}
+		}
+		function rerender() {
+			renderAll(chatLog);
+			renderAll(chatLines);
+			if (sheet.classList.contains('sbo-open')) {
+				renderAll(sheetLog);
+				sheetFollow = true;
+			}
+			if (logPopLog) {
+				renderAll(logPopLog);
+			}
+			updateChatLatest();
+		}
+		function setKinds(next) {
+			chatKindOn = next;
+			try {
+				window.localStorage.setItem(CHAT_KIND_KEY, JSON.stringify(chatKindOn));
+			} catch (e) { /* 覚えられなくても動く */ }
+			updateUi();
+			rerender();
+		}
+		function closeMenu() {
+			menu.classList.remove('sbo-open');
+			if (anchor) {
+				anchor.classList.remove('sbo-open');
+				anchor.setAttribute('aria-expanded', 'false');
+			}
+			anchor = null;
+		}
+		function openMenu(btn) {
+			anchor = btn;
+			updateUi();
+			menu.classList.add('sbo-open');
+			btn.classList.add('sbo-open');
+			btn.setAttribute('aria-expanded', 'true');
+			/* ボタンの下に出す。画面の外へ出るなら右へ寄せる・上へ出す */
+			var r = btn.getBoundingClientRect();
+			var w = menu.offsetWidth, h = menu.offsetHeight;
+			var left = Math.max(4, Math.min(r.left, window.innerWidth - w - 4));
+			var top = r.bottom + 4;
+			if (top + h > window.innerHeight - 4) {
+				top = Math.max(4, r.top - h - 4);
+			}
+			menu.style.left = left + 'px';
+			menu.style.top = top + 'px';
+		}
+		function toggle(btn) {
+			if (anchor === btn) {
+				closeMenu();
+			} else {
+				closeMenu();
+				openMenu(btn);
+			}
+		}
+		btnPc.addEventListener('click', function () { toggle(btnPc); });
+		btnSheet.addEventListener('click', function () { toggle(btnSheet); });
+		menu.addEventListener('change', function (ev) {
+			var k = parseInt(ev.target.getAttribute('data-kind'), 10);
+			if (isNaN(k)) { return; }
+			var next = chatKindOn.slice();
+			next[k] = ev.target.checked;
+			if (!next[0] && !next[1] && !next[2]) {
+				next[k] = true;
+			}
+			setKinds(next);
+		});
+		/* 外側のクリック・Esc で閉じる（開いたまま複数切り替えられる） */
+		document.addEventListener('pointerdown', function (ev) {
+			if (!anchor || menu.contains(ev.target) || anchor.contains(ev.target)) { return; }
+			closeMenu();
+		}, true);
+		document.addEventListener('keydown', function (ev) {
+			if (anchor && ev.key === 'Escape') {
+				ev.stopPropagation();
+				closeMenu();
+			}
+		}, true);
+		window.addEventListener('resize', closeMenu);
+		/* シートを閉じる・吹き出しタブへ変えた時にメニューだけ残らないように */
+		new MutationObserver(function () {
+			if (anchor === btnSheet && (!sheet.classList.contains('sbo-open') || sheet.classList.contains('sbo-tab-balloon'))) {
+				closeMenu();
+			}
+		}).observe(sheet, {attributes: true, attributeFilter: ['class']});
+		/* 縦持ちのバッジ：タップで全部表示に戻す */
+		badge.addEventListener('click', function () {
+			setKinds([true, true, true]);
+		});
+		updateUi();
+	})();
 	/* マップに入った時（Windows 版でメッセージログウィンドウを作るところ） */
 	window.sboChatLogOpen = function () {
 		setOnMap(true);

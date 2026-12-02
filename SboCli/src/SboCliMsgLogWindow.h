@@ -10,6 +10,6 @@
 /* 関数プロトタイプ宣言														 */
 /* ========================================================================= */
 extern void MakeMsgLogWindow(void);									/* メッセージログウィンドウ作成 */
-extern void AddMsgLog(LPSTR, COLORREF);								/* メッセージログ追加 */
+extern void AddMsgLog(LPSTR, COLORREF, int);							/* メッセージログ追加（種類 0=システム 1=周り 2=PT） */
 extern void SaveMsgLog(void);											/* メッセージログ保存 */
 /* Copyright(C)URARA-works 2003-2005 */
