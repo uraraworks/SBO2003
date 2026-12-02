@@ -656,7 +656,11 @@ static void SayKind(const char *pszKind, int nTeam, const char *pszText)
 		return;
 	}
 	snprintf (szTmp, sizeof (szTmp), "SYSTEM:%s", pszText);
-	SendCmdSYSMSG (URARASOCK_SENDALL, szTmp);
+	/* 試合のお知らせはコートのマップにいる人だけへ（ほかのマップのログを流さない） */
+	if (GetCourtMap () == NULL) {
+		return;
+	}
+	SendCmdSYSMSGMAP (Court ().dwMapID, szTmp);
 }
 
 static void Say(const char *pszText)
