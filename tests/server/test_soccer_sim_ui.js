@@ -207,6 +207,14 @@ server.listen(0, '127.0.0.1', async function () {
 		eq(await page.locator('#play').innerText(), '一時停止', '開始すると自動で再生');
 		eq(await page.locator('#name-0').innerText(), 'あか');
 		eq(await page.locator('#seek').getAttribute('max'), String(REC.frames.length - 1), 'シークバーの長さは記録のコマ数');
+		/* 再生は試合の始まり直前から（入場・あいさつは飛ばす）。シークバーは記録全体のまま */
+		var iFirst = REC.frames.findIndex(function (fr) { return fr[0] === 11 || fr[0] === 3; });
+		var tStart = Math.max(0, iFirst * REC.frameMs - 500);
+		eq(tStart > 0, true, '（準備）記録は入場から始まっている');
+		var st0 = await ui(page);
+		eq(st0.t >= tStart && st0.t < tStart + 1500, true, '初めの再生位置は試合の始まり直前（t=' + st0.t + '・始まり ' + tStart + '）');
+		eq(await page.locator('#seek').getAttribute('min'), '0', 'シークバーは先頭から（入場も見られる）');
+		eq((await page.locator('.hint').filter({ hasText: '入場から見る' }).count()) > 0, true, '入場から見る手段の案内');
 		/* Canvas に絵が出ている（床・選手の色） */
 		var px = await page.evaluate(function () {
 			var c = document.getElementById('court'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, n = 0, red = 0, blue = 0, i;
@@ -225,6 +233,16 @@ server.listen(0, '127.0.0.1', async function () {
 		eq(s1.playing && s1.t > 300, true, '再生中は時間が進む（t=' + s1.t + '）');
 		await shot(page, '02-pc-playing');
 
+		/* 「入場から見る」：頭へ戻って再生。もう一度（終わったあと）は試合の始まり直前から */
+		await page.click('#from-entry');
+		var stE = await ui(page);
+		eq(stE.t < 1000 && stE.playing, true, '「入場から見る」で頭から再生');
+		await page.click('#play');
+		await page.evaluate(function () { var r = document.getElementById('seek'); r.value = r.max; r.dispatchEvent(new Event('input', { bubbles: true })); });
+		await page.click('#play');
+		var stR = await ui(page);
+		eq(stR.t >= tStart && stR.t < tStart + 1000, true, '「もう一度」は試合の始まり直前から（t=' + stR.t + '）');
+		await page.evaluate(function (t) { window.sboSoccerSimUi.seekTo(t); }, tStart + 800);
 		/* 一時停止：時間が止まる */
 		await page.click('#play');
 		eq(await page.locator('#play').innerText(), '再生');

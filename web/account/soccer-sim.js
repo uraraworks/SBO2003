@@ -26,6 +26,9 @@
  *   ・登録ページ（soccer-sheet）の「試し場で開く」からは sessionStorage/localStorage の sbo_soccer_lab_prefill（{script, name}）で渡してくる
  *   ・書き方リファレンスと「AIに頼む用の文章」は soccer-sheet-ref.js の部品を流用する
  *
+ * 再生の位置：結果を読み込むと、入場・あいさつ・整列は飛ばして、最初に合図待ち（state 11）かプレイ（3）になる 0.5 秒前（startPos）から再生する。
+ *   シークバー・経過時間は記録全体のまま。「入場から見る」ボタン・シークバーを左端へ・出来事の「試合を始めます」の行で、入場から見られる
+ *
  * 再生の絵：マップ007のサッカー場は soccer-sim-court.png（実際のマップパーツで描いた絵）・選手は soccer-sim-chars.png（赤=キャラ画像 69・青=68。向き×歩き）。ボール（キャラ画像 22）・得点板（24。得点のコマ）は soccer-sim-objs.png。ゴールの網は手前の層 soccer-sim-court-front.png で、選手・ボールの上に重ねる（背景＜得点板・ボール・選手＜手前）。
  *   tools/soccer/make-soccer-court.py が作る。画像が読めない時・別のコートの時は、従来の色塗りの絵に戻る。表示するのはコートと外周の壁（床の外 1 マス）まで
  */
@@ -411,9 +414,21 @@
 	/* ====================================================================== */
 	var cv = $('court'), cx = cv.getContext('2d');
 
+	/* 再生を始める位置：入場・あいさつ・整列は見せず、最初に「合図待ち（11）」か「プレイ（3）」になる少し前（0.5 秒前）から。見つからなければ頭から。
+	   シークバー・経過時間は記録全体のまま（左端へ戻すと入場から見られる） */
+	function startPos(rec) {
+		var fr = rec.frames, fm = rec.frameMs || 250, i;
+		for (i = 0; i < fr.length; i++) {
+			if (fr[i][0] === 11 || fr[i][0] === 3) {
+				return Math.max(0, i * fm - 500);
+			}
+		}
+		return 0;
+	}
 	function loadRecord(rec) {
 		S.rec = rec;
-		S.t = 0;
+		S.startMs = startPos(rec);
+		S.t = S.startMs;
 		S.speed = 1;
 		rec.frameMs = rec.frameMs || 250;
 		$('replay').classList.add('on');
@@ -462,7 +477,7 @@
 			return;
 		}
 		if (bOn && S.t >= duration()) {
-			S.t = 0;
+			S.t = S.startMs || 0;		/* 「もう一度」は試合の始まりから（入場から見るには左端へ） */
 		}
 		S.playing = !!bOn;
 		if (bOn) {
@@ -1418,6 +1433,12 @@
 		var l = getSide(0), r = getSide(1);
 		setSide(0, r);
 		setSide(1, l);
+	});
+	$('from-entry').addEventListener('click', function () {
+		if (S.rec) {
+			seekTo(0);
+			play(true);
+		}
 	});
 	$('play').addEventListener('click', function () {
 		play(!S.playing);
