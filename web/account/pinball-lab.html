@@ -109,7 +109,8 @@
 		cursor: default;
 		border-radius: 4px;
 	}
-	#board.edit { cursor: crosshair; }
+	#board.edit { cursor: default; }
+	#board.edit.placing { cursor: crosshair; }
 	.toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 	.pad { display: flex; gap: 8px; margin-top: 8px; touch-action: none; }
 	.pad button { flex: 1 1 0; padding: 18px 8px; font-size: 16px; -webkit-user-select: none; user-select: none; }
@@ -167,6 +168,35 @@
 	.my-item .meta { font-size: 11px; color: var(--panel-sub); }
 	.my-item .buttons button { padding: 7px 9px; }
 	#sync-ms { font-size: 11px; color: var(--panel-sub); }
+	/* 部品パレット（盤の上のボタン列。選んだ種類を盤のクリックで置く） */
+	.palette { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+	.palette button { padding: 9px 10px; }
+	.palette button.cur { background: var(--accent); color: #1d1f24; border-color: var(--accent); }
+	.palette button.sub.cur { background: var(--accent); color: #1d1f24; }
+	.palette-opt { display: flex; gap: 6px; align-items: center; margin: 0 0 6px; font-size: 12px; color: var(--panel-sub); }
+	.palette-opt input { width: 16px; height: 16px; }
+	/* 折りたたみのカード（見出しの ▼ を押すとひらいて ▲ になる。Enter・Space でも操作できる） */
+	details.panel > summary {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		font-size: 15px;
+		font-weight: bold;
+		cursor: pointer;
+		list-style: none;
+		touch-action: manipulation;
+		-webkit-user-select: none;
+		user-select: none;
+	}
+	details.panel > summary::-webkit-details-marker { display: none; }
+	details.panel > summary::after { content: "\25BC"; margin-left: auto; font-size: 12px; color: var(--panel-sub); }
+	details.panel[open] > summary::after { content: "\25B2"; }
+	details.panel > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+	details.panel[open] > summary { margin-bottom: 8px; }
+	details.panel:not([open]) { padding-bottom: 12px; }
+	.badge { font-size: 11px; font-weight: bold; padding: 1px 8px; border-radius: 10px; background: #35301d; color: var(--warn); }
+	.badge.err { background: #3a2420; color: var(--ng); }
 </style>
 </head>
 <body>
@@ -175,7 +205,7 @@
 </header>
 <main>
 	<h2>ピンボール盤工房</h2>
-	<p class="lead">ピンボールの盤を作って、その場で試し打ちできます。部品をドラッグして動かし、物理の値を変えて、よければ JSON で書き出せます。
+	<p class="lead">ピンボールの盤を作って、その場で試し打ちできます。配置したい部品を一覧（パレット）から選んで盤に置き、ドラッグして動かし、物理の値を変えて、よければ JSON で書き出せます。盤は空から始まります（「サンプルを読み込む」で見本の盤を出せます）。
 		作りかけはこの端末にだけ自動で残ります。気に入った盤は、ゲームにログインしていれば「提案する」でゲームの運営に出せます（採用されないこともあります）。</p>
 	<div id="admin-banner" class="panel" hidden></div>
 	<div id="loading" class="panel">読み込み中です...</div>
@@ -184,11 +214,19 @@
 			<section class="panel">
 				<div class="toolbar">
 					<button id="btn-trial" type="button">試し打ち</button>
-					<button id="btn-add-bumper" class="sub" type="button">バンパーを足す</button>
-					<button id="btn-add-target" class="sub" type="button">ターゲットを足す</button>
 					<button id="btn-del" class="sub" type="button">選んだ部品を消す</button>
 					<button id="btn-undo" class="sub" type="button">元に戻す</button>
+					<button id="btn-sample" class="sub" type="button">サンプルを読み込む</button>
+					<button id="btn-clear" class="sub" type="button">盤を空にする</button>
 				</div>
+				<div class="palette" id="palette" role="toolbar" aria-label="部品パレット">
+					<button type="button" class="sub" data-tool="select">選択</button>
+					<button type="button" class="sub" data-tool="bumper">バンパー</button>
+					<button type="button" class="sub" data-tool="target">ターゲット</button>
+					<button type="button" class="sub" data-tool="aim">狙い的</button>
+					<button type="button" class="sub" data-tool="ramp">ランプ</button>
+				</div>
+				<label class="palette-opt"><input type="checkbox" id="chk-multi"><span>続けて置く（Shift を押しながらでも続けて置けます）</span></label>
 				<p class="note" id="say" style="min-height:1.5em;margin:0 0 6px"></p>
 				<div class="statbar" id="statbar" hidden>
 					<span>得点 <b id="st-score">0</b></span>
@@ -204,37 +242,38 @@
 					<button type="button" id="pad-right">右</button>
 				</div>
 				<p class="keys" id="keys">キー（日本語入力がオンでも効きます）　左フリッパー: Z・X・A・←・左Shift　／　右フリッパー: ／・.・L・C・→・右Shift　／　打ち出し: ↓ か スペースを押して離す（押す長さで強さが変わる）</p>
-				<p class="note" id="edit-help">部品をタッチ（クリック）で選び、ドラッグで動かします（2 ドット単位）。選んだ部品はカーソルキーで 1 ドットずつ動かせます。Delete で消します。
-					赤い部品はすき間が狭く、球が詰まるかもしれません。点線は「使わない」部品です。</p>
+				<p class="note" id="edit-help">使い方：上のパレットで部品の種類を選び、盤をクリック（タッチ）するとその位置（2 ドット単位）に置けます。置いたあとは「選択」に戻ります（続けて置くなら下のチェックか Shift を押しながら）。
+					「選択」では、部品をクリックで選び、ドラッグで動かします。選んだ部品はカーソルキーで 1 ドットずつ動かせ、Delete か「選んだ部品を消す」で消せます。狙い的とランプは 2 つまでです。
+					赤い部品はすき間が狭く、球が詰まるかもしれません。点線は「使わない」バンパー・ターゲットです。</p>
 				<label class="check" style="margin-top:6px"><input type="checkbox" id="chk-bg" checked><span>ゲームの盤の絵を薄く敷く</span></label>
 			</section>
 		</div>
 		<div class="col-side">
-			<section class="panel">
-				<h3>検査の結果</h3>
+			<details class="panel" id="det-msgs">
+				<summary>検査の結果<span class="badge" id="msgs-badge" hidden></span></summary>
 				<ul class="msgs" id="msgs"></ul>
-			</section>
-			<section class="panel">
-				<h3>選んだ部品</h3>
+			</details>
+			<details class="panel" id="det-sel">
+				<summary>選んだ部品</summary>
 				<div id="sel"><p class="note">盤の部品を選ぶとここで数字を直せます。</p></div>
-			</section>
-			<section class="panel">
-				<h3>物理</h3>
+			</details>
+			<details class="panel" id="det-phys">
+				<summary>物理</summary>
 				<div class="grid2" id="phys"></div>
-				<div class="buttons"><button id="btn-reset" class="sub" type="button">既定に戻す</button></div>
-				<p class="note">「既定に戻す」は配置・物理・名前をすべて標準の盤に戻します（「元に戻す」で取り消せます）。</p>
-			</section>
-			<section class="panel">
-				<h3>盤の名前など</h3>
+				<div class="buttons"><button id="btn-reset" class="sub" type="button">物理の数値を既定に戻す</button></div>
+				<p class="note">「物理の数値を既定に戻す」は物理の 10 項目だけを標準の値に戻します（配置・名前はそのまま。「元に戻す」で取り消せます）。盤ぜんぶを空にするのは、盤の上の「盤を空にする」です。</p>
+			</details>
+			<details class="panel" id="det-meta">
+				<summary>盤の名前など</summary>
 				<label class="f" for="in-name">名前（<span id="cnt-name">0</span>/31 バイト。全角なら 10 文字まで）</label>
 				<input type="text" id="in-name" autocomplete="off">
 				<label class="f" for="in-author">作者（<span id="cnt-author">0</span>/31 バイト。書き出す JSON にだけ入る自己申告です。「提案する」では使いません）</label>
 				<input type="text" id="in-author" autocomplete="off">
 				<label class="f" for="in-desc">ひとこと（<span id="cnt-desc">0</span>/200 バイト）</label>
 				<input type="text" id="in-desc" autocomplete="off">
-			</section>
-			<section class="panel" id="pr-panel">
-				<h3>提案する</h3>
+			</details>
+			<details class="panel" id="pr-panel">
+				<summary>提案する</summary>
 				<p class="note" style="margin:0 0 6px">この盤を、ゲームに加える盤の候補として運営に出します。名前とひとこと（上の「盤の名前など」）を一緒に送ります。
 					出した盤を見られるのは運営だけです。</p>
 				<div id="pr-login" class="note"></div>
@@ -253,22 +292,22 @@
 					<div class="buttons"><button id="btn-propose" type="button">提案する</button></div>
 					<p class="note" id="pr-msg" style="min-height:1.5em"></p>
 				</div>
-			</section>
-			<section class="panel" id="my-panel" hidden>
-				<h3>自分の提案</h3>
+			</details>
+			<details class="panel" id="my-panel" hidden>
+				<summary>自分の提案</summary>
 				<div id="my-list"><p class="note">読み込み中です...</p></div>
 				<div class="buttons"><button id="btn-my-reload" class="sub" type="button">最新にする</button></div>
 				<p class="note">「盤を開く」は、その盤を編集欄に読み込みます（今の盤は「元に戻す」で戻せます）。提案中のものは取り下げられます。</p>
-			</section>
-			<section class="panel">
-				<h3>JSON</h3>
+			</details>
+			<details class="panel" id="det-json">
+				<summary>JSON</summary>
 				<textarea id="json" spellcheck="false" placeholder="ここに盤の JSON を貼り付けて「読み込む」。書き出しもここに出ます"></textarea>
 				<div class="buttons">
 					<button id="btn-export" type="button">書き出す（コピー）</button>
 					<button id="btn-import" class="sub" type="button">読み込む</button>
 				</div>
 				<p class="note" id="json-msg"></p>
-			</section>
+			</details>
 		</div>
 	</div>
 </main>

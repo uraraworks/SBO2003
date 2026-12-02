@@ -142,6 +142,7 @@ Windows 版のメッセージログウィンドウは、ブラウザ版ではペ
 
 ピンボールの盤（バンパー・ターゲット・狙い的・ランプの配置と物理）を作って、その場で試し打ちするページです（`web/account/pinball-lab.html`・`pinball-lab.js`・`pinball-lab-core.js`。編集・試し打ちはログイン不要で、作りかけはこの端末の localStorage。「提案する」だけログインが要り、サーバーは `server/node/sbosvr_pinball_lab.js`、管理は `/admin` の「盤工房」タブ `admin-pinball.js`）。
 物理と盤 JSON の検査は、ゲームと同じ C++（`common/Pinball.h`・`PinballBoardJson.h`・`PinballGap.h`）を wasm にした `pinball_lab.wasm`（`web/pinball-lab/pinball_lab.cpp`。`tools/pinball-lab/build.sh`。`tools/web/build.sh` が一緒に作って `dist/` に置く）を使います。JS に物理は書き直していません。
+使い方：盤は空から始まり、パレット（選択・バンパー・ターゲット・狙い的・ランプ）で種類を選んで盤をクリックすると置けます（置いたあとは「選択」に戻る。続けて置くなら「続けて置く」か Shift）。「サンプルを読み込む」で標準の配置を出せ、盤の下のカードは見出しの ▼ でひらきます。部品ゼロの盤は提案できません。
 構成・API・提案の仕組み・確かめ方（wasm と C++ の比較 `node tools/pinball-lab/compare.js`、提案 API の `node tools/pinball-lab/test-api.js`）は `docs/pinball-lab.md` を見てください。ページへのリンクはまだどこにも張っていません（URL を直接開く）。
 
 ## ドット絵エディタ（/dot）

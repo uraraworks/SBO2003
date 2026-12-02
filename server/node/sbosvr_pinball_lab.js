@@ -178,6 +178,23 @@ Module['sboPinballLab'] = (function () {
 		return crypto.createHash('sha256').update(JSON.stringify(o)).digest('hex');
 	}
 
+	/* 使う部品（バンパー・ターゲット・狙い的・ランプ。「使わない」を除く）の数。盤 JSON は 0 個でも読めるが、提案は 1 つ以上（盤工房の画面と同じ決まり） */
+	var EMPTY_BOARD_MSG = '部品を 1 つ以上置いてください';
+	function partCount(strJson) {
+		var o;
+		try {
+			o = JSON.parse(strJson);
+		} catch (e) {
+			return 0;
+		}
+		var n = 0;
+		['bumpers', 'targets', 'aims', 'ramps'].forEach(function (k) {
+			if (Array.isArray(o[k])) {
+				n += o[k].filter(function (p) { return p && !p.off; }).length;
+			}
+		});
+		return n;
+	}
 	/* 提案の厳密な検査（PBJ_NAME_REQUIRED。範囲外・すき間などは誤り）。通れば正規の形とハッシュ、だめなら日本語の理由 */
 	function inspect(api, strJson) {
 		var C = api.C;
@@ -193,13 +210,16 @@ Module['sboPinballLab'] = (function () {
 		if (!t.ok) {
 			return { ok: false, text: t.text };
 		}
+		if (partCount(t.text) === 0) {		/* 正規の形（aims・ramps も必ず 2 個入る）で数える */
+			return { ok: false, text: EMPTY_BOARD_MSG };
+		}
 		return { ok: true, canonical: t.text, hash: hashOf(JSON.parse(t.text)) };
 	}
 
 	/* 管理者に見せる検査（厳密な検査の今の結果と、丸めて読んだ時の警告） */
 	function recheck(api, strJson) {
 		var C = api.C;
-		var s = api.check(strJson, C.JSON_NAME_REQUIRED);
+		var s = inspect(api, strJson);		/* 部品ゼロの盤は通らない（inspect と同じ決まり） */
 		var w = api.check(strJson, C.JSON_CLAMP | C.JSON_GAP_WARN);
 		return { strictOk: s.ok, strictText: s.ok ? '' : s.text, warnings: w.ok ? w.warnings : [], readable: w.ok, readText: w.ok ? '' : w.text };
 	}

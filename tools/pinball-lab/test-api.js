@@ -93,7 +93,7 @@ async function main() {
 	var api = await Core.load(fs.readFileSync(WASM));
 	api.setDefault();
 	BASE = JSON.parse(api.toJson().text);
-	var A = 'tokA', B = 'tokB', C = 'tokC';
+	var A = 'tokA', B = 'tokB', C = 'tokC', C0 = api.C;
 	var s = await startStub([]);
 	var c = client(s.base);
 	var id1, id2, r, sg;
@@ -128,6 +128,19 @@ async function main() {
 	r = await c.p(A, 'propose', { board: board(0), name: '', agree: true });
 	eq(r.error, 'bad_board', '名前が空は bad_board（名前必須）');
 	ok(/name|名前/.test(r.message || ''), '名前の理由: ' + r.message);
+	/* 部品が 1 つも無い盤（バンパー 0・ターゲット 0・狙い的とランプは 2 個とも使わない）は、wasm は読めるが提案は断る */
+	var empty = board(0);
+	empty.bumpers = []; empty.targets = [];
+	empty.aims.forEach(function (p) { p.off = true; });
+	empty.ramps.forEach(function (p) { p.off = true; });
+	ok(api.check(JSON.stringify(empty), C0.JSON_CLAMP | C0.JSON_GAP_WARN).ok, '空の盤は wasm が読める（丸め読み）');
+	ok(api.check(JSON.stringify(empty), C0.JSON_NAME_REQUIRED).ok, '空の盤は wasm の厳密な検査も通る（部品ゼロを許す）');
+	r = await c.p(A, 'propose', { board: empty, agree: true });
+	eq(r.error, 'bad_board', '部品ゼロの盤は提案できない');
+	ok(/1 つ以上/.test(r.message || ''), '部品ゼロの理由: ' + r.message);
+	var one = JSON.parse(JSON.stringify(empty));
+	one.bumpers = [{ x: 80, y: 200 }];
+	ok(api.check(JSON.stringify(one), C0.JSON_NAME_REQUIRED).ok, 'バンパー 1 個だけの盤は厳密な検査を通る');
 	eq((await c.p(A, 'propose', { board: board(0), name: 'あ'.repeat(11), agree: true })).error, 'long', '名前が 31 バイトを超えると long');
 	eq((await c.p(A, 'propose', { board: board(0), note: 'あ'.repeat(70), agree: true })).error, 'long', 'ひとこと 200 バイト超は long');
 	eq((await c.p(A, 'propose', { board: Object.assign(board(0), { format: 'x' }), agree: true })).error, 'bad_board', '形式違いは bad_board');
