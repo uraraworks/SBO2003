@@ -1705,7 +1705,13 @@ void AddExp(PCHARINFO pChar, DWORD dwExp, BOOL bSend)
 			strcat (szMsg, szTmp);
 		}
 		pChar->byLevel ++;
-		SendCmdSYSMSG (pChar->pID, szMsg, SPEECHCMD_BATTLE1);
+		/* 画面左上には今まで通り流し、上がった分はメッセージログにも残す（流れて見逃さないように） */
+		if (szMsg[0] != 0) {
+			SendCmdSYSMSG (pChar->pID, szMsg, SPEECHCMD_BATTLE1);
+			wsprintf (szTmp, "Lv%d：", (int)pChar->byLevel);
+			strcat (szTmp, szMsg);
+			SendCmdSYSMSG (pChar->pID, szTmp, SPEECHCMD_BATTLE2);
+		}
 
 		/* クライアントにステータス更新通知 */
 		SendCmdCHARSTATUS (pChar->pID, pChar->dwTblID);
