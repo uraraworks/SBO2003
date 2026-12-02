@@ -997,6 +997,39 @@ server.listen(0, '127.0.0.1', async function () {
 		eq(await plm.evaluate(NOOVER), true, 'スマホ幅で横にはみ出さない（リファレンス）');
 		eq(errLM, [], 'ページのエラーなし（試し場 スマホ）');
 		await ctxLM.close();
+
+		/* PC の広い幅（1200px 以上）：左に編集欄と［試合を始める］（貼りつく）、右に結果・次にやること・リファレンス・AI。狭くなると縦並びに戻る */
+		var ctxW = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, permissions: ['clipboard-read', 'clipboard-write'] });
+		var pw2 = await ctxW.newPage();
+		var errW = [];
+		pw2.on('pageerror', function (e) { errW.push(String(e)); });
+		await pw2.goto(LAB);
+		await pw2.waitForSelector('#lab-base option', { state: 'attached' });
+		var colX = function (id) { return pw2.evaluate(function (i) { var r = document.getElementById(i).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), Math.round(r.top), Math.round(r.bottom)]; }, id); };
+		var cs = await colX('lab-script'), cr = await colX('ref-panel');
+		eq(cs[1] <= cr[0], true, '広い幅：編集欄は左・リファレンスは右: ' + JSON.stringify([cs, cr]));
+		eq(await pw2.evaluate(function () { return ['lab-result', 'lab-next', 'lab-ref', 'lab-ai-fold'].map(function (i) { return document.getElementById(i).parentNode.id; }); }), ['lab-right', 'lab-right', 'lab-right', 'lab-right'], '結果・④・リファレンス・AI は右の列');
+		var st = await colX('start');
+		eq(st[3] <= 900 && st[2] >= 0, true, '［試合を始める］は最初の画面に見える: ' + JSON.stringify(st));
+		await pw2.click('#lab-load');
+		await pw2.waitForFunction(function () { return document.getElementById('lab-script').value !== ''; });
+		await pw2.evaluate(function () { window.scrollTo(0, 0); });
+		await pw2.click('#start');
+		await pw2.waitForSelector('#replay.on');
+		var cres = await colX('lab-result'), cscr = await colX('lab-script');
+		eq(cscr[1] <= cres[0], true, '結果は右の列（編集欄と同時に見える）');
+		await pw2.evaluate(function () { window.scrollTo(0, 400); });
+		var st2 = await colX('start');
+		eq(st2[3] <= 900 && st2[3] > 600, true, 'スクロールしても［試合を始める］は画面の下に貼りつく: ' + JSON.stringify(st2));
+		await shot(pw2, '14-pc-wide-two-columns', strLabShotDir);
+		await pw2.setViewportSize({ width: 1000, height: 900 });
+		await pw2.waitForFunction(function () { return document.getElementById('lab-result').parentNode.id !== 'lab-right'; });
+		eq(await pw2.evaluate(function () {
+			var y = function (id) { return document.getElementById(id).getBoundingClientRect().top + window.scrollY; };
+			return y('lab-mine') < y('lab-play') && y('lab-play') < y('lab-result') && y('lab-result') < y('lab-next') && document.getElementById('ref-panel').closest('#lab-mine') !== null;
+		}), true, '狭くなると ①→②→③→④ の縦並びに戻る（リファレンスは①の中）');
+		eq(errW, [], 'ページのエラーなし（試し場 PC 広い幅）');
+		await ctxW.close();
 	} finally {
 		await browser.close();
 		server.close();
