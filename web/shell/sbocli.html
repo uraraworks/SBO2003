@@ -245,11 +245,34 @@
 		background: rgba(14, 16, 20, 0.92);
 		border: 1px solid var(--border);
 		border-top: none;
-		height: 200px;
+		height: 214px;
 		min-height: 60px;
+		box-sizing: border-box;
 		overflow-y: auto;
-		resize: vertical;
 		padding: 6px 8px;
+	}
+	/* ヘッダーを掴んで動かす・右下の角で大きさを変える（PC のみ） */
+	#sbo-chat-head {
+		cursor: move;
+	}
+	#sbo-chat-head button {
+		cursor: pointer;
+	}
+	#sbo-chat-grip {
+		position: absolute;
+		right: 0;
+		bottom: 0;
+		width: 18px;
+		height: 18px;
+		cursor: nwse-resize;
+		touch-action: none;
+		z-index: 1;
+		background: linear-gradient(135deg, transparent 50%, var(--sub) 50%, var(--sub) 58%, transparent 58%, transparent 70%, var(--sub) 70%, var(--sub) 78%, transparent 78%);
+		border-radius: 0 0 10px 0;
+		opacity: 0.8;
+	}
+	#sbo-chat-panel.sbo-collapsed #sbo-chat-grip {
+		display: none;
 	}
 	#sbo-chat-row {
 		display: flex;
@@ -3015,6 +3038,7 @@
 		</span>
 	</div>
 	<div id="sbo-chat-log"></div>
+	<div id="sbo-chat-grip" title="ドラッグで大きさを変えます"></div>
 	<div id="sbo-chat-row">
 		<button type="button" class="sbo-chat-target" id="sbo-chat-target" hidden>周り</button>
 		<input id="sbo-chat-input" class="sbo-chat-input" type="text" data-sbo-chat="1" placeholder="発言を入力して Enter"
@@ -4254,6 +4278,96 @@
 	var sheetFollow = true;
 	var sheetScrollLock = 0;
 	var chatOpenBtn = document.getElementById('sbo-chat-open');
+
+	/* ---- PC のログウィンドウ：ヘッダーで移動・右下の角でリサイズ ----
+	   動かすまでは右下に固定。動かしたら left/top 基準にして、位置と大きさを覚える */
+	(function () {
+		var KEY = 'sbo_chat_panel_geom';
+		var head = document.getElementById('sbo-chat-head');
+		var grip = document.getElementById('sbo-chat-grip');
+		var MIN_W = 360, MIN_LOG_H = 60;
+		var pinned = false;
+		function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+		/* 右下基準 → 左上基準へ切り替える（見た目は動かさない） */
+		function pin() {
+			if (pinned) { return; }
+			var r = chatPanel.getBoundingClientRect();
+			chatPanel.style.left = r.left + 'px';
+			chatPanel.style.top = r.top + 'px';
+			chatPanel.style.right = 'auto';
+			chatPanel.style.bottom = 'auto';
+			chatPanel.style.width = r.width + 'px';
+			chatPanel.style.maxWidth = 'none';
+			pinned = true;
+		}
+		/* 画面の外へ出ないよう収める（ヘッダーは必ず見える位置に） */
+		function fit() {
+			if (!pinned || chatPanel.offsetWidth === 0) { return; }
+			var w = Math.min(chatPanel.offsetWidth, window.innerWidth);
+			chatPanel.style.width = w + 'px';
+			chatPanel.style.left = clamp(chatPanel.offsetLeft, 0, Math.max(0, window.innerWidth - w)) + 'px';
+			chatPanel.style.top = clamp(chatPanel.offsetTop, 0, Math.max(0, window.innerHeight - head.offsetHeight)) + 'px';
+		}
+		function save() {
+			try {
+				localStorage.setItem(KEY, JSON.stringify({
+					l: chatPanel.offsetLeft, t: chatPanel.offsetTop,
+					w: chatPanel.offsetWidth, h: chatLog.offsetHeight}));
+			} catch (e) { /* 保存できなくても動く */ }
+		}
+		function drag(ev, onMove) {
+			ev.preventDefault();
+			var sx = ev.clientX, sy = ev.clientY;
+			function move(e) { onMove(e.clientX - sx, e.clientY - sy); }
+			function up() {
+				window.removeEventListener('pointermove', move);
+				window.removeEventListener('pointerup', up);
+				window.removeEventListener('pointercancel', up);
+				save();
+			}
+			window.addEventListener('pointermove', move);
+			window.addEventListener('pointerup', up);
+			window.addEventListener('pointercancel', up);
+		}
+		head.addEventListener('pointerdown', function (ev) {
+			if (ev.button !== 0 || ev.target.closest('button')) { return; }
+			pin();
+			var l0 = chatPanel.offsetLeft, t0 = chatPanel.offsetTop;
+			drag(ev, function (dx, dy) {
+				chatPanel.style.left = clamp(l0 + dx, 0, Math.max(0, window.innerWidth - chatPanel.offsetWidth)) + 'px';
+				chatPanel.style.top = clamp(t0 + dy, 0, Math.max(0, window.innerHeight - head.offsetHeight)) + 'px';
+			});
+		});
+		/* 左上は動かさず、引っ張った方向（右・下）へ伸ばす */
+		grip.addEventListener('pointerdown', function (ev) {
+			if (ev.button !== 0) { return; }
+			pin();
+			var w0 = chatPanel.offsetWidth, h0 = chatLog.offsetHeight;
+			var maxW = window.innerWidth - chatPanel.offsetLeft;
+			var other = chatPanel.offsetHeight - h0;
+			var maxH = window.innerHeight - chatPanel.offsetTop - other;
+			drag(ev, function (dx, dy) {
+				chatPanel.style.width = clamp(w0 + dx, Math.min(MIN_W, maxW), maxW) + 'px';
+				chatLog.style.height = clamp(h0 + dy, MIN_LOG_H, Math.max(MIN_LOG_H, maxH)) + 'px';
+			});
+		});
+		try {
+			var g = JSON.parse(localStorage.getItem(KEY) || 'null');
+			if (g && isFinite(g.l) && isFinite(g.t) && isFinite(g.w) && isFinite(g.h)) {
+				chatPanel.style.left = g.l + 'px';
+				chatPanel.style.top = g.t + 'px';
+				chatPanel.style.right = 'auto';
+				chatPanel.style.bottom = 'auto';
+				chatPanel.style.width = Math.max(MIN_W, g.w) + 'px';
+				chatPanel.style.maxWidth = 'none';
+				chatLog.style.height = Math.max(MIN_LOG_H, g.h) + 'px';
+				pinned = true;
+			}
+		} catch (e) { /* 読めなければ初期位置 */ }
+		window.addEventListener('resize', fit);
+		/* マップに入って表示された時にも収める */
+		new MutationObserver(fit).observe(document.body, {attributes: true, attributeFilter: ['class']});
+	})();
 
 	/* ---- 発言の中の URL ----
 	   http:// か https:// で始まる部分を URL とみなす（javascript: などは最初から当てはまらない）。
@@ -6606,6 +6720,21 @@
 		}).catch(function () { location.reload(); });
 	});
 
+	/* canvas の中身がブラウザ側で消えた時（GPU のリセット・context lost・タブの復帰）に、
+	   ゲーム側へ全画面の描き直しを頼む（差分転送だと変化の無い所が白や黒のまま残る） */
+	function requestFullRepaint() {
+		if (window.Module) {
+			window.Module.w32Refresh = true;
+		}
+	}
+	canvas.addEventListener('contextlost', requestFullRepaint);
+	canvas.addEventListener('contextrestored', requestFullRepaint);
+	document.addEventListener('visibilitychange', function () {
+		if (!document.hidden) {
+			requestFullRepaint();
+		}
+	});
+	window.addEventListener('focus', requestFullRepaint);
 	var Module = window.Module = {
 		canvas: canvas,
 		/* 「ゲームで試す」の絵を読み終わるまで main を待たせる（読めなくてもゲームは普通に動かす） */
