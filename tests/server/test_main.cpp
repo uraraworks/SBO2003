@@ -3616,6 +3616,44 @@ static void TestSoccerRealStalemate(const SoccerTeam &Def0, const SoccerTeam &De
 	}
 }
 
+/* 隅・壁ぎわのボール：上下の壁ぎわの行（y63・y67）は、押す側が壁の外に立てないので内側へ押し返せず、四隅はどの向きにも押せない。
+   人間がそこへ押し込んだボールを NPC は押し出せないので、ボールが動かない 20 秒を待たず、stalemateSec（既定 6 秒）で仕切り直す。
+   壁ぎわの 1 つ内側の行（y64）やゴールの口の列のボールは、押し出せるので仕切り直さない */
+static void TestSoccerRealDeadBall(const SoccerTeam &Def0, const SoccerTeam &Def1)
+{
+	extern void genrand_get_state(unsigned long *pMt, int *pnMti);
+	extern void genrand_set_state(const unsigned long *pMt, int nMti);
+	unsigned long aMtBack[624];
+	int nMtiBack;
+	genrand_get_state(aMtBack, &nMtiBack);									/* 選手の押す反応の乱数を使うので、あとのテストの出目が動かないよう、終わりに戻す */
+	static const int aCase[7][4] = {
+		{41, 63, 1, 1}, {33, 67, 1, 2}, {35, 63, 2, 2}, {39, 67, 1, 1},		/* 四隅・壁ぎわ：仕切り直す */
+		{37, 64, 1, 2}, {34, 64, 1, 1}, {41, 66, 2, 2}						/* 1 つ内側・ゴールの列：仕切り直さない */
+	};
+	for (int c = 0; c < 7; c ++) {
+		TestSoccerRealEnv R;
+		TestSoccerRealBegin(R, 34, 61);
+		TestSoccerAddHuman(R.E, 46, 70);
+		SoccerTeam T0 = Def0, T1 = Def1;
+		T0.nTacticID = aCase[c][2]; T1.nTacticID = aCase[c][3];
+		TestSoccerRealToPlay(T0, T1);
+		R.E.pBall->dwXBack = R.E.pBall->dwX = (DWORD)aCase[c][0]; R.E.pBall->dwYBack = R.E.pBall->dwY = (DWORD)aCase[c][1];
+		R.E.pBall->dwLastDotMove = 0;
+		int nStall0 = SoccerMatchGetStallCount(), nTick = -1;
+		for (int k = 0; k < 48 && nTick < 0; k ++) {					/* 250ms × 48 = 12 秒 */
+			TestSoccerTick(250);
+			if (SoccerMatchGetStallCount() > nStall0) nTick = k;
+		}
+		int nDead = (c < 4);
+		printf("real deadball ball=%d,%d tactic=%d/%d restart-tick=%d\n", aCase[c][0], aCase[c][1], aCase[c][2], aCase[c][3], nTick);
+		/* 壁ぎわ：6 秒（24 回）の少し先までに仕切り直す（20 秒の「動かない」より早い）。内側：12 秒の間は仕切り直さない */
+		if (s_bRealStrict && (nDead ? (nTick < 20 || nTick > 32) : (nTick >= 0))) abort();
+		SoccerMatchAbort();
+		TestSoccerRealEnd(R);
+	}
+	genrand_set_state(aMtBack, nMtiBack);
+}
+
 /* 安全装置：①試合全体の時間の上限 ②ゴール無しの仕切り直しの連続 ③受付に話してのリセット。どれも選手・ボール・得点板・状態が元に戻る */
 static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1, const std::vector<SOCCERTACTIC> &aTest, const std::vector<SOCCERTACTIC> &aDef)
 {
@@ -4198,6 +4236,7 @@ static void TestSoccerReal(void)
 	TestSoccerNew();
 	TestSoccerBoard();
 	TestSoccerSim();
+	TestSoccerRealDeadBall(Def0, Def1);
 	s_dwFakeNow = dwNowBack;
 	g_dwTime = dwTimeBack;
 	g_nProcChar = nProcCharBack;

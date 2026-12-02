@@ -722,6 +722,13 @@ sim same-sheet ok=1 players=6
 sim script ok=1 error=1 untouched=1 no-base=1 bad-seed=1 garbage=1
 sim wait-only forced=1 truncated=0 finished=0 restart-event=1 forced-event=1 size-ok=1
 sim bases json=1 count=2
+real deadball ball=41,63 tactic=1/1 restart-tick=24
+real deadball ball=33,67 tactic=1/2 restart-tick=24
+real deadball ball=35,63 tactic=2/2 restart-tick=24
+real deadball ball=39,67 tactic=1/1 restart-tick=24
+real deadball ball=37,64 tactic=1/2 restart-tick=-1
+real deadball ball=34,64 tactic=1/1 restart-tick=-1
+real deadball ball=41,66 tactic=2/2 restart-tick=-1
 == SOCCER END (ball is pushed back to the center before the players leave) ==
 end goal kind=0 ball-at-finish=42,65 finish-ms=3010 endreturn-ms=6010 home-ms=7500 leave-ms=7510 idle-ms=16490 ball-moves=5 unpushed=0 jump=0 warp-with-players=0 players-at-home=6 leave-before-home=0 pushed=1 warp=0 roll=0 player-jump=0 idle=1 ball-home=1 players-left=0
 end goal kind=1 ball-at-finish=32,65 finish-ms=3010 endreturn-ms=6010 home-ms=7220 leave-ms=7230 idle-ms=15650 ball-moves=5 unpushed=0 jump=0 warp-with-players=0 players-at-home=6 leave-before-home=0 pushed=1 warp=0 roll=0 player-jump=0 idle=1 ball-home=1 players-left=0
