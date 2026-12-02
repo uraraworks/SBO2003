@@ -1153,12 +1153,15 @@ void DrawWindowMSG(PWNDINFO pWnd)
 			}
 			nBack = pWnd->nMsgBackLine;
 
-			/* 1 文字ずつ流している途中で、前に描いた後ろへ文字が増えただけなら、増えた文字だけ描き足す。
+			/* ページが変わっていたら（描いた時と @n の後ろの位置が違う）必ず窓を空にする。
+			   描いた後に @n の先へ文字が進み、新しいページが同じ行数だけずれていると、
+			   ずれた行数だけでは前のページと見分けられず、空にしないまま重ねて描いていた。
+			   1 文字ずつ流している途中で、前に描いた後ろへ文字が増えただけなら、増えた文字だけ描き足す。
 			   これまでは 1 文字増えるたびに枠から全部の文字を描き直していて、
 			   長いメッセージほど重く、スマホでは文字の流れや効果音が遅れていた */
 			nDrawFrom = 0;
 			if ((nBack == 0) && (pWnd->nMsgDrawLen > 0) && (pWnd->nMsgDrawLen <= pWnd->nData1) &&
-					(pWnd->nData2 == 0) && (pWnd->nMsgDrawScroll == nScrollTotal) && (nPageFrom <= pWnd->nMsgDrawLen) &&
+					(pWnd->nData2 == 0) && (pWnd->nMsgDrawScroll == nScrollTotal) && (nPageFrom == pWnd->nMsgDrawPage) &&
 					(pWnd->dwMsgDrawHash == MsgDrawHash (pWnd->pszMsg, pWnd->nMsgDrawLen))) {
 				nDrawFrom = pWnd->nMsgDrawLen;
 			} else {
@@ -1171,6 +1174,7 @@ void DrawWindowMSG(PWNDINFO pWnd)
 	if ((pWnd->nData2 == 0) && (pWnd->nData1 > 0)) {
 		pWnd->nMsgDrawLen		= pWnd->nData1;
 		pWnd->nMsgDrawScroll	= nScrollTotal;
+		pWnd->nMsgDrawPage		= nPageFrom;
 		pWnd->dwMsgDrawHash		= MsgDrawHash (pWnd->pszMsg, pWnd->nData1);
 	} else {
 		pWnd->nMsgDrawLen = 0;
