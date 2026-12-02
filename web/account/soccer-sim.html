@@ -731,6 +731,50 @@
 		outline: 2px solid var(--accent);
 		box-shadow: 0 0 0 4px rgba(240, 184, 74, 0.25);
 	}
+	/* PC 幅（1200px 以上）の試し場：左に編集欄と［試合を始める］（下に貼りつく）、右に結果・次にやること・リファレンス・AI。狭い時は縦並び（①→②→③→④）のまま */
+	@media (min-width: 1200px) {
+		body.lab main {
+			max-width: 1560px;
+		}
+		body.lab #lab-cols {
+			display: grid;
+			grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+			gap: 16px;
+			align-items: start;
+		}
+		body.lab #lab-right {
+			position: sticky;
+			top: 56px;
+			max-height: calc(100vh - 68px);
+			overflow-y: auto;
+			padding-right: 4px;
+		}
+		body.lab #lab-right > * {
+			margin-top: 0;
+			margin-bottom: 12px;
+		}
+		body.lab #lab-script {
+			min-height: max(300px, calc(100vh - 470px));
+		}
+		body.lab #lab-playbox {
+			position: sticky;
+			bottom: 0;
+			z-index: 4;
+			max-height: 46vh;
+			overflow-y: auto;
+			padding: 0 0 6px;
+			background: var(--bg);
+		}
+		body.lab #lab-playbox h2.labsec {
+			margin: 8px 0 6px;
+		}
+		body.lab #lab-playbox .startrow {
+			margin: 8px 0 0;
+		}
+		body.lab #lab-right .refbody {
+			max-height: 300px;
+		}
+	}
 	.scripterr .gotoline {
 		margin-top: 6px;
 	}
@@ -881,6 +925,7 @@
 			<li><a href="#lab-next">④ 保存／AIに頼む</a></li>
 		</ol>
 	</div>
+	<div id="lab-cols">
 	<div id="form">
 		<section class="side labonly" id="lab-mine">
 			<h2>① 作戦を用意する</h2>
@@ -925,6 +970,7 @@
 				<div id="lab-ai" style="padding:0 12px 8px"></div>
 			</details>
 		</section>
+		<div id="lab-playbox">
 		<h2 class="labsec labonly" id="lab-play">② 試合で試す</h2>
 		<div class="sides">
 			<section class="side simonly" id="side-0">
@@ -963,6 +1009,7 @@
 			<label class="seed" for="seed">乱数の種 <input type="number" id="seed" min="0" max="4294967295" step="1" placeholder="おまかせ" inputmode="numeric"></label>
 		</div>
 		<div id="msg" role="status"></div>
+		</div>
 		<p id="lab-info" class="labonly"></p>
 		<details class="refpanel labonly" id="lab-adv">
 			<summary>くわしい設定：チームの色・試合の番号・相手を自分で書く</summary>
@@ -977,6 +1024,8 @@
 			<summary>試せる回数のめやす・いまの混み具合</summary>
 			<p class="hint" id="lab-info-more" style="padding:0 12px 8px;margin:0"></p>
 		</details>
+	</div>
+	<div id="lab-right"></div>
 	</div>
 		<section id="lab-result" class="labonly" hidden aria-label="試合の結果">
 		<h2 class="labsec" style="margin-top:0">③ 結果を見る</h2>

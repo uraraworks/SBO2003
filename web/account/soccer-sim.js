@@ -1203,6 +1203,31 @@
 		$('lab-adv-opp').appendChild($('kind-1'));
 		$('item-label-1').textContent = '対戦相手（お手本の作戦）';
 	}
+	/* PC 幅（1200px 以上）は 2 カラム：右に 結果（③）・次にやること（④）・書き方リファレンス・AI を置く。狭くなったら元の位置（縦並び）へ戻す（印の comment を元の位置に残しておく） */
+	function labColumns() {
+		var right = $('lab-right'), wide = !!(window.matchMedia && window.matchMedia('(min-width: 1200px)').matches);
+		if (!S.colMarks) {
+			S.colMarks = ['lab-result', 'lab-next', 'lab-ref', 'lab-ai-fold'].map(function (id) {
+				var el = $(id), mk = document.createComment(id);
+				el.parentNode.insertBefore(mk, el);
+				return { el: el, mk: mk };
+			});
+		}
+		var inRight = S.colMarks[0].el.parentNode === right;
+		if (wide === inRight) {
+			return;
+		}
+		S.colMarks.forEach(function (o) {
+			if (wide) {
+				right.appendChild(o.el);
+			} else {
+				o.mk.parentNode.insertBefore(o.el, o.mk.nextSibling);
+			}
+		});
+		if (S.rec) {
+			sizeCanvas();
+		}
+	}
 	/* 依頼文の【元のスクリプト】に、いまの編集欄のスクリプトを入れる */
 	function labInsertScript() {
 		var ta = $('ai-prompt'), t = $('lab-script').value.replace(/\s+$/, '');
@@ -1560,6 +1585,8 @@
 		$('side1-title').textContent = '対戦相手';
 		$('lab-sheet-link').setAttribute('href', $('back').getAttribute('href'));
 		labMoveParts();
+		labColumns();
+		window.addEventListener('resize', labColumns);
 	}
 	$('close').addEventListener('click', closePage);
 	$('newtab').addEventListener('click', openNewTab);

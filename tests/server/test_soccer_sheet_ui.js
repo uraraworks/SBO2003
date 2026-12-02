@@ -867,7 +867,14 @@ server.listen(0, '127.0.0.1', async function () {
 		eq(await pk.evaluate(function () { return [sessionStorage.getItem('sbo_soccer_lab_prefill'), localStorage.getItem('sbo_soccer_lab_prefill')]; }), [null, null], '受け取ったら渡しの控えは消える');
 		await shot(pk, '23-pc-lab-from-sheet', strLabShotDir);
 		await pk.click('#back');
-		await pk.waitForSelector('#paste-box');
+		await pk.waitForSelector('#lab-open');
+		eq(await pk.evaluate(function () { return document.getElementById('paste-fold').open; }), false, '指示書が 1 件以上ある時、貼り付け欄は閉じている');
+		eq(await pk.evaluate(function () {
+			var y = function (sel) { return document.querySelector(sel).getBoundingClientRect().top + window.scrollY; };
+			return y('.card') < y('#paste-fold') && y('#paste-fold') < y('#detail-box');
+		}), true, '並び：一覧 → 貼り付け欄 → 上級者向け');
+		eq(await pk.locator('button.main:visible:not(.tabs button)').allInnerTexts(), ['＋ 新しい作戦を試し場で作る'], '黄色は［＋ 新しい作戦を試し場で作る］だけ（タブ以外）');
+		eq(await pk.locator('.lab-btn').first().innerText(), '試し場で直す', 'カードのボタンは普通の見た目の［試し場で直す］');
 		eq(new URL(pk.url()).pathname, '/soccer-sheet.html', '試し場から登録ページへ戻れる');
 		await pk.click('#lab-open');
 		await pk.waitForURL('**/soccer-lab');
@@ -920,12 +927,14 @@ server.listen(0, '127.0.0.1', async function () {
 		eq(await frq.locator('#back').getAttribute('href'), 'soccer-sheet.html?popup=1', '戻るリンクもポップアップのまま');
 		eq(await frq.locator('#close').isVisible(), true);
 		await frq.locator('#back').click();
-		await frq.locator('#paste-box').waitFor();
+		await frq.locator('#lab-open').waitFor();
 		await ctxQ.close();
 		var ctxR = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
 		await ctxR.addInitScript(CTOKEN, TOK_C);
 		var pr = await ctxR.newPage();
 		await pr.goto(base + '/soccer-sheet.html');
+		await pr.waitForSelector('#lab-open');
+		await pr.click('#paste-jump');
 		await pr.waitForSelector('#paste-box');
 		await pr.fill('#paste-script', '役割 p q r\nルール 通常\n  もし ボールが近い なら\n');
 		await pr.click('#paste-check');

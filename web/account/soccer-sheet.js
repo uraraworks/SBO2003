@@ -594,7 +594,6 @@
 		var chk = h('input', { type: 'checkbox', id: 'paste-public', onchange: function () { pa.public = chk.checked; } });
 		chk.checked = !!pa.public;
 		return h('div', { class: 'sec', id: 'paste-box' }, [
-			h('h2', { text: 'スクリプトを貼り付けて保存' }),
 			S.pasteFromLab ? h('p', { class: 'msg ok', id: 'paste-from-lab', text: '試し場で作ったスクリプトを持ってきました。名前を付けて「保存する」を押すと、あなたの指示書になります。' }) : null,
 			h('p', { class: 'hint', text: '試し場やAIで作ったスクリプトを貼り付けます。「書き間違いチェック」で書き間違いを行番号つきで確かめられます（保存はされません）。保存すると、あなたの指示書になります。' }),
 			h('label', { class: 'f', for: 'paste-name' }, ['名前 ', h('small', { text: '（受付で「チーム名指示書名前」と話すので、話して言える名前に。31バイト＝日本語でほぼ10文字まで）' })]),
@@ -663,6 +662,7 @@
 				var sh = r.data.sheet || {};
 				S.paste = { name: '', script: '', public: false, err: null, msg: null };
 				S.pasteFromLab = false;
+				S.pasteOpen = null;
 				setMsg('ok', '「' + (sh.name || pa.name) + '」を保存しました。');
 				render();
 				return loadMine().then(render);
@@ -681,24 +681,18 @@
 		elApp.appendChild(h('p', { class: 'lead', text: '作った指示書の管理です。試合中に受付の近くで「（チーム名）指示書（名前）」と話すと、そのチームの作戦になります。作戦を作って試すのは「作戦の試し場」で（ログイン不要。保存はされません）、できたスクリプトをここに貼って保存します。' }));
 		elApp.appendChild(h('p', { class: 'hint', id: 'words', text: '作戦＝選手の動き方の決まり。スクリプト＝作戦を文字で書いたもの。指示書＝ここに保存した作戦。' }));
 		elApp.appendChild(h('div', { class: 'row', style: 'margin:0 0 12px' }, [
-			h('button', { type: 'button', class: 'b main', id: 'lab-open', text: '作戦の試し場を開く', onclick: function () { openLab(null); } })
+			h('button', { type: 'button', class: 'b main', id: 'lab-open', text: '＋ 新しい作戦を試し場で作る', onclick: function () { openLab(null); } }),
+			h('button', { type: 'button', class: 'b', id: 'paste-jump', text: 'スクリプトを貼って保存', onclick: function () {
+				var f = document.getElementById('paste-fold');
+				f.open = true;
+				f.scrollIntoView({ block: 'start' });
+				var n = document.getElementById('paste-name');
+				if (n) { n.focus({ preventScroll: true }); }
+			} })
 		]));
 		if (bFull) {
 			elApp.appendChild(h('p', { class: 'hint', text: '指示書は ' + nMax + ' 件までです。新しく保存するには、いらないものを削除してください。' }));
 		}
-		elApp.appendChild(pasteBox(!bFull));
-		/* くわしい編集：ゼロからフォーム・JSON・スクリプトで作る、アカウント版の「試合で試す」 */
-		var det = h('details', { class: 'more', id: 'detail-box' }, [
-			h('summary', { text: 'くわしい編集（フォーム・JSON・スクリプトでゼロから作る）' }),
-			h('div', { class: 'row', style: 'margin:8px 0 0' }, [
-				h('button', { type: 'button', class: 'b', id: 'new', text: '新しく作る', disabled: bFull, onclick: startNew }),
-				h('button', { type: 'button', class: 'b', id: 'script-new', text: 'スクリプトで書く', disabled: bFull, onclick: startNewScript }),
-				h('button', { type: 'button', class: 'b', id: 'sim-open', text: '試合で試す（自分の指示書で）', onclick: function () { openSim(null, false); } })
-			])
-		]);
-		det.open = S.detailOpen;
-		det.addEventListener('toggle', function () { S.detailOpen = det.open; });
-		elApp.appendChild(det);
 		elApp.appendChild(h('div', { class: 'sec' }, [h('h2', { text: '自分の指示書' })]));
 		if (S.fallback) {
 			var fb = h('textarea', { id: 'fallback-text', class: 'json', style: 'min-height:140px', spellcheck: 'false', readonly: true });
@@ -706,7 +700,7 @@
 			elApp.appendChild(h('div', { class: 'sec', id: 'fallback-box' }, [h('p', { class: 'hint', text: S.fallback.title }), fb]));
 		}
 		if (!list.length) {
-			elApp.appendChild(h('p', { class: 'empty', text: 'まだ指示書がありません。上の欄にスクリプトを貼り付けて保存するか、試し場で作ってみましょう。' }));
+			elApp.appendChild(h('p', { class: 'empty', text: 'まだ指示書がありません。下の「スクリプトを貼って保存」に貼り付けるか、［＋ 新しい作戦を試し場で作る］で作ってみましょう。' }));
 		}
 		list.forEach(function (s) {
 			elApp.appendChild(h('div', { class: 'card', 'data-id': s.id }, [
@@ -715,7 +709,7 @@
 				h('p', { class: 'meta', text: '更新 ' + dateText(s.updatedAt) }),
 				h('p', { class: 'meta usage', text: '試合で使う：受付の近くで「あか指示書' + s.name + '」のように話します（あかの側のとき）。' }),
 				h('div', { class: 'row' }, [
-					h('button', { type: 'button', class: 'b main lab-btn', text: '試し場で開く', title: 'この指示書のスクリプトを、ログイン不要の試し場へ持っていく（保存はされません）', onclick: function () { labOpenFrom(s); } }),
+					h('button', { type: 'button', class: 'b lab-btn', text: '試し場で直す', title: 'この指示書のスクリプトを、ログイン不要の試し場へ持っていく（保存はされません）', onclick: function () { labOpenFrom(s); } }),
 					h('button', { type: 'button', class: 'b copyscript-btn', text: 'スクリプトをコピー', onclick: function () { copyScriptOf(s); } }),
 					h('button', { type: 'button', class: 'b public-btn', text: s.public ? '非公開にする' : '公開する', onclick: function () { togglePublic(s); } }),
 					h('button', { type: 'button', class: 'b dup-btn', text: '複製する', title: 'この指示書を複製して、名前に番号をつけた非公開の指示書を作る', disabled: bFull, onclick: function () { duplicateSheet(s); } }),
@@ -730,6 +724,25 @@
 				])
 			]));
 		});
+		/* 貼り付け欄は折りたたむ。0 件のとき・試し場から来たとき・入力や結果が残っているときは開いておく */
+		var pa = S.paste;
+		var bPasteOpen = S.pasteOpen != null ? S.pasteOpen : (!list.length || !!S.pasteFromLab || !!pa.err || !!pa.msg || pa.script !== '');
+		var pf = h('details', { class: 'more', id: 'paste-fold' }, [h('summary', { text: 'スクリプトを貼って保存' }), pasteBox(!bFull)]);
+		pf.open = bPasteOpen;
+		pf.addEventListener('toggle', function () { S.pasteOpen = pf.open; });
+		elApp.appendChild(pf);
+		/* 上級者向け：ゼロからフォーム・JSON・スクリプトで作る、アカウント版の「試合で試す」 */
+		var det = h('details', { class: 'more', id: 'detail-box' }, [
+			h('summary', { text: '上級者向け：フォーム・JSON・スクリプトでゼロから作る' }),
+			h('div', { class: 'row', style: 'margin:8px 0 0' }, [
+				h('button', { type: 'button', class: 'b', id: 'new', text: '新しく作る', disabled: bFull, onclick: startNew }),
+				h('button', { type: 'button', class: 'b', id: 'script-new', text: 'スクリプトで書く', disabled: bFull, onclick: startNewScript }),
+				h('button', { type: 'button', class: 'b', id: 'sim-open', text: '試合で試す（自分の指示書で）', onclick: function () { openSim(null, false); } })
+			])
+		]);
+		det.open = S.detailOpen;
+		det.addEventListener('toggle', function () { S.detailOpen = det.open; });
+		elApp.appendChild(det);
 		if (S.pasteFocus) {
 			S.pasteFocus = false;
 			setTimeout(function () {
