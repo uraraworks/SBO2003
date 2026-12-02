@@ -1625,6 +1625,7 @@ quest lvmin api over {"ok":false,"error":"byLevelMin（最低レベル）は 0�
 quest lvmin api zero {"ok":true,"id":2,"added":false,...} now=0
 quest kill accept id=3 count=0 tmp7=1 tmp5=1 tmp9=2 goal=1 space=2 early_id=3 gold=0 parent=3 cap=3
 quest kill battle count=1 noquest=0 other=0
+quest kill notice before=0 reach=1 after=0
 quest kill handin id=0 gold=60 count=0 cleared=1 | wait24 list=1 accept=0 msg=1 | wait30m list=1 sec=30 wait22h sec=79200 | passed sec=0 accept=3 | nolimit sec=0 | slots has10=0 has18=1 t12=5000
 quest kill reload tmp=7,9,65535,65535 need=3 hours=24 q2=0/0
 quest kill api get need=1 tmp=1 hours=1
