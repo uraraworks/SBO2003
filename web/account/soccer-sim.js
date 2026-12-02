@@ -34,6 +34,8 @@
  * 再生の位置：結果を読み込むと、入場・あいさつ・整列は飛ばして、最初に合図待ち（state 11）かプレイ（3）になる 0.5 秒前（startPos）から再生する。
  *   シークバー・経過時間は記録全体のまま。「入場から見る」ボタン・シークバーを左端へ・出来事の「試合を始めます」の行で、入場から見られる
  *
+ * 選手の吹き出し：笛・「...」・喜び・悲しみは、ゲームの吹き出しの絵（soccer-sim-balloons.png。記録の events[].balloon の番号か、種類ごとの既定の番号）を選手の頭の上に描く。画像・番号が無い時は白い箱に文字。
+ *
  * 再生の絵：マップ007のサッカー場は soccer-sim-court.png（実際のマップパーツで描いた絵）・選手は soccer-sim-chars.png（赤=キャラ画像 69・青=68。向き×歩き）。ボール（キャラ画像 22）・得点板（24。得点のコマ）は soccer-sim-objs.png。ゴールの網は手前の層 soccer-sim-court-front.png で、選手・ボールの上に重ねる（背景＜得点板・ボール・選手＜手前）。
  *   tools/soccer/make-soccer-court.py が作る。画像が読めない時・別のコートの時は、従来の色塗りの絵に戻る。表示するのはコートと外周の壁（床の外 1 マス）まで
  */
@@ -51,6 +53,9 @@
 	var SYSTEM_KINDS = { goal: 1, finish: 1, restart: 1, forced: 1, msg: 1 };
 	var BUBBLE_MARK = { whistle: '♪', dots: '…', cheer: '！', sad: '；；' };
 	var BUBBLE_MS = 2200;
+	/* ゲームの吹き出しの絵（soccer-sim-balloons.png・soccer-sim-balloons.js。tools/soccer/make-soccer-balloons.py が efc01.png と吹き出し情報から作る）。
+	   記録の events[].balloon（吹き出し番号）が無い古い記録は、種類ごとの既定の番号（設定 texts の既定値）で絵を選ぶ */
+	var BALLOON_DEFAULT = { whistle: 19, dots: 75, cheer: 25, sad: 26 };
 	var KIND_LABEL = { base: '基本の作戦', mine: '自分の指示書', public: 'みんなの公開指示書', script: 'スクリプトを貼る' };
 	var LAB_KIND_LABEL = { base: 'お手本の作戦', script: '相手もスクリプトを貼る' };		/* 試し場の相手の欄の呼び方 */
 	var KINDS = ['base', 'mine', 'public', 'script'];
@@ -747,7 +752,7 @@
 		var shown = {};
 		for (k = S.allEvents.length - 1; k >= 0; k--) {
 			var ev = S.allEvents[k];
-			if (ev.t > S.t || S.t - ev.t > BUBBLE_MS) {
+			if (ev.t > S.t) {
 				continue;
 			}
 			if (ev.team < 0 || ev.idx < 0) {
@@ -755,6 +760,23 @@
 			}
 			var pk = ev.team * 3 + ev.idx;
 			if (shown[pk]) {
+				continue;
+			}
+			/* ゲームの吹き出しの絵（笛・「...」・喜び・悲しみ・そのほかの吹き出し）。コマごとの待ちの合計の間だけ出す */
+			var bal = balloonFrame(ev, S.t - ev.t);
+			if (bal === 'over') {
+				continue;
+			}
+			if (bal) {
+				shown[pk] = 1;
+				order.forEach(function (o) {
+					if (o.k === pk) {
+						drawBalloon(bal, o.px, o.py, cs);
+					}
+				});
+				continue;
+			}
+			if (S.t - ev.t > BUBBLE_MS) {
 				continue;
 			}
 			var mark = ev.kind === 'speech' || ev.kind === 'emote' ? ev.text : BUBBLE_MARK[ev.kind];
@@ -768,6 +790,27 @@
 				}
 			});
 		}
+	}
+	/* 吹き出しの絵：その出来事（ev）の経過 elapsed ミリ秒の時の絵の番号。絵が使えない・知らない番号なら null（白い箱へ戻る）、出す時間が過ぎたら 'over'。
+	   ゲームと同じく、1 コマずつ「待ち×100 ミリ秒」見せて次のコマへ進み、最後のコマが終わると消える（SboCliMain.cpp の TimerProcCharComEfc） */
+	function balloonFrame(ev, elapsed) {
+		var tbl = window.SBO_SOCCER_BALLOONS, no = ev.balloon || BALLOON_DEFAULT[ev.kind] || 0, fr, acc = 0, i;
+		if (!tbl || !no || !tbl.frames[no] || !S.balloonImg || !S.balloonImg.complete || !S.balloonImg.naturalWidth) {
+			return null;
+		}
+		fr = tbl.frames[no];
+		for (i = 0; i < fr.length; i++) {
+			acc += fr[i][0] * 100;
+			if (elapsed < acc) {
+				return { grp: fr[i][1], cell: tbl.cell, cols: tbl.cols };
+			}
+		}
+		return 'over';
+	}
+	/* ゲームと同じ位置：選手のマスの左端・マスの上端から 1.25 マス（40/32）上に、マスと同じ大きさで描く（px・py は選手のマスの中心） */
+	function drawBalloon(b, px, py, cs) {
+		cx.imageSmoothingEnabled = false;
+		cx.drawImage(S.balloonImg, (b.grp % b.cols) * b.cell, Math.floor(b.grp / b.cols) * b.cell, b.cell, b.cell, px - cs / 2, py - cs / 2 - cs * 1.25, cs, cs);
 	}
 	function bubble(x, y, text, fontPx) {
 		var t = Array.from(text).slice(0, 12).join('');
@@ -797,7 +840,7 @@
 	function buildEvents() {
 		var ul = $('events');
 		ul.textContent = '';
-		S.allEvents = (S.rec.events || []).map(function (e) { return { t: e.t, kind: e.kind, team: e.team, idx: e.idx, text: e.text || '' }; });
+		S.allEvents = (S.rec.events || []).map(function (e) { return { t: e.t, kind: e.kind, team: e.team, idx: e.idx, text: e.text || '', balloon: e.balloon | 0 }; });
 		S.sysEvents = S.allEvents.filter(function (e) { return SYSTEM_KINDS[e.kind]; });
 		if (!S.sysEvents.length) {
 			ul.appendChild(h('li', { class: 'empty', text: '出来事はありません' }));
@@ -1692,6 +1735,9 @@
 	S.charsImg = new Image();
 	S.charsImg.onload = function () { if (S.rec) { refresh(); } };
 	S.charsImg.src = 'soccer-sim-chars.png';
+	S.balloonImg = new Image();
+	S.balloonImg.onload = function () { if (S.rec) { refresh(); } };
+	S.balloonImg.src = 'soccer-sim-balloons.png';
 
 	if (bLab) {
 		/* 試し場：リファレンスと依頼文の部品、書きかけの控え */
