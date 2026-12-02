@@ -327,6 +327,7 @@ typedef struct _WNDINFO {
 	DWORD			dwData;										/* 汎用データ（作り手の画面の再描画判定に使う） */
 	int				nMsgDrawLen;								/* メッセージ：描いてある所まで（pszMsg のバイト数、0 なら描き直し） */
 	int				nMsgDrawScroll;								/* メッセージ：描いた時にずれていた行数 */
+	int				nMsgDrawPage;								/* メッセージ：描いた時のページの始まり（pszMsg のバイト位置。@n の後ろ） */
 	DWORD			dwMsgDrawHash;								/* メッセージ：描いてある所までの中身の目印 */
 	int				nMsgBackLine;								/* メッセージ：入力待ちの間に上キーで読み返している行数（0 なら最新） */
 	int				nMsgScrollMax;								/* メッセージ：最後に描いた時にずれていた行数（読み返せる上限） */
