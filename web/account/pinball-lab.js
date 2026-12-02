@@ -654,7 +654,7 @@
 		b.classList.toggle('on', on);
 		$('statbar').hidden = !on;
 		$('pad').hidden = !on;
-		$('keys').hidden = !on;
+		/* キーの案内は試し打ちの外でも常に表示する */
 		$('gauge').hidden = !on;
 		$('edit-help').hidden = on;
 		cv.classList.toggle('edit', !on);
@@ -719,9 +719,11 @@
 		if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
 		var k = e.key;
 		if (trial) {
-			if (k === 'x' || k === 'X' || k === 'ArrowLeft') keys.left = isDown;
-			else if (k === 'ArrowRight') keys.right = isDown;
-			else if (k === 'ArrowDown') keys.down = isDown;
+			/* 日本語入力が ON でも効くよう、文字ではなく物理キー（e.code）で見る */
+			var c = e.code;
+			if (c === 'KeyX' || c === 'KeyZ' || c === 'KeyA' || c === 'ArrowLeft' || c === 'ShiftLeft') keys.left = isDown;
+			else if (c === 'Period' || c === 'Slash' || c === 'KeyL' || c === 'ArrowRight' || c === 'ShiftRight' || c === 'KeyC') keys.right = isDown;
+			else if (c === 'ArrowDown' || c === 'Space') keys.down = isDown;
 			else return;
 			e.preventDefault();
 			return;
