@@ -1545,7 +1545,7 @@ static void TestSoccerConfig(TestSoccerEnv &E)
 		printf("soccercfg reuse ok=%d info=%d win=%d teams=%d tactic1=%d\n", strReuse.find("\"ok\":true") != std::string::npos, pR != NULL, pR ? pR->byWinScore : -1, SoccerConfigGetTeamCount(), SoccerTacticGet(1) != NULL);
 		/* docs/soccer.md に載せた「既定の作戦 2 種」の JSON が、組み込みの既定（SoccerTacticDefaults）と同じ表になる */
 		{
-			const char *pszDefJson = R"JSONEND([{"id":1,"name":"押し継ぎ型","desc":"追い手が押し、受け手がボールの先へ先回りして押し継ぎ、守りの1人は自陣でボールの3マス後ろに付いていく","roles":["chaser","relay","keeper"],"params":{"chaserX":4,"chaserY":65,"relayX":6,"relayY":64,"backX":3,"backY":66,"keeperX":1,"keeperY":65,"keeperAhead":-3,"keeperOff":0,"keeperMax":5,"keeperSlack":1},"rules":[{"name":"膠着で押し手を引く","when":[{"type":"stalemate","value":1}],"do":[{"act":"wait"},{"act":"hold"},{"act":"hold"}]},{"name":"膠着で横へ逃がす","when":[{"type":"stalemate","value":2}],"do":[{"act":"sidePush"},{"act":"hold"},{"act":"hold"}]},{"name":"敵が押している自陣","when":[{"type":"pusherEnemy"},{"type":"ballOwn"}],"do":[{"act":"pushAround"},{"act":"waitReturn","param":"back"},{"act":"follow","param":"keeper"}]},{"name":"敵陣の壁際で押し継ぎ","when":[{"type":"ballEnemy"},{"type":"ballWall","value":1},{"type":"pusherOwn"}],"do":[{"act":"pushAround"},{"act":"receive"},{"act":"follow","param":"keeper"}]},{"name":"受け手が近い","when":[{"type":"nearest","role":"relay"},{"type":"ballEnemy"}],"do":[{"act":"tap"},{"act":"pushAround"},{"act":"follow","param":"keeper"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"receive"},{"act":"follow","param":"keeper"}]}]},{"id":2,"name":"守り重視型","desc":"追い手が押し、守りは自陣でボールの4マス後ろ・1行上に付き、中央の人はボールの2マス後ろ・1行下に付く","roles":["chaser","keeper","mid"],"params":{"chaserX":4,"chaserY":65,"keeperX":1,"keeperY":64,"midX":4,"midY":66,"waitX":5,"waitY":65,"keeperAhead":-4,"keeperOff":-1,"keeperMax":4,"keeperSlack":1,"midAhead":-2,"midOff":1,"midSlack":1},"rules":[{"name":"膠着で押し手を引く","when":[{"type":"stalemate","value":1}],"do":[{"act":"wait"},{"act":"hold"},{"act":"hold"}]},{"name":"膠着で横へ逃がす","when":[{"type":"stalemate","value":2}],"do":[{"act":"sidePush"},{"act":"hold"},{"act":"hold"}]},{"name":"負けていて残りわずか","when":[{"type":"remainLe","value":60},{"type":"diffLe","value":-1}],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"pushAround"}]},{"name":"壁際で戻り球","when":[{"type":"ballWall"},{"type":"pusherEnemy"}],"do":[{"act":"waitReturn","param":"wait"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"敵に押されている自陣","when":[{"type":"ballOwn"},{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"cutBack"}]},{"name":"中央","when":[{"type":"ballCenter","value":1}],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"tap"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]}]}])JSONEND";
+			const char *pszDefJson = R"JSONEND([{"id":1,"name":"押し継ぎ型","desc":"追い手が押し、受け手がボールの先へ先回りして押し継ぎ、守りの1人は自陣でボールの3マス後ろに付いていく","roles":["chaser","relay","keeper"],"params":{"chaserX":4,"chaserY":65,"relayX":6,"relayY":64,"backX":3,"backY":66,"keeperX":1,"keeperY":65,"keeperAhead":-3,"keeperOff":0,"keeperMax":5,"keeperSlack":1},"rules":[{"name":"膠着で押し手を引く","when":[{"type":"stalemate","value":1}],"do":[{"act":"wait"},{"act":"hold"},{"act":"hold"}]},{"name":"膠着で横へ逃がす","when":[{"type":"stalemate","value":2}],"do":[{"act":"sidePush"},{"act":"hold"},{"act":"hold"}]},{"name":"敵が押している自陣","when":[{"type":"pusherEnemy"},{"type":"ballOwn"}],"do":[{"act":"pushAround"},{"act":"waitReturn","param":"back"},{"act":"follow","param":"keeper"}]},{"name":"敵が押している","when":[{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"pushAround"},{"act":"follow","param":"keeper"}]},{"name":"敵陣の壁際で押し継ぎ","when":[{"type":"ballEnemy"},{"type":"ballWall","value":1},{"type":"pusherOwn"}],"do":[{"act":"pushAround"},{"act":"receive"},{"act":"follow","param":"keeper"}]},{"name":"受け手が近い","when":[{"type":"nearest","role":"relay"},{"type":"ballEnemy"}],"do":[{"act":"tap"},{"act":"pushAround"},{"act":"follow","param":"keeper"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"receive"},{"act":"follow","param":"keeper"}]}]},{"id":2,"name":"守り重視型","desc":"追い手が押し、守りは自陣でボールの4マス後ろ・1行上に付き、中央の人はボールの2マス後ろ・1行下に付く","roles":["chaser","keeper","mid"],"params":{"chaserX":4,"chaserY":65,"keeperX":1,"keeperY":64,"midX":4,"midY":66,"waitX":5,"waitY":65,"keeperAhead":-4,"keeperOff":-1,"keeperMax":4,"keeperSlack":1,"midAhead":-2,"midOff":1,"midSlack":1},"rules":[{"name":"膠着で押し手を引く","when":[{"type":"stalemate","value":1}],"do":[{"act":"wait"},{"act":"hold"},{"act":"hold"}]},{"name":"膠着で横へ逃がす","when":[{"type":"stalemate","value":2}],"do":[{"act":"sidePush"},{"act":"hold"},{"act":"hold"}]},{"name":"負けていて残りわずか","when":[{"type":"remainLe","value":60},{"type":"diffLe","value":-1}],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"pushAround"}]},{"name":"壁際で戻り球","when":[{"type":"ballWall"},{"type":"pusherEnemy"}],"do":[{"act":"waitReturn","param":"wait"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"敵に押されている自陣","when":[{"type":"ballOwn"},{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"cutBack"}]},{"name":"敵に押されている","when":[{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"pushAround"}]},{"name":"中央","when":[{"type":"ballCenter","value":1}],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"tap"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]}]}])JSONEND";
 			std::string strDef = FlagGroupApi("subGame", nSub, (std::string("{\"detail\":{\"tactics\":") + pszDefJson + "}}").c_str());
 			std::vector<SOCCERTACTIC> aDef;
 			SoccerTacticDefaults(aDef);
@@ -3790,7 +3790,7 @@ static void TestSoccerRealSample(const SoccerTeam &Def0, const SoccerTeam &Def1)
 	size_t nEnd = strDetail.empty() ? std::string::npos : strDetail.rfind('}');			/* レコードの閉じ括弧 */
 	if (nEnd != std::string::npos && nEnd > 0) nEnd = strDetail.rfind('}', nEnd - 1);	/* detail の閉じ括弧 */
 	if (strRec.empty() || nEnd == std::string::npos) { printf("real sample file not found\n"); abort(); }
-	strDetail = strDetail.substr(0, nEnd) + ",\"teams\":[{\"name\":\"あか\",\"wGrpID\":2,\"tacticId\":3},{\"name\":\"あお\",\"wGrpID\":3,\"tacticId\":4}]" + strDetail.substr(nEnd);
+	strDetail = strDetail.substr(0, nEnd) + ",\"teams\":[{\"name\":\"あか\",\"wGrpID\":2,\"tacticId\":3},{\"name\":\"あお\",\"wGrpID\":3,\"tacticId\":4}],\"rules\":{\"pushReactMs\":0}" + strDetail.substr(nEnd);	/* この回帰は 500ms の粗い刻みで予算を決めているので、押しの反応の遅れ（pushReactMs）は 0 にして今までの進み方を確かめる */
 	std::string strRet = FlagGroupApi("subGame", 0 + g_aSubaGameInfo.GetSize(), strDetail.c_str());
 	int nOK = strRet.find("\"ok\":true") != std::string::npos;
 	int nSub = g_aSubaGameInfo.GetSize() - 1;
@@ -4015,6 +4015,33 @@ static void TestSoccerSim(void)
 		TestSoccerTuneClear(NULL);
 		printf("sim cap capped=%d limit60=%d finished=%d long-not-capped=%d limit300=%d\n", bCap, bLim, bFin, bNoCap, bLim300);
 		if (!bCap || !bLim || !bFin || !bNoCap || !bLim300) abort();
+	}
+
+	/* ⑤ 押しの反応の遅れ（rules.pushReactMs：0〜2000・既定 250・0=遅れなし）。範囲外・型違いは断る。遅れがあっても同じ seed なら同じ記録で、
+	   遅れの有無で記録が変わる（押す回数は遅れがあるほうが少ない）。最大でも試合は終わる */
+	{
+		const char *apszBad[] = {"\"rules\":{\"pushReactMs\":-1}", "\"rules\":{\"pushReactMs\":2001}", "\"rules\":{\"pushReactMs\":\"a\"}", "\"rules\":{\"pushReactMs\":true}"};
+		int nNg = 0, nDef = (int)SoccerConfigTune(SOCCERTUNE_PUSH_REACT_MS) == 250;
+		TestSoccerTuneSet("\"pushReactMs\":500", NULL);
+		int nSet = (int)SoccerConfigTune(SOCCERTUNE_PUSH_REACT_MS) == 500;
+		for (size_t i = 0; i < sizeof(apszBad) / sizeof(apszBad[0]); i ++) {
+			std::string strJson = std::string("{\"byType\":9,\"detail\":{") + apszBad[i] + "}}";
+			if (FlagGroupApi("subGame", s_nTuneSub, strJson.c_str()).find("\"ok\":false") != std::string::npos) nNg ++;
+		}
+		int nKept = (int)SoccerConfigTune(SOCCERTUNE_PUSH_REACT_MS) == 500;
+		TestSoccerTuneSet("\"pushReactMs\":0", NULL);
+		int nMin = (int)SoccerConfigTune(SOCCERTUNE_PUSH_REACT_MS) == 0;
+		std::string str0 = SoccerSimRunJson(TestSimReq(pszBase1, pszBase2, 7).c_str());
+		TestSoccerTuneSet("\"pushReactMs\":250", NULL);
+		std::string str250 = SoccerSimRunJson(TestSimReq(pszBase1, pszBase2, 7).c_str()), str250b = SoccerSimRunJson(TestSimReq(pszBase1, pszBase2, 7).c_str());
+		TestSoccerTuneSet("\"pushReactMs\":2000", NULL);
+		int nMax = (int)SoccerConfigTune(SOCCERTUNE_PUSH_REACT_MS) == 2000;
+		std::string str2000 = SoccerSimRunJson(TestSimReq(pszBase1, pszBase2, 7).c_str());
+		TestSoccerTuneClear(NULL);
+		int nBack = (int)SoccerConfigTune(SOCCERTUNE_PUSH_REACT_MS) == 250;
+		printf("sim pushReact default=%d set=%d bad-ng=%d of 4 kept=%d min=%d max=%d back=%d same-seed-same=%d differs-from-zero=%d same-as-default-run=%d slow-finished=%d\n",
+			nDef, nSet, nNg, nKept, nMin, nMax, nBack, str250 == str250b, str250 != str0, str250 == strA, str2000.find("\"finished\":true") != std::string::npos);
+		if (!nDef || !nSet || nNg != 4 || !nKept || !nMin || !nMax || !nBack || str250 != str250b || str250 == str0 || str250 != strA || str2000.find("\"finished\":true") == std::string::npos) abort();
 	}
 
 	/* ④ 同じ作戦を両方に置ける（同じ名前・同じ表）。選手は 6 人・ボールがあって記録が取れる */
@@ -4910,6 +4937,7 @@ static void TestSoccerFlow(void)
 	/* B. 歩きの間隔：まっすぐ歩く場面（ボール (40,63)・追い手 (33,63) が右へ 6 歩）と、試合の全体（100 秒）で、続けて歩いた 1 歩ごとの間隔を取る。
 	   以前は判断の間隔 320ms で揃っていた（クライアントは約 253ms で歩ききるので、毎歩 70ms 近く止まる）。今は選手ごとに 280ms */
 	{
+		TestSoccerTuneSet("\"pushReactMs\":0", NULL);					/* 歩きの間隔を見る回帰なので、押す前の反応の遅れ（pushReactMs）は 0 にする（遅れがあると押す選手は押す前に立ち止まる） */
 		TestSoccerStepStat S;
 		TestSoccerStepStatRun(S, 10, 1);
 		printf("flow step straight-walk steps=%d interval=%d..%d median=%d hist=%d,%d,%d,%d,%d,%d,%d,%d\n", S.nStraight, S.nMin, S.nMax, S.nMedian, S.anHist[0], S.anHist[1], S.anHist[2], S.anHist[3], S.anHist[4], S.anHist[5], S.anHist[6], S.anHist[7]);
@@ -4923,6 +4951,8 @@ static void TestSoccerFlow(void)
 		for (int b = 1; b <= 3; b ++) nGood += M.anHist[b];
 		if (M.nStraight < 30 || M.anHist[0] != 0 || nGood * 10 < M.nStraight * 8 || M.nMedian < nStepMs || M.nMedian > nStepMs + 30) abort();
 	}
+
+	/* C のあとで反応の遅れを戻す（C も同じく 0 のまま見る。TestSoccerFlow の最後で戻す） */
 
 	/* C. 3 人の動き：プレイ中、6 人とも歩き、同じ場所を行き来せず、役割で別々の位置にいる（追い手はボールのそば・受け手はボールの先・守りは後ろ） */
 	{
@@ -4952,6 +4982,7 @@ static void TestSoccerFlow(void)
 			}
 		}
 	}
+	TestSoccerTuneClear(NULL);										/* 歩きの回帰のために 0 にした反応の遅れを戻す */
 }
 
 static void TestSoccerNew(void)

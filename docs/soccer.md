@@ -104,6 +104,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | `helperLeaveSec` | 10 | 1〜600 | 練習試合で、コートの床から人間が全員いなくなって、試合を終えるまでの秒数 |
 | `ballReturnSec` | 12 | 0〜60 | ゴールのあと、選手がボールを押して中央へ戻す動きの上限（秒）。超えたらワープで戻す。0＝押し戻さずワープ（試合が終わったあとの押し戻し `endReturnBall` の上限も、この値） |
 | `endReturnBall` | 1 | 0〜1 | 試合が終わったあと、ボールが中央になければ、選手が押して中央へ戻してから退場するか（1＝押し戻す・0＝従来どおり退場の始まりでワープ）。保存してすぐ効く（再起動不要。次の判断から） |
+| `pushReactMs` | 250 | 0〜2000 | 選手 NPC（助っ人・指示書・CPU 対 CPU すべて）がボールを押せる状態（ボールの 300ms の制限が切れ、選手の `stepMs` の間隔も来た）になってから、実際に押すまでの反応の遅れ（ミリ秒）。選手ごと・押すたびに ±30% ばらける（乱数は試合の seed から決まり、試せるページでは同じ seed なら同じ結果）。0 で遅れなし（以前と同じ）。遅れがないと NPC は押せる約 10ms 後に必ず押し直し、通信の遅れのある人間は割り込めない。押せる状態が途切れる（ボールが動いた・別の行動になった）と数え直す。ゴール後の押し戻し・得点板の操作には効かない |
 | `simMaxSec` | 600 | 60〜1800 | 試せるページ（シミュレーション。下の節）で進める試合時間の上限（秒）。試合時間（`timeSec`）がこれより長いと、この秒数で終える。サーバーを長く止めない上限 |
 | `kickoffWaitMs` | 3000 | 0〜10000 | キックオフの「...」の吹き出しを出してから笛を吹くまでの待ち（ミリ秒）。0＝続けて笛 |
 | `whistleWaitMs` | 700 | 0〜5000 | 笛の吹き出しを出してから選手が動き出すまでの待ち（ミリ秒）。0＝待たずに動き出す |
@@ -243,6 +244,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
       {"name": "膠着で押し手を引く", "when": [{"type": "stalemate", "value": 1}], "do": [{"act": "wait"}, {"act": "hold"}, {"act": "hold"}]},
       {"name": "膠着で横へ逃がす", "when": [{"type": "stalemate", "value": 2}], "do": [{"act": "sidePush"}, {"act": "hold"}, {"act": "hold"}]},
       {"name": "敵が押している自陣", "when": [{"type": "pusherEnemy"}, {"type": "ballOwn"}], "do": [{"act": "pushAround"}, {"act": "waitReturn", "param": "back"}, {"act": "follow", "param": "keeper"}]},
+      {"name": "敵が押している", "when": [{"type": "pusherEnemy"}], "do": [{"act": "pushAround"}, {"act": "pushAround"}, {"act": "follow", "param": "keeper"}]},
       {"name": "敵陣の壁際で押し継ぎ", "when": [{"type": "ballEnemy"}, {"type": "ballWall", "value": 1}, {"type": "pusherOwn"}], "do": [{"act": "pushAround"}, {"act": "receive"}, {"act": "follow", "param": "keeper"}]},
       {"name": "受け手が近い", "when": [{"type": "nearest", "role": "relay"}, {"type": "ballEnemy"}], "do": [{"act": "tap"}, {"act": "pushAround"}, {"act": "follow", "param": "keeper"}]},
       {"name": "通常", "when": [], "do": [{"act": "pushAround"}, {"act": "receive"}, {"act": "follow", "param": "keeper"}]}
@@ -259,6 +261,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
       {"name": "負けていて残りわずか", "when": [{"type": "remainLe", "value": 60}, {"type": "diffLe", "value": -1}], "do": [{"act": "pushAround"}, {"act": "hold"}, {"act": "pushAround"}]},
       {"name": "壁際で戻り球", "when": [{"type": "ballWall"}, {"type": "pusherEnemy"}], "do": [{"act": "waitReturn", "param": "wait"}, {"act": "follow", "param": "keeper"}, {"act": "follow", "param": "mid"}]},
       {"name": "敵に押されている自陣", "when": [{"type": "ballOwn"}, {"type": "pusherEnemy"}], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "cutBack"}]},
+      {"name": "敵に押されている", "when": [{"type": "pusherEnemy"}], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "pushAround"}]},
       {"name": "中央", "when": [{"type": "ballCenter", "value": 1}], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "tap"}]},
       {"name": "通常", "when": [], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "follow", "param": "mid"}]}
     ]

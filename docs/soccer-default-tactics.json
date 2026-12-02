@@ -94,6 +94,26 @@
         ]
        },
        {
+        "name": "敵が押している",
+        "when": [
+         {
+          "type": "pusherEnemy"
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "follow",
+          "param": "keeper"
+         }
+        ]
+       },
+       {
         "name": "敵陣の壁際で押し継ぎ",
         "when": [
          {
@@ -298,6 +318,26 @@
          },
          {
           "act": "cutBack"
+         }
+        ]
+       },
+       {
+        "name": "敵に押されている",
+        "when": [
+         {
+          "type": "pusherEnemy"
+         }
+        ],
+        "do": [
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "follow",
+          "param": "keeper"
+         },
+         {
+          "act": "pushAround"
          }
         ]
        },

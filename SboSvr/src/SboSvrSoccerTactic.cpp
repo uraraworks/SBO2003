@@ -90,6 +90,9 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	aC[0] = MakeCond (SCOND_PUSHER_ENEMY);
 	aC[1] = MakeCond (SCOND_BALL_OWN);
 	T.aRule.push_back (MakeRule ("敵が押している自陣", aC, 2, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_WAIT_RETURN, "back"), MakeAct (SACT_FOLLOW, "keeper")));
+	/* 敵がボールを押したなら、ボールがどこにあっても（自陣の外でも）追い手は押し返し、受け手も追い手と同じように、ボールの進路の手前（敵ゴールと反対側の隣マス）へ回り込んで逆向きに押し返す。守りは自陣でボールの後ろに付いたまま */
+	aC[0] = MakeCond (SCOND_PUSHER_ENEMY);
+	T.aRule.push_back (MakeRule ("敵が押している", aC, 1, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_FOLLOW, "keeper")));
 	/* 敵陣の壁際で味方が押している間は、受け手が先回りして受け位置へ入る */
 	aC[0] = MakeCond (SCOND_BALL_ENEMY);
 	aC[1] = MakeCond (SCOND_BALL_WALL, 1);
@@ -136,6 +139,9 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	aC[0] = MakeCond (SCOND_BALL_OWN);
 	aC[1] = MakeCond (SCOND_PUSHER_ENEMY);
 	T.aRule.push_back (MakeRule ("敵に押されている自陣", aC, 2, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_FOLLOW, "keeper"), MakeAct (SACT_CUT_BACK)));
+	/* 敵がボールを押したなら、自陣の外でも追い手が押し返し、中央の人も回り込んで逆向きに押し返す（守りは自陣に残る） */
+	aC[0] = MakeCond (SCOND_PUSHER_ENEMY);
+	T.aRule.push_back (MakeRule ("敵に押されている", aC, 1, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_FOLLOW, "keeper"), MakeAct (SACT_PUSH_AROUND)));
 	/* ボールが中央にある時は、中央の人が隣のボールをちょん押し */
 	aC[0] = MakeCond (SCOND_BALL_CENTER, 1);
 	T.aRule.push_back (MakeRule ("中央", aC, 1, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_FOLLOW, "keeper"), MakeAct (SACT_TAP)));
