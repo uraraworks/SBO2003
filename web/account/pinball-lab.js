@@ -4,6 +4,8 @@
 /*     範囲に丸める・すき間を調べる・提案できる形か調べるのは wasm（C++）に任せる（JS では判定しない）	 */
 /*   ・試し打ちは wasm の pbl_step を 120Hz 相当で呼ぶだけ（物理を JS で書き直さない）				 */
 /*   ・作りかけは localStorage に自動で残す（失敗しても動く）									 */
+/*   ・「提案する」「自分の提案」は /api/pinball-lab/*（ゲームにログインした端末の sbo_device_token。ログインが無くても	 */
+/*     編集・試し打ち・書き出しは使える）。管理者は ?proposal=<id> で提案の盤を開いて試し打ちできる（保存はしない）	 */
 /*   構成・API は docs/pinball-lab.md												 */
 /* ========================================================================= */
 (function () {
@@ -31,6 +33,11 @@
 	var drag = null;
 	var saveTimer = 0;
 	var bgImg = new Image(), bgOn = true;
+	var KEY_TOKEN = 'sbo_device_token';
+	var token = '', me = null;			/* ゲームにログインした端末のトークンと、その人（/api/pinball-lab/me の答え） */
+	var sending = false;
+	var proposalId = '';				/* ?proposal=<id>（管理者が提案の盤を試し打ちする時） */
+	var noSave = false;					/* true の間は localStorage に作りかけを保存・復元しない */
 	var $ = function (id) { return document.getElementById(id); };
 	var enc = new TextEncoder();
 
@@ -80,6 +87,7 @@
 		strictRes = api.check(json, C.JSON_NAME_REQUIRED);
 		if (!keepExtra) extraMsgs = [];
 		renderMessages();
+		updatePropose();
 		dirty = true;
 		scheduleSave();
 	}
@@ -143,6 +151,7 @@
 		refreshUi();
 	}
 	function scheduleSave() {
+		if (noSave) return;		/* 管理者が提案の盤を開いている間は、自分の作りかけを上書きしない */
 		if (saveTimer) clearTimeout(saveTimer);
 		saveTimer = setTimeout(function () {
 			saveTimer = 0;
@@ -152,6 +161,7 @@
 		}, 300);
 	}
 	function restore() {
+		if (noSave) return '';
 		var raw = null;
 		try { raw = localStorage.getItem(STORE_KEY); } catch (e) { raw = null; }
 		if (!raw) return '';
@@ -762,6 +772,213 @@
 	}
 
 	/* ------------------------------------------------------------------ */
+	/* 提案する・自分の提案・管理者の試し打ち（サーバーは sbosvr_pinball_lab.js）		*/
+	/*   表示はすべて textContent（名前・ひとこと・返事は HTML として解釈しない）		*/
+	/* ------------------------------------------------------------------ */
+	function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+	function post(url, body) {
+		return fetch(url, {
+			method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+		}).then(function (res) {
+			return res.json().catch(function () { return {}; }).then(function (d) { d.httpStatus = res.status; return d; });
+		});
+	}
+	function errText(d) {
+		if (!d || d.httpStatus === 401) return 'ログインが確かめられませんでした。ゲームでログインし直してね。';
+		switch (d.error) {
+		case 'no_char': return '先にゲームでキャラを作ってね。';
+		case 'agree': return '同意にチェックを入れてね。';
+		case 'bad_board': return '提案に出せない盤です: ' + (d.message || '');
+		case 'long': return (d.what === 'name' ? '名前' : d.what === 'note' ? 'ひとこと' : d.what === 'reply' ? '返事' : '盤') + 'が長すぎます（' + (d.maxBytes || '') + ' バイトまで）。';
+		case 'wait': return '続けて出すときは、少しだけ待ってね（あと ' + (d.waitSeconds || 60) + ' 秒）。';
+		case 'too_many': return '今日はたくさん出してくれたので、また明日お願いします。ありがとう！';
+		case 'pending_max': return '提案中の盤が ' + (d.max || '') + ' 件あります。結果が出るか、取り下げてから出してね。';
+		case 'duplicate': return d.mine ? 'この盤（名前などを除いた中身）は、もう提案中か採用済みです。' : 'この盤と同じ盤が、すでに採用されています。';
+		case 'not_found': return '見つかりませんでした。';
+		case 'not_allowed': return 'それはできません（提案中のものだけ取り下げられます）。';
+		case 'checker': return '検査の準備ができていません。しばらくしてからもう一度試してね。';
+		default: return 'うまくいきませんでした（' + (d.error || d.httpStatus) + '）。';
+		}
+	}
+	function dateText(ms) {
+		if (!ms) return '';
+		var t = new Date(ms);
+		return t.getFullYear() + '/' + (t.getMonth() + 1) + '/' + t.getDate() + ' ' + t.getHours() + ':' + ('0' + t.getMinutes()).slice(-2);
+	}
+	function el(tag, cls, text) {
+		var e = document.createElement(tag);
+		if (cls) e.className = cls;
+		if (text != null) e.textContent = text;
+		return e;
+	}
+	/* 提案する欄：ログインの状態と、厳密な検査の結果（通らなければ理由を出して送れない） */
+	function updatePropose() {
+		var form = $('pr-form');
+		if (!form || !C) return;
+		var login = $('pr-login'), can = !!(me && me.canPost);
+		login.textContent = '';
+		if (!token) {
+			login.appendChild(el('p', '', '提案するには、このブラウザでゲームにログインしてね。編集・試し打ち・書き出しはログインしなくても使えます。'));
+			var a = el('a', 'btn', 'ゲームを開く');
+			a.href = '/';
+			login.appendChild(a);
+		} else if (me === null) {
+			login.appendChild(el('p', '', 'ログインを確かめています...'));
+		} else if (!can) {
+			login.appendChild(el('p', '', 'キャラを作ってから提案してね（まずゲームでキャラを作ります）。'));
+			var a2 = el('a', 'btn', 'ゲームを開く');
+			a2.href = '/';
+			login.appendChild(a2);
+		}
+		form.hidden = !can;
+		$('my-panel').hidden = !can;
+		if (!can) return;
+		$('pr-charname').textContent = me.name || '';
+		var ul = $('pr-check');
+		ul.textContent = '';
+		var li = el('li', strictRes.ok ? 'ok' : 'err', strictRes.ok ? '厳密な検査を通っています。提案できます。' : '提案できません。直す所: ' + strictRes.text);
+		ul.appendChild(li);
+		$('btn-propose').disabled = sending || !strictRes.ok;
+	}
+	function prSay(msg) { $('pr-msg').textContent = msg || ''; }
+	function doPropose() {
+		if (sending) return;
+		if (!(me && me.canPost)) return;
+		if (!strictRes.ok) { prSay('提案できません: ' + strictRes.text); return; }
+		if (!$('pr-agree').checked) { prSay(errText({ error: 'agree' })); return; }
+		sending = true;
+		updatePropose();
+		prSay('送っています...');
+		post('/api/pinball-lab/propose', {
+			token: token, board: model, name: model.name || '', note: model.description || '',
+			anonymous: $('pr-anon1').checked, agree: true
+		}).then(function (d) {
+			if (d.ok) {
+				$('pr-agree').checked = false;
+				prSay('提案しました。結果は下の「自分の提案」に出ます。ありがとう！');
+				loadMy();
+			} else {
+				prSay(errText(d));
+			}
+		}).catch(function () {
+			prSay('つながりませんでした。しばらくしてからもう一度試してね。');
+		}).then(function () {
+			sending = false;
+			updatePropose();
+		});
+	}
+	var STATUS_TEXT = { pending: '提案中', adopted: '採用', declined: '見送り' };
+	function renderMy(list) {
+		var box = $('my-list');
+		box.textContent = '';
+		if (!list.length) { box.appendChild(el('p', 'note', 'まだ提案はありません。')); return; }
+		list.forEach(function (p) {
+			var it = el('div', 'my-item');
+			var head = el('div', 'head');
+			head.appendChild(el('span', 'ttl', p.title || '（名前なし）'));
+			head.appendChild(el('span', 'st ' + p.status, STATUS_TEXT[p.status] || p.status));
+			head.appendChild(el('span', 'meta', dateText(p.at) + (p.anonymous ? '　匿名で出した' : '')));
+			it.appendChild(head);
+			if (p.note) it.appendChild(el('div', 'meta', 'ひとこと: ' + p.note));
+			if (p.status === 'adopted') it.appendChild(el('div', 'meta', '採用されました' + (p.adoptedName && p.adoptedName !== p.title ? '（盤の名前は「' + p.adoptedName + '」）' : '') + '。ありがとう！'));
+			if (p.reply) {
+				it.appendChild(el('div', 'meta', '運営の返事（' + dateText(p.replyAt) + '）'));
+				it.appendChild(el('div', 'rep', p.reply));
+			}
+			var bw = el('div', 'buttons');
+			var bo = el('button', 'sub', '盤を開く');
+			bo.type = 'button';
+			bo.addEventListener('click', function () {
+				if (openBoardText(p.board, '「' + (p.title || '') + '」を開きました。続きから編集できます（元の提案は変わりません）。')) {
+					window.scrollTo({ top: 0, behavior: 'smooth' });
+				}
+			});
+			bw.appendChild(bo);
+			if (p.status === 'pending') {
+				var bd = el('button', 'sub', '取り下げる');
+				bd.type = 'button';
+				bd.addEventListener('click', function () {
+					if (!window.confirm('「' + (p.title || '') + '」の提案を取り下げます。よろしいですか？（1 日に出せる数には数えられます）')) return;
+					bd.disabled = true;
+					post('/api/pinball-lab/withdraw', { token: token, id: p.id }).then(function (d) {
+						prSay(d.ok ? '取り下げました。' : errText(d));
+						loadMy();
+					});
+				});
+				bw.appendChild(bd);
+			}
+			it.appendChild(bw);
+			box.appendChild(it);
+		});
+	}
+	function loadMy() {
+		if (!(me && me.canPost)) return;
+		post('/api/pinball-lab/my', { token: token }).then(function (d) {
+			if (d.proposals) renderMy(d.proposals);
+			else { $('my-list').textContent = ''; $('my-list').appendChild(el('p', 'note', errText(d))); }
+		}).catch(function () {
+			$('my-list').textContent = '';
+			$('my-list').appendChild(el('p', 'note', 'つながりませんでした。'));
+		});
+	}
+	/* 盤 JSON の文字列を編集欄に読み込む（範囲外は丸める。今の盤は「元に戻す」で戻せる）。成功したら true */
+	function openBoardText(text, note) {
+		if (trial) setTrial(false);
+		var r = api.load(text || '', C.JSON_CLAMP | C.JSON_GAP_WARN);
+		if (!r.ok) { say('読み込めません: ' + r.text); return false; }
+		var before = JSON.stringify(model);
+		model = JSON.parse(api.toJson().text);
+		pushUndo(before);
+		sel = null;
+		extraMsgs = [];
+		sync(true);
+		refreshUi();
+		if (note) say(note);
+		return true;
+	}
+	function initLogin() {
+		token = lsGet(KEY_TOKEN) || '';
+		if (!token) { updatePropose(); return; }
+		post('/api/pinball-lab/me', { token: token }).then(function (d) {
+			if (d.httpStatus === 401 || !d.account) { token = ''; me = null; } else { me = d; }
+		}).catch(function () { me = null; }).then(function () {
+			updatePropose();
+			loadMy();
+		});
+	}
+	/* 管理者：?proposal=<id> の盤を、管理ページのログイン（Cookie）で読み込む。このページの作りかけは触らない */
+	function initAdminProposal() {
+		var m = /[?&]proposal=([0-9a-f]{12})(?:&|$)/.exec(location.search);
+		if (!m) return;
+		proposalId = m[1];
+		noSave = true;
+		var banner = $('admin-banner');
+		banner.hidden = false;
+		banner.textContent = '提案の盤を読み込んでいます...';
+		$('pr-panel').hidden = true;
+		post('/api/admin/pinball-lab/get', { id: proposalId }).then(function (d) {
+			banner.textContent = '';
+			if (!d.ok) {
+				banner.appendChild(el('p', '', d.httpStatus === 401
+					? '提案の盤を開くには、先に管理ページ（/admin）にログインしてください。このページは通常の編集ページとして使えますが、作りかけは保存しません。'
+					: '提案を読み込めませんでした（' + (d.error || d.httpStatus) + '）。取り下げられたのかもしれません。'));
+				return;
+			}
+			var p = d.proposal;
+			banner.appendChild(el('h3', '', '管理者：提案の試し打ち'));
+			var line = function (t) { banner.appendChild(el('p', 'note', t)); };
+			line('名前: ' + p.title + '　／　提案者: ' + p.charName + '（' + p.account + '）' + (p.anonymous ? '　※匿名で出した（みんなには「匿名さん」）' : ''));
+			line('ひとこと: ' + (p.note || '（なし）') + '　／　状態: ' + (STATUS_TEXT[p.status] || p.status) + '　／　' + dateText(p.at));
+			line(p.check && p.check.strictOk ? '厳密な検査: 通っています。' : '厳密な検査: 通りません（' + (p.check ? p.check.strictText : '') + '）');
+			if (p.dupOf && p.dupOf.length) line('同じ盤の別の提案があります（' + p.dupOf.join('、') + '）。');
+			line('「試し打ち」で遊んで確かめられます。この画面の編集は保存されません（提案の盤は変わりません）。採用・見送りは管理ページの「盤工房」タブで。');
+			openBoardText(p.board, '提案の盤「' + p.title + '」を開きました。');
+		}).catch(function () {
+			banner.textContent = '提案を読み込めませんでした（つながりません）。';
+		});
+	}
+
+	/* ------------------------------------------------------------------ */
 	/* 起動																	*/
 	/* ------------------------------------------------------------------ */
 	function assetUrl(name) {
@@ -771,6 +988,7 @@
 	function start() {
 		cv = $('board');
 		ctx = cv.getContext('2d');
+		noSave = /[?&]proposal=/.test(location.search);		/* 管理者の試し打ち（提案の盤）。復元・保存はしない */
 		fetch(assetUrl('pinball_lab.wasm')).then(function (res) {
 			if (!res.ok) throw new Error('wasm を読み込めません（' + res.status + '）');
 			return res.arrayBuffer();
@@ -793,6 +1011,8 @@
 			bgImg.onload = function () { dirty = true; };
 			bgImg.src = assetUrl('admin-grp/pinball_bg.png');
 			bindEvents();
+			initLogin();
+			initAdminProposal();
 			requestAnimationFrame(frame);
 		}).catch(function (e) {
 			$('loading').textContent = '読み込めませんでした: ' + (e && e.message ? e.message : e);
@@ -815,6 +1035,8 @@
 		$('btn-del').addEventListener('click', delSel);
 		$('btn-undo').addEventListener('click', undo);
 		$('btn-reset').addEventListener('click', doReset);
+		$('btn-propose').addEventListener('click', doPropose);
+		$('btn-my-reload').addEventListener('click', loadMy);
 		$('btn-export').addEventListener('click', doExport);
 		$('btn-import').addEventListener('click', doImport);
 		$('chk-bg').addEventListener('change', function () { bgOn = $('chk-bg').checked; dirty = true; });

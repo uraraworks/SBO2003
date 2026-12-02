@@ -94,6 +94,7 @@ set(SBO_PREJS_ACCOUNT "${CMAKE_SOURCE_DIR}/server/node/sbosvr_account.js")
 set(SBO_PREJS_STATUS "${CMAKE_SOURCE_DIR}/server/node/sbosvr_status.js")
 set(SBO_PREJS_FEEDBACK "${CMAKE_SOURCE_DIR}/server/node/sbosvr_feedback.js")
 set(SBO_PREJS_KOBO "${CMAKE_SOURCE_DIR}/server/node/sbosvr_kobo.js")
+set(SBO_PREJS_PBLAB "${CMAKE_SOURCE_DIR}/server/node/sbosvr_pinball_lab.js")
 set(SBO_PREJS_CHANGES "${CMAKE_SOURCE_DIR}/server/node/sbosvr_changes.js")
 set(SBO_PREJS_STATS "${CMAKE_SOURCE_DIR}/server/node/sbosvr_stats.js")
 set(SBO_PREJS_DATA "${CMAKE_SOURCE_DIR}/server/node/sbosvr_data.js")
@@ -118,6 +119,7 @@ target_link_options(SboSvr PRIVATE
 	"--pre-js=${SBO_PREJS_STATUS}"
 	"--pre-js=${SBO_PREJS_FEEDBACK}"
 	"--pre-js=${SBO_PREJS_KOBO}"
+	"--pre-js=${SBO_PREJS_PBLAB}"
 	"--pre-js=${SBO_PREJS_CHANGES}"
 	"--pre-js=${SBO_PREJS_STATS}"
 	"--pre-js=${SBO_PREJS_DATA}"
@@ -125,7 +127,7 @@ target_link_options(SboSvr PRIVATE
 	"--pre-js=${SBO_PREJS_DUNGEON}"
 	"--pre-js=${SBO_PREJS_DOTDRAFT}"
 	"--pre-js=${SBO_PREJS_SOCCER_SHEET}")
-set_property(TARGET SboSvr APPEND PROPERTY LINK_DEPENDS "${SBO_PREJS}" "${SBO_PREJS_ACCOUNT}" "${SBO_PREJS_STATUS}" "${SBO_PREJS_FEEDBACK}" "${SBO_PREJS_KOBO}" "${SBO_PREJS_CHANGES}" "${SBO_PREJS_STATS}" "${SBO_PREJS_DATA}" "${SBO_PREJS_MAPDESIGN}" "${SBO_PREJS_DUNGEON}" "${SBO_PREJS_DOTDRAFT}" "${SBO_PREJS_SOCCER_SHEET}")
+set_property(TARGET SboSvr APPEND PROPERTY LINK_DEPENDS "${SBO_PREJS}" "${SBO_PREJS_ACCOUNT}" "${SBO_PREJS_STATUS}" "${SBO_PREJS_FEEDBACK}" "${SBO_PREJS_KOBO}" "${SBO_PREJS_PBLAB}" "${SBO_PREJS_CHANGES}" "${SBO_PREJS_STATS}" "${SBO_PREJS_DATA}" "${SBO_PREJS_MAPDESIGN}" "${SBO_PREJS_DUNGEON}" "${SBO_PREJS_DOTDRAFT}" "${SBO_PREJS_SOCCER_SHEET}")
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 	# C++ のソースでブレークポイントを使えるよう DWARF を残す（VSCode の WebAssembly DWARF Debugging 拡張で見られる）
 	target_link_options(SboSvr PRIVATE -g -sASSERTIONS=1)
@@ -180,6 +182,7 @@ target_link_options(SboSvrTests PRIVATE
 	"--pre-js=${SBO_PREJS_STATUS}"
 	"--pre-js=${SBO_PREJS_FEEDBACK}"
 	"--pre-js=${SBO_PREJS_KOBO}"
+	"--pre-js=${SBO_PREJS_PBLAB}"
 	"--pre-js=${SBO_PREJS_CHANGES}"
 	"--pre-js=${SBO_PREJS_STATS}"
 	"--pre-js=${SBO_PREJS_DATA}"

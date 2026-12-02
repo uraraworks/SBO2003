@@ -28,6 +28,8 @@
 	  ・付与         … 装備に付く「鋭い」「の加護」などの接頭辞・接尾辞の表を決める（admin-affix.js。API は /api/admin/recipe/save の kind=affix。仕様は docs/item-affix.md）
 	  ・ドット絵工房 … みんなでゲームのドット絵を描き合う仕組み（/kobo）の管理。お題を出す・案の系譜とコメントを見る・採用して
 	                   ゲーム画像に貼って保存する・提案を見る（admin-kobo.js。仕様は docs/kobo.md。API は server/node/sbosvr_kobo.js の /api/admin/kobo/*）
+	  ・盤工房       … プレイヤーがピンボール盤工房（/pinball-lab）から出した盤の提案を見て、試し打ち・採用（サブゲーム情報に盤を作る）・見送りをする
+	                   （admin-pinball.js。仕様は docs/pinball-lab.md。API は server/node/sbosvr_pinball_lab.js の /api/admin/pinball-lab/*）
 	  ・ドット絵     … ゲームの画像（SboGrpData/grp の PNG）を手元のフォルダで直接描き直すエディタ（/dot。dot.html）を開く
 	API は server/node/sbosvr_account.js の /api/admin/*（ご意見箱は server/node/sbosvr_feedback.js、AI連携は server/node/sbosvr_data.js）。
 -->
@@ -615,6 +617,7 @@
 		<button type="button" data-tab="market">取引所</button>
 		<button type="button" data-tab="recycle">リサイクル</button>
 		<button type="button" data-tab="kobo">ドット絵工房<span class="badge" id="kobo-count" hidden></span></button>
+		<button type="button" data-tab="pinball">盤工房<span class="badge" id="pinball-count" hidden></span></button>
 		<button type="button" data-tab="dot">ドット絵</button>
 	</nav>
 </header>
@@ -904,6 +907,11 @@
 	<!-- ドット絵工房（中身は admin-kobo.js） -->
 	<section id="tab-kobo" hidden>
 		<div id="kobo-root"></div>
+	</section>
+
+	<!-- 盤工房（ピンボール盤工房の提案。中身は admin-pinball.js） -->
+	<section id="tab-pinball" hidden>
+		<div id="pinball-root"></div>
 	</section>
 
 	<!-- ドット絵（エディタは別ページ /dot。サーバーには何も送らない） -->
@@ -1481,6 +1489,7 @@
 		$('tab-recycle').hidden = true;
 		$('tab-market').hidden = true;
 		$('tab-kobo').hidden = true;
+		$('tab-pinball').hidden = true;
 		setMsg($('login-msg'), text || '');
 	}
 	function showMain() {
@@ -1492,7 +1501,7 @@
 			location.hash === '#changes' ? 'changes' : location.hash === '#lab' ? 'lab' : location.hash === '#ai' ? 'ai' : location.hash === '#mapdoc' ? 'mapdoc' :
 			location.hash === '#parts' ? 'parts' : location.hash === '#plans' ? 'plans' :
 			(location.hash === '#mapview' || location.hash === '#npcroute') ? 'mapview' : location.hash === '#recipe' ? 'recipe' : location.hash === '#dungeon' ? 'dungeon' : location.hash === '#affix' ? 'affix' : location.hash === '#recycle' ? 'recycle' : location.hash === '#market' ? 'market' : location.hash === '#dot' ? 'dot' :
-			location.hash === '#kobo' ? 'kobo' : 'search');
+			location.hash === '#kobo' ? 'kobo' : location.hash === '#pinball' ? 'pinball' : 'search');
 		if (location.hash === '#online') {
 			loadEnvStats();
 		} else if (location.hash === '#changes') {
@@ -1519,8 +1528,11 @@
 			loadMarket();
 		} else if (location.hash === '#kobo') {
 			openKobo();
+		} else if (location.hash === '#pinball') {
+			openPinball();
 		}
 		loadKoboBadge();
+		loadPinballBadge();
 		loadRequests();
 		loadFeedback();
 	}
@@ -1627,7 +1639,8 @@
 		$('tab-market').hidden = name !== 'market';
 		$('tab-dot').hidden = name !== 'dot';
 		$('tab-kobo').hidden = name !== 'kobo';
-		document.body.classList.toggle('wide', name === 'parts' || name === 'plans' || name === 'mapview' || name === 'kobo' || name === 'dungeon');
+		$('tab-pinball').hidden = name !== 'pinball';
+		document.body.classList.toggle('wide', name === 'parts' || name === 'plans' || name === 'mapview' || name === 'kobo' || name === 'dungeon' || name === 'pinball');
 		/* マップ確認はページを動かさず、マップの欄が残りの高さを使う（admin-mapview.js の fitScroll） */
 		document.body.classList.toggle('mv-fit', name === 'mapview');
 		if (history.replaceState) {
@@ -1670,6 +1683,8 @@
 				loadMarket();
 			} else if (b.dataset.tab === 'kobo') {
 				openKobo();
+			} else if (b.dataset.tab === 'pinball') {
+				openPinball();
 			}
 		});
 	});
@@ -3129,6 +3144,30 @@
 		api('/api/admin/kobo/tasks', { session: session }).then(function (data) {
 			if (data && data.counts) {
 				koboBadge((data.counts.proposals || 0) + (data.counts.hiddenComments || 0));
+			}
+		}).catch(function () { /* 出なくても困らない */ });
+	}
+
+	/* ---- 盤工房（ピンボール盤工房の提案。admin-pinball.js が作る。ES module なので動的に読む） ---- */
+	function pinballBadge(n) {
+		$('pinball-count').textContent = String(n);
+		$('pinball-count').hidden = !n;
+	}
+	function openPinball() {
+		import('./admin-pinball.js').then(function (m) {
+			m.open(function (url, body) {
+				body.session = session;
+				return api(url, body);
+			}, pinballBadge, $('pinball-root'));
+		}).catch(function (e) {
+			$('pinball-root').textContent = '盤工房のファイル（admin-pinball.js）が読めませんでした。' + (e && e.message || '');
+		});
+	}
+	/* タブのバッジ（提案中の数）。サーバーがまだ対応していなければ何も出さない */
+	function loadPinballBadge() {
+		api('/api/admin/pinball-lab/list', { session: session, status: 'pending' }).then(function (data) {
+			if (data && data.counts) {
+				pinballBadge(data.counts.pending || 0);
 			}
 		}).catch(function () { /* 出なくても困らない */ });
 	}

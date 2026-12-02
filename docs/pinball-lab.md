@@ -5,8 +5,8 @@
 **表示名（タイトル・見出し・説明）は「ピンボール盤工房」**。将来、ほかの工房（盤の絵の工房など）が出てきても並べられるよう、「ピンボール」の名前を付けています。
 
 - URL とファイルの名前は **`/pinball-lab`** にした。`kobo`（ドット絵工房の `/kobo`・`kobo*.html`・`kobo*.js`）と同じく「`<名前>`＋拡張子」で、`web/account/pinball-lab*.html|js` を `tools/web/build.sh` がまとめて配る（`kobo*` と同じ `for` の形）。ほかのピンボールの工房を作る時は `/pinball-art-lab` のように、`pinball-lab` の前後に言葉を足す。
-- **いまの段階（段階 A）**：編集と試し打ちまで。サーバーには何も送らず、何も保存しない（作りかけはこの端末の localStorage だけ）。ログイン・認証なし。リンクはどこにも張らず、URL を直接開く。
-- **段階 B（次）**：提案の送信・管理者の採用など（末尾の「段階 B で作るもの」）。
+- **段階 A**：編集と試し打ち。ログイン不要で、作りかけはこの端末の localStorage だけ。段階 B を足しても、未ログインでも編集・試し打ち・書き出しは今まで通り使える（提案だけログインが要る）。リンクはどこにも張らず、URL を直接開く。
+- **段階 B（実装済み・まだ公開していない）**：提案の送信・自分の提案の一覧・管理者の採用／見送り（下の「提案（段階 B）」）。リンクはまだどこにも張っていない。公開する時に `web/changes/changes.json` へ更新履歴を足す。
 
 盤の JSON の形式は `docs/pinball-board-json.md`、盤そのものの仕様は `docs/pinball.md`。
 
@@ -84,11 +84,68 @@
 - C++ の単体テスト（物理は変えていない）：`g++ -std=c++14 -O1 -I. tests/server/pinball_test.cpp -o /tmp/pbtest-lab && /tmp/pbtest-lab`。
 - ページ：ローカルでサーバー（`tools/server/run.sh`。`out/web/dist` を配る）を立てて `/pinball-lab` を開く。ブラウザの操作（部品のドラッグ・足す消す・物理欄・試し打ち・JSON 往復・保存→再読み込み・スマホ幅）は Playwright で確かめた。
 
-## 段階 B で作るもの（今回は作っていない）
+## 提案（段階 B）
 
-1. **提案の送信**：盤 JSON を、名前・作者（キャラ名か匿名かを選ぶ）・ひとこと・同意（自分で作った／GPLv3 で配布されることがある／採用されないこともある、など。`docs/kobo.md` の同意の形）つきでサーバーへ送る。受け付けは厳密な検査（`PBJ_NAME_REQUIRED`）。ページの「検査の結果」にある「提案に出せる形か」の表示は、その検査の先取り。
-2. **認証**：ドット絵工房と同じ、キャラを持つ端末の `sbo_device_token`（localStorage）。ログインしていない人は今まで通り編集・試し打ち・JSON の書き出しまでは使え、送信だけ断る。
-3. **置き場**：提案の保存先（`docs/pinball-board-json.md` の「投稿の置き場」）。承認前の盤を、台の盤の選択へ出さない。1 日あたりの回数の制限・間隔の制限（`sbosvr_kobo.js` に倣う）。
-4. **管理者の採用**：管理ページ（`/admin`）に「盤工房」タブ（`admin-kobo.js` に倣う）。提案の一覧・試し打ち・採用して台に載せる／見送り＋返事。
-5. 提案者への返事・自分の提案の一覧、盤の同一性（内容のハッシュ）、遊べるかの自動検査（`docs/pinball-board-json.md` の 7 章）。
-6. ページへのリンク（ゲーム内のお知らせ・ドット絵工房との行き来）。公開する時は `web/changes/changes.json` に更新履歴を足す（`CLAUDE.md`）。
+プレイヤーが作った盤を「提案」として送り、管理者が採用／見送りする。認証・保存・制限・管理画面の流儀はドット絵工房（`docs/kobo.md`）に合わせた。
+サーバーは `server/node/sbosvr_pinball_lab.js`（`Module['sboPinballLab']`。`CMakeLists.txt` の pre-js に足し、`sbosvr_net.js` が kobo の次で `handleHttp` に回す）。
+
+### 決めたこと
+
+- **検査の方法**：サーバー（Node）から C 側の `PinballBoardJson.h` を直接は呼べないので、**段階 A の wasm（`pinball_lab.wasm`＋`pinball-lab-core.js`）を Node で読み込んで検査する**。ブラウザと同じ C++ の検査が通るので、ページの「提案に出せる形か」と結果が食い違わない。wasm は配信フォルダ（`sbosvr_net.js` の `wwwDir()`）から読む（`tools/web/build.sh` が `dist/` に置く）。確認用の stub は `Module['sboPinballLabWasm']`・`['sboPinballLabCore']` で場所を渡す。読めない時は API が 503 `checker`。
+  - 検査は `PBJ_NAME_REQUIRED`（`flags=4`＝厳密。範囲外・個数・型・すき間・名前なしを誤りにする）。通ったものだけ、`pbl_load`→`pbl_to_json` の**正規の形**にして保存する。
+  - 提案の盤 JSON の名前・ひとこと（`description`）はサーバーが送られた値で入れ直し、**作者（`author`）は空**にする（作者はクライアントに名乗らせない。表示はアカウントのキャラ名か匿名）。
+- **採用の範囲**：採用＝サブゲーム情報に `byType` 6 の新しいレコードを作る（`{byType:6, detail:{boardJson}}`。データ API の内部処理 `sbosvr_data.js` の `ext.applyOne`＝管理ページのレシピ保存と同じ「検査→反映→変更履歴 1 件」。管理ページの「AI連携」の変更履歴から元に戻せる）。さらに任意で「この台（サブゲーム番号）の選べる盤に追加」（`tableId`）も実装した：台の `byBoardCount`・`awBoardInfo`・`szBoardNameN` を更新（履歴はもう 1 件）。選べる盤が 0 件の台は、台自身を 1 番目（名前「もとの盤」）に残してから足す。8 件までで、`byType` 6 でない台・満杯は足せず、採用だけが成立して `tableError` を返す。盤のサブゲーム情報には名前の欄が無いので、**名前は台の「選べる盤の名前」に使う**（台へ足さない時は提案の記録 `adoptedName` にだけ残る）。
+  - 採用後に履歴を「元に戻す」と、サブゲーム情報の側は戻るが、提案の記録は「採用」のまま残る（提案の状態を自動では戻さない）。
+- **管理者の試し打ち**：管理画面内に窓は作らず、`/pinball-lab?proposal=<提案 id>` を新しい窓で開く。ページが `POST /api/admin/pinball-lab/get` を管理ページのログイン Cookie で呼んで盤を読み込む（未ログインなら案内を出して通常の編集ページのまま）。この時、ページは作りかけの保存・復元をしない（管理者の localStorage の作りかけを上書きしない）。
+- **同じ盤**：盤の同一性＝名前・作者・ひとことを除いた正規の盤 JSON の SHA-256（`hash`）。自分の提案中・採用済みの盤と同じなら `duplicate` で断る。別の人の「提案中」と同じなら受けて、管理者の画面に `dupOf`（同じ盤の別の提案）を出す。取り下げた提案はハッシュを消す。
+- **公開**：採用された盤の名前・作者だけを返す `publicView`（匿名は作者なし）は用意したが、どの API にも繋いでいない。他人の提案は管理者以外には見えない。
+
+### 保存
+
+- 一覧：`SBODATA/SboWebPinballLab.json`（`{version:1, proposals:[]}`。盤の中身は入れない）。盤 JSON：`SBODATA/pinball-lab/<id>.json`（正規の形。取り下げると消す）。どちらも別名で書いてから rename。
+- 提案：`{id, account, name(出した時のキャラ名), anonymous, title(盤の名前), note(ひとこと), hash, status, reply, replyAt, agree(同意した文面の版), at, decidedAt, ip}`。採用すると `adoptedName`・`subGameId`・`historyId`、台に足すと `tableId`・`tableHistoryId` が付く。
+- 状態：`pending`（提案中）→ `adopted`（採用）／`declined`（見送り）。`declined` は管理者が `reopen` で `pending` に戻せる（見送りの後でも採用できる）。`withdrawn`（取り下げ）は中身を消して印だけ残し、1 日の回数に数えるため 1 日で消える。
+
+### API（すべて POST・JSON。エラーは `{error:'コード'}`）
+
+プレイヤー（`token` は localStorage の `sbo_device_token`）：
+
+| URL | 送る | 返す |
+| --- | --- | --- |
+| `/api/pinball-lab/me` | `{token}` | `{account, name, canPost}` |
+| `/api/pinball-lab/propose` | `{token, board(盤 JSON のオブジェクトか文字列), name?, note?, anonymous, agree:true}` | `{ok, proposal}` |
+| `/api/pinball-lab/my` | `{token}` | `{proposals:[{id,title,note,anonymous,authorName,status,reply,replyAt,at,decidedAt,adoptedName?,board}], limits}`（新しい順 50 件まで。`board` は盤 JSON の文字列＝開き直して続きから） |
+| `/api/pinball-lab/withdraw` | `{token, id}` | `{ok}`（自分の・提案中だけ） |
+
+管理者（`session`。Cookie でもよい）：
+
+| URL | 送る | 返す |
+| --- | --- | --- |
+| `/api/admin/pinball-lab/list` | `{session, status?}` | `{proposals:[account・charName・dupOf・subGameId など付き], counts:{pending}}` |
+| `/api/admin/pinball-lab/get` | `{session, id}` | `{ok, proposal:{…, board, check:{strictOk, strictText, warnings, readable}}}`（`check` はその時の検査） |
+| `/api/admin/pinball-lab/decide` | `{session, id, action, name?, reply?, tableId?}` | `{ok, proposal, subGameId?, historyId?, tableError?}`。`action`＝`adopt`（`name` で盤名を直す・`reply` は任意・`tableId` で台へ追加）／`decline`（`reply` 必須）／`reply`（返事だけ書き直す）／`reopen` |
+
+エラーコード：`invalid_token`(401)・`no_char`・`agree`（同意なし）・`bad_board`（`message` に日本語の理由）・`long`（`what`＝name/note/reply）・`wait`（`waitSeconds`）・`too_many`（1 日の上限）・`pending_max`（提案中の上限）・`duplicate`（`mine`）・`not_found`(404)・`not_allowed`・`empty`（見送りの理由なし）・`checker`(503)・`data_unavailable`(503)・`adopt_failed`・`bad_table`・`session`(401)。
+
+### 制限（`Module['sboPinballLabLimits']` で変えられる）
+
+1 アカウント：提案は 1 分に 1 件（`newInterval`）・1 日 5 件（`perDay`。取り下げた分も数える）・提案中は 5 件まで（`pendingMax`）。盤 JSON は 16KiB まで（wasm の検査側の上限。受け取る本文は 64KB まで）、名前 31 バイト・ひとこと 200 バイト・返事 1000 字。提案は全体で 5000 件まで。
+
+### ページ（/pinball-lab）
+
+未ログインでも編集・試し打ち・書き出しは使え、「提案する」の欄にはログインの案内が出る（`/kobo` と同じ：ゲームにログインした端末の `sbo_device_token`。キャラが無ければ先に作る案内）。ログイン済みなら、作者の表示（キャラ名／匿名）・同意（自分で作った／GPLv3 で配布されることがある／採用されないこともある）・厳密な検査の結果（通らなければ理由を日本語で出してボタンを押せない）を出す。「自分の提案」に状態・管理者の返事・「盤を開く」（編集欄へ読み込み。元に戻せる）・「取り下げる」（提案中のみ）が並ぶ。名前・ひとこと・返事は `textContent` で出す（HTML として解釈しない）。
+
+### 管理画面（/admin の「盤工房」タブ。`web/account/admin-pinball.js`）
+
+タブのバッジは提案中の数。一覧は状態（提案中／採用／見送り／すべて）で絞り込み、提案者のキャラ名とアカウント（匿名でも分かる）・同じ盤の提案の印を出す。詳細は名前・作者の表示・ひとこと・検査の結果・盤 JSON・返事の欄。「試し打ち（新しい窓で開く）」、「採用する」（盤の名前を直せる・台の番号（任意）・返事）、「見送る」（返事が必須）、「返事だけ保存」、見送りの「提案中に戻す」。
+
+### 確かめ方（段階 B）
+
+- API：`node tools/pinball-lab/test-api.js`（要 `out/pinball-lab/pinball_lab.wasm`）。`tools/kobo/stub-server.js` を子プロセスで起動する（stub は盤工房の API・`/pinball-lab`・wasm も配る）。提案→一覧→取り下げ→管理者の採用／見送り→提案者に返事、検査に通らない盤・同意なし・回数超過・重複・他人の提案や管理者でない人の操作の拒否を確かめる。
+- stub では C 側が無いので、データ API（`ext.applyOne`）は偽物で、サブゲーム情報の入れ物はメモリ上（`GET /__stub/subgames` で見る）。**本物のサブゲーム情報への書き込みは、wasm のサーバーをビルドしていないため未確認**（`applyOne` は `apiAdminRecipeSave` と同じ手順で書いた）。
+- ページ・管理画面：`node tools/kobo/stub-server.js --port 8791 --data <フォルダ> --fast` を立てて Playwright で、提案→管理画面で見る→試し打ち→採用→（偽の）サブゲーム情報に盤ができる→提案者に返事、まで確かめた。
+
+## まだ作っていないこと
+
+- 遊べるかの自動検査（`docs/pinball-board-json.md` の 7 章）。
+- 採用された盤の公開（名前・作者の一覧）。ページへのリンク（ゲーム内のお知らせ・ドット絵工房との行き来）。公開する時は `web/changes/changes.json` に更新履歴を足す（`CLAUDE.md`）。

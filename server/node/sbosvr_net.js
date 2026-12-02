@@ -673,9 +673,12 @@ Module['sboNet'] = (function () {
 		if (Module['sboKobo'] && Module['sboKobo'].handleHttp(req, res, url)) {
 			return;
 		}
-		/* ピンボール盤工房のページ（盤を作って試し打ちする静的ページ。物理は pinball_lab.wasm。サーバーには何も送らない＝API なし） */
+		/* ピンボール盤工房のページ（盤を作って試し打ちする。物理は pinball_lab.wasm）と、提案の API（sbosvr_pinball_lab.js） */
 		if (url === '/pinball-lab') {
 			url = '/pinball-lab.html';
+		}
+		if (Module['sboPinballLab'] && Module['sboPinballLab'].handleHttp(req, res, url)) {
+			return;
 		}
 		/* 更新履歴のページと API（sbosvr_changes.js） */
 		if (url === '/changes') {
