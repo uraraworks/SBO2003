@@ -6720,6 +6720,21 @@
 		}).catch(function () { location.reload(); });
 	});
 
+	/* canvas の中身がブラウザ側で消えた時（GPU のリセット・context lost・タブの復帰）に、
+	   ゲーム側へ全画面の描き直しを頼む（差分転送だと変化の無い所が白や黒のまま残る） */
+	function requestFullRepaint() {
+		if (window.Module) {
+			window.Module.w32Refresh = true;
+		}
+	}
+	canvas.addEventListener('contextlost', requestFullRepaint);
+	canvas.addEventListener('contextrestored', requestFullRepaint);
+	document.addEventListener('visibilitychange', function () {
+		if (!document.hidden) {
+			requestFullRepaint();
+		}
+	});
+	window.addEventListener('focus', requestFullRepaint);
 	var Module = window.Module = {
 		canvas: canvas,
 		/* 「ゲームで試す」の絵を読み終わるまで main を待たせる（読めなくてもゲームは普通に動かす） */
