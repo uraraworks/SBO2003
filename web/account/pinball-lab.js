@@ -651,11 +651,37 @@
 			var t = b.dataset.tool, on = t === tool;
 			if (t !== 'select') {
 				var max = t === 'bumper' ? C.BUMPERS_MAX : t === 'target' ? C.TARGETS_MAX : 2;
-				b.textContent = KIND_NAME[t] + ' ' + placedCount(t) + '/' + max;
+				b.querySelector('.cnt').textContent = placedCount(t) + '/' + max;
 			}
 			b.disabled = trial && t !== 'select';
 			b.classList.toggle('cur', on);
 			b.setAttribute('aria-pressed', on ? 'true' : 'false');
+		});
+	}
+	/* パレットのアイコン：盤の描き方（draw の partLine・rampDraw・バンパー）と同じ色・形の小さな絵。背景は盤の色なので、ダーク/ライトどちらでも見える */
+	function drawIcons() {
+		Array.prototype.forEach.call($('palette').querySelectorAll('canvas.ico'), function (cvs) {
+			var t = cvs.parentNode.dataset.tool, g = cvs.getContext('2d'), S = 30;
+			g.clearRect(0, 0, S, S);
+			g.lineCap = 'round'; g.lineJoin = 'round';
+			if (t === 'bumper') {
+				g.lineWidth = 2; g.strokeStyle = '#ff9a5c'; g.fillStyle = 'rgba(255,154,92,0.35)';
+				g.beginPath(); g.arc(15, 15, 9, 0, 2 * Math.PI); g.fill(); g.stroke();
+			} else if (t === 'target' || t === 'aim') {
+				g.lineWidth = 4; g.strokeStyle = t === 'target' ? '#f0b84a' : '#4cc3ff';
+				g.beginPath(); g.moveTo(6, 15); g.lineTo(24, 15); g.stroke();
+			} else if (t === 'ramp') {
+				g.lineWidth = 4; g.strokeStyle = '#6fdc8c';
+				g.beginPath(); g.moveTo(5, 25); g.lineTo(18, 25); g.stroke();
+				g.lineWidth = 1; g.setLineDash([2, 3]); g.strokeStyle = 'rgba(111,220,140,0.8)';
+				g.beginPath(); g.moveTo(11, 25); g.lineTo(21, 9); g.stroke();
+				g.setLineDash([]); g.lineWidth = 2; g.strokeStyle = '#6fdc8c';
+				g.beginPath(); g.arc(21, 8, 4, 0, 2 * Math.PI); g.stroke();
+			} else {		/* 選択：矢印 */
+				g.fillStyle = '#ffffff'; g.strokeStyle = '#161c28'; g.lineWidth = 1;
+				g.beginPath(); g.moveTo(9, 5); g.lineTo(9, 24); g.lineTo(14, 19); g.lineTo(18, 27); g.lineTo(21, 25.5); g.lineTo(17, 18); g.lineTo(23, 18); g.closePath();
+				g.fill(); g.stroke();
+			}
 		});
 	}
 	function refreshUi() {
@@ -1133,6 +1159,7 @@
 		bindText('in-name', 'cnt-name', 'name', C.NAME_MAX);
 		bindText('in-author', 'cnt-author', 'author', C.NAME_MAX);
 		bindText('in-desc', 'cnt-desc', 'description', C.DESC_MAX);
+		drawIcons();
 		bindPad('pad-left', 'left');
 		bindPad('pad-right', 'right');
 		bindPad('pad-down', 'down');

@@ -169,8 +169,11 @@
 	.my-item .buttons button { padding: 7px 9px; }
 	#sync-ms { font-size: 11px; color: var(--panel-sub); }
 	/* 部品パレット（盤の上のボタン列。選んだ種類を盤のクリックで置く） */
-	.palette { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
-	.palette button { padding: 9px 10px; }
+	.palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin: 0 0 8px; }
+	.palette button { display: flex; align-items: center; gap: 8px; padding: 6px 10px; text-align: left; }
+	.palette button .nm { flex: 1 1 auto; }
+	.palette button .cnt { font-variant-numeric: tabular-nums; font-weight: normal; font-size: 12px; }
+	.palette canvas.ico { width: 30px; height: 30px; flex: none; border-radius: 6px; background: #161c28; }
 	.palette button.cur { background: var(--accent); color: #1d1f24; border-color: var(--accent); }
 	.palette button.sub.cur { background: var(--accent); color: #1d1f24; }
 	.palette-opt { display: flex; gap: 6px; align-items: center; margin: 0 0 6px; font-size: 12px; color: var(--panel-sub); }
@@ -219,14 +222,6 @@
 					<button id="btn-sample" class="sub" type="button">サンプルを読み込む</button>
 					<button id="btn-clear" class="sub" type="button">盤を空にする</button>
 				</div>
-				<div class="palette" id="palette" role="toolbar" aria-label="部品パレット">
-					<button type="button" class="sub" data-tool="select">選択</button>
-					<button type="button" class="sub" data-tool="bumper">バンパー</button>
-					<button type="button" class="sub" data-tool="target">ターゲット</button>
-					<button type="button" class="sub" data-tool="aim">狙い的</button>
-					<button type="button" class="sub" data-tool="ramp">ランプ</button>
-				</div>
-				<label class="palette-opt"><input type="checkbox" id="chk-multi"><span>続けて置く（Shift を押しながらでも続けて置けます）</span></label>
 				<p class="note" id="say" style="min-height:1.5em;margin:0 0 6px"></p>
 				<div class="statbar" id="statbar" hidden>
 					<span>得点 <b id="st-score">0</b></span>
@@ -242,13 +237,25 @@
 					<button type="button" id="pad-right">右</button>
 				</div>
 				<p class="keys" id="keys">キー（日本語入力がオンでも効きます）　左フリッパー: Z・X・A・←・左Shift　／　右フリッパー: ／・.・L・C・→・右Shift　／　打ち出し: ↓ か スペースを押して離す（押す長さで強さが変わる）</p>
-				<p class="note" id="edit-help">使い方：上のパレットで部品の種類を選び、盤をクリック（タッチ）するとその位置（2 ドット単位）に置けます。置いたあとは「選択」に戻ります（続けて置くなら下のチェックか Shift を押しながら）。
+				<p class="note" id="edit-help">使い方：「部品パレット」で部品の種類を選び、盤をクリック（タッチ）するとその位置（2 ドット単位）に置けます。置いたあとは「選択」に戻ります（続けて置くなら「続けて置く」か Shift を押しながら）。
 					「選択」では、部品をクリックで選び、ドラッグで動かします。選んだ部品はカーソルキーで 1 ドットずつ動かせ、Delete か「選んだ部品を消す」で消せます。狙い的とランプは 2 つまでです。
 					赤い部品はすき間が狭く、球が詰まるかもしれません。点線は「使わない」バンパー・ターゲットです。</p>
 				<label class="check" style="margin-top:6px"><input type="checkbox" id="chk-bg" checked><span>ゲームの盤の絵を薄く敷く</span></label>
 			</section>
 		</div>
 		<div class="col-side">
+			<section class="panel" id="palette-card">
+				<h3>部品パレット</h3>
+				<div class="palette" id="palette" role="toolbar" aria-label="部品パレット">
+					<button type="button" class="sub" data-tool="select"><canvas class="ico" width="30" height="30"></canvas><span class="nm">選択</span></button>
+					<button type="button" class="sub" data-tool="bumper"><canvas class="ico" width="30" height="30"></canvas><span class="nm">バンパー</span><span class="cnt"></span></button>
+					<button type="button" class="sub" data-tool="target"><canvas class="ico" width="30" height="30"></canvas><span class="nm">ターゲット</span><span class="cnt"></span></button>
+					<button type="button" class="sub" data-tool="aim"><canvas class="ico" width="30" height="30"></canvas><span class="nm">狙い的</span><span class="cnt"></span></button>
+					<button type="button" class="sub" data-tool="ramp"><canvas class="ico" width="30" height="30"></canvas><span class="nm">ランプ</span><span class="cnt"></span></button>
+				</div>
+				<label class="palette-opt"><input type="checkbox" id="chk-multi"><span>続けて置く（Shift を押しながらでも続けて置けます）</span></label>
+				<p class="note" style="margin:0">種類を選んで盤をクリック（タッチ）すると、その位置（2 ドット単位）に置きます。置いたあとは「選択」に戻ります。Esc でも「選択」に戻れます。</p>
+			</section>
 			<details class="panel" id="det-msgs">
 				<summary>検査の結果<span class="badge" id="msgs-badge" hidden></span></summary>
 				<ul class="msgs" id="msgs"></ul>
