@@ -215,6 +215,21 @@ EM_JS(void, W32JsPresent, (const unsigned char *pRgba, int cx, int cy, int dx, i
 	}
 });
 
+/* canvas の中身がブラウザ側で消えた（GPU のリセット・context lost・タブの復帰など）時のための全画面の描き直し。
+   差分だけ転送していると、消えた後に変化の無い所（ウィンドウの枠・画面の端）が戻らず、白や黒のまま残る。
+   シェルが Module['w32Refresh'] を立てた時と、念のため一定時間ごとに 1 を返す */
+EM_JS(int, W32JsRefreshPending, (void), {
+	var now = performance.now();
+	if (Module['w32Refresh'] || !Module['w32LastFull'] || now - Module['w32LastFull'] > 3000) {
+		Module['w32Refresh'] = false;
+		Module['w32LastFull'] = now;
+		return 1;
+	}
+	return 0;
+});
+
+static BOOL s_bForceFull;			/* 次の転送は全画面にする */
+
 EM_JS(void, W32JsVerifyFail, (const char *pszText), {
 	Module['sboVerifyFail'] = (Module['sboVerifyFail'] || 0) + 1;
 	console.warn('[verify] ' + UTF8ToString(pszText));
@@ -245,6 +260,10 @@ void W32PresentScreen(void)
 	}
 	size_t nPixels = (size_t)p->cx * p->cy;
 	BOOL bFull = FALSE;
+	if (s_bForceFull) {
+		s_bForceFull = FALSE;
+		bFull = TRUE;
+	}
 	if (s_aPrev.size() != nPixels || s_aRgba.size() != nPixels * 4) {
 		s_aRgba.assign(nPixels * 4, 0);
 		s_aPrev.assign(nPixels, 0);
@@ -440,6 +459,12 @@ int ReleaseDC(HWND hWnd, HDC hDC)
 		return 0;
 	}
 	W32Wnd *pWnd = W32GetWnd(hWnd);
+#ifdef W32_BROWSER
+	if (pWnd && pWnd->bScreen && W32JsRefreshPending()) {
+		s_bForceFull = TRUE;
+		s_bScreenDirty = TRUE;
+	}
+#endif
 	if (pWnd && pWnd->bScreen && s_bScreenDirty) {
 		W32PresentScreen();
 	}
