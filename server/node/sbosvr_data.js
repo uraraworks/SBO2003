@@ -1879,7 +1879,7 @@ Module['sboData'] = (function () {
 		},
 		{
 			name: 'sbo_pinball_board', write: false,
-			description: 'ピンボールの台（subGame の byType 6）の盤の配置と物理を、盤 JSON（docs/pinball-board-json.md）の文字列 boardJson で返す。id は subGame の番号。同じ文字列を subGame の detail.boardJson に書くと盤を丸ごと置き換えられる。',
+			description: 'ピンボールの台（subGame の byType 6）の盤の配置（バンパー・ターゲット・狙い的・ランプ・ロールオーバー rollovers・スリングショット slings）と物理を、盤 JSON（docs/pinball-board-json.md）の文字列 boardJson で返す。id は subGame の番号。同じ文字列を subGame の detail.boardJson に書くと盤を丸ごと置き換えられる。',
 			inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'integer', minimum: 0 } } },
 			run: opPinballBoard
 		},

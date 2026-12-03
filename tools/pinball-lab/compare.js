@@ -70,7 +70,7 @@ function wasmGap(api, json) {
 	const r = api.load(json, 3);
 	if (!r.ok) return 'ERR\n' + r.text + '\n';
 	const g = api.gap();
-	return g.bad + ':' + g.bumper.join('') + g.target.join('') + g.aim.join('') + g.rampOut.join('') + '\n';
+	return g.bad + ':' + g.bumper.join('') + g.target.join('') + g.aim.join('') + g.rampOut.join('') + g.sling.join('') + '\n';
 }
 
 /* wasm 側：試し打ち。ref_dump sim と同じ形の文字列 */
@@ -89,7 +89,8 @@ function wasmSim(api, boardJson, inputs) {
 			lines.push([s.step, 'phase=' + s.phase, 'x=' + s.ballX, 'y=' + s.ballY, 'vx=' + s.vx, 'vy=' + s.vy,
 				'angL=' + s.angL, 'angR=' + s.angR, 'mask=' + (s.targetMask >>> 0), 'flash=' + (s.flash >>> 0), 'ev=' + s.events,
 				'score=' + (s.score >>> 0), 'left=' + s.ballsLeft, 'combo=' + s.combo, 'ramp=' + s.ramp,
-				'drains=' + s.drains, 'saves=' + s.saves, 'comboPct=' + s.comboPct, 'hits=' + s.ballHits, 'bonus=' + s.bonus, 'bonusNo=' + s.bonusNo].join(' '));
+				'drains=' + s.drains, 'saves=' + s.saves, 'comboPct=' + s.comboPct, 'hits=' + s.ballHits, 'bonus=' + s.bonus, 'bonusNo=' + s.bonusNo,
+				'flash2=' + (s.flash2 >>> 0), 'roll=' + (s.rollMask >>> 0), 'lvl=' + s.rollLevel, 'skill=' + s.skillLane, 'skillOk=' + s.skillOk].join(' '));
 		}
 	}
 	return lines.join('\n') + '\n';
@@ -129,12 +130,17 @@ function scenarioRandom(seed, steps) {
 	const customBoard = '{"format":"sbo-pinball-board","version":1,"name":"試し","physics":{"gravity":7,"eBumper":200,"flipPower":150,"launchPct":120},' +
 		'"bumpers":[{"x":40,"y":120},{"x":100,"y":120},{"x":70,"y":200,"off":false},{"x":30,"y":300},{"x":110,"y":300},{"x":70,"y":330}],' +
 		'"targets":[{"x1":20,"x2":40,"y":360},{"x1":100,"x2":120,"y":360}]}';
+	/* 版 9：ロールオーバー 3・スリング 2 つき（一部 off） */
+	const partsBoard = '{"format":"sbo-pinball-board","version":2,"name":"部品","rollovers":[{"x1":40,"x2":56,"y":40},{"x1":62,"x2":78,"y":40},{"x1":84,"x2":100,"y":40,"off":true}],' +
+		'"slings":[{"x1":23,"y1":158,"x2":46,"y2":178},{"x1":124,"y1":158,"x2":101,"y2":178,"off":true}]}';
 	const sims = [
 		['既定の盤・基本の打ち出し', null, scenarioBasic()],
 		['既定の盤・不規則 777', null, scenarioRandom(777, 7200)],
 		['既定の盤・不規則 12345', null, scenarioRandom(12345, 7200)],
 		['配置と物理を変えた盤・不規則 777', customBoard, scenarioRandom(777, 7200)],
-		['配置と物理を変えた盤・基本', customBoard, scenarioBasic()]
+		['配置と物理を変えた盤・基本', customBoard, scenarioBasic()],
+		['ロールオーバー・スリングつきの盤・不規則 99', partsBoard, scenarioRandom(99, 7200)],
+		['ロールオーバー・スリングつきの盤・不規則 4242', partsBoard, scenarioRandom(4242, 7200)]
 	];
 	for (const [name, board, inputs] of sims) {
 		const inFile = tmpFile(inputs.join(' '));
@@ -143,6 +149,12 @@ function scenarioRandom(seed, steps) {
 		const c = ref(['sim', bFile, inFile]);
 		check('試し打ち: ' + name, w, c);
 		if (w.split('\n').length < 5) cond('試し打ちの出力が短すぎる: ' + name, false);
+	}
+	/* 部品つきの盤で、ロールオーバー・スリングが働いている（比較が空振りでないこと） */
+	{
+		const out = wasmSim(api, partsBoard, scenarioRandom(99, 7200)) + wasmSim(api, partsBoard, scenarioRandom(4242, 7200));
+		cond('ロールオーバーが点く（roll>0）', /roll=[1-9]/.test(out));
+		cond('スリング・ロールの当たった印が出る（flash2>0）', /flash2=[1-9]/.test(out));
 	}
 	/* 基本の打ち出しで、ボールが動いて当たりが出ている（比較が空振りでないこと） */
 	{
@@ -197,8 +209,15 @@ function scenarioRandom(seed, steps) {
 		add('バンパー 10 個目に off（厳密）', off);
 		add('バンパー 10 個目に off（丸める・すき間は警告）', off, 3);
 	}
+	add('rollovers が 4 本', '{"format":"sbo-pinball-board","version":2,"rollovers":[{"x1":20,"x2":30,"y":40},{"x1":40,"x2":50,"y":40},{"x1":60,"x2":70,"y":40},{"x1":80,"x2":90,"y":40}]}');
+	add('slings が 3 つ', '{"format":"sbo-pinball-board","version":2,"slings":[{"x1":23,"y1":158,"x2":46,"y2":178},{"x1":23,"y1":218,"x2":46,"y2":238},{"x1":124,"y1":158,"x2":101,"y2":178}]}');
+	add('rollovers[0].y が無い', '{"format":"sbo-pinball-board","version":2,"rollovers":[{"x1":20,"x2":30}]}');
+	add('slings[0].x1 範囲外', '{"format":"sbo-pinball-board","version":2,"slings":[{"x1":300,"y1":158,"x2":46,"y2":178}]}');
+	add('slings[0].x1 範囲外（丸める）', '{"format":"sbo-pinball-board","version":2,"slings":[{"x1":300,"y1":158,"x2":46,"y2":178}]}', 3);
+	add('rollovers が空', '{"format":"sbo-pinball-board","version":2,"rollovers":[]}');
+	add('ロールオーバー・スリングの往復', partsBoard, 4);
 	add('format 違い', Rep(base, '"sbo-pinball-board"', '"other"'));
-	add('version 2', Rep(base, '"version": 1', '"version": 2'));
+	add('version 3', Rep(base, '"version": 1', '"version": 3'));
 	add('version 0', Rep(base, '"version": 1', '"version": 0'));
 	add('version が文字列', Rep(base, '"version": 1', '"version": "1"'));
 	add('shape 違い', Rep(base, '"shape": "standard"', '"shape": "wide"'));
@@ -245,6 +264,7 @@ function scenarioRandom(seed, steps) {
 		['バンパーを近づけた', Rep(base, '{ "x": 100, "y": 286 }', '{ "x": 70, "y": 286 }')],
 		['的を壁の近くへ', Rep(base, '"x1": 28, "x2": 44, "y": 354', '"x1": 9, "x2": 20, "y": 354')],
 		['ランプの出口を壁へ', Rep(base, '"out": { "x": 50, "y": 250 }', '"out": { "x": 16, "y": 250 }')],
+		['スリングを壁へ', '{"format":"sbo-pinball-board","version":2,"slings":[{"x1":6,"y1":158,"x2":20,"y2":178}]}'],
 		['使わない部品は検査しない', Rep(base, '{ "x": 100, "y": 286 }', '{ "x": 70, "y": 286, "off": true }')]
 	];
 	for (const [name, j] of gapBoards) check('すき間: ' + name, wasmGap(api, j), ref(['gap', tmpFile(j)]));

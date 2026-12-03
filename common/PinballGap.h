@@ -11,7 +11,8 @@
  *   ・バンパーと壁の間：これより広いか、球の直径以下（球が入れない）こと。壁にめり込んでいるのは狭い扱い
  *   ・アーチ（盤の上の半円の壁）は壁として数える。はみ出している部品は狭い扱い
  *   ・ランプの出口：球が出てくる点なので、球（半径 PB_BALL_R）が壁・的・バンパーに重ならないこと
- *   ・ランプの入口は壁でも的でもない（通り抜ける入口）ので、検査しない
+ *   ・ランプの入口は壁でも的でもない（通り抜ける入口）ので、検査しない。ロールオーバー（通り抜けの線）も同じで、検査しない（球の通り道を塞がない）
+ *   ・スリングショット（線分。太さ PB_SLING_R）は的と同じ基準（壁・ほかの的・スリングとは、閉じているか広いか。バンパーとは広いこと）で検査する。ほかの部品の相手にもなる（すき間を狭くするのはスリングショットだけ）
  *   ・使わない部品（PinballShape::dwOff）は盤に無いものとして、検査の対象からも、ほかの部品の相手からも外す（警告も出ない）
  *   ・個数を減らして使わなくなった枠（バンパー nBumpers 個・ターゲット nTargets 個の外）も、盤に無いものとして外す。足した分（バンパー 9〜・ターゲット 6〜）も同じ基準で見る
  * 位置は設計座標（ドット）。中では固定小数点（PB_FP）で計算する。
@@ -29,6 +30,7 @@ struct PinballGapResult {
 	int		abTarget[PB_SHAPE_TARGETS_MAX];
 	int		abAim[PB_SHAPE_AIMS];
 	int		abRampOut[PB_SHAPE_RAMPS];		/* ランプの出口（入口は検査しない） */
+	int		abSling[PB_SHAPE_SLINGS];		/* スリングショット（版 9。ロールオーバーは検査しない） */
 	int		nBad;							/* 狭い部品の数 */
 };
 
@@ -68,11 +70,11 @@ static inline int PbgOkBumperWall(long long nGap)
 /* 配置の検査。S は範囲に丸めた形（Clamp 済み）にしておく */
 static inline void PinballGapCheck(const PinballShape &S, PinballGapResult *pR)
 {
-	/* 部品を並べた表：種類 0=バンパー 1=的（ターゲット・狙い的） 2=ランプの出口 */
+	/* 部品を並べた表：種類 0=バンパー 1=的（ターゲット・狙い的） 2=ランプの出口 3=スリングショット（的と同じ線分。太さが PB_SLING_R） */
 	struct Item { int nKind; int *pFlag; int x1, y1, x2, y2; };
 	/* 形の番号（狙い的 0〜1・ランプ 0〜1）の部品が使わない指定か。バンパー・ターゲットは PinballTable::BumperOff・TargetOff で見る */
 	#define PBG_OFF(nBase, i)	(((S.dwOff >> ((nBase) + (i))) & 1u) != 0)
-	Item aItem[PB_SHAPE_BUMPERS_MAX + PB_SHAPE_TARGETS_MAX + PB_SHAPE_AIMS + PB_SHAPE_RAMPS];
+	Item aItem[PB_SHAPE_BUMPERS_MAX + PB_SHAPE_TARGETS_MAX + PB_SHAPE_AIMS + PB_SHAPE_RAMPS + PB_SHAPE_SLINGS];
 	int nItem = 0, i, j;
 	PinballTable T (&S);
 
@@ -102,11 +104,17 @@ static inline void PinballGapCheck(const PinballShape &S, PinballGapResult *pR)
 		a.nKind = 2; a.pFlag = &pR->abRampOut[i];
 		a.x1 = a.x2 = PbX (S.aRampOx[i]); a.y1 = a.y2 = PbY (S.aRampOy[i]);
 	}
+	for (i = 0; i < T.Shape.nSlings; i ++) {
+		if (T.SlingOff (i)) continue;
+		Item &a = aItem[nItem ++];
+		a.nKind = 3; a.pFlag = &pR->abSling[i];
+		a.x1 = T.aSling[i].x1; a.y1 = T.aSling[i].y1; a.x2 = T.aSling[i].x2; a.y2 = T.aSling[i].y2;
+	}
 
 	for (i = 0; i < nItem; i ++) {
 		const Item &A = aItem[i];
 		int aA[4] = { A.x1, A.y1, A.x2, A.y2 };
-		int nRad = (A.nKind == 0) ? PB_BUMPER_R : (A.nKind == 1) ? PB_TARGET_R : 0;		/* 縁までの太さ（出口は点） */
+		int nRad = (A.nKind == 0) ? PB_BUMPER_R : (A.nKind == 1) ? PB_TARGET_R : (A.nKind == 3) ? PB_SLING_R : 0;		/* 縁までの太さ（出口は点） */
 		int bBad = 0;
 
 		/* 壁・的（盤の線分）。自分自身は飛ばす */
@@ -160,10 +168,14 @@ static inline void PinballGapCheck(const PinballShape &S, PinballGapResult *pR)
 				long long dx = A.x1 - B.x1, dy = A.y1 - B.y1;
 				long long nGap = (long long)PbIsqrt ((unsigned long long)(dx * dx + dy * dy)) - 2 * PB_BUMPER_R;
 				if (nGap <= PBGAP_WIDE) bBad = 1;
-			} else if ((A.nKind == 0 && B.nKind == 1) || (A.nKind == 1 && B.nKind == 0)) {			/* バンパーと的（どちらも狭い扱い） */
+			} else if ((A.nKind == 0 && (B.nKind == 1 || B.nKind == 3)) || ((A.nKind == 1 || A.nKind == 3) && B.nKind == 0)) {			/* バンパーと的・スリングショット（どちらも狭い扱い） */
 				const Item &P = (A.nKind == 0) ? A : B, &Q = (A.nKind == 0) ? B : A;
-				long long nGap = PbgSegPoint (Q.x1, Q.y1, Q.x2, Q.y2, P.x1, P.y1) - PB_BUMPER_R - PB_TARGET_R;
+				long long nGap = PbgSegPoint (Q.x1, Q.y1, Q.x2, Q.y2, P.x1, P.y1) - PB_BUMPER_R - ((Q.nKind == 3) ? PB_SLING_R : PB_TARGET_R);
 				if (nGap <= PBGAP_WIDE) bBad = 1;
+			} else if ((A.nKind == 1 || A.nKind == 3) && (B.nKind == 1 || B.nKind == 3) && (A.nKind == 3 || B.nKind == 3)) {			/* スリングショットと的・スリングショットどうし */
+				int aB[4] = { B.x1, B.y1, B.x2, B.y2 };
+				long long nGap = PbgSegSeg (aA, aB) - ((A.nKind == 3) ? PB_SLING_R : PB_TARGET_R) - ((B.nKind == 3) ? PB_SLING_R : PB_TARGET_R);
+				if (!PbgOkClosedOrWide (nGap)) bBad = 1;
 			} else if (A.nKind == 1 && B.nKind == 1) {			/* 的どうし（壁・的の線分の検査で済んでいる。同じ位置の的が二重にならないようここで見る） */
 				int aB[4] = { B.x1, B.y1, B.x2, B.y2 };
 				long long nGap = PbgSegSeg (aA, aB) - 2 * PB_TARGET_R;
@@ -204,6 +216,13 @@ static inline long long PbgClearance(const PinballShape &S, int nKind, int nSelf
 		if (T.BumperOff (j)) continue;
 		if (nKind == 0 && PbBumperSlot (j) == nSelf) continue;
 		nGap = PbgSegPoint (aA[0], aA[1], aA[2], aA[3], T.aBumper[j].x, T.aBumper[j].y) - nRad - PB_BUMPER_R;
+		if (nGap < nMin) nMin = nGap;
+	}
+	for (j = 0; j < T.Shape.nSlings; j ++) {	/* スリングショット */
+		const int aS[4] = { T.aSling[j].x1, T.aSling[j].y1, T.aSling[j].x2, T.aSling[j].y2 };
+
+		if (T.SlingOff (j)) continue;
+		nGap = PbgSegSeg (aA, aS) - nRad - PB_SLING_R;
 		if (nGap < nMin) nMin = nGap;
 	}
 	{	/* アーチ（中心より上の部分） */

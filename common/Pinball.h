@@ -72,7 +72,7 @@
 #define PB_SCORE_TARGET		(300)		/* 既定：ターゲットの得点 */
 #define PB_SCORE_BONUS		(1000)		/* 既定：ターゲットを全部倒した時のボーナス */
 #define PB_BALLS_MAX		(9)			/* 球数の上限（帯に並べて描ける数） */
-#define PB_PHYSICS_VER		(8)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
+#define PB_PHYSICS_VER		(9)			/* 物理の版（リプレイの互換用。版 9：ロールオーバー・スキルショット・スリングショットを足し、倍率が AddHit の得点に掛かるようになった。部品の無い盤の動き・得点は版 8 と同じだが、リプレイは版を見て再生しない）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
 #define PB_CFG_MS_MAX		(60000)		/* ボールセーブ・コンボの時間の上限(ミリ秒) */
 #define PB_CFG_SCORE_MAX	(60000)		/* 得点の設定の上限 */
 #define PB_STALL_MS			(5000)		/* 球がほとんど動かないままこの時間たつと、軽く弾いて救う（フリッパーを押している間の、盤の下側の球は数えない。版 7） */
@@ -92,6 +92,15 @@
 #define PB_RAMP_IN_R		(PB_BALL_R)	/* 入口に入る範囲：球の中心が入口の横線から縦にこの距離（球の半径）以内で、横は線の両端の間 */
 #define PB_RAMP_SCORE_NUM	(5)			/* ランプの得点＝ターゲットの得点の 5/3 倍（既定 300×5/3＝500） */
 #define PB_RAMP_SCORE_DEN	(3)
+/* ロールオーバー・スキルショット・スリングショット（版 9。足せる部品で、既定の盤には無い＝0 本・0 個） */
+#define PB_ROLLS_MAX		(3)			/* ロールオーバーのレーンの最大本数 */
+#define PB_SLINGS_MAX		(2)			/* スリングショットの最大数（左右） */
+#define PB_ROLL_SCORE		(50)		/* ロールオーバーのレーンが点灯した時の得点（固定。コンボ・倍率は掛けない） */
+#define PB_ROLL_MULT_MAX	(3)			/* ロールオーバーで上がる倍率の上限（×1→×2→×3。全部のレーンが点灯するたびに 1 段上がり、その球の間だけ有効） */
+#define PB_SKILL_BONUS		(1000)		/* スキルショットのボーナス（固定。打ち出した後、最初に「光るレーン」を通り抜け、それまでに他の部品に当たっていない時。1 球 1 回） */
+#define PB_SLING_KICK		(640)		/* スリングショットが返す速さの下限（バンパーの PB_BUMPER_KICK と同じ。面の法線方向に弾く） */
+#define PB_SLING_SCORE		(10)		/* スリングショットの得点（素点。コンボ・倍率が掛かる） */
+#define PB_SLING_R			(3 * PB_FP)	/* スリングショット（線分）の太さの半分 */
 #define PB_BUMPERS			(PB_UPPER ? 9 : 4)	/* 0〜2 が下側、3〜5 が上側（アーチの下）、6・7 が中ほど。最後の 1 つ（8。盤が低い時は 3）はフリッパーの上の真ん中（真ん中へ真っすぐ落ちるのを横へ散らす） */
 /* 部品の個数を台ごとに変えられる（PinballShape::nBumpers・nTargets。保存・通信・リプレイは docs/pinball.md の「部品の個数」）。
    上の PB_BUMPERS・PB_TARGETS は「既定の個数」（変えない台はこの個数で、今までと完全に同じ動き）。ここから足した分は、番号・印のビットを既定の分の後ろに並べる（既定の個数の台の通信・描画の並びは変わらない） */
@@ -121,11 +130,20 @@ enum {
 #define PB_EV_WALL			(0x200)		/* 壁・アーチに当たった */
 #define PB_EV_STALL			(0x400)		/* 動かない球を救った */
 #define PB_EV_RAMP			(0x800)		/* ランプの入口に入った（出口から出る時は返さない） */
+#define PB_EV_ROLL			(0x2000)	/* ロールオーバーのレーンが新しく点灯した（版 9） */
+#define PB_EV_SKILL			(0x4000)	/* スキルショットが決まった（版 9。点は PB_SKILL_BONUS） */
+#define PB_EV_SLING			(0x8000)	/* スリングショットに当たった（版 9） */
 #define PB_EV_BALLBONUS		(0x1000)	/* 球ごとのボーナスが入った（穴に落ちて 1 球が終わった時。ボールセーブで助かった時・ヒット 0 回の時は返さない。点は PinballGame::nLastBonus。版 8） */
 /* 当たった印（nFlash）のビット。0〜PB_BUMPERS-1 がバンパー、PB_BUMPERS〜 がターゲット（PB_TARGETS 個）、その次が狙い的（PB_AIMS 個）、その次がランプの入口（PB_RAMPS 個）。
    通信では下位 16 ビットが wFlash、それより上のビットは byHeld の bit3〜（PB_FLASH_HELD_SHIFT）で送る（17 ビット目〜19 ビット目の 3 ビットまで。bit6・7 は下のランプの印） */
 #define PB_FLASH_BITS		(PB_BUMPERS + PB_TARGETS + PB_AIMS + PB_RAMPS)	/* 当たった印のビット数 */
 #define PB_FLASH_RAMP0		(PB_BUMPERS + PB_TARGETS + PB_AIMS)	/* ランプ 0（左）の入口の印のビット。ランプ k は PB_FLASH_RAMP0 + k */
+/* ロールオーバー・スリングショットの印は、32 ビットの nFlash に入りきらないので、別の欄 nFlash2 に入れる（AddHit の nFlashBit が PB_FLASHX 以上ならこちら。ビットは nFlashBit - PB_FLASHX）。
+   通信は CMDPARA_PINBALLSHAPE の末尾の byFlash2（足した部品が無ければ 0）。bit0〜2＝ロールオーバー 0〜2（通り抜けた）、bit3〜4＝スリングショット 0〜1（当たった） */
+#define PB_FLASHX			(32)
+#define PB_FLASH2_ROLL0		(0)
+#define PB_FLASH2_SLING0	(3)
+#define PB_FLASH_SLING0		(PB_FLASHX + PB_FLASH2_SLING0)
 #define PB_FLASH_HELD_SHIFT	(3)			/* 当たった印の 16 ビット目以降は、byHeld のこのビットから順に入れる（byHeld の bit0〜2 は既存の用途。古いクライアントは bit3 以上を読まない） */
 /* ランプの中にいる間の通信（CMDPARA_PINBALLSTATE）：byHeld の bit6 が「ランプの中」・bit7 が右のランプ、残りステップ数を sVx に入れて送る（球は止まっているので速度は 0 扱い）。
    状態の構造体は大きさを変えられない（直後の盤の形の位置が変わって古いクライアントが読み違える）ので、使っていないビットと速度の欄を使う。古いクライアントは bit6・7 を読まない */
@@ -204,6 +222,10 @@ static inline int PbFlipDeg(int nAng)
 	return PB_FLIP_REST_DEG - PB_FLIP_DEG * nAng;
 }
 
+static inline int PbClampIPlain(int n, int nMin, int nMax)
+{
+	return (n < nMin) ? nMin : (n > nMax) ? nMax : n;
+}
 /* コンボの倍率（版 8）：コンボ数 nCombo（1 から）が 1 つ増えるごとに +1/PB_COMBO_DEN、PB_COMBO_UP_MAX 回で頭打ち（1→×1.0・2→×1.25・3→×1.5・4→×1.75・5 以上→×2.0）。
    サーバー・クライアント（先読み）・盤工房（wasm）が同じ結果になるよう、整数だけで計算する（端数は素点に対して切り捨て） */
 static inline int PbComboUp(int nCombo)
@@ -215,6 +237,15 @@ static inline int PbComboUp(int nCombo)
 static inline int PbComboScore(int nScore, int nCombo)
 {
 	return nScore + nScore * PbComboUp (nCombo) / PB_COMBO_DEN;
+}
+/* ロールオーバーの倍率（版 9）：段 nLevel（0〜PB_ROLL_MULT_MAX-1。0＝×1）。当てた時の素点にコンボの倍率を掛けた後の点へ、整数で掛ける */
+static inline int PbRollLevelMul(int nLevel)
+{
+	return 1 + PbClampIPlain (nLevel, 0, PB_ROLL_MULT_MAX - 1);
+}
+static inline int PbHitScore(int nScore, int nCombo, int nLevel)
+{
+	return PbComboScore (nScore, nCombo) * PbRollLevelMul (nLevel);
 }
 /* 倍率の表示用（100＝×1.0。×1.25 は 125） */
 static inline int PbComboMulPct(int nCombo)
@@ -266,6 +297,8 @@ typedef struct _PBCIRCLE {
 #define PB_SHAPE_TARGETS_MAX	(12)	/* ターゲットの配置の配列の長さ（0〜5 は今までの 6 個。6〜11 は足した分） */
 #define PB_SHAPE_AIMS		(2)			/* 配置を持つ狙い的の数（0=左・1=右。盤が低い時は無し） */
 #define PB_SHAPE_RAMPS		(2)			/* 配置を持つランプの数（0=左・1=右。盤が低い時は無し） */
+#define PB_SHAPE_ROLLS		(PB_ROLLS_MAX)	/* ロールオーバーの配置の配列の長さ（版 9。使う本数は PinballShape::nRolls。既定は 0 本） */
+#define PB_SHAPE_SLINGS		(PB_SLINGS_MAX)	/* スリングショットの配置の配列の長さ（版 9。使う数は PinballShape::nSlings。既定は 0 個） */
 /* 物理の範囲（最小, 最大）。既定は右の括弧 */
 #define PB_SH_GRAVITY_MIN	(1)			/* 重力（1 ステップあたり、下向き）。既定 PB_GRAVITY */
 #define PB_SH_GRAVITY_MAX	(20)
@@ -283,7 +316,9 @@ typedef struct _PBCIRCLE {
 #define PB_OFF_TARGET0		(9)
 #define PB_OFF_AIM0			(15)
 #define PB_OFF_RAMP0		(17)
-#define PB_OFF_BITS			(19)		/* 使うビットの数（これより上は丸めて落とす） */
+#define PB_OFF_ROLL0		(19)		/* 版 9：bit 19〜21＝ロールオーバー 0〜2、bit 22〜23＝スリングショット 0〜1（足した部品のビット。その番号の部品が盤にある時だけ有効） */
+#define PB_OFF_SLING0		(22)
+#define PB_OFF_BITS			(24)		/* 使うビットの数（これより上は丸めて落とす） */
 #define PB_SH_RAMPV_MAX		(900)		/* ランプの出口の速さ（横・縦それぞれ -900〜+900。1 ステップあたり。縦の負が上向き） */
 /* 配置の範囲（設計座標）。バンパーは円が左の壁・レーンの仕切りをはみ出さない x、ターゲットは線の太さが仕切りをはみ出さない x。
    y は、アーチの上の方〜フリッパーの手前（既定の一番下のバンパー・ターゲットまで）。打ち出しレーンやフリッパーの上に重ならない */
@@ -293,6 +328,7 @@ typedef struct _PBCIRCLE {
 #define PB_SH_TX_MAX		(PB_LANE_L - 2)
 #define PB_SH_Y_MIN			(20)
 #define PB_SH_Y_MAX			(PB_PIVOT_Y - 36)
+#define PB_SH_SY_MAX		(PB_PIVOT_Y - 8)	/* スリングショットの y の上限（フリッパーの上の斜め壁の近くまで置ける） */
 
 static inline int PbClampI(int n, int nMin, int nMax)
 {
@@ -322,7 +358,7 @@ static inline int PbOffTargetBit(int t)
 	return (t < PB_SHAPE_TARGETS) ? PB_OFF_TARGET0 + t : -1;
 }
 /* この盤に存在する部品のビット（バンパー・ターゲットの個数を渡す。盤が低い時の存在しない部品のビットは、dwOff に立っていても無視する）。引数を省くと既定の個数 */
-static inline unsigned int PbOffValidMask(int nBumpers = PB_BUMPERS, int nTargets = PB_TARGETS)
+static inline unsigned int PbOffValidMask(int nBumpers = PB_BUMPERS, int nTargets = PB_TARGETS, int nRolls = 0, int nSlings = 0)
 {
 	unsigned int m = 0;
 	int i;
@@ -331,6 +367,8 @@ static inline unsigned int PbOffValidMask(int nBumpers = PB_BUMPERS, int nTarget
 	for (i = 0; i < nTargets; i ++) { int b = PbOffTargetBit (i); if (b >= 0) m |= 1u << b; }
 	for (i = 0; i < PB_AIMS; i ++) m |= 1u << (PB_OFF_AIM0 + i);
 	for (i = 0; i < PB_RAMPS; i ++) m |= 1u << (PB_OFF_RAMP0 + i);
+	for (i = 0; i < nRolls && i < PB_SHAPE_ROLLS; i ++) m |= 1u << (PB_OFF_ROLL0 + i);
+	for (i = 0; i < nSlings && i < PB_SHAPE_SLINGS; i ++) m |= 1u << (PB_OFF_SLING0 + i);
 	return m;
 }
 /* 既定の配置（枠ごと。足した分の枠 9〜15・6〜11 の既定は、範囲内ならどこでもよい。個数を増やした時の置き場所は呼ぶ側が決める） */
@@ -348,6 +386,24 @@ static inline void PbDefaultTarget(int t, int *pnX1, int *pnX2, int *pnY)
 	*pnX1 = 28 + 38 * (t % 3);
 	*pnX2 = 44 + 38 * (t % 3);
 	*pnY = (t < 3) ? (130 + PB_YOFS) : (t < 6) ? 150 : 110 + 20 * ((t - 6) / 3);
+}
+
+/* ロールオーバー（アーチの下の通り抜けの線）・スリングショット（フリッパーの上の斜め壁）の既定の置き場所（枠ごと。既定の盤には無い＝個数 0。盤工房のサンプルの盤が使う） */
+static inline void PbDefaultRoll(int i, int *pnX1, int *pnX2, int *pnY)
+{
+	static const int s_anRx1[PB_SHAPE_ROLLS] = { 40, 73, 106 };
+
+	*pnX1 = s_anRx1[i];
+	*pnX2 = s_anRx1[i] + 16;
+	*pnY = 40;
+}
+static inline void PbDefaultSling(int i, int *pnX1, int *pnY1, int *pnX2, int *pnY2)
+{
+	/* 左右の斜め壁（x=6〜38／141〜109）とほぼ平行に、壁・フリッパーから 18 ドット以上上へ離す（球が詰まらない広さ。すき間の検査 PinballGap.h に通る）。右は盤の遊ぶ場所の真ん中（73.5）での鏡 */
+	*pnX1 = (i == 0) ? 23 : 124;
+	*pnY1 = 158 + PB_YOFS;
+	*pnX2 = (i == 0) ? 46 : 101;
+	*pnY2 = 178 + PB_YOFS;
 }
 
 struct PinballShape {
@@ -370,12 +426,20 @@ struct PinballShape {
 	int		aRampX1[PB_SHAPE_RAMPS], aRampX2[PB_SHAPE_RAMPS], aRampY[PB_SHAPE_RAMPS];	/* ランプの入口（横線）の両端の x と y（版 6） */
 	int		aRampOx[PB_SHAPE_RAMPS], aRampOy[PB_SHAPE_RAMPS];			/* ランプの出口（球が出る点。設計座標）（版 6） */
 	int		aRampVx[PB_SHAPE_RAMPS], aRampVy[PB_SHAPE_RAMPS];			/* 出口から出る球の速度（1 ステップあたりの 1/256 ドット。縦の負が上向き）（版 6） */
+	int		nRolls;					/* ロールオーバーの本数（0〜PB_ROLLS_MAX。既定 0＝無し。配列の先頭から本数ぶんだけ使う）（版 9） */
+	int		nSlings;				/* スリングショットの数（0〜PB_SLINGS_MAX。既定 0＝無し）（版 9） */
+	int		aRollX1[PB_SHAPE_ROLLS], aRollX2[PB_SHAPE_ROLLS], aRollY[PB_SHAPE_ROLLS];	/* ロールオーバー（横線。球が通り抜けたかだけ見る）の両端の x と y（版 9） */
+	int		aSlingX1[PB_SHAPE_SLINGS], aSlingY1[PB_SHAPE_SLINGS], aSlingX2[PB_SHAPE_SLINGS], aSlingY2[PB_SHAPE_SLINGS];	/* スリングショット（線分）の両端（版 9） */
 
 	void SetDefault(void)
 	{
 		int i;
 
 		dwOff = 0;
+		nRolls = 0;
+		nSlings = 0;
+		for (i = 0; i < PB_SHAPE_ROLLS; i ++) PbDefaultRoll (i, &aRollX1[i], &aRollX2[i], &aRollY[i]);
+		for (i = 0; i < PB_SHAPE_SLINGS; i ++) PbDefaultSling (i, &aSlingX1[i], &aSlingY1[i], &aSlingX2[i], &aSlingY2[i]);
 		nBumpers = PB_BUMPERS;
 		nTargets = PB_TARGETS;
 		nGravity = PB_GRAVITY;
@@ -420,7 +484,9 @@ struct PinballShape {
 
 		nBumpers = PbClampI (nBumpers, 0, PB_BUMPERS_MAX);
 		nTargets = PbClampI (nTargets, 0, PB_TARGETS_MAX);
-		dwOff &= PbOffValidMask (nBumpers, nTargets);		/* 範囲外のビット・この盤に無い部品のビットは落とす */
+		nRolls = PbClampI (nRolls, 0, PB_ROLLS_MAX);
+		nSlings = PbClampI (nSlings, 0, PB_SLINGS_MAX);
+		dwOff &= PbOffValidMask (nBumpers, nTargets, nRolls, nSlings);		/* 範囲外のビット・この盤に無い部品のビットは落とす */
 		nGravity = PbClampI (nGravity, PB_SH_GRAVITY_MIN, PB_SH_GRAVITY_MAX);
 		nEWall = PbClampI (nEWall, 0, PB_SH_E_MAX);
 		nEArch = PbClampI (nEArch, 0, PB_SH_E_MAX);
@@ -463,6 +529,20 @@ struct PinballShape {
 			aRampVx[i] = PbClampI (aRampVx[i], -PB_SH_RAMPV_MAX, PB_SH_RAMPV_MAX);
 			aRampVy[i] = PbClampI (aRampVy[i], -PB_SH_RAMPV_MAX, PB_SH_RAMPV_MAX);
 		}
+		for (i = 0; i < PB_SHAPE_ROLLS; i ++) {
+			aRollX1[i] = PbClampI (aRollX1[i], PB_SH_TX_MIN, PB_SH_TX_MAX);
+			aRollX2[i] = PbClampI (aRollX2[i], PB_SH_TX_MIN, PB_SH_TX_MAX);
+			if (aRollX1[i] > aRollX2[i]) {
+				int nTmp = aRollX1[i]; aRollX1[i] = aRollX2[i]; aRollX2[i] = nTmp;
+			}
+			aRollY[i] = PbClampI (aRollY[i], PB_SH_Y_MIN, PB_SH_Y_MAX);
+		}
+		for (i = 0; i < PB_SHAPE_SLINGS; i ++) {
+			aSlingX1[i] = PbClampI (aSlingX1[i], PB_SH_TX_MIN, PB_SH_TX_MAX);
+			aSlingX2[i] = PbClampI (aSlingX2[i], PB_SH_TX_MIN, PB_SH_TX_MAX);
+			aSlingY1[i] = PbClampI (aSlingY1[i], PB_SH_Y_MIN, PB_SH_SY_MAX);
+			aSlingY2[i] = PbClampI (aSlingY2[i], PB_SH_Y_MIN, PB_SH_SY_MAX);
+		}
 	}
 	/* 個数の外の（使わない）枠を既定の値にそろえる。個数を減らした後に、形の比べ・保存が使わない枠の古い値に左右されないようにする（Remove* が呼ぶ。外から来た形には呼ばなくてよい） */
 	void NormalizeUnused(void)
@@ -474,6 +554,12 @@ struct PinballShape {
 		}
 		for (i = nTargets; i < PB_SHAPE_TARGETS_MAX; i ++) {
 			PbDefaultTarget (i, &aTargetX1[i], &aTargetX2[i], &aTargetY[i]);
+		}
+		for (i = nRolls; i < PB_SHAPE_ROLLS; i ++) {
+			PbDefaultRoll (i, &aRollX1[i], &aRollX2[i], &aRollY[i]);
+		}
+		for (i = nSlings; i < PB_SHAPE_SLINGS; i ++) {
+			PbDefaultSling (i, &aSlingX1[i], &aSlingY1[i], &aSlingX2[i], &aSlingY2[i]);
 		}
 	}
 	/* 配列の番号（枠）のバンパーを今使っているか（個数 nBumpers の並びに入っているか） */
@@ -561,6 +647,87 @@ struct PinballShape {
 		NormalizeUnused ();
 		return 1;
 	}
+	/* ロールオーバー・スリングショットの「使わない」ビット（dwOff の bit 19〜23）。番号が個数の外なら -1 */
+	static int OffRollBit(int i) { return (i >= 0 && i < PB_SHAPE_ROLLS) ? PB_OFF_ROLL0 + i : -1; }
+	static int OffSlingBit(int i) { return (i >= 0 && i < PB_SHAPE_SLINGS) ? PB_OFF_SLING0 + i : -1; }
+	/* 実験室（pbl_default）のサンプルの盤。既定の盤にロールオーバー 3 本とスリングショット 2 つを足したもの（サーバの既定の盤は変えない） */
+	void SetLabSample(void)
+	{
+		SetDefault ();
+		nRolls = PB_ROLLS_MAX;
+		nSlings = PB_SLINGS_MAX;
+		/* レーンの位置は実測で決めた（打ち出し 0〜最大・フリッパー 7 通りの操作・1000 球の試し打ち）。アーチの下で球が通るのは「打ち出しで右の壁沿いを上る所（x≈138）」と
+		   「アーチを回って左の壁沿いに降りる所（x≈22、下がるほど壁寄り）」だけで、真ん中は 1 ％未満。そこでその通り道に 3 本置く（どれも約 5 割の球が通り、3 本そろって ×2 になる球が約 47 ％）。 */
+		aRollX1[0] = 120; aRollX2[0] = 139; aRollY[0] = 40;
+		aRollX1[1] = 16;  aRollX2[1] = 34;  aRollY[1] = 40;
+		aRollX1[2] = 12;  aRollX2[2] = 30;  aRollY[2] = 64;
+	}
+	/* ロールオーバーを 1 本足す。足せたら番号、上限なら -1（版 9） */
+	int AddRollover(int x1, int x2, int y)
+	{
+		int r = nRolls;
+
+		if (nRolls >= PB_ROLLS_MAX) {
+			return -1;
+		}
+		aRollX1[r] = x1; aRollX2[r] = x2; aRollY[r] = y;
+		nRolls ++;
+		Clamp ();
+		return r;
+	}
+	/* ロールオーバー r を消す。後ろを 1 本ずつ前へ詰める（使わない指定のビットも一緒に詰める）。消せたら 1 */
+	int RemoveRollover(int r)
+	{
+		int k;
+
+		if (r < 0 || r >= nRolls) {
+			return 0;
+		}
+		for (k = r; k < nRolls - 1; k ++) {
+			int bA = OffRollBit (k), bB = OffRollBit (k + 1);
+
+			aRollX1[k] = aRollX1[k + 1]; aRollX2[k] = aRollX2[k + 1]; aRollY[k] = aRollY[k + 1];
+			dwOff = (dwOff & ~(1u << bA)) | (((dwOff >> bB) & 1u) << bA);
+		}
+		dwOff &= ~(1u << OffRollBit (nRolls - 1));
+		nRolls --;
+		Clamp ();
+		NormalizeUnused ();
+		return 1;
+	}
+	/* スリングショットを 1 つ足す。足せたら番号、上限なら -1（版 9） */
+	int AddSling(int x1, int y1, int x2, int y2)
+	{
+		int r = nSlings;
+
+		if (nSlings >= PB_SLINGS_MAX) {
+			return -1;
+		}
+		aSlingX1[r] = x1; aSlingY1[r] = y1; aSlingX2[r] = x2; aSlingY2[r] = y2;
+		nSlings ++;
+		Clamp ();
+		return r;
+	}
+	/* スリングショット r を消す（後ろを前へ詰める）。消せたら 1 */
+	int RemoveSling(int r)
+	{
+		int k;
+
+		if (r < 0 || r >= nSlings) {
+			return 0;
+		}
+		for (k = r; k < nSlings - 1; k ++) {
+			int bA = OffSlingBit (k), bB = OffSlingBit (k + 1);
+
+			aSlingX1[k] = aSlingX1[k + 1]; aSlingY1[k] = aSlingY1[k + 1]; aSlingX2[k] = aSlingX2[k + 1]; aSlingY2[k] = aSlingY2[k + 1];
+			dwOff = (dwOff & ~(1u << bA)) | (((dwOff >> bB) & 1u) << bA);
+		}
+		dwOff &= ~(1u << OffSlingBit (nSlings - 1));
+		nSlings --;
+		Clamp ();
+		NormalizeUnused ();
+		return 1;
+	}
 };
 
 struct PinballTable {
@@ -574,6 +741,8 @@ struct PinballTable {
 	int			nDrainY;						/* これより下に球の中心が行くと穴に落ちた */
 	int			nLaunchMax;						/* 打ち出しの最大の強さ */
 	PinballShape Shape;							/* 作った時の盤の形（配置・物理。範囲に丸めた値） */
+	int			aRollX1[PB_SHAPE_ROLLS], aRollX2[PB_SHAPE_ROLLS], aRollY[PB_SHAPE_ROLLS];	/* ロールオーバー（版 9。固定小数点）。番号 0〜Shape.nRolls-1 */
+	PBSEG		aSling[PB_SHAPE_SLINGS];		/* スリングショット（版 9。固定小数点。nE・nTarget は使わない） */
 
 	/* 使わない部品か（Shape.dwOff。線分は nTarget の番号（枠）：0〜PB_TARGETS-1 がターゲット、その次が狙い的、その次が足したターゲット、-1 は壁で常に使う。足した部品には使わない指定が無い） */
 	int BumperOff(int j) const { int b = PbOffBumperBit (j); return (b >= 0) ? (int)((Shape.dwOff >> b) & 1u) : 0; }
@@ -586,6 +755,17 @@ struct PinballTable {
 		return TargetOff (nTarget - PB_AIMS);
 	}
 	int RampOff(int i) const { return (int)((Shape.dwOff >> (PB_OFF_RAMP0 + i)) & 1u); }
+	int RollOff(int i) const { return (int)((Shape.dwOff >> (PB_OFF_ROLL0 + i)) & 1u); }
+	int SlingOff(int i) const { return (int)((Shape.dwOff >> (PB_OFF_SLING0 + i)) & 1u); }
+	/* 使うロールオーバーのビット（nRollMask の全部点灯の印）。使うレーンが無ければ 0 */
+	unsigned int RollAll(void) const
+	{
+		unsigned int m = 0;
+		int i;
+
+		for (i = 0; i < Shape.nRolls; i ++) if (!RollOff (i)) m |= 1u << i;
+		return m;
+	}
 	/* nTargetMask のうち、ターゲット（狙い的を除く）のビット（今ある個数ぶん。既定の個数の盤では PB_TARGET_ALL） */
 	unsigned int TargetBits(void) const
 	{
@@ -645,6 +825,16 @@ struct PinballTable {
 			int nSrc = PbBumperSlot (i);		/* 盤が高い時は i のまま（最後の既定の 1 つ＝8 番は、フリッパーの上の真ん中）。低い時は 3 番目が 8 番 */
 			aBumper[i].x = PbX (Shape.aBumperX[nSrc]);
 			aBumper[i].y = PbY (Shape.aBumperY[nSrc]);
+		}
+		for (i = 0; i < Shape.nRolls; i ++) {
+			aRollX1[i] = PbX (Shape.aRollX1[i]);
+			aRollX2[i] = PbX (Shape.aRollX2[i]);
+			aRollY[i] = PbY (Shape.aRollY[i]);
+		}
+		for (i = 0; i < Shape.nSlings; i ++) {
+			aSling[i].x1 = PbX (Shape.aSlingX1[i]); aSling[i].y1 = PbY (Shape.aSlingY1[i]);
+			aSling[i].x2 = PbX (Shape.aSlingX2[i]); aSling[i].y2 = PbY (Shape.aSlingY2[i]);
+			aSling[i].nE = Shape.nEBumper; aSling[i].nTarget = -1;
 		}
 		nArchCx = (PbX (PB_WALL_L) + PbX (PB_WALL_R)) / 2;
 		nArchCy = PbY (PB_ARCH_CY);
@@ -795,6 +985,25 @@ struct PinballConfig {
 /* ========================================================================= */
 /* ゲーム																	 */
 /* ========================================================================= */
+/* 次に打ち出す球の「光るレーン」（使うレーンのうち、打ち出した回数の下位 8 ビット ％ 使うレーンの本数番目。使うレーンが無ければ -1。乱数は使わない＝クライアントの表示・先読みも同じ） */
+static inline int PbSkillLane(const PinballTable &T, int nLaunchNo)
+{
+	unsigned int dwAll = T.RollAll ();
+	int nUse = 0, k, nPick;
+
+	for (k = 0; k < T.Shape.nRolls; k ++) if (dwAll & (1u << k)) nUse ++;
+	if (nUse == 0) {
+		return -1;
+	}
+	nPick = (nLaunchNo & 0xFF) % nUse;
+	for (k = 0; k < T.Shape.nRolls; k ++) {
+		if ((dwAll & (1u << k)) && (nPick -- == 0)) {
+			return k;
+		}
+	}
+	return -1;
+}
+
 struct PinballGame {
 	int				nPhase;				/* PB_PHASE_* */
 	int				nX, nY;				/* ボールの中心（固定小数点） */
@@ -827,6 +1036,13 @@ struct PinballGame {
 	int				nBallNo;			/* 対戦で穴に落ちた球の数（0=最初の球。255 で頭打ち） */
 	int				nBallHits;			/* この球の間に部品へ当てた回数（AddHit のたびに +1。穴に落ちて 1 球が終わる時にボーナスにして 0 に戻す。ボールセーブで戻った球は続ける。版 8） */
 	int				nLastBonus;			/* 直近の球ごとのボーナス点（穴に落ちて 1 球が終わるたびに入る。ヒット 0 回なら 0。見せるのは呼ぶ側。版 8） */
+	/* 版 9：ロールオーバー・スキルショット・スリングショット（部品が無い盤では、下の欄は全部 0 のまま） */
+	unsigned int	nFlash2;			/* ロールオーバー・スリングショットの当たった印（PB_FLASH2_*。呼ぶ側が nFlash と一緒に読んで 0 に戻す） */
+	unsigned int	nRollMask;			/* 点灯しているロールオーバーのビット（ビット i がレーン i。全部点灯したら倍率が 1 段上がって 0 に戻る） */
+	int				nRollLevel;			/* ロールオーバーの倍率の段（0〜PB_ROLL_MULT_MAX-1。倍率は 1 + nRollLevel。球が落ちたら 0 に戻る。ボールセーブで戻った時は戻らない） */
+	int				nSkillLane;			/* 今の球の「光るレーン」（打ち出した時に決まる。bSkillOk の間だけ意味がある） */
+	int				bSkillOk;			/* 1=スキルショットがまだ狙える（打ち出してから、光るレーンを通り抜けておらず、他の部品にも当たっていない。ほかのレーンは通ってよい） */
+	int				bSkillGot;			/* 1=この球はスキルショットを決めた（1 球 1 回。ボールセーブで戻った同じ球は続ける） */
 
 	/* 始める。pCfg が NULL なら既定の設定、pShape が NULL なら既定の盤の形。サーバーとクライアントは同じ設定・同じ形で始める（先読みが合うように） */
 	void Start(const PinballConfig *pCfg = NULL, const PinballShape *pShape = NULL)
@@ -884,6 +1100,19 @@ struct PinballGame {
 		nPower = PB_LAUNCH_MIN + (Tbl.nLaunchMax - PB_LAUNCH_MIN) * nHoldMs / PB_CHARGE_MS;
 		nVx = bVs ? PinballLaunchJitter (nSeed, nLaunchNo) : 0;
 		nVy = -nPower;
+		/* スキルショット：打ち出すたびに、使うレーンのうち 1 本が光る（打ち出した回数の下位 8 ビット ％ 使うレーンの本数。乱数は使わない＝クライアントの先読みも同じ） */
+		if (!bSaved) {
+			bSkillGot = 0;
+		}
+		bSkillOk = 0;
+		if (!bSkillGot) {
+			int nLane = SkillLaneNext ();
+
+			if (nLane >= 0) {
+				nSkillLane = nLane;
+				bSkillOk = 1;
+			}
+		}
 		nPhase = PB_PHASE_PLAY;
 		nLaunchNo ++;
 		/* ボールセーブ：対戦では最初の球だけ */
@@ -929,10 +1158,15 @@ struct PinballGame {
 	int BallPxX(void) const { return (nX + PB_FP / 2) / PB_FP; }
 	int BallPxY(void) const { return (nY + PB_FP / 2) / PB_FP; }
 
+	/* 次に打ち出す球の「光るレーン」（使うレーンのうち、打ち出した回数の下位 8 ビット ％ 使うレーンの本数 番目。使うレーンが無ければ -1）。
+	   打ち出す前（READY）の絵の目印にも使う。乱数は使わず、サーバー・クライアントの先読み・盤工房が同じ結果になる（nLaunchNo は通信で下位 8 ビットが届く） */
+	int SkillLaneNext(void) const { return PbSkillLane (Tbl, nLaunchNo); }
 	/* 内部用 */
 	void Reflect(int nNx, int nNy, int nE, int nSx, int nSy);
 	int  CollideSeg(const PBSEG &S, int nExtraR);
 	int  CollideFlipper(const PinballTable &T, int bRight, int nPrevAng);
+	int  CollideSling(int nNo);
+	int  PassRollovers(int nPx, int nPy);
 	int  AddHit(int nScore, int nEvent, int nFlashBit);
 	int  BallEnd(void);
 	void LimitSpeed(void);
@@ -984,9 +1218,14 @@ inline int PinballGame::AddHit(int nScore, int nEvent, int nFlashBit)
 		nCombo = 1;
 	}
 	nComboSteps = Cfg.nComboMs * PB_STEP_HZ / 1000;
-	dwScore += (unsigned int)PbComboScore (nScore, nCombo);		/* 素点にコンボの倍率を掛ける（版 8） */
+	dwScore += (unsigned int)PbHitScore (nScore, nCombo, nRollLevel);		/* 素点にコンボの倍率（版 8）→ロールオーバーの倍率（版 9）を掛ける */
 	nBallHits ++;
-	nFlash |= 1u << nFlashBit;
+	bSkillOk = 0;		/* 部品に当たったので、この球のスキルショットは無効 */
+	if (nFlashBit >= PB_FLASHX) {
+		nFlash2 |= 1u << (nFlashBit - PB_FLASHX);
+	} else {
+		nFlash |= 1u << nFlashBit;
+	}
 	return nEvent;
 }
 
@@ -997,8 +1236,89 @@ inline int PinballGame::BallEnd(void)
 
 	nBallHits = 0;
 	nLastBonus = nBonus;
+	nRollMask = 0;		/* ロールオーバーの点灯・倍率は、その球の間だけ（版 9） */
+	nRollLevel = 0;
 	dwScore += (unsigned int)nBonus;
 	return (nBonus > 0) ? PB_EV_BALLBONUS : 0;
+}
+
+/* スリングショット nNo との衝突。当たったら 1。面の外へ押し戻し、バンパーと同じく反発して、弱ければ面の法線方向に PB_SLING_KICK で弾く（得点・コンボ・印・ランプ入口の解除はバンパーと同じ扱い） */
+inline int PinballGame::CollideSling(int nNo)
+{
+	const PBSEG &S = Tbl.aSling[nNo];
+	int qx, qy, t, nNx, nNy;
+	long long dx, dy, d2, rr;
+	unsigned int d;
+	unsigned long long v2;
+
+	PbClosest (S.x1, S.y1, S.x2, S.y2, nX, nY, &qx, &qy, &t);
+	dx = nX - qx;
+	dy = nY - qy;
+	rr = PB_BALL_R + PB_SLING_R;
+	d2 = dx * dx + dy * dy;
+	if (d2 >= rr * rr) {
+		return 0;
+	}
+	d = PbIsqrt ((unsigned long long)d2);
+	if (d == 0) {
+		nNx = 0; nNy = -PB_NORM;
+	} else {
+		nNx = (int)(dx * PB_NORM / (long long)d);
+		nNy = (int)(dy * PB_NORM / (long long)d);
+	}
+	nX = qx + (int)((long long)nNx * rr / PB_NORM);
+	nY = qy + (int)((long long)nNy * rr / PB_NORM);
+	Reflect (nNx, nNy, S.nE, 0, 0);
+	v2 = (unsigned long long)((long long)nVx * nVx + (long long)nVy * nVy);
+	if (v2 < (unsigned long long)PB_SLING_KICK * PB_SLING_KICK) {
+		nVx = nNx * PB_SLING_KICK / PB_NORM;
+		nVy = nNy * PB_SLING_KICK / PB_NORM;
+	}
+	bRampOk = 0;
+	return AddHit (PB_SLING_SCORE, PB_EV_SLING, PB_FLASH_SLING0 + nNo);
+}
+
+/* 1 回の移動（前の位置 nPx,nPy → 今の位置）がロールオーバーの線を横切ったか見る（壁ではなく「通ったか」だけ。ランプの入口と同じく位置だけで判定）。
+   通ったら：光るレーンで、まだ他の部品に当たっていなければスキルショット成立（PB_SKILL_BONUS。ほかのレーンを先に通っても無効にならない）、まだ点灯していないレーンなら点灯して PB_ROLL_SCORE
+   （固定の得点。コンボ・倍率は掛けない。ヒット数にも数えない）。使うレーンが全部点灯したら倍率が 1 段上がり、点灯は全部消える。出来事のビットを返す */
+inline int PinballGame::PassRollovers(int nPx, int nPy)
+{
+	const PinballTable &T = Tbl;
+	int nEv = 0, r;
+
+	for (r = 0; r < T.Shape.nRolls; r ++) {
+		long long nCx;
+		int nLy = T.aRollY[r];
+
+		if (T.RollOff (r) || ((nPy < nLy) == (nY < nLy))) {
+			continue;		/* 使わないレーン・線を横切っていない */
+		}
+		nCx = nPx + (long long)(nX - nPx) * (nLy - nPy) / (nY - nPy);		/* 線を横切った所の x */
+		if (nCx < T.aRollX1[r] || nCx > T.aRollX2[r]) {
+			continue;
+		}
+		nFlash2 |= 1u << (PB_FLASH2_ROLL0 + r);
+		if (bSkillOk) {
+			if (r == nSkillLane) {		/* 光るレーンを、他の部品に当たる前に通り抜けたら成立（ほかのレーンを先に通っても無効にならない。部品に当たると AddHit が bSkillOk を 0 にする） */
+				bSkillOk = 0;
+				bSkillGot = 1;
+				dwScore += (unsigned int)PB_SKILL_BONUS;
+				nEv |= PB_EV_SKILL;
+			}
+		}
+		if (!(nRollMask & (1u << r))) {
+			nRollMask |= 1u << r;
+			dwScore += (unsigned int)PB_ROLL_SCORE;
+			nEv |= PB_EV_ROLL;
+			if ((nRollMask & T.RollAll ()) == T.RollAll ()) {
+				nRollMask = 0;
+				if (nRollLevel < PB_ROLL_MULT_MAX - 1) {
+					nRollLevel ++;
+				}
+			}
+		}
+	}
+	return nEv;
 }
 
 /* 線分（太さ nExtraR）との衝突。当たったら 1。ボールを面の外へ押し戻して反発する */
@@ -1139,8 +1459,13 @@ inline int PinballGame::Step(void)
 	for (i = 0; i < nSub; i ++) {
 		int j;
 
+		int nPx = nX, nPy = nY;
+
 		nX += nVx / nSub;
 		nY += nVy / nSub;
+		if (T.Shape.nRolls > 0) {
+			nEv |= PassRollovers (nPx, nPy);		/* ロールオーバー（版 9。部品の無い盤では何もしない） */
+		}
 		/* アーチ（円の内側。中心より上だけ） */
 		if (nY < T.nArchCy) {
 			long long dx = nX - T.nArchCx, dy = nY - T.nArchCy;
@@ -1215,6 +1540,13 @@ inline int PinballGame::Step(void)
 				bRampOk = 0;
 				nEv |= AddHit (Cfg.nScoreBumper, PB_EV_BUMPER, PbFlashBumper (j));
 			}
+		}
+		/* スリングショット（版 9。バンパーと同じく、当たると決まった強さ以上で面の法線方向に弾く） */
+		for (j = 0; j < T.Shape.nSlings; j ++) {
+			if (T.SlingOff (j)) {
+				continue;
+			}
+			nEv |= CollideSling (j);
 		}
 		/* フリッパー */
 		if (CollideFlipper (T, 0, nPrevL)) nHitL = 1;

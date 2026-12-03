@@ -23,7 +23,7 @@
  *   ・不明なキーは無視する（深さ・キー数・長さの上限は数える）。重複したキーは断る
  *   ・盤の高さ（PB_H）はビルドの値のまま。y の上限は PB_SH_Y_MAX（今は 388）
  *   ・先頭の BOM（UTF-8）は読み飛ばす（クリップボード・ファイルの経由で付くことがあるため）
- *   ・書き出しは範囲に丸めた形（PinballShape::Clamp）を、既定と同じ値も省かず全部書く
+ *   ・書き出しは範囲に丸めた形（PinballShape::Clamp）を、既定と同じ値も省かず全部書く（ロールオーバー rollovers・スリングショット slings は、1 つ以上ある盤だけ書く。その盤は version 2）
  */
 
 #pragma once
@@ -36,7 +36,7 @@
 #include <string.h>
 
 #define PBJ_FORMAT			"sbo-pinball-board"
-#define PBJ_VERSION			(1)			/* この読み手が知っている形式の版 */
+#define PBJ_VERSION			(2)			/* この読み手が知っている形式の版（2：ロールオーバー rollovers・スリングショット slings を足した。書き出しは、この部品が 1 つもない盤は版 1 のまま） */
 #define PBJ_SHAPE_STANDARD	"standard"
 
 #define PBJ_MAX_BYTES		(16 * 1024)	/* 本文の大きさの上限 */
@@ -454,7 +454,7 @@ static inline bool ReadArray(const Ctx &C, const Val &Top, const char *pszKey, i
 
 static inline const char *GapPartName(int nKind)
 {
-	return (nKind == 0) ? "bumpers" : (nKind == 1) ? "targets" : (nKind == 2) ? "aims" : "ramps";
+	return (nKind == 0) ? "bumpers" : (nKind == 1) ? "targets" : (nKind == 2) ? "aims" : (nKind == 3) ? "ramps" : "slings";
 }
 
 } /* namespace PbJson */
@@ -644,6 +644,37 @@ static inline bool PinballBoardFromJson(const char *psz, size_t nLen, unsigned i
 				if (!ReadOff (C, It, strPath, PB_OFF_RAMP0 + i, &dwOff)) return false;
 			}
 		}
+		/* ロールオーバー（版 2。省くと 0 本。0〜PB_ROLLS_MAX 本。各 { x1, x2, y }） */
+		if (!ReadArray (C, Top, "rollovers", 0, PB_SHAPE_ROLLS, (std::string ("0〜") + Num (PB_SHAPE_ROLLS) + " 本にしてください").c_str (), &pArr)) return false;
+		if (pArr != NULL) {
+			S.nRolls = (int)pArr->a.size ();
+			for (i = 0; i < S.nRolls; i ++) {
+				const Val &It = pArr->a[i];
+				std::string strPath = Idx ("rollovers", i);
+
+				if (It.t != Val::OBJ) return C.Fail (strPath + " は { \"x1\": .., \"x2\": .., \"y\": .. } のオブジェクトで指定してください");
+				if (!NeedInt (C, It, "x1", strPath + ".", PB_SH_TX_MIN, PB_SH_TX_MAX, &S.aRollX1[i])) return false;
+				if (!NeedInt (C, It, "x2", strPath + ".", PB_SH_TX_MIN, PB_SH_TX_MAX, &S.aRollX2[i])) return false;
+				if (!NeedInt (C, It, "y", strPath + ".", PB_SH_Y_MIN, PB_SH_Y_MAX, &S.aRollY[i])) return false;
+				if (!ReadOff (C, It, strPath, PB_OFF_ROLL0 + i, &dwOff)) return false;
+			}
+		}
+		/* スリングショット（版 2。省くと 0 個。0〜PB_SLINGS_MAX 個。各 { x1, y1, x2, y2 }） */
+		if (!ReadArray (C, Top, "slings", 0, PB_SHAPE_SLINGS, (std::string ("0〜") + Num (PB_SHAPE_SLINGS) + " 個にしてください").c_str (), &pArr)) return false;
+		if (pArr != NULL) {
+			S.nSlings = (int)pArr->a.size ();
+			for (i = 0; i < S.nSlings; i ++) {
+				const Val &It = pArr->a[i];
+				std::string strPath = Idx ("slings", i);
+
+				if (It.t != Val::OBJ) return C.Fail (strPath + " は { \"x1\": .., \"y1\": .., \"x2\": .., \"y2\": .. } のオブジェクトで指定してください");
+				if (!NeedInt (C, It, "x1", strPath + ".", PB_SH_TX_MIN, PB_SH_TX_MAX, &S.aSlingX1[i])) return false;
+				if (!NeedInt (C, It, "y1", strPath + ".", PB_SH_Y_MIN, PB_SH_SY_MAX, &S.aSlingY1[i])) return false;
+				if (!NeedInt (C, It, "x2", strPath + ".", PB_SH_TX_MIN, PB_SH_TX_MAX, &S.aSlingX2[i])) return false;
+				if (!NeedInt (C, It, "y2", strPath + ".", PB_SH_Y_MIN, PB_SH_SY_MAX, &S.aSlingY2[i])) return false;
+				if (!ReadOff (C, It, strPath, PB_OFF_SLING0 + i, &dwOff)) return false;
+			}
+		}
 		S.dwOff = dwOff;
 	}
 	S.Clamp ();			/* x1 > x2 は入れ替える。盤が低いビルドで無い部品の bit は落ちる */
@@ -669,6 +700,9 @@ static inline bool PinballBoardFromJson(const char *psz, size_t nLen, unsigned i
 			}
 			for (k = 0; k < PB_SHAPE_RAMPS; k ++) {
 				if (R.abRampOut[k]) strList += (strList.empty () ? "" : "、") + Idx (GapPartName (3), k) + "（出口）";
+			}
+			for (k = 0; k < S.nSlings; k ++) {
+				if (R.abSling[k]) strList += (strList.empty () ? "" : "、") + Idx (GapPartName (4), k);
 			}
 			std::string strMsg = "配置のすき間が狭い・部品や壁と重なっている所があります: " + strList +
 				"。球が詰まらない広さ（球の直径＋1 ドットより広い）が必要です（的は壁に接していれば可）。位置を離してください";
@@ -717,7 +751,7 @@ static inline bool PinballBoardToJson(const PinballShape &SIn, const PinballBoar
 	};
 	out += "{\n";
 	out += std::string ("  \"format\": \"") + PBJ_FORMAT + "\",\n";
-	out += "  \"version\": " + Num (PBJ_VERSION) + ",\n";
+	out += "  \"version\": " + Num ((S.nRolls > 0 || S.nSlings > 0) ? 2 : 1) + ",\n";		/* ロールオーバー・スリングショットがある盤だけ版 2（無い盤の書き出しは今までと同じ） */
 	out += std::string ("  \"shape\": \"") + PBJ_SHAPE_STANDARD + "\",\n";
 	out += "  \"name\": " + Esc::Q (strName) + ",\n";
 	out += "  \"author\": " + Esc::Q (strAuthor) + ",\n";
@@ -751,7 +785,24 @@ static inline bool PinballBoardToJson(const PinballShape &SIn, const PinballBoar
 			S.aRampX1[i], S.aRampX2[i], S.aRampY[i], S.aRampOx[i], S.aRampOy[i], S.aRampVx[i], S.aRampVy[i], PBJ_OFF_STR (PB_OFF_RAMP0 + i));
 		out += sz;
 	}
-	out += "\n  ]\n}\n";
+	out += "\n  ]";
+	if (S.nRolls > 0) {
+		out += ",\n  \"rollovers\": [";
+		for (i = 0; i < S.nRolls; i ++) {
+			snprintf (sz, sizeof (sz), "%s\n    { \"x1\": %d, \"x2\": %d, \"y\": %d%s }", i ? "," : "", S.aRollX1[i], S.aRollX2[i], S.aRollY[i], PBJ_OFF_STR (PB_OFF_ROLL0 + i));
+			out += sz;
+		}
+		out += "\n  ]";
+	}
+	if (S.nSlings > 0) {
+		out += ",\n  \"slings\": [";
+		for (i = 0; i < S.nSlings; i ++) {
+			snprintf (sz, sizeof (sz), "%s\n    { \"x1\": %d, \"y1\": %d, \"x2\": %d, \"y2\": %d%s }", i ? "," : "", S.aSlingX1[i], S.aSlingY1[i], S.aSlingX2[i], S.aSlingY2[i], PBJ_OFF_STR (PB_OFF_SLING0 + i));
+			out += sz;
+		}
+		out += "\n  ]";
+	}
+	out += "\n}\n";
 	#undef PBJ_OFF_STR
 	*pstrOut = out;
 	return true;

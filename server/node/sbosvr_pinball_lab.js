@@ -178,7 +178,7 @@ Module['sboPinballLab'] = (function () {
 		return crypto.createHash('sha256').update(JSON.stringify(o)).digest('hex');
 	}
 
-	/* 使う部品（バンパー・ターゲット・狙い的・ランプ。「使わない」を除く）の数。盤 JSON は 0 個でも読めるが、提案は 1 つ以上（盤工房の画面と同じ決まり） */
+	/* 使う部品（バンパー・ターゲット・狙い的・ランプ・ロールオーバー・スリングショット。「使わない」を除く）の数。盤 JSON は 0 個でも読めるが、提案は 1 つ以上（盤工房の画面と同じ決まり） */
 	var EMPTY_BOARD_MSG = '部品を 1 つ以上置いてください';
 	function partCount(strJson) {
 		var o;
@@ -188,7 +188,7 @@ Module['sboPinballLab'] = (function () {
 			return 0;
 		}
 		var n = 0;
-		['bumpers', 'targets', 'aims', 'ramps'].forEach(function (k) {
+		['bumpers', 'targets', 'aims', 'ramps', 'rollovers', 'slings'].forEach(function (k) {
 			if (Array.isArray(o[k])) {
 				n += o[k].filter(function (p) { return p && !p.off; }).length;
 			}
@@ -210,7 +210,7 @@ Module['sboPinballLab'] = (function () {
 		if (!t.ok) {
 			return { ok: false, text: t.text };
 		}
-		if (partCount(t.text) === 0) {		/* 正規の形（aims・ramps も必ず 2 個入る）で数える */
+		if (partCount(t.text) === 0) {		/* 正規の形（aims・ramps も必ず 2 個入る。rollovers・slings は 1 つ以上ある盤だけ入る）で数える */
 			return { ok: false, text: EMPTY_BOARD_MSG };
 		}
 		return { ok: true, canonical: t.text, hash: hashOf(JSON.parse(t.text)) };

@@ -68,6 +68,20 @@ template<class T> static inline void PinballInfoToShape(const T *p, PinballShape
 		pS->aRampVx[i] = p->asRampVx[i];
 		pS->aRampVy[i] = p->asRampVy[i];
 	}
+	/* ロールオーバー・スリングショット（版 9。保存データに無い古いデータは 0＝無し） */
+	pS->nRolls = p->byRollCount;
+	pS->nSlings = p->bySlingCount;
+	for (i = 0; i < PB_SHAPE_ROLLS; i ++) {
+		pS->aRollX1[i] = p->awRollX1[i];
+		pS->aRollX2[i] = p->awRollX2[i];
+		pS->aRollY[i] = p->awRollY[i];
+	}
+	for (i = 0; i < PB_SHAPE_SLINGS; i ++) {
+		pS->aSlingX1[i] = p->awSlingX1[i];
+		pS->aSlingY1[i] = p->awSlingY1[i];
+		pS->aSlingX2[i] = p->awSlingX2[i];
+		pS->aSlingY2[i] = p->awSlingY2[i];
+	}
 	pS->dwOff = p->dwPartsOff;		/* 使わない部品（範囲外・この盤に無い部品のビットは Clamp が落とす） */
 	pS->Clamp ();
 }
@@ -113,6 +127,19 @@ template<class T> static inline void PinballInfoFromShape(T *p, const PinballSha
 		p->awRampOy[i] = (unsigned short)S.aRampOy[i];
 		p->asRampVx[i] = (short)S.aRampVx[i];
 		p->asRampVy[i] = (short)S.aRampVy[i];
+	}
+	p->byRollCount = (unsigned char)S.nRolls;
+	p->bySlingCount = (unsigned char)S.nSlings;
+	for (i = 0; i < PB_SHAPE_ROLLS; i ++) {
+		p->awRollX1[i] = (unsigned short)S.aRollX1[i];
+		p->awRollX2[i] = (unsigned short)S.aRollX2[i];
+		p->awRollY[i] = (unsigned short)S.aRollY[i];
+	}
+	for (i = 0; i < PB_SHAPE_SLINGS; i ++) {
+		p->awSlingX1[i] = (unsigned short)S.aSlingX1[i];
+		p->awSlingY1[i] = (unsigned short)S.aSlingY1[i];
+		p->awSlingX2[i] = (unsigned short)S.aSlingX2[i];
+		p->awSlingY2[i] = (unsigned short)S.aSlingY2[i];
 	}
 	p->dwPartsOff = S.dwOff;
 }
@@ -376,12 +403,31 @@ template<class T> static inline void PinballShapeToWire(const PinballShape &S, T
 	}
 	pSh->dwFlashEx = 0;			/* 毎回の状態（呼ぶ側が入れる） */
 	pSh->dwTargetsEx = 0;
+	/* ロールオーバー・スリングショット（版 9。古いクライアントは読まない）。使わない部品のビットは dwOff にそのまま入る（古いクライアントは、知らないビットを丸めて落とす） */
+	pSh->byRollCount = (unsigned char)S.nRolls;
+	pSh->bySlingCount = (unsigned char)S.nSlings;
+	for (i = 0; i < PB_SHAPE_ROLLS; i ++) {
+		pSh->awRollX1[i] = (unsigned short)S.aRollX1[i];
+		pSh->awRollX2[i] = (unsigned short)S.aRollX2[i];
+		pSh->awRollY[i] = (unsigned short)S.aRollY[i];
+	}
+	for (i = 0; i < PB_SHAPE_SLINGS; i ++) {
+		pSh->awSlingX1[i] = (unsigned short)S.aSlingX1[i];
+		pSh->awSlingY1[i] = (unsigned short)S.aSlingY1[i];
+		pSh->awSlingX2[i] = (unsigned short)S.aSlingX2[i];
+		pSh->awSlingY2[i] = (unsigned short)S.aSlingY2[i];
+	}
+	pSh->byFlash2 = 0;			/* 毎回の状態（呼ぶ側が入れる） */
+	pSh->byRollMask = 0;
+	pSh->byRollLevel = 0;
+	pSh->bySkill = 0;
 }
 /* 通信の盤の形から PinballShape にする。*pS は先に SetDefault しておく（届いた大きさに無い項目は既定のまま）。
    dwShapeSize は届いた形の大きさ、dwAimSize・dwRampSize・dwFullSize は PINBALLSHAPE_AIM_SIZE・PINBALLSHAPE_RAMP_SIZE・PINBALLSHAPE_OFF_SIZE（使わない部品までの大きさ）。
-   dwCountSize は部品の個数まで入った大きさ（sizeof (CMDPARA_PINBALLSHAPE)。省くと使わない部品までの大きさ＝個数は読まない）。
+   dwCountSize は部品の個数まで入った大きさ（PINBALLSHAPE_ROLL_SIZE。省くと使わない部品までの大きさ＝個数は読まない）。
+   dwRollSize はロールオーバー・スリングショットまで入った大きさ（sizeof (CMDPARA_PINBALLSHAPE)。省くと読まない＝無し）。
    狙い的は dwAimSize 以上、ランプは dwRampSize 以上、使わない部品は dwFullSize 以上、部品の個数・足した部品は dwCountSize 以上の時だけ読む（古いサーバーの形には無い）。範囲には丸めない（呼ぶ側が Clamp する） */
-template<class T> static inline void PinballShapeFromWire(const T &Sh, unsigned int dwShapeSize, unsigned int dwAimSize, unsigned int dwRampSize, unsigned int dwFullSize, PinballShape *pS, unsigned int dwCountSize = 0xFFFFFFFFu)
+template<class T> static inline void PinballShapeFromWire(const T &Sh, unsigned int dwShapeSize, unsigned int dwAimSize, unsigned int dwRampSize, unsigned int dwFullSize, PinballShape *pS, unsigned int dwCountSize = 0xFFFFFFFFu, unsigned int dwRollSize = 0xFFFFFFFFu)
 {
 	int i;
 
@@ -435,6 +481,22 @@ template<class T> static inline void PinballShapeFromWire(const T &Sh, unsigned 
 			pS->aTargetX1[i] = Sh.awTargetX1Ex[i - PB_SHAPE_TARGETS];
 			pS->aTargetX2[i] = Sh.awTargetX2Ex[i - PB_SHAPE_TARGETS];
 			pS->aTargetY[i] = Sh.awTargetYEx[i - PB_SHAPE_TARGETS];
+		}
+	}
+	/* ロールオーバー・スリングショット（版 8 までのサーバーの形には付いていない。その時は 0＝無し） */
+	if (dwShapeSize >= dwRollSize) {
+		pS->nRolls = Sh.byRollCount;
+		pS->nSlings = Sh.bySlingCount;
+		for (i = 0; i < PB_SHAPE_ROLLS; i ++) {
+			pS->aRollX1[i] = Sh.awRollX1[i];
+			pS->aRollX2[i] = Sh.awRollX2[i];
+			pS->aRollY[i] = Sh.awRollY[i];
+		}
+		for (i = 0; i < PB_SHAPE_SLINGS; i ++) {
+			pS->aSlingX1[i] = Sh.awSlingX1[i];
+			pS->aSlingY1[i] = Sh.awSlingY1[i];
+			pS->aSlingX2[i] = Sh.awSlingX2[i];
+			pS->aSlingY2[i] = Sh.awSlingY2[i];
 		}
 	}
 }
