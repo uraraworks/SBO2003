@@ -54,19 +54,25 @@
 #define PB_TARGET_R			(2 * PB_FP)	/* ターゲット（線分）の太さの半分 */
 #define PB_FLIP_LEN			(28)		/* フリッパーの長さ(ドット) */
 #define PB_FLIP_R			(3 * PB_FP)	/* フリッパーの太さの半分 */
-#define PB_FLIP_STEPS		(12)		/* フリッパーが休み位置から上がり切るまでの段階数（1 ステップで 1 段階動く＝約 0.1 秒） */
-#define PB_FLIP_DEG			(5)			/* 1 段階の角度(度) */
+#define PB_FLIP_STEPS		(12)		/* フリッパーの角度の段階数（休み位置 0 から上がり切り PB_FLIP_STEPS まで。通信・描画・盤工房はこの段階で角度を扱う）。版 8 から、動く速さは下の PB_FLIP_UP・PB_FLIP_DOWN で決める（段階の数え方は変えていない） */
+#define PB_FLIP_DEG			(5)			/* 1 段階の角度(度)。sin の表が 5 度刻みなので 5 の倍数 */
+#define PB_FLIP_UP			(2)			/* 上げる時、1 ステップに進む段階数（版 8。2＝10 度/ステップ。休み位置から上がり切るまで PB_FLIP_STEPS/PB_FLIP_UP＝6 ステップ＝約 50 ms。版 7 までは 1 で、12 ステップ＝約 0.1 秒かかって「反応が重い」と感じられた） */
+#define PB_FLIP_DOWN		(1)			/* 下ろす時、1 ステップに進む段階数（版 8。1＝5 度/ステップで 12 ステップ＝約 0.1 秒。上げるより少しゆっくり下ろして、球が当たった時の暴れ（面が球を叩く）を抑える） */
 #define PB_FLIP_REST_DEG	(30)		/* 休み位置の角度（水平から下向き。上がり切ると逆に同じだけ上向き） */
 #define PB_LAUNCH_MIN		(350)		/* 打ち出しの強さ（1 ステップあたりの速さ）の最小。最大は盤の高さから決まる（PinballTable::nLaunchMax） */
 #define PB_LAUNCH_REACH		(17)		/* 打ち出しの最大の強さ＝レーンの床からアーチまで届くのに要る強さの PB_LAUNCH_REACH/10 倍（二乗の比。1.7 倍） */
 #define PB_CHARGE_MS		(1000)		/* ↓を押してこの時間で最大の強さ（それ以上は上限） */
 #define PB_SAVE_MS			(8000)		/* 既定：球を打ち出してからこの間は、穴に落ちても同じ球（ボールセーブ。1 球につき 1 回） */
 #define PB_COMBO_MS			(2000)		/* 既定：この間に続けてヒットするとコンボ */
+#define PB_COMBO_DEN		(4)			/* コンボの倍率：コンボが 1 つ増えるごとに素点の 1/PB_COMBO_DEN を足す（＝ +0.25。版 8） */
+#define PB_COMBO_UP_MAX		(4)			/* 足す回数の上限（コンボ 5 以上で ×(1+4/4)＝×2.0。ターゲット全部のボーナスなど固定の得点には掛けない） */
+#define PB_BALL_BONUS_PER	(10)		/* 球ごとのボーナス：その球の間に部品へ当てた回数 1 回あたりの点（版 8。ボールセーブで助かった落下には出ない） */
+#define PB_BALL_BONUS_MAX	(500)		/* 球ごとのボーナスの上限 */
 #define PB_SCORE_BUMPER		(100)		/* 既定：バンパーの得点 */
 #define PB_SCORE_TARGET		(300)		/* 既定：ターゲットの得点 */
 #define PB_SCORE_BONUS		(1000)		/* 既定：ターゲットを全部倒した時のボーナス */
 #define PB_BALLS_MAX		(9)			/* 球数の上限（帯に並べて描ける数） */
-#define PB_PHYSICS_VER		(7)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
+#define PB_PHYSICS_VER		(8)			/* 物理の版（リプレイの互換用）。ボールの動き・得点・出来事の出方が変わる変更（Step・Launch・衝突・定数の既定値など）をしたら必ず 1 上げる。録画した時の版と違うリプレイは再生しない（PinballReplay.h） */
 #define PB_CFG_MS_MAX		(60000)		/* ボールセーブ・コンボの時間の上限(ミリ秒) */
 #define PB_CFG_SCORE_MAX	(60000)		/* 得点の設定の上限 */
 #define PB_STALL_MS			(5000)		/* 球がほとんど動かないままこの時間たつと、軽く弾いて救う（フリッパーを押している間の、盤の下側の球は数えない。版 7） */
@@ -115,6 +121,7 @@ enum {
 #define PB_EV_WALL			(0x200)		/* 壁・アーチに当たった */
 #define PB_EV_STALL			(0x400)		/* 動かない球を救った */
 #define PB_EV_RAMP			(0x800)		/* ランプの入口に入った（出口から出る時は返さない） */
+#define PB_EV_BALLBONUS		(0x1000)	/* 球ごとのボーナスが入った（穴に落ちて 1 球が終わった時。ボールセーブで助かった時・ヒット 0 回の時は返さない。点は PinballGame::nLastBonus。版 8） */
 /* 当たった印（nFlash）のビット。0〜PB_BUMPERS-1 がバンパー、PB_BUMPERS〜 がターゲット（PB_TARGETS 個）、その次が狙い的（PB_AIMS 個）、その次がランプの入口（PB_RAMPS 個）。
    通信では下位 16 ビットが wFlash、それより上のビットは byHeld の bit3〜（PB_FLASH_HELD_SHIFT）で送る（17 ビット目〜19 ビット目の 3 ビットまで。bit6・7 は下のランプの印） */
 #define PB_FLASH_BITS		(PB_BUMPERS + PB_TARGETS + PB_AIMS + PB_RAMPS)	/* 当たった印のビット数 */
@@ -195,6 +202,31 @@ static inline int PbY(int nDesign) { return nDesign * PB_FP; }
 static inline int PbFlipDeg(int nAng)
 {
 	return PB_FLIP_REST_DEG - PB_FLIP_DEG * nAng;
+}
+
+/* コンボの倍率（版 8）：コンボ数 nCombo（1 から）が 1 つ増えるごとに +1/PB_COMBO_DEN、PB_COMBO_UP_MAX 回で頭打ち（1→×1.0・2→×1.25・3→×1.5・4→×1.75・5 以上→×2.0）。
+   サーバー・クライアント（先読み）・盤工房（wasm）が同じ結果になるよう、整数だけで計算する（端数は素点に対して切り捨て） */
+static inline int PbComboUp(int nCombo)
+{
+	int k = nCombo - 1;
+
+	return (k < 0) ? 0 : (k > PB_COMBO_UP_MAX) ? PB_COMBO_UP_MAX : k;
+}
+static inline int PbComboScore(int nScore, int nCombo)
+{
+	return nScore + nScore * PbComboUp (nCombo) / PB_COMBO_DEN;
+}
+/* 倍率の表示用（100＝×1.0。×1.25 は 125） */
+static inline int PbComboMulPct(int nCombo)
+{
+	return 100 + 100 * PbComboUp (nCombo) / PB_COMBO_DEN;
+}
+/* 球ごとのボーナス（ヒット数から。上限あり） */
+static inline int PbBallBonus(int nHits)
+{
+	int n = (nHits < 0) ? 0 : nHits * PB_BALL_BONUS_PER;
+
+	return (n > PB_BALL_BONUS_MAX) ? PB_BALL_BONUS_MAX : n;
 }
 
 /* ========================================================================= */
@@ -793,6 +825,8 @@ struct PinballGame {
 	unsigned int	nSeed;				/* 対戦の乱数の種（ペアの 2 台で同じ。サーバーが決める） */
 	int				nLaunchNo;			/* 打ち出した回数（下位 8 ビットだけ通信で送る。乱数列の何番目かを決める） */
 	int				nBallNo;			/* 対戦で穴に落ちた球の数（0=最初の球。255 で頭打ち） */
+	int				nBallHits;			/* この球の間に部品へ当てた回数（AddHit のたびに +1。穴に落ちて 1 球が終わる時にボーナスにして 0 に戻す。ボールセーブで戻った球は続ける。版 8） */
+	int				nLastBonus;			/* 直近の球ごとのボーナス点（穴に落ちて 1 球が終わるたびに入る。ヒット 0 回なら 0。見せるのは呼ぶ側。版 8） */
 
 	/* 始める。pCfg が NULL なら既定の設定、pShape が NULL なら既定の盤の形。サーバーとクライアントは同じ設定・同じ形で始める（先読みが合うように） */
 	void Start(const PinballConfig *pCfg = NULL, const PinballShape *pShape = NULL)
@@ -854,6 +888,9 @@ struct PinballGame {
 		nLaunchNo ++;
 		/* ボールセーブ：対戦では最初の球だけ */
 		nSaveSteps = (bSaved || (bVs && (nBallNo > 0))) ? 0 : (Cfg.nSaveMs * PB_STEP_HZ / 1000);
+		if (!bSaved) {
+			nBallHits = 0;		/* 新しい球の打ち出し（ボールセーブで戻った同じ球は、当てた回数を続ける） */
+		}
 		nStall = 0;
 		nTrapSteps = 0;
 		nRamp = 0;
@@ -897,6 +934,7 @@ struct PinballGame {
 	int  CollideSeg(const PBSEG &S, int nExtraR);
 	int  CollideFlipper(const PinballTable &T, int bRight, int nPrevAng);
 	int  AddHit(int nScore, int nEvent, int nFlashBit);
+	int  BallEnd(void);
 	void LimitSpeed(void);
 };
 
@@ -946,9 +984,21 @@ inline int PinballGame::AddHit(int nScore, int nEvent, int nFlashBit)
 		nCombo = 1;
 	}
 	nComboSteps = Cfg.nComboMs * PB_STEP_HZ / 1000;
-	dwScore += (unsigned int)nScore;
+	dwScore += (unsigned int)PbComboScore (nScore, nCombo);		/* 素点にコンボの倍率を掛ける（版 8） */
+	nBallHits ++;
 	nFlash |= 1u << nFlashBit;
 	return nEvent;
+}
+
+/* 穴に落ちて 1 球が終わった（ボールセーブで戻らない時）：その球のヒット数から球ごとのボーナスを得点に足し、ヒット数を 0 に戻す。出来事のビット（ボーナスが 1 点以上なら PB_EV_BALLBONUS）を返す */
+inline int PinballGame::BallEnd(void)
+{
+	int nBonus = PbBallBonus (nBallHits);
+
+	nBallHits = 0;
+	nLastBonus = nBonus;
+	dwScore += (unsigned int)nBonus;
+	return (nBonus > 0) ? PB_EV_BALLBONUS : 0;
 }
 
 /* 線分（太さ nExtraR）との衝突。当たったら 1。ボールを面の外へ押し戻して反発する */
@@ -1008,7 +1058,9 @@ inline int PinballGame::CollideFlipper(const PinballTable &T, int bRight, int nP
 		nNx = (int)(dx * PB_NORM / (long long)d);
 		nNy = (int)(dy * PB_NORM / (long long)d);
 	}
-	/* 当たった所の面の速度＝前の段階の同じ割合の位置との差 */
+	/* 当たった所の面の速度＝前の段階の同じ割合の位置との差。版 8：上げる時は 1 ステップに PB_FLIP_UP 段階動くので、面の速さも版 7 の約 2 倍になる。
+	   球の速さの上限 Shape.nVMax があるので、勢いよく落ちてきた球を打ち返した最高到達点はほとんど変わらない（先端近くはもともと上限に近かった）。
+	   面の速さを弱める・動いた段階数で割って版 7 と同じ強さにそろえる方式も試したが、ランプの入口へ入れる打ち方の幅が狭くなったので採らなかった（docs/pinball.md の「フリッパーの反応」） */
 	PinballFlipperTip (T, bRight, nPrevAng, &ptx, &pty);
 	sx = (int)((long long)(tx - ptx) * t / 1024);
 	sy = (int)((long long)(ty - pty) * t / 1024);
@@ -1049,9 +1101,9 @@ inline int PinballGame::Step(void)
 	const unsigned int nAll = T.TargetAll ();		/* ボーナスに数えるターゲットのビット */
 
 	dwStep ++;
-	/* フリッパーは 1 ステップに 1 段階ずつ動く */
-	if (bHoldL) { if (nAngL < PB_FLIP_STEPS) nAngL ++; } else { if (nAngL > 0) nAngL --; }
-	if (bHoldR) { if (nAngR < PB_FLIP_STEPS) nAngR ++; } else { if (nAngR > 0) nAngR --; }
+	/* フリッパーは 1 ステップに、上げる時は PB_FLIP_UP 段階・下ろす時は PB_FLIP_DOWN 段階ずつ動く（版 8） */
+	if (bHoldL) { nAngL += PB_FLIP_UP; if (nAngL > PB_FLIP_STEPS) nAngL = PB_FLIP_STEPS; } else { nAngL -= PB_FLIP_DOWN; if (nAngL < 0) nAngL = 0; }
+	if (bHoldR) { nAngR += PB_FLIP_UP; if (nAngR > PB_FLIP_STEPS) nAngR = PB_FLIP_STEPS; } else { nAngR -= PB_FLIP_DOWN; if (nAngR < 0) nAngR = 0; }
 	if (nComboSteps > 0) {
 		nComboSteps --;
 		if (nComboSteps == 0) {
@@ -1256,6 +1308,7 @@ inline int PinballGame::Step(void)
 			nEv |= PB_EV_SAVE | PB_EV_NEXT;
 		} else if (bVs) {
 			/* 対戦：球は減らない。次の球が出る */
+			nEv |= BallEnd ();
 			bSaved = 0;
 			nCombo = 0;
 			nComboSteps = 0;
@@ -1263,6 +1316,7 @@ inline int PinballGame::Step(void)
 			SetReady ();
 			nEv |= PB_EV_NEXT;
 		} else {
+			nEv |= BallEnd ();
 			nBallsLeft --;
 			bSaved = 0;
 			nCombo = 0;

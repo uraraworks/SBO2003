@@ -25,11 +25,12 @@
 	var STATE_NAMES = ['phase', 'ballX', 'ballY', 'vx', 'vy', 'angL', 'angR', 'holdL', 'holdR',
 		'targetMask', 'flash', 'score', 'ballsLeft', 'ballNo', 'ballsTotal', 'drains', 'saves',
 		'combo', 'ramp', 'rampNo', 'step', 'events', 'chargePct', 'launches',
-		'tipLx', 'tipLy', 'tipRx', 'tipRy', 'saveSteps'];
+		'tipLx', 'tipLy', 'tipRx', 'tipRy', 'saveSteps',
+		'comboPct', 'ballHits', 'bonus', 'bonusNo'];		/* 版 8：コンボの倍率（100＝×1.0）・この球のヒット数・直近の球ごとのボーナス点・ボーナスが入った通し番号 */
 	/* ゲームの状態（PB_PHASE_*）と出来事のビット（PB_EV_*） */
 	var PHASE = { READY: 0, PLAY: 1, WAIT: 2, OVER: 3 };
 	var EV = { BUMPER: 0x001, TARGET: 0x002, BONUS: 0x004, DRAIN: 0x008, SAVE: 0x010, NEXT: 0x020, OVER: 0x040,
-		LAUNCH: 0x080, FLIPHIT: 0x100, WALL: 0x200, STALL: 0x400, RAMP: 0x800 };
+		LAUNCH: 0x080, FLIPHIT: 0x100, WALL: 0x200, STALL: 0x400, RAMP: 0x800, BALLBONUS: 0x1000 };
 	/* pbl_step の入力のビット */
 	var KEY = { LEFT: 1, RIGHT: 2, DOWN: 4 };
 

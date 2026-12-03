@@ -30,6 +30,8 @@
 	var lastState = null;
 	var dirty = true;
 	var litUntil = {};					/* 当たった印のビット → 光らせる期限（ミリ秒） */
+	var BONUS_MS = 1500;				/* 「BALL BONUS」を出す時間（クライアントと同じ約 1.5 秒） */
+	var bonusNo = 0, bonusUntil = 0, bonusVal = 0;		/* 球ごとのボーナス：見た通し番号・表示の期限・点 */
 	var keys = { left: false, right: false, down: false };
 	var padFlags = { left: false, right: false, down: false };
 	var prevDown = false, lastTs = 0, acc = 0;
@@ -354,6 +356,13 @@
 			}
 			ctx.fillStyle = '#fff';
 			ctx.beginPath(); ctx.arc(bx, by, br, 0, 2 * Math.PI); ctx.fill();
+			if (now < bonusUntil) {
+				/* 球が落ちた直後の球ごとのボーナス（クライアントの「BALL BONUS」と同じ文字を、盤の中央付近に約 1.5 秒） */
+				ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(20, 150, 120, 36);
+				ctx.textAlign = 'center';
+				ctx.fillStyle = '#ffeb78'; ctx.font = 'bold 12px sans-serif'; ctx.fillText('BALL BONUS', 80, 166);
+				ctx.fillStyle = '#fff'; ctx.font = 'bold 14px sans-serif'; ctx.fillText('' + bonusVal, 80, 181);
+			}
 			if (st.phase === Core.PHASE.OVER) {
 				ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(10, 190, 140, 56);
 				ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
@@ -777,6 +786,7 @@
 		api.start();
 		lastState = api.state();
 		litUntil = {};
+		bonusNo = lastState.bonusNo; bonusUntil = 0;
 		lastTs = 0; acc = 0; prevDown = false;
 		keys.left = keys.right = keys.down = false;
 		padFlags.left = padFlags.right = padFlags.down = false;
@@ -796,14 +806,14 @@
 	function updateStats(force) {
 		var st = lastState;
 		if (!st) return;
-		var key = [st.score >>> 0, st.ballNo, st.ballsTotal, st.drains, st.combo, st.phase].join(',');
+		var key = [st.score >>> 0, st.ballNo, st.ballsTotal, st.drains, st.combo, st.comboPct, st.phase].join(',');
 		if (key === lastStat && !force) return;
 		lastStat = key;
 		$('st-score').textContent = st.score >>> 0;
 		$('st-ball').textContent = st.ballNo;
 		$('st-balls').textContent = st.ballsTotal;
 		$('st-drains').textContent = st.drains;
-		$('st-combo').textContent = st.combo > 1 ? st.combo + ' コンボ' : '';
+		$('st-combo').textContent = st.combo > 1 ? st.combo + ' コンボ ×' + (st.comboPct / 100) : '';		/* 倍率は ×1.25・×1.5・…（コンボ 5 以上で ×2。common/Pinball.h の PbComboMulPct） */
 	}
 	function inputMask() {
 		return ((keys.left || padFlags.left) ? Core.KEY.LEFT : 0) | ((keys.right || padFlags.right) ? Core.KEY.RIGHT : 0) |
@@ -818,6 +828,7 @@
 			if (lastState && lastState.phase === Core.PHASE.OVER && prevDown && !down) {		/* 終了後は、打ち出しを離すともう一度 */
 				api.start();
 				litUntil = {};
+				bonusNo = 0; bonusUntil = 0;
 				acc = 0;
 			}
 			prevDown = down;
@@ -827,6 +838,10 @@
 			if (n > 30) n = 30;
 			for (var i = 0; i < n; i++) api.step(mask);
 			lastState = api.state();
+			if (lastState.bonusNo !== bonusNo) {		/* 球ごとのボーナスが入った（通し番号が変わった） */
+				if (lastState.bonusNo > bonusNo) { bonusVal = lastState.bonus; bonusUntil = ts + BONUS_MS; }
+				bonusNo = lastState.bonusNo;
+			}
 			var fl = lastState.flash >>> 0;
 			for (var b = 0; b < 32 && fl; b++) {
 				if ((fl >>> b) & 1) litUntil[b] = ts + 200;

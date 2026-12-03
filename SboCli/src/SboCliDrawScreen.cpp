@@ -1323,7 +1323,15 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 			}
 		}
 		if (St.byCombo >= 2) {
-			wsprintf (szTmp, "COMBO %d", (int)St.byCombo);
+			/* 「COMBO 3 ×1.5」：コンボの倍率も出す（倍率は common/Pinball.h の PbComboMulPct。×1.25・×1.5・×1.75・×2） */
+			int nPct = PbComboMulPct ((int)St.byCombo);
+			if ((nPct % 100) == 0) {
+				wsprintf (szTmp, "COMBO %d ×%d", (int)St.byCombo, nPct / 100);
+			} else if ((nPct % 10) == 0) {
+				wsprintf (szTmp, "COMBO %d ×%d.%d", (int)St.byCombo, nPct / 100, (nPct % 100) / 10);
+			} else {
+				wsprintf (szTmp, "COMBO %d ×%d.%02d", (int)St.byCombo, nPct / 100, nPct % 100);
+			}
 			PuzText (hDC, px + 8, ty + (St.byVs ? 116 : 80), szTmp, RGB (255, 150, 90), 16, FALSE);
 		}
 		if ((St.bySave > 0) && (St.byPhase == PB_PHASE_PLAY)) {
@@ -1396,6 +1404,11 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 	/* 打ち出し待ちの案内（本人の台：レーンで球が待っている間） */
 	if (!St.byIdle && St.byMine && (St.byPhase == PB_PHASE_READY) && !D.bOver && !D.bSelect) {
 		PuzText (hDC, sx + nW / 2, sy + nH - 56, (LPSTR)"↓を押して離すと発射", RGB (255, 255, 255), 14, TRUE);
+	}
+	/* 球ごとのボーナス：球が落ちた直後に約 1.5 秒（本人・観戦・対戦相手の盤で出る。盤の中央の少し上。GAME OVER の字と重ならない） */
+	if ((D.nBonus > 0) && (!St.byIdle || D.bOver) && !D.bSelect) {
+		wsprintf (szTmp, "BALL BONUS %d", D.nBonus);
+		PuzText (hDC, sx + nW / 2, sy + nH / 2 - 44, szTmp, RGB (255, 235, 120), 16, TRUE);
 	}
 	if (D.bOver) {
 		PuzText (hDC, sx + nW / 2, sy + nH / 2 - 8, (LPSTR)"GAME OVER", RGB (255, 120, 110), 16, TRUE);		/* 落ち物と同じ位置 */

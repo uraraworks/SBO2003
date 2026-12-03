@@ -2086,7 +2086,7 @@ void SendCmdPUZZLESE(DWORD pIDSend, BYTE bySe, DWORD dwNpc)
 /* 関数名：SendCmdPINBALLSE													 */
 /* 内容：コマンド送信(ピンボールの効果音。台の盤を見ている人に)				 */
 /* ========================================================================= */
-void SendCmdPINBALLSE(DWORD pIDSend, BYTE bySe, DWORD dwNpc)
+void SendCmdPINBALLSE(DWORD pIDSend, BYTE bySe, DWORD dwNpc, WORD wValue)
 {
 	CMDPARA_PINBALLSE Para;
 
@@ -2094,6 +2094,7 @@ void SendCmdPINBALLSE(DWORD pIDSend, BYTE bySe, DWORD dwNpc)
 	Para.byCmd = CMD_PINBALLSE;
 	Para.bySe = bySe;
 	Para.dwNpc = dwNpc;
+	Para.wValue = wValue;
 	svrSock.SendTo (pIDSend, (PBYTE)&Para, sizeof (Para), SENDTIMEOUT);
 }
 

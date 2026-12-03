@@ -34,7 +34,7 @@ extern void SendCmdDUNGEONMAPMAP		(DWORD);										/* コマンド送信(探索
 extern void SendCmdDGDEFSTATUS			(DWORD, PCMDPARA_DGDEFSTATUS);					/* コマンド送信(番外編の拠点防衛：拠点HP・波の状態。その人にだけ) */
 extern void SendCmdDGSTATUS				(DWORD, PCMDPARA_DGSTATUS);						/* コマンド送信(番外編ダンジョンの状況パネル。その人にだけ) */
 extern void SendCmdPUZZLESE				(DWORD, BYTE, DWORD);							/* コマンド送信(落ち物パズルの効果音) */
-extern void SendCmdPINBALLSE			(DWORD, BYTE, DWORD);							/* コマンド送信(ピンボールの効果音) */
+extern void SendCmdPINBALLSE			(DWORD, BYTE, DWORD, WORD = 0);							/* コマンド送信(ピンボールの効果音) */
 extern void SendCmdPINBALLSTATE		(DWORD, PBYTE, DWORD);							/* コマンド送信(ピンボールのボール・フリッパー・得点。先頭が CMDPARA_PINBALLSTATE) */
 extern void SendCmdJANSTATE				(DWORD, PBYTE, DWORD);							/* コマンド送信(SBOじゃんの卓の状態。受取人ごとに作ったもの。先頭が CMDPARA_JANSTATE) */
 extern void SendCmdMAZESTATE			(DWORD, PCMDPARA_MAZESTATE);						/* コマンド送信(迷路対戦の盤面・コマ・壁。座っている人と台の近くの人に) */

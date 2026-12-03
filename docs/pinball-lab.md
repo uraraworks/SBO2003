@@ -76,9 +76,9 @@
 | `pbl_state()`・`pbl_state_len()` | 状態の `int32` 配列（下表）。`flash`・`events` は読むと 0 に戻る |
 | `pbl_geom()`・`pbl_geom_len()` | 固定の形（壁の線・アーチ・フリッパーの軸・レーン・待ち位置・穴）。描画用 |
 | `pbl_const(i)` | 定数。0=盤の幅 160・1=高さ 448・2=`PB_FP`・3=球の半径・4=バンパーの半径・5=フリッパーの太さの半分・6=ターゲットの太さの半分・7〜12=位置の範囲（バンパー x の最小・最大、的の x の最小・最大、y の最小・最大）・13=バンパー上限 16・14=ターゲット上限 12・15=ランプの出る速さの上限・16=既定のバンパー数 9・17=既定のターゲット数 6・18=ステップ数/秒 120・19=打ち出しの溜め切りまで(ms)・…（全部は `pinball-lab-core.js` の `CONST_NAMES`）。32〜51=物理 10 項目の最小・最大（`gravity` から `vMax` の順） |
-| `pbl_physics_ver()` | 物理の版（`PB_PHYSICS_VER`。いま 7） |
+| `pbl_physics_ver()` | 物理の版（`PB_PHYSICS_VER`。いま 8） |
 
-`pbl_state` の並び（`pinball-lab-core.js` の `STATE_NAMES`）：`phase`（0=待ち 1=プレイ 3=終了）・`ballX`・`ballY`・`vx`・`vy`・`angL`・`angR`（フリッパーの段階 0〜12）・`holdL`・`holdR`・`targetMask`（倒れた印）・`flash`（当たった印。前回読んでから）・`score`・`ballsLeft`・`ballNo`（何球目）・`ballsTotal`・`drains`（落ちた回数。ボールセーブで戻った分も数える）・`saves`・`combo`・`ramp`・`rampNo`・`step`・`events`・`chargePct`（溜め 0〜100）・`launches`・`tipLx`・`tipLy`・`tipRx`・`tipRy`（フリッパーの先端）・`saveSteps`。
+`pbl_state` の並び（`pinball-lab-core.js` の `STATE_NAMES`）：`phase`（0=待ち 1=プレイ 3=終了）・`ballX`・`ballY`・`vx`・`vy`・`angL`・`angR`（フリッパーの段階 0〜12）・`holdL`・`holdR`・`targetMask`（倒れた印）・`flash`（当たった印。前回読んでから）・`score`・`ballsLeft`・`ballNo`（何球目）・`ballsTotal`・`drains`（落ちた回数。ボールセーブで戻った分も数える）・`saves`・`combo`・`ramp`・`rampNo`・`step`・`events`・`chargePct`（溜め 0〜100）・`launches`・`tipLx`・`tipLy`・`tipRx`・`tipRy`（フリッパーの先端）・`saveSteps`・`comboPct`（コンボの倍率。100＝×1.0）・`ballHits`（この球のヒット数）・`bonus`（直近の球ごとのボーナス点）・`bonusNo`（ボーナスが入った通し番号）。試し打ちの画面にも「COMBO n ×1.5」「BALL BONUS n」を出す。
 
 `PinballLabCore.load(bytes)`（Promise）が `{ C, setDefault, load, check, toJson, gap, flashBit, maskBit, start, step, state, geom, physicsVer, PHASE, EV, KEY }` を返す。`load`・`check` は `{ ok, text, warnings[] }`、`toJson` は `{ ok, text }`。
 

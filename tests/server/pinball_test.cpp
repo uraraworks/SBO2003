@@ -537,7 +537,7 @@ int main()
 
 		/* コンボ：続けて当てると増え、間があくと 0 に戻る */
 		g.AddHit (PB_SCORE_BUMPER, PB_EV_BUMPER, 1);
-		CHECK (g.nCombo == 2 && g.dwScore == 2 * PB_SCORE_BUMPER);
+		CHECK (g.nCombo == 2 && g.dwScore == PB_SCORE_BUMPER + 125);		/* 版 8：2 コンボ目は素点 100 が ×1.25＝125 */
 		g.nPhase = PB_PHASE_READY;			/* 動かない状態でステップだけ進める */
 		for (i = 0; i < PB_COMBO_MS * PB_STEP_HZ / 1000 + 2; i ++) g.Step ();
 		CHECK (g.nCombo == 0);
@@ -559,8 +559,8 @@ int main()
 			for (i = 0; i < 40 && !(nEv & PB_EV_TARGET); i ++) nEv |= g.Step ();
 			CHECK (nEv & PB_EV_TARGET);
 			if (t < PB_TARGETS - 1) {
-				CHECK (g.dwScore == dwBefore + PB_SCORE_TARGET);
-				CHECK (g.nTargetMask & (1u << t));
+				CHECK (g.dwScore == dwBefore + (unsigned int)PbComboScore (PB_SCORE_TARGET, g.nCombo));		/* 版 8：コンボの倍率つき（続けて当てるので 2〜3 コンボ目） */
+				CHECK (g.nCombo >= 1 && g.nTargetMask & (1u << t));
 				/* 倒れたターゲットは通り抜ける */
 				g.nX = (S.x1 + S.x2) / 2; g.nY = S.y1 + 16 * PB_FP; g.nVx = 0; g.nVy = -300;
 				nEv = 0;
@@ -569,7 +569,7 @@ int main()
 				CHECK (g.nY < S.y1 || g.nPhase != PB_PHASE_PLAY || g.nY > S.y1);
 			} else {
 				CHECK (nEv & PB_EV_BONUS);
-				CHECK (g.dwScore == dwBefore + PB_SCORE_TARGET + PB_SCORE_BONUS);
+				CHECK (g.dwScore == dwBefore + (unsigned int)PbComboScore (PB_SCORE_TARGET, g.nCombo) + PB_SCORE_BONUS);		/* ボーナス（固定）にはコンボの倍率を掛けない */
 				CHECK (g.nTargetMask == 0);
 			}
 		}
@@ -632,7 +632,7 @@ int main()
 		{
 			PinballGame g;
 			int nHold = 0, nVert = 0;
-			s_dwRnd = 351;		/* 物理の版が 7 になって（フリッパーを押している間は止まった球を数えない・フリッパーの面の摩擦）乱数列が変わったので、同じ「縦のはまり」（横が狭く縦に往復して、はまりの弾きが出る）が起きる種を探し直した（版 6 では 75。その前は 27・98・959・781。0〜2999 では 351・733・1041・1110・2017 で起きる） */
+			s_dwRnd = 1041;		/* 物理の版が 8 になって（フリッパーが速く動く）乱数列がまた変わったので、同じ「縦のはまり」が起きる種を探し直した（版 7 では 351。0〜2999 では 1041 だけ）。版 7 の注：物理の版が 7 になって（フリッパーを押している間は止まった球を数えない・フリッパーの面の摩擦）乱数列が変わったので、同じ「縦のはまり」（横が狭く縦に往復して、はまりの弾きが出る）が起きる種を探し直した（版 6 では 75。その前は 27・98・959・781。0〜2999 では 351・733・1041・1110・2017 で起きる） */
 			g.Start ();
 			for (i = 0; i < 120 * 120; i ++) {
 				if ((Rnd () % 90) == 0) g.SetFlipper (0, Rnd () & 1);
@@ -654,9 +654,10 @@ int main()
 			int nStallEv = 0, nFlipHitLate = 0, nMaxV = 0;
 
 			h.Start ();
+			h.SetFlipper (nSide, 1);
+			for (i = 0; i < PB_FLIP_STEPS; i ++) h.Step ();		/* 版 8：先にフリッパーを上げ切っておく（球を置いてから上げると、速く上がるフリッパーが球を叩いて遠くへ飛ばし、落ち着くまでの道筋が変わる） */
 			h.nPhase = PB_PHASE_PLAY; h.nSaveSteps = 1000000;
 			h.nX = PbX (nSide ? 109 : 49); h.nY = PbY (PB_PIVOT_Y - 12); h.nVx = h.nVy = 0;
-			h.SetFlipper (nSide, 1);
 			for (i = 0; i < 2000; i ++) {
 				int nEv = h.Step ();
 				if (nEv & PB_EV_STALL) nStallEv ++;
@@ -698,9 +699,10 @@ int main()
 			int nHit = 0;
 
 			h.Start ();
+			h.SetFlipper (nSide, 1);
+			for (i = 0; i < PB_FLIP_STEPS; i ++) h.Step ();		/* 先にフリッパーを上げ切っておく（上の版 8 の注を参照） */
 			h.nPhase = PB_PHASE_PLAY; h.nSaveSteps = 1000000;
 			h.nX = PbX (nSide ? 109 : 49); h.nY = PbY (PB_PIVOT_Y - 12); h.nVx = h.nVy = 0;
-			h.SetFlipper (nSide, 1);
 			for (i = 0; i < 400; i ++) h.Step ();		/* 付け根で落ち着く */
 			h.SetFlipper (nSide, 0);
 			for (i = 0; i < 70; i ++) h.Step ();		/* 離すと、下がるフリッパーの上を転がる */
@@ -869,7 +871,7 @@ int main()
 		g.Start (&Cfg);
 		g.AddHit (g.Cfg.nScoreBumper, PB_EV_BUMPER, 0);
 		g.AddHit (g.Cfg.nScoreBumper, PB_EV_BUMPER, 0);
-		CHECK (g.dwScore == 500 && g.nCombo == 2);
+		CHECK (g.dwScore == 250 + 312 && g.nCombo == 2);		/* 版 8：2 コンボ目は 250 ×1.25＝312（端数切り捨て） */
 		for (i = 0; i < 500 * PB_STEP_HZ / 1000 + 2; i ++) g.Step ();
 		g.AddHit (g.Cfg.nScoreBumper, PB_EV_BUMPER, 0);
 		CHECK (g.nCombo == 1);
@@ -1066,7 +1068,7 @@ int main()
 		/* フリッパーの強さ：上がっているフリッパーに当てた時の跳ね返りが、強さの倍率で変わる */
 		{
 			int nVy[3], k;
-			static const int s_anPow[3] = { 25, 100, 200 };
+			static const int s_anPow[3] = { 25, 50, 75 };		/* 版 8：フリッパーが速く動くので 100 ％以上は球の速さの上限に当たる。上限より下の 25・50・75 ％で比べる */
 			for (k = 0; k < 3; k ++) {
 				int nTx, nTy;
 				Sh = Def; Sh.nFlipPower = s_anPow[k];
@@ -1518,7 +1520,7 @@ int main()
 			int nScoreRamp = PB_SCORE_TARGET * PB_RAMP_SCORE_NUM / PB_RAMP_SCORE_DEN;
 
 			D.SetDefault ();
-			CHECK (PB_RAMPS == 2 && PB_SHAPE_RAMPS == 2 && PB_RAMP_STEPS == 40 && PB_PHYSICS_VER == 7 && (PB_EV_RAMP & (PB_EV_STALL | PB_EV_WALL | PB_EV_FLIPHIT | PB_EV_LAUNCH)) == 0);
+			CHECK (PB_RAMPS == 2 && PB_SHAPE_RAMPS == 2 && PB_RAMP_STEPS == 40 && PB_PHYSICS_VER == 8 && (PB_EV_RAMP & (PB_EV_STALL | PB_EV_WALL | PB_EV_FLIPHIT | PB_EV_LAUNCH)) == 0);
 			CHECK (nScoreRamp == 500);
 			/* 既定：入口は壁ぎわの横線（左右は 147-x の鏡。右端はレーンの仕切りの手前）、出口は盤の中ほどで、ほぼ真上へ出る。範囲に丸めても変わらない */
 			CHECK (D.aRampX1[0] == 8 && D.aRampX2[0] == 53 && D.aRampX1[1] == 94 && D.aRampX2[1] == 139 && D.aRampY[0] == 330 && D.aRampY[1] == 330);
@@ -1655,7 +1657,7 @@ int main()
 				}
 				CHECK ((nFirst & PB_EV_TARGET) && !(nFirst & PB_EV_BUMPER));
 				CHECK (g.nFlash == (1u << (PB_BUMPERS + PB_TARGETS + k)) && g.nTargetMask == (1u << (PB_TARGETS + k)));
-				CHECK (g.dwScore == (unsigned int)(nScoreRamp + PB_SCORE_TARGET * PB_AIM_SCORE_MUL) && g.dwScore == 1100);
+				CHECK (g.dwScore == (unsigned int)(nScoreRamp + PbComboScore (PB_SCORE_TARGET * PB_AIM_SCORE_MUL, 2)) && g.dwScore == 1250);		/* 版 8：狙い的は 2 コンボ目なので 600 ×1.25＝750 */
 				CHECK (nAt >= 5 && nAt < 40);
 				CHECK (g.nCombo == 2);												/* 入口と的で連続ヒット */
 			}
@@ -2197,7 +2199,7 @@ int main()
 		CHECK (D0.nBumpers == PB_BUMPERS && D0.nTargets == PB_TARGETS && PinballShapeIsDefault (D0));
 		CHECK (PB_BUMPERS_MAX >= PB_BUMPERS && PB_TARGETS_MAX >= PB_TARGETS && PB_SHAPE_BUMPERS_MAX == 16 && PB_SHAPE_TARGETS_MAX == 12);
 		CHECK (PB_FLASH_BITS_ALL <= 32 && PB_SEG_MAX >= 8 + PB_TARGETS_MAX + PB_AIMS);
-		CHECK (PB_PHYSICS_VER == 7);		/* 個数が既定なら物理は個数の変更では変わらない（版 7 はフリッパーの付け根の変更で上げた） */
+		CHECK (PB_PHYSICS_VER == 8);		/* 個数が既定なら物理は個数の変更では変わらない（版 7 はフリッパーの付け根の変更・版 8 はフリッパーの速さ・コンボの倍率・球ごとのボーナスで上げた） */
 
 		/* 個数が既定（9/6）の盤は今までと同じ：足して消すと元の形に戻る・印の番号は既定の個数までは今までと同じ */
 		{
@@ -2674,6 +2676,261 @@ int main()
 			CHECK (memcmp (&A.awBumperX, &B.awBumperX, sizeof (A.awBumperX)) == 0 && B.byBumperCount == 5 && B.byTargetCount == 4 && B.dwPartsOff == (3u << 15));
 		}
 		printf ("盤 JSON：書き出し・読み込み・エラーのテストを実行\n");
+	}
+
+	/* ===== 版 8：フリッパーの反応（上げる 6 ステップ・下ろす 12 ステップ）・コンボの倍率・球ごとのボーナス ===== */
+	{
+		/* フリッパーの動く速さ：上げると PB_FLIP_STEPS/PB_FLIP_UP ステップ（約 50 ms）で上がり切り、下ろすと PB_FLIP_STEPS/PB_FLIP_DOWN ステップ（約 0.1 秒）で休み位置へ。行き過ぎない */
+		CHECK (PB_PHYSICS_VER == 8 && PB_FLIP_UP == 2 && PB_FLIP_DOWN == 1 && PB_FLIP_STEPS == 12);
+		for (int nSide = 0; nSide < 2; nSide ++) {
+			PinballGame g;
+			int nUp = 0, nDown = 0, nMax = 0;
+
+			g.Start ();
+			g.SetFlipper (nSide, 1);
+			while ((nSide ? g.nAngR : g.nAngL) < PB_FLIP_STEPS && nUp < 100) { g.Step (); nUp ++; if ((nSide ? g.nAngR : g.nAngL) > nMax) nMax = nSide ? g.nAngR : g.nAngL; }
+			CHECK (nUp == PB_FLIP_STEPS / PB_FLIP_UP && nUp * 1000 / PB_STEP_HZ <= 50);		/* 6 ステップ＝50 ms */
+			g.Step (); g.Step ();
+			CHECK ((nSide ? g.nAngR : g.nAngL) == PB_FLIP_STEPS);							/* 上がり切ったまま・行き過ぎない */
+			g.SetFlipper (nSide, 0);
+			while ((nSide ? g.nAngR : g.nAngL) > 0 && nDown < 100) { g.Step (); nDown ++; }
+			CHECK (nDown == PB_FLIP_STEPS / PB_FLIP_DOWN);									/* 12 ステップ＝100 ms */
+			g.Step ();
+			CHECK ((nSide ? g.nAngR : g.nAngL) == 0);										/* 休み位置より下へ行かない */
+			/* 途中で向きを変えられる：3 ステップ上げた（6 段階）あと離すと、そこから 1 段階ずつ下がる */
+			g.SetFlipper (nSide, 1); g.Step (); g.Step (); g.Step ();
+			CHECK ((nSide ? g.nAngR : g.nAngL) == 6);
+			g.SetFlipper (nSide, 0); g.Step ();
+			CHECK ((nSide ? g.nAngR : g.nAngL) == 5);
+		}
+		/* 押した最初のステップで、もう動き始めている（入力から 1 ステップ＝1/120 秒で角度が変わる。Update 内の取りこぼしも無い） */
+		{
+			PinballGame g;
+			g.Start ();
+			g.SetFlipper (0, 1);
+			g.Update (9);			/* 9 ms ＝ 1 ステップ（1000/120＝8.33 ms）と端数 */
+			CHECK (g.nAngL == PB_FLIP_UP && g.nAngR == 0);
+		}
+		/* 打ち返しの最高到達点は版 7 とほぼ同じ（版 7 のヘッダーで同じ走査をして記録した値：平均 67.8 ドット・中央値 68。±15 ％以内）。
+		   走査：打ち出しの強さ 0〜1000 ms（20 刻み）で打ち出し、下がってきた球（フリッパーの 60〜70 ドット上）を、フリッパーの 8・12・16・20・26・32 ドット上に来た時に押して打ち返し、
+		   最初に何かに当たるまでの最高の高さ（フリッパーの軸からのドット）を測る。押すまでは版 7 と同じ道筋なので、同じ条件の比べになる */
+		{
+			static const int s_anD[6] = { 8, 12, 16, 20, 26, 32 };
+			long long nSum = 0;
+			int nCases = 0, nHit = 0, nPw, k;
+			int nMaxH = 0;
+
+			for (nPw = 0; nPw <= 1000; nPw += 20) {
+				PinballGame g;
+				g.Start (); g.Launch (nPw);
+				for (i = 0; i < 30000; i ++) {
+					int nEv = g.Step ();
+					g.nFlash = 0;
+					if (nEv & PB_EV_DRAIN) break;
+					if (g.nPhase == PB_PHASE_READY) { g.Launch (nPw); continue; }
+					if (g.nVy > 0 && g.nX < g.Tbl.nLaneL && g.nY > PbY (PB_PIVOT_Y - 70) && g.nY < PbY (PB_PIVOT_Y - 60)) {
+						for (k = 0; k < 6; k ++) {
+							PinballGame h = g;
+							int nSide = (h.nX > (h.Tbl.nPivotLx + h.Tbl.nPivotRx) / 2) ? 1 : 0, bPressed = 0, bGot = 0, nApex = h.nY, j;
+							nCases ++;
+							for (j = 0; j < 500; j ++) {
+								int e;
+								if (!bPressed && h.nY >= h.Tbl.nPivotY - s_anD[k] * PB_FP) { h.SetFlipper (nSide, 1); bPressed = 1; }
+								e = h.Step ();
+								if (e & PB_EV_FLIPHIT) bGot = 1;
+								if (bGot) {
+									if (h.nY < nApex) nApex = h.nY;
+									if (h.nFlash || (e & (PB_EV_WALL | PB_EV_DRAIN))) break;
+									if (h.nVy > 0 && h.nY > nApex + 30 * PB_FP) break;
+								}
+								if (e & PB_EV_DRAIN) break;
+							}
+							if (bGot) { int nH = (PB_PIVOT_Y * PB_FP - nApex) / PB_FP; nHit ++; nSum += nH; if (nH > nMaxH) nMaxH = nH; }
+						}
+						break;
+					}
+				}
+			}
+			printf ("打ち返しの最高到達点（版 7 の記録：84 通り・平均 67.8 ドット）：%d 通り・打ち返せた %d・平均 %lld ドット・最高 %d ドット\n", nCases, nHit, nHit ? nSum / nHit : 0LL, nMaxH);
+			CHECK (nCases == 84 && nHit == 84);
+			CHECK (nHit > 0 && nSum * 10 / nHit >= 678 * 85 / 100 && nSum * 10 / nHit <= 678 * 115 / 100);		/* 平均が版 7 の 67.8 ドットの 85〜115 ％（平均を 1/10 ドット単位で比べる） */
+		}
+		/* 球に当てた時の打ち返しの速さが暴れない：速さの上限（nVMax）を超えず、最高でも上限どまり */
+		{
+			PinballGame g;
+			int nMaxV = 0, nSide, r;
+
+			for (nSide = 0; nSide < 2; nSide ++) {
+				for (r = 60; r < 144; r += 3) {
+					ShotRes a = ScanShot (NULL, nSide, r);
+					if (a.nSpeed > nMaxV) nMaxV = a.nSpeed;
+				}
+			}
+			(void)g;
+			CHECK (nMaxV <= PB_VMAX);
+		}
+
+		/* コンボの倍率：n=1 → ×1.0、+0.25 ずつ、n>=5 で ×2.0（整数・端数は素点に対して切り捨て） */
+		CHECK (PbComboScore (300, 1) == 300 && PbComboScore (300, 2) == 375 && PbComboScore (300, 3) == 450 && PbComboScore (300, 4) == 525 && PbComboScore (300, 5) == 600 && PbComboScore (300, 6) == 600 && PbComboScore (300, 99) == 600);
+		CHECK (PbComboScore (100, 0) == 100 && PbComboScore (250, 2) == 312 && PbComboScore (250, 4) == 437 && PbComboScore (0, 5) == 0 && PbComboScore (1, 5) == 2 && PbComboScore (3, 2) == 3);
+		CHECK (PbComboMulPct (1) == 100 && PbComboMulPct (2) == 125 && PbComboMulPct (3) == 150 && PbComboMulPct (4) == 175 && PbComboMulPct (5) == 200 && PbComboMulPct (50) == 200);
+		{
+			PinballGame g;
+			unsigned int dwPrev;
+			static const unsigned int s_adwWant[7] = { 100, 125, 150, 175, 200, 200, 200 };
+			/* 続けて当てると素点 100 が 100・125・150・175・200・200… */
+			g.Start ();
+			for (i = 0; i < 7; i ++) {
+				dwPrev = g.dwScore;
+				g.AddHit (PB_SCORE_BUMPER, PB_EV_BUMPER, 0);
+				CHECK (g.nCombo == i + 1 && g.dwScore - dwPrev == s_adwWant[i]);
+			}
+			/* 2 秒（Cfg.nComboMs）あくとコンボが切れて ×1.0 に戻る */
+			for (i = 0; i < PB_COMBO_MS * PB_STEP_HZ / 1000 + 2; i ++) g.Step ();
+			dwPrev = g.dwScore;
+			g.AddHit (PB_SCORE_BUMPER, PB_EV_BUMPER, 0);
+			CHECK (g.nCombo == 1 && g.dwScore - dwPrev == 100);
+			/* コンボの時間を 0 にした台は、いつも ×1.0 */
+			{
+				PinballConfig C0;
+				C0.SetDefault (); C0.nComboMs = 0;
+				g.Start (&C0);
+				for (i = 0; i < 4; i ++) g.AddHit (PB_SCORE_BUMPER, PB_EV_BUMPER, 0);
+				CHECK (g.dwScore == 400);
+			}
+			/* ターゲット全部のボーナスなど固定の得点にはコンボの倍率を掛けない：5 コンボ中に全部倒しても、ボーナスは Cfg.nScoreBonus のまま */
+			{
+				PinballGame b;
+				const PinballTable &T = PinballGetTable ();
+				unsigned int dwBase;
+
+				b.Start (); b.nPhase = PB_PHASE_PLAY; b.nSaveSteps = 100000;
+				for (i = 0; i < 4; i ++) b.AddHit (PB_SCORE_BUMPER, PB_EV_BUMPER, 0);		/* 4 コンボ */
+				b.nTargetMask = PB_TARGET_ALL & ~1u;			/* ターゲット 0 だけ残す */
+				{
+					const PBSEG *pS = NULL;
+					for (int j = 0; j < T.nSeg; j ++) { if (T.aSeg[j].nTarget == 0) pS = &T.aSeg[j]; }
+					CHECK (pS != NULL);
+					b.nX = (pS->x1 + pS->x2) / 2; b.nY = pS->y1 + 16 * PB_FP; b.nVx = 0; b.nVy = -300;
+				}
+				dwBase = b.dwScore;
+				for (i = 0; i < 60 && !(b.nTargetMask == 0); i ++) b.Step ();
+				CHECK (b.nTargetMask == 0 && b.nCombo == 5);
+				CHECK (b.dwScore - dwBase == (unsigned int)(PB_SCORE_TARGET * 2 + PB_SCORE_BONUS));		/* ターゲット 300 は ×2.0＝600・ボーナス 1000 は固定 */
+			}
+			/* ランプ・狙い的も素点にコンボの倍率が掛かる（ランプ 500・狙い的 600 の素点） */
+			{
+				PinballGame b;
+				b.Start ();
+				b.AddHit (PB_SCORE_BUMPER, PB_EV_BUMPER, 0);
+				dwPrev = b.dwScore;
+				b.AddHit (PB_SCORE_TARGET * PB_RAMP_SCORE_NUM / PB_RAMP_SCORE_DEN, PB_EV_RAMP, 0);
+				CHECK (b.dwScore - dwPrev == 625);			/* 500 ×1.25 */
+				dwPrev = b.dwScore;
+				b.AddHit (PB_SCORE_TARGET * PB_AIM_SCORE_MUL, PB_EV_TARGET, 0);
+				CHECK (b.dwScore - dwPrev == 900);			/* 600 ×1.5 */
+			}
+		}
+
+		/* 球ごとのボーナス：球が穴に落ちて 1 球が終わる時、その球の間のヒット数 × PB_BALL_BONUS_PER（上限 PB_BALL_BONUS_MAX）。ヒット 0 なら 0・出来事も出ない */
+		CHECK (PB_BALL_BONUS_PER == 10 && PB_BALL_BONUS_MAX == 500 && PbBallBonus (0) == 0 && PbBallBonus (12) == 120 && PbBallBonus (50) == 500 && PbBallBonus (51) == 500 && PbBallBonus (100000) == 500 && PbBallBonus (-3) == 0);
+		CHECK ((PB_EV_BALLBONUS & (PB_EV_BUMPER | PB_EV_TARGET | PB_EV_BONUS | PB_EV_DRAIN | PB_EV_SAVE | PB_EV_NEXT | PB_EV_OVER | PB_EV_LAUNCH | PB_EV_FLIPHIT | PB_EV_WALL | PB_EV_STALL | PB_EV_RAMP)) == 0);
+		{
+			PinballConfig C;
+			C.SetDefault (); C.nSaveMs = 0; C.nBalls = 3; C.nComboMs = 0;		/* ボールセーブなし・コンボの倍率なし（点を数えやすく） */
+			for (int nVs = 0; nVs < 2; nVs ++) {
+				PinballGame g;
+				int nEv;
+				/* ヒット 12 回 → 120 点 */
+				if (nVs) g.StartVs (&C, 7); else g.Start (&C);
+				CHECK (g.Launch (0));
+				for (i = 0; i < 12; i ++) g.AddHit (0, PB_EV_BUMPER, 0);		/* 素点 0 のヒット（ヒット数だけ数える） */
+				CHECK (g.nBallHits == 12 && g.dwScore == 0);
+				g.nY = g.Tbl.nDrainY; g.nVx = g.nVy = 0; g.nX = PbX (80);
+				nEv = g.Step ();
+				CHECK ((nEv & PB_EV_DRAIN) && (nEv & PB_EV_BALLBONUS) && g.nLastBonus == 120 && g.dwScore == 120 && g.nBallHits == 0);
+				CHECK (g.nPhase == PB_PHASE_READY);
+				/* 次の球：ヒット 0 のまま落ちるとボーナス 0・出来事なし・nLastBonus は 0 に戻る */
+				CHECK (g.Launch (0) && g.nBallHits == 0);
+				g.nY = g.Tbl.nDrainY; g.nVx = g.nVy = 0; g.nX = PbX (80);
+				nEv = g.Step ();
+				CHECK ((nEv & PB_EV_DRAIN) && !(nEv & PB_EV_BALLBONUS) && g.nLastBonus == 0 && g.dwScore == 120);
+				/* 上限：60 ヒット → 500 */
+				CHECK (g.Launch (0));
+				for (i = 0; i < 60; i ++) g.AddHit (0, PB_EV_BUMPER, 0);
+				g.nY = g.Tbl.nDrainY; g.nVx = g.nVy = 0; g.nX = PbX (80);
+				nEv = g.Step ();
+				CHECK ((nEv & PB_EV_BALLBONUS) && g.nLastBonus == 500 && g.dwScore == 620);
+				if (!nVs) {
+					CHECK ((nEv & PB_EV_OVER) && g.nPhase == PB_PHASE_OVER);			/* 3 球目の落下（最後の球）にもボーナスが入って終わる */
+				} else {
+					CHECK (!(nEv & PB_EV_OVER) && g.nPhase == PB_PHASE_READY);			/* 対戦は球が減らず次の球 */
+				}
+			}
+		}
+		/* ボールセーブで助かった落下には出ない・ヒット数は同じ球として続く（保存せずに落ちた時にまとめて加点）。先読み（bPredict）は加点しない（サーバーの返事を待つ） */
+		{
+			PinballConfig C;
+			PinballGame g;
+			int nEv;
+
+			C.SetDefault (); C.nSaveMs = 8000; C.nComboMs = 0;
+			g.Start (&C);
+			CHECK (g.Launch (0));
+			for (i = 0; i < 5; i ++) g.AddHit (0, PB_EV_BUMPER, 0);
+			g.nY = g.Tbl.nDrainY; g.nVx = g.nVy = 0; g.nX = PbX (80);
+			nEv = g.Step ();
+			CHECK ((nEv & PB_EV_SAVE) && !(nEv & PB_EV_BALLBONUS) && g.dwScore == 0 && g.nLastBonus == 0 && g.nBallHits == 5);
+			CHECK (g.Launch (0) && g.nBallHits == 5);					/* 同じ球の打ち直し：ヒット数を続ける */
+			g.nSaveSteps = 0;
+			for (i = 0; i < 3; i ++) g.AddHit (0, PB_EV_BUMPER, 0);
+			g.nY = g.Tbl.nDrainY; g.nVx = g.nVy = 0; g.nX = PbX (80);
+			nEv = g.Step ();
+			CHECK ((nEv & PB_EV_BALLBONUS) && g.nLastBonus == 80 && g.dwScore == 80 && g.nBallHits == 0);
+			/* 先読み */
+			g.Start (&C); g.bPredict = 1;
+			g.Launch (0); g.nSaveSteps = 0;
+			for (i = 0; i < 4; i ++) g.AddHit (0, PB_EV_BUMPER, 0);
+			g.nY = g.Tbl.nDrainY; g.nVx = g.nVy = 0; g.nX = PbX (80);
+			nEv = g.Step ();
+			CHECK ((nEv & PB_EV_DRAIN) && !(nEv & PB_EV_BALLBONUS) && g.nPhase == PB_PHASE_WAIT && g.dwScore == 0);
+		}
+		/* ターゲット全部のボーナス（1000 点で復活）は今まで通り（球ごとのボーナスとは別） */
+		CHECK (PB_SCORE_BONUS == 1000);
+		/* ヒット数は実際の遊びでも数える：バンパーに 1 回当てて落ちると 10 点 */
+		{
+			const PinballTable &T = PinballGetTable ();
+			PinballConfig C;
+			PinballGame g;
+			int nEv = 0;
+
+			C.SetDefault (); C.nSaveMs = 0;
+			g.Start (&C);
+			g.nPhase = PB_PHASE_PLAY;
+			g.nX = T.aBumper[0].x + 2 * PB_FP; g.nY = T.aBumper[0].y - 22 * PB_FP; g.nVx = 0; g.nVy = 200;
+			for (i = 0; i < 40 && !(nEv & PB_EV_BUMPER); i ++) nEv |= g.Step ();
+			CHECK ((nEv & PB_EV_BUMPER) && g.nBallHits == 1 && g.dwScore == PB_SCORE_BUMPER);
+		}
+		/* 決定性：サーバー相当（a）と、状態から作り直した先読み相当（b。ヒット数・直近のボーナスは通信しない）は、先読みの間は得点以外が同じで、落ちた時の加点は a だけ。
+		   盤工房・クライアント・サーバーが同じ PinballGame を回すので、同じ入力なら nBallHits・nLastBonus・得点が毎ステップ同じ */
+		{
+			PinballGame a, b;
+			int bOk = 1, nBonusEv = 0;
+
+			s_dwRnd = 4242;
+			a.Start (); b.Start ();
+			for (i = 0; i < 120 * 600 && bOk; i ++) {
+				int nEvA, nEvB;
+				if ((Rnd () % 70) == 0) { int bR = Rnd () & 1, bOn = Rnd () & 1; a.SetFlipper (bR, bOn); b.SetFlipper (bR, bOn); }
+				if (a.nPhase == PB_PHASE_READY && (Rnd () % 30) == 0) { int nMs = (int)(Rnd () % 1000); a.Launch (nMs); b.Launch (nMs); }
+				nEvA = a.Step (); nEvB = b.Step ();
+				if (nEvA & PB_EV_BALLBONUS) nBonusEv ++;
+				if (nEvA != nEvB || a.nBallHits != b.nBallHits || a.nLastBonus != b.nLastBonus || a.dwScore != b.dwScore) bOk = 0;
+				if (a.nPhase == PB_PHASE_OVER) { a.Start (); b.Start (); }
+			}
+			CHECK (bOk);
+			CHECK (nBonusEv >= 3);
+		}
 	}
 
 	printf (g_nNg ? "NG %d 件\n" : "一致\n", g_nNg);

@@ -94,7 +94,7 @@ int main(int argc, char **argv)
 		PinballGame g;
 		std::vector<int> aIn;
 		FILE *fp;
-		int n, nPrevDown = 0, nCharge = 0, nDrains = 0, nSaves = 0, nEvAcc = 0, i;
+		int n, nPrevDown = 0, nCharge = 0, nDrains = 0, nSaves = 0, nEvAcc = 0, nBonusNo = 0, i;
 		unsigned int dwFlashAcc = 0;
 
 		if (strcmp (argv[2], "-") != 0) {
@@ -132,9 +132,11 @@ int main(int argc, char **argv)
 			nEvAcc |= nEv;
 			if (nEv & PB_EV_DRAIN) nDrains ++;
 			if (nEv & PB_EV_SAVE) nSaves ++;
+			if (nEv & PB_EV_BALLBONUS) nBonusNo ++;
 			if ((i % 10) == 9 || i == (int)aIn.size () - 1) {
-				printf ("%d phase=%d x=%d y=%d vx=%d vy=%d angL=%d angR=%d mask=%u flash=%u ev=%d score=%u left=%d combo=%d ramp=%d drains=%d saves=%d\n",
-					(int)g.dwStep, g.nPhase, g.nX, g.nY, g.nVx, g.nVy, g.nAngL, g.nAngR, g.nTargetMask, dwFlashAcc, nEvAcc, g.dwScore, g.nBallsLeft, g.nCombo, g.nRamp, nDrains, nSaves);
+				printf ("%d phase=%d x=%d y=%d vx=%d vy=%d angL=%d angR=%d mask=%u flash=%u ev=%d score=%u left=%d combo=%d ramp=%d drains=%d saves=%d comboPct=%d hits=%d bonus=%d bonusNo=%d\n",
+					(int)g.dwStep, g.nPhase, g.nX, g.nY, g.nVx, g.nVy, g.nAngL, g.nAngR, g.nTargetMask, dwFlashAcc, nEvAcc, g.dwScore, g.nBallsLeft, g.nCombo, g.nRamp, nDrains, nSaves,
+					PbComboMulPct (g.nCombo), g.nBallHits, g.nLastBonus, nBonusNo);
 				dwFlashAcc = 0; nEvAcc = 0;
 			}
 		}

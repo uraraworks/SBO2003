@@ -39,6 +39,7 @@ static int				s_nEvAcc = 0;			/* 起きた出来事の OR（読んだら 0 に�
 static int				s_nDrains = 0;			/* 穴に落ちた回数（ボールセーブで戻った分も数える） */
 static int				s_nSaves = 0;			/* ボールセーブで同じ球に戻った回数 */
 static int				s_nLaunches = 0;		/* 打ち出した回数 */
+static int				s_nBonusNo = 0;			/* 球ごとのボーナスが入った回数（通し番号。画面が「新しく入った」を見分ける。版 8） */
 
 /* 状態の配列（pbl_state）。添字の意味は docs/pinball-lab.md。 */
 enum {
@@ -46,6 +47,7 @@ enum {
 	PBL_S_TARGET_MASK, PBL_S_FLASH, PBL_S_SCORE, PBL_S_BALLS_LEFT, PBL_S_BALL_NO, PBL_S_BALLS_TOTAL, PBL_S_DRAINS, PBL_S_SAVES,
 	PBL_S_COMBO, PBL_S_RAMP, PBL_S_RAMP_NO, PBL_S_STEP, PBL_S_EVENTS, PBL_S_CHARGE_PCT, PBL_S_LAUNCHES,
 	PBL_S_TIP_LX, PBL_S_TIP_LY, PBL_S_TIP_RX, PBL_S_TIP_RY, PBL_S_SAVE_STEPS,
+	PBL_S_COMBO_PCT, PBL_S_BALL_HITS, PBL_S_BONUS, PBL_S_BONUS_NO,		/* 版 8：コンボの倍率（100＝×1.0）・この球のヒット数・直近の球ごとのボーナス点・ボーナスが入った通し番号 */
 	PBL_S_COUNT
 };
 static int				s_aState[PBL_S_COUNT];
@@ -232,7 +234,7 @@ void pbl_start(void)
 	S.NormalizeUnused ();
 	s_Game.Start (NULL, &S);
 	s_nPrevDown = 0; s_nChargeSteps = 0; s_dwFlashAcc = 0; s_nEvAcc = 0;
-	s_nDrains = 0; s_nSaves = 0; s_nLaunches = 0;
+	s_nDrains = 0; s_nSaves = 0; s_nLaunches = 0; s_nBonusNo = 0;
 }
 
 /* 1 ステップ（1/120 秒）進める。入力のビット：1=左フリッパー 2=右フリッパー 4=↓（打ち出し。押している間溜めて、離すと打ち出す）。
@@ -261,6 +263,7 @@ int pbl_step(int nInput)
 	s_nEvAcc |= nEv;
 	if (nEv & PB_EV_DRAIN) s_nDrains ++;
 	if (nEv & PB_EV_SAVE) s_nSaves ++;
+	if (nEv & PB_EV_BALLBONUS) s_nBonusNo ++;
 	return nEv;
 }
 
@@ -300,6 +303,10 @@ const int *pbl_state(void)
 	s_aState[PBL_S_TIP_LX] = nLx; s_aState[PBL_S_TIP_LY] = nLy;
 	s_aState[PBL_S_TIP_RX] = nRx; s_aState[PBL_S_TIP_RY] = nRy;
 	s_aState[PBL_S_SAVE_STEPS] = g.nSaveSteps;
+	s_aState[PBL_S_COMBO_PCT] = PbComboMulPct (g.nCombo);
+	s_aState[PBL_S_BALL_HITS] = g.nBallHits;
+	s_aState[PBL_S_BONUS] = g.nLastBonus;
+	s_aState[PBL_S_BONUS_NO] = s_nBonusNo;
 	s_dwFlashAcc = 0;
 	s_nEvAcc = 0;
 	return s_aState;
