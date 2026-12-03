@@ -3607,6 +3607,10 @@ void RecvDataHoldClear(void)
 }
 
 
+static BOOL	MapPendHold		(void);					/* マップの差し替えを溜める時か */
+static void	MapPendAdd		(PBYTE, DWORD);			/* 溜める（pData の持ち主が移る） */
+static void	MapPendClear	(void);					/* 溜めたものを捨てる */
+
 /* ========================================================================= */
 /* 関数名：RecvDataProc														 */
 /* 内容：データ受信処理														 */
@@ -3614,6 +3618,12 @@ void RecvDataHoldClear(void)
 /* ========================================================================= */
 void RecvDataProc(PBYTE pData, DWORD dwDataSize)
 {
+	/* 台詞の窓が開いている間に来た印によるマップの差し替え（レイヤー・マス）は溜めて、窓を閉じてから反映する */
+	if (((*pData == CMD_MAPLAYER) || (*pData == CMD_MAPSWAP)) && !s_bRecvHold && MapPendHold ()) {
+		MapPendAdd (pData, dwDataSize);
+		return;
+	}
+
 	/* フェードアウトが終わるまでは処理せずに取っておく */
 	if (s_bRecvHold) {
 		s_aRecvHoldData.Add (pData);
@@ -4959,6 +4969,7 @@ void RecvDataProcMAPINFO(PBYTE pData, DWORD dwDataSize)
 		SAFE_DELETE_ARRAY (g_pMapInfo->pbyFlg);
 		SAFE_DELETE_ARRAY (g_pMapInfo->pdwMapChar);
 	}
+	MapPendClear ();		/* 台詞の窓の間に溜めた差し替えは前のマップの分なので捨てる */
 	MapSwapReset ();		/* 印で変わるマスの差し替え（マップ情報を作り直すので、置き換えた記録は捨てる） */
 	MapLayerReset ();		/* レイヤーの差し替えも同じ */
 
@@ -6698,10 +6709,79 @@ static BOOL SysMsgPendNeed(void)
 	return FALSE;
 }
 
+/* メッセージ窓が開いている間に来た CMD_MAPLAYER・CMD_MAPSWAP は、ここへ溜めて、窓を閉じてから届いた順に反映する。
+   （台詞の最後のページを読む前にマップの見た目が変わらないように。窓の間は歩けないので反映が遅れても支障はない） */
+static std::vector<std::pair<PBYTE, DWORD> > s_vMapPend;
+
+/* 溜める時か（すでに溜めてあれば順番を守るため続けて溜める。ダンジョン受付の常駐の窓は数えない） */
+static BOOL MapPendHold(void)
+{
+	if (g_byGameState < GAMESTATE_MOVE) {
+		return FALSE;
+	}
+	if (!s_vMapPend.empty ()) {
+		return TRUE;
+	}
+	if ((g_nProcShopID >= 0) || (g_nProcMakerID >= 0)) {
+		return FALSE;
+	}
+	for (int i = 0; i < g_WndInfo.GetSize (); i ++) {
+		if ((g_WndInfo[i]->nType == WNDTYPE_MSG) && !g_WndInfo[i]->bDungeonReception) {
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+static void MapPendAdd(PBYTE pData, DWORD dwDataSize)
+{
+	s_vMapPend.push_back (std::make_pair (pData, dwDataSize));
+}
+
+static void MapPendClear(void)
+{
+	for (size_t i = 0; i < s_vMapPend.size (); i ++) {
+		SAFE_DELETE_ARRAY (s_vMapPend[i].first);
+	}
+	s_vMapPend.clear ();
+}
+
+/* 窓が閉じていれば（bForce なら閉じていなくても）溜めた順に反映する */
+static void MapPendFlush(BOOL bForce)
+{
+	if (s_vMapPend.empty ()) {
+		return;
+	}
+	if (!bForce) {
+		BOOL bOpen = FALSE;
+		if ((g_nProcShopID < 0) && (g_nProcMakerID < 0)) {
+			for (int i = 0; i < g_WndInfo.GetSize (); i ++) {
+				if ((g_WndInfo[i]->nType == WNDTYPE_MSG) && !g_WndInfo[i]->bDungeonReception) {
+					bOpen = TRUE;
+					break;
+				}
+			}
+		}
+		if (bOpen) {
+			return;
+		}
+	}
+	std::vector<std::pair<PBYTE, DWORD> > vTmp;
+	vTmp.swap (s_vMapPend);
+	for (size_t i = 0; i < vTmp.size (); i ++) {
+		if (g_byGameState >= GAMESTATE_MOVE) {
+			PrepareRecvCharPosInfo (*vTmp[i].first);
+			RecvDataProcTbl[*vTmp[i].first](vTmp[i].first, vTmp[i].second);
+		}
+		SAFE_DELETE_ARRAY (vTmp[i].first);
+	}
+}
+
 /* 溜めた白文字を、溜めた順に流す。毎回の処理から呼ぶ（bForce=TRUE なら窓が開いていても流す）。
    ゲーム画面でなくなった（切断・ログイン画面へ戻った）時は、流しても意味がないので捨てる */
 void SysMsgPendFlush(BOOL bForce)
 {
+	MapPendFlush (bForce);
 	if (s_vSysMsgPend.empty ()) {
 		return;
 	}
