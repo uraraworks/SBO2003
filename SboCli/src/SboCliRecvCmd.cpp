@@ -186,6 +186,7 @@ void	RecvDataProcDGDEFSTATUS				(PBYTE, DWORD);			/* 受信データ処理(拠�
 void	RecvDataProcDGSTATUS				(PBYTE, DWORD);			/* 受信データ処理(番外編ダンジョンの状況パネル) */
 void	RecvDataProcPUZZLESE				(PBYTE, DWORD);			/* 受信データ処理(落ち物パズルの効果音) */
 void	RecvDataProcPUZZLESTATE				(PBYTE, DWORD);			/* 受信データ処理(落ち物パズルの盤面・落ち物・得点) */
+void	RecvDataProcPINBALLSE				(PBYTE, DWORD);			/* 受信データ処理(ピンボールの効果音。SboCliPinball.cpp) */
 void	RecvDataProcPINBALLSTATE			(PBYTE, DWORD);			/* 受信データ処理(ピンボールのボール・フリッパー・得点。SboCliPinball.cpp) */
 void	RecvDataProcJANSTATE				(PBYTE, DWORD);			/* 受信データ処理(SBOじゃんの卓の状態) */
 void	RecvDataProcMAZESTATE				(PBYTE, DWORD);			/* 受信データ処理(迷路対戦の盤面・コマ・壁。今は空のスタブ。クライアント担当が実装する) */
@@ -506,6 +507,7 @@ const RECVDATAPROC RecvDataProcTbl[] = {
 	NULL,								/* CMD_BOTDECLARE(クライアント→サーバーのみ) */
 	RecvDataProcMAPLOOK,				/* CMD_MAPLOOK */
 	RecvDataProcMAPLAYER,				/* CMD_MAPLAYER */
+	RecvDataProcPINBALLSE,				/* CMD_PINBALLSE */
 	NULL
 };
 /* 番号とテーブルの並びがずれていないか */

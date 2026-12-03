@@ -436,6 +436,8 @@ enum {
 	CMD_MAPLOOK,												/* マップの時間帯・季節の切り替え通知（MAPINFO 全体を送り直さずこれだけ送る。CMDPARA_MAPLOOK） */
 /* 以下、プレイヤー用（印・数値で変わる範囲＝レイヤー。サーバー→本人だけ。クライアントは送らない） */
 	CMD_MAPLAYER,												/* いま効いているレイヤーの一覧（その人の分。直後に CMD_MAPSWAP が続く。CMDPARA_MAPLAYER） */
+/* 以下、プレイヤー用（ピンボールの効果音。サーバー→台の近くの人のみ。クライアントは送らない） */
+	CMD_PINBALLSE,												/* ピンボールの効果音（サーバー→台の近くの人。CMDPARA_PINBALLSE。盤が見える距離にいる人だけに届く） */
 	CMD_MAX
 };
 
@@ -5116,6 +5118,26 @@ typedef struct _CMDPARA_PINBALLREPSEL {
 } CMDPARA_PINBALLREPSEL, *PCMDPARA_PINBALLREPSEL;
 #pragma pack(pop)
 static_assert (sizeof (CMDPARA_PINBALLREPSEL) == 70 && sizeof (CMDPARA_PINBALLREPSEL) < PINBALLSHAPE_BASE_SIZE, "CMDPARA_PINBALLREPSEL");
+
+/* CMD_PINBALLSE の bySe（ピンボールの効果音の種類。どの SE を鳴らすかはクライアントの SboCliPinball.cpp の表 1 か所で決める） */
+enum {
+	PINBALLSE_BUMPER = 1,											/* バンパーに当たった */
+	PINBALLSE_TARGET,												/* ターゲットを倒した */
+	PINBALLSE_AIM,													/* 狙い的に当たった */
+	PINBALLSE_RAMP_IN,												/* ランプの入口に入った */
+	PINBALLSE_RAMP_OUT,												/* ランプの出口から出た */
+	PINBALLSE_FLIPPER,												/* フリッパーを上げた（座っている本人には送らない。本人は押した時にすぐ鳴らす） */
+	PINBALLSE_DRAIN,												/* 球が落ちた（ボールセーブで戻った時も） */
+	PINBALLSE_LAUNCH,												/* 打ち出した */
+	PINBALLSE_MAX
+};
+#pragma pack(push, 1)
+typedef struct _CMDPARA_PINBALLSE {
+	BYTE		byCmd;												/* コマンドID */
+	BYTE		bySe;												/* PINBALLSE_* */
+	DWORD		dwNpc;												/* 台NPCのテーブルID（その台の盤を持っている人だけが鳴らす） */
+} CMDPARA_PINBALLSE, *PCMDPARA_PINBALLSE;
+#pragma pack(pop)
 
 /* CMD_PINBALLKEY の中身（CMDPARA_PUZZLEKEY と同じ並び） */
 typedef struct _CMDPARA_PINBALLKEY {

@@ -20,6 +20,7 @@
 	var strictRes = { ok: true, text: '' };					/* 提案できる形か（厳密な検査）の結果 */
 	var metaErr = '';					/* 名前などだけが使えない時の理由 */
 	var extraMsgs = [];					/* JSON を読み込んだ時に丸めた所（次の編集まで出す） */
+	var RAMP_STEPS = 40;				/* ランプの中にいるステップ数（common/Pinball.h の PB_RAMP_STEPS。球を運ぶ絵の進み具合に使う） */
 	var gap = { bad: 0, bumper: [], target: [], aim: [], rampOut: [] };
 	var sel = null;						/* { kind: 'bumper'|'target'|'aim'|'ramp', i } */
 	var tool = 'select';				/* パレットで選んでいる道具：'select'（部品を選んで動かす）か置く部品の種類 */
@@ -341,9 +342,18 @@
 		}
 		/* ボール */
 		if (trial && lastState) {
-			var inRamp = st.ramp > 0;
-			ctx.fillStyle = inRamp ? 'rgba(255,255,255,0.3)' : '#fff';
-			ctx.beginPath(); ctx.arc(st.ballX / FP, st.ballY / FP, C.BALL_R / FP, 0, 2 * Math.PI); ctx.fill();
+			var br = C.BALL_R / FP, bx = st.ballX / FP, by = st.ballY / FP;
+			var rp = st.ramp > 0 && model.ramps[st.rampNo] ? model.ramps[st.rampNo] : null;
+			if (rp) {
+				/* ランプの中：球を入口から出口へ運ぶ（描画だけ。クライアントの PbDrawRampBall と同じく、ゆるやかに動かし、途中で持ち上げて小さく描き、元の位置に影を落とす。
+				   残りステップ数は 40（PB_RAMP_STEPS）から減る） */
+				var prog = Math.min(1, Math.max(0, 1 - st.ramp / RAMP_STEPS)), sm = prog * prog * (3 - 2 * prog), lift = 5 * 4 * prog * (1 - prog);
+				ctx.fillStyle = 'rgba(0,0,0,0.45)';
+				ctx.beginPath(); ctx.arc(bx + 1, by + 1, br, 0, 2 * Math.PI); ctx.fill();
+				bx += (rp.out.x - bx) * sm; by += (rp.out.y - by) * sm - lift; br = Math.max(2, br - lift / 3);
+			}
+			ctx.fillStyle = '#fff';
+			ctx.beginPath(); ctx.arc(bx, by, br, 0, 2 * Math.PI); ctx.fill();
 			if (st.phase === Core.PHASE.OVER) {
 				ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(10, 190, 140, 56);
 				ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';

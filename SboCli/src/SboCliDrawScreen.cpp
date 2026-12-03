@@ -1027,7 +1027,7 @@ static void PbDrawAims(HDC hDC, const PINBALLDRAW &D, const PinballTable &T, int
 }
 
 /* ランプ（壁ぎわの入口から球が盤の中ほどの出口へ運ばれる仕掛け。盤の絵には描かれていないので、差し替え絵があっても図形で重ねて描く。docs/pinball-art.md）。
-   入口は橙色の横線（両端に丸）。球が入った直後と、球がランプの中にいる間は白く光る。ランプの中の球は描かない（入口の光だけが残る）。
+   入口は橙色の横線（両端に丸）。球が入った直後と、球がランプの中にいる間は白く光る。ランプの中の球は PbDrawRampBall が入口から出口へ運ぶ絵で描く（入口の光は残る）。
    出口は小さな上向きの矢印（球が中にいる間は明るい） */
 static void PbDrawRamps(HDC hDC, const PINBALLDRAW &D, const PinballTable &T, int sx, int ty0)
 {
@@ -1049,6 +1049,22 @@ static void PbDrawRamps(HDC hDC, const PINBALLDRAW &D, const PinballTable &T, in
 		PbLine (hDC, ox, oy + 3, ox, oy - 4, 2, clOut);					/* 出口：上向きの矢印 */
 		PbLine (hDC, ox - 3, oy - 1, ox, oy - 5, 2, clOut);
 		PbLine (hDC, ox + 3, oy - 1, ox, oy - 5, 2, clOut);
+	}
+}
+
+/* ランプの中を運ばれる球（入口から出口へ。描画だけの動き）。球は持ち上がった分だけ上へずらして少し小さく描き、元の位置（床の上）に暗い影を落とす。
+   pParts があれば差し替え絵の球の絵（大きさはそのまま）、無ければ図形の球 */
+static void PbDrawRampBall(HDC hDC, const PINBALLDRAW &D, int sx, int ty0, CImg32 *pParts)
+{
+	int bx = sx + PbPx (D.nBallX), by = ty0 + PbPx (D.nBallY);
+	int r = max (2, PbPx (PB_BALL_R) - D.nRampLift / 3);
+
+	PbFillCircle (hDC, bx + 1, by + 1, max (2, PbPx (PB_BALL_R) - 1), RGB (25, 25, 35));		/* 影 */
+	if (pParts) {
+		PbArtBlt (pParts, PBART_BALL_X, PBART_BALL_Y, PBART_BALL_S, PBART_BALL_S, bx - PBART_BALL_S / 2, by - D.nRampLift - PBART_BALL_S / 2);
+	} else {
+		PbFillCircle (hDC, bx, by - D.nRampLift, r, RGB (235, 235, 235));
+		PbFillCircle (hDC, bx - 1, by - D.nRampLift - 1, 1, RGB (255, 255, 255));
 	}
 }
 
@@ -1262,6 +1278,10 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 			PbFillCircle (hDC, bx, by, PbPx (PB_BALL_R), RGB (235, 235, 235));
 			PbFillCircle (hDC, bx - 1, by - 1, 1, RGB (255, 255, 255));
 		}
+		}
+		/* ランプの中の球（入口から出口へ運ぶ。差し替え絵の有無に関わらず、ここで 1 回） */
+		if (D.bRampBall && !St.byIdle) {
+			PbDrawRampBall (hDC, D, sx, ty0, bArt ? pArtParts : NULL);
 		}
 		/* 窓の位置の目印（盤が窓より高い時。左端の細い縦線で、盤全体のどこを映しているか） */
 		if ((PB_YOFS > 0) && !St.byIdle) {
