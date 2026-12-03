@@ -8,7 +8,7 @@
      {
       "id": 1,
       "name": "押し継ぎ型",
-      "desc": "追い手が押し、受け手がボールの先へ先回りして押し継ぎ、守りの1人は自陣でボールの3マス後ろに付いていく",
+      "desc": "ボールが隣なら動かず押し、取り返されたら別の側から押し直す。受け手は先回りで押し継ぎ、守りは自陣でボールの3マス後ろに付く",
       "roles": [
        "chaser",
        "relay",
@@ -26,7 +26,12 @@
        "keeperAhead": -3,
        "keeperOff": 0,
        "keeperMax": 5,
-       "keeperSlack": 1
+       "keeperSlack": 1,
+       "retreatAhead": -3,
+       "retreatOff": 0,
+       "retreatSlack": 1,
+       "toCenterDir": 5,
+       "toCenterOrder": 1
       },
       "rules": [
        {
@@ -39,7 +44,8 @@
         ],
         "do": [
          {
-          "act": "wait"
+          "act": "follow",
+          "param": "retreat"
          },
          {
           "act": "hold"
@@ -66,6 +72,68 @@
          },
          {
           "act": "hold"
+         }
+        ]
+       },
+       {
+        "name": "押しが失敗したら中央側から",
+        "when": [
+         {
+          "type": "myPushFailed"
+         }
+        ],
+        "do": [
+         {
+          "act": "approachPush",
+          "param": "toCenter"
+         },
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "follow",
+          "param": "keeper"
+         }
+        ]
+       },
+       {
+        "name": "前のボールをその場で押す",
+        "when": [
+         {
+          "type": "ballNear",
+          "value": 5
+         }
+        ],
+        "do": [
+         {
+          "act": "approachPush"
+         },
+         {
+          "act": "approachPush"
+         },
+         {
+          "act": "approachPush"
+         }
+        ]
+       },
+       {
+        "name": "隣のボールを中央側へ押す",
+        "when": [
+         {
+          "type": "ballNear"
+         }
+        ],
+        "do": [
+         {
+          "act": "approachPush",
+          "param": "toCenter"
+         },
+         {
+          "act": "pushAround"
+         },
+         {
+          "act": "follow",
+          "param": "keeper"
          }
         ]
        },
@@ -185,7 +253,7 @@
      {
       "id": 2,
       "name": "守り重視型",
-      "desc": "追い手が押し、守りは自陣でボールの4マス後ろ・1行上に付き、中央の人はボールの2マス後ろ・1行下に付く",
+      "desc": "ボールが隣なら動かず押し、取り返されたら別の側から押し直す。守りは自陣でボールの4マス後ろ・1行上、中央の人は2マス後ろ・1行下に付く",
       "roles": [
        "chaser",
        "keeper",
@@ -206,7 +274,16 @@
        "keeperSlack": 1,
        "midAhead": -2,
        "midOff": 1,
-       "midSlack": 1
+       "midSlack": 1,
+       "farX": 5,
+       "farY": 66,
+       "retreatAhead": -3,
+       "retreatOff": 0,
+       "retreatSlack": 1,
+       "sideX": 3,
+       "sideY": 64,
+       "toCenterDir": 5,
+       "toCenterOrder": 1
       },
       "rules": [
        {
@@ -219,13 +296,16 @@
         ],
         "do": [
          {
-          "act": "wait"
+          "act": "follow",
+          "param": "retreat"
          },
          {
-          "act": "hold"
+          "act": "stand",
+          "param": "side"
          },
          {
-          "act": "hold"
+          "act": "follow",
+          "param": "mid"
          }
         ]
        },
@@ -242,10 +322,12 @@
           "act": "sidePush"
          },
          {
-          "act": "hold"
+          "act": "stand",
+          "param": "side"
          },
          {
-          "act": "hold"
+          "act": "stand",
+          "param": "far"
          }
         ]
        },
@@ -299,6 +381,95 @@
         ]
        },
        {
+        "name": "押しが失敗したら中央側から",
+        "when": [
+         {
+          "type": "myPushFailed"
+         }
+        ],
+        "do": [
+         {
+          "act": "approachPush",
+          "param": "toCenter"
+         },
+         {
+          "act": "follow",
+          "param": "keeper"
+         },
+         {
+          "act": "follow",
+          "param": "mid"
+         }
+        ]
+       },
+       {
+        "name": "前のボールをその場で押す",
+        "when": [
+         {
+          "type": "ballNear",
+          "value": 5
+         }
+        ],
+        "do": [
+         {
+          "act": "approachPush"
+         },
+         {
+          "act": "approachPush"
+         },
+         {
+          "act": "follow",
+          "param": "mid"
+         }
+        ]
+       },
+       {
+        "name": "自陣のボールをその場で押す",
+        "when": [
+         {
+          "type": "ballNear"
+         },
+         {
+          "type": "ballOwn"
+         }
+        ],
+        "do": [
+         {
+          "act": "approachPush"
+         },
+         {
+          "act": "follow",
+          "param": "keeper"
+         },
+         {
+          "act": "follow",
+          "param": "mid"
+         }
+        ]
+       },
+       {
+        "name": "隣のボールを中央側へ押す",
+        "when": [
+         {
+          "type": "ballNear"
+         }
+        ],
+        "do": [
+         {
+          "act": "approachPush",
+          "param": "toCenter"
+         },
+         {
+          "act": "follow",
+          "param": "keeper"
+         },
+         {
+          "act": "follow",
+          "param": "mid"
+         }
+        ]
+       },
+       {
         "name": "敵に押されている自陣",
         "when": [
          {
@@ -317,7 +488,8 @@
           "param": "keeper"
          },
          {
-          "act": "cutBack"
+          "act": "follow",
+          "param": "mid"
          }
         ]
        },

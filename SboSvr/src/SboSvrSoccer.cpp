@@ -1990,9 +1990,18 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 	Ctx.nDiff = g_Match.anScore[nTeam] - g_Match.anScore[1 - nTeam];
 	Ctx.nStalemate = 0;
 	if (g_Match.bStalemate) {
-		/* 膠着中は、片方が押し手を引き（1）、もう片方が横へ逃がす（2）。一定の拍数ごとに入れ替える */
+		/* 膠着中は、片方が押し手を引き（1）、もう片方が横へ逃がす（2）。一定の拍数ごとに入れ替える。
+		   入れ替わりの間隔は一定にしない：最初の 2 回は yieldBeats 拍（引く側・逃がす側が 1 回ずつ）、次の 2 回は 2 倍、その次は 3 倍…と長くしていく。
+		   押す側が 1 回の間に動かせるボールは 1〜2 マスなので、間隔が一定のままだと、押し返しで元の場所へ戻って（膠着の範囲 stalemateRange から出られず）
+		   押し合いが仕切直しまで続く。引く側が実際に下がって（ボールに付いていく）いる間にボールを範囲の外まで運べるよう、間隔を伸ばす */
 		DWORD dwBeat = SoccerConfigTune (SOCCERTUNE_JUDGE_MS);
-		DWORD dwPhase = (dwBeat > 0) ? (dwNow - g_Match.dwStalemateStart) / dwBeat / SoccerConfigTune (SOCCERTUNE_YIELD_BEATS) : 0;
+		DWORD dwUnit = dwBeat * SoccerConfigTune (SOCCERTUNE_YIELD_BEATS);
+		DWORD dwLeft = dwNow - g_Match.dwStalemateStart, dwLen = dwUnit, dwPhase = 0;
+		while ((dwUnit > 0) && (dwLeft >= dwLen) && (dwPhase < 1000)) {
+			dwLeft -= dwLen;
+			dwPhase ++;
+			dwLen = dwUnit * (dwPhase / 2 + 1);						/* 1・1・2・2・3・3 … 倍 */
+		}
 		int nYield = (g_Match.nStalemateBase + (int)(dwPhase & 1)) & 1;
 
 		Ctx.nStalemate = (nTeam == nYield) ? 1 : 2;
