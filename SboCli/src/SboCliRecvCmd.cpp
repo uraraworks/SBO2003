@@ -18,6 +18,7 @@
 #include <vector>
 #include <map>
 #include "SboCliRecvCmd.h"
+#include "SboCliScene.h"
 #include "../Common/Info/InfoJob.h"
 #include "../Common/Info/SubGame/InfoSubGameBase.h"
 #include "../Common/Command/Command.h"
@@ -187,6 +188,7 @@ void	RecvDataProcDGSTATUS				(PBYTE, DWORD);			/* 受信データ処理(番外�
 void	RecvDataProcPUZZLESE				(PBYTE, DWORD);			/* 受信データ処理(落ち物パズルの効果音) */
 void	RecvDataProcPUZZLESTATE				(PBYTE, DWORD);			/* 受信データ処理(落ち物パズルの盤面・落ち物・得点) */
 void	RecvDataProcPINBALLSE				(PBYTE, DWORD);			/* 受信データ処理(ピンボールの効果音。SboCliPinball.cpp) */
+void	RecvDataProcSCENE					(PBYTE, DWORD);			/* 受信データ処理(寸劇。SboCliScene.cpp) */
 void	RecvDataProcPINBALLSTATE			(PBYTE, DWORD);			/* 受信データ処理(ピンボールのボール・フリッパー・得点。SboCliPinball.cpp) */
 void	RecvDataProcJANSTATE				(PBYTE, DWORD);			/* 受信データ処理(SBOじゃんの卓の状態) */
 void	RecvDataProcMAZESTATE				(PBYTE, DWORD);			/* 受信データ処理(迷路対戦の盤面・コマ・壁。今は空のスタブ。クライアント担当が実装する) */
@@ -508,6 +510,7 @@ const RECVDATAPROC RecvDataProcTbl[] = {
 	RecvDataProcMAPLOOK,				/* CMD_MAPLOOK */
 	RecvDataProcMAPLAYER,				/* CMD_MAPLAYER */
 	RecvDataProcPINBALLSE,				/* CMD_PINBALLSE */
+	RecvDataProcSCENE,					/* CMD_SCENE */
 	NULL
 };
 /* 番号とテーブルの並びがずれていないか */
@@ -3618,8 +3621,9 @@ static void	MapPendClear	(void);					/* 溜めたものを捨てる */
 /* ========================================================================= */
 void RecvDataProc(PBYTE pData, DWORD dwDataSize)
 {
-	/* 台詞の窓が開いている間に来た印によるマップの差し替え（レイヤー・マス）は溜めて、窓を閉じてから反映する */
-	if (((*pData == CMD_MAPLAYER) || (*pData == CMD_MAPSWAP)) && !s_bRecvHold && MapPendHold ()) {
+	/* 台詞の窓が開いている間に来た印によるマップの差し替え（レイヤー・マス）と、話し終えた後の寸劇は、溜めて、窓を閉じてから届いた順に反映する
+	   （寸劇は差し替えより後に届くので、差し替えの後に始まる。台詞の最後のページを読む前に役者が動き出さない） */
+	if (((*pData == CMD_MAPLAYER) || (*pData == CMD_MAPSWAP) || (*pData == CMD_SCENE)) && !s_bRecvHold && MapPendHold ()) {
 		MapPendAdd (pData, dwDataSize);
 		return;
 	}
@@ -4969,7 +4973,8 @@ void RecvDataProcMAPINFO(PBYTE pData, DWORD dwDataSize)
 		SAFE_DELETE_ARRAY (g_pMapInfo->pbyFlg);
 		SAFE_DELETE_ARRAY (g_pMapInfo->pdwMapChar);
 	}
-	MapPendClear ();		/* 台詞の窓の間に溜めた差し替えは前のマップの分なので捨てる */
+	MapPendClear ();		/* 台詞の窓の間に溜めた差し替え・寸劇は前のマップの分なので捨てる */
+	SceneEnd ();			/* 再生中の寸劇も、前のマップの分なので捨てる */
 	MapSwapReset ();		/* 印で変わるマスの差し替え（マップ情報を作り直すので、置き換えた記録は捨てる） */
 	MapLayerReset ();		/* レイヤーの差し替えも同じ */
 
@@ -6709,7 +6714,7 @@ static BOOL SysMsgPendNeed(void)
 	return FALSE;
 }
 
-/* メッセージ窓が開いている間に来た CMD_MAPLAYER・CMD_MAPSWAP は、ここへ溜めて、窓を閉じてから届いた順に反映する。
+/* メッセージ窓が開いている間に来た CMD_MAPLAYER・CMD_MAPSWAP・CMD_SCENE（寸劇）は、ここへ溜めて、窓を閉じてから届いた順に反映する。
    （台詞の最後のページを読む前にマップの見た目が変わらないように。窓の間は歩けないので反映が遅れても支障はない） */
 static std::vector<std::pair<PBYTE, DWORD> > s_vMapPend;
 

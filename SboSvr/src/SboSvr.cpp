@@ -324,6 +324,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			SaveFlagNameInfo ();
 			SaveFlagGroupInfo ();
 			SaveTalkInfo ();
+			SaveSceneInfo ();
 			SaveStoryInfo ();
 			SendCmdSYSMSG (URARASOCK_SENDALL, "SYSTEM:サーバー情報を保存しました。");
 		}
@@ -519,6 +520,7 @@ BOOL OnCreate(HWND hWnd)
 	LoadFlagNameInfo ();
 	LoadFlagGroupInfo ();
 	LoadTalkInfo ();
+	LoadSceneInfo ();
 	LoadStoryInfo ();
 
 	g_pComEfcInfo = new COMEFCINFO[99];
@@ -644,6 +646,7 @@ void OnDestroy(HWND hWnd)
 	SaveFlagNameInfo ();		/* フラグの名前表の保存 */
 	SaveFlagGroupInfo ();		/* フラグのグループの保存 */
 	SaveTalkInfo ();			/* 会話データの保存 */
+	SaveSceneInfo ();			/* 寸劇の保存 */
 	SaveStoryInfo ();			/* 思い出の本のシナリオの保存 */
 
 	for (i = 0; i < g_aCharInfo.GetSize (); i ++) {
@@ -782,6 +785,11 @@ void OnDestroy(HWND hWnd)
 		SAFE_DELETE (g_aTalkInfo[i]);
 	}
 	g_aTalkInfo.RemoveAll ();
+
+	for (i = 0; i < g_aSceneInfo.GetSize (); i ++) {
+		SAFE_DELETE (g_aSceneInfo[i]);
+	}
+	g_aSceneInfo.RemoveAll ();
 
 	for (i = 0; i < g_aStoryInfo.GetSize (); i ++) {
 		SAFE_DELETE (g_aStoryInfo[i]);

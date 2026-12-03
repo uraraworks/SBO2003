@@ -59,6 +59,7 @@ extern BOOL SaveRecipeInfo(void);
 extern BOOL SaveQuestInfo(void);
 extern BOOL SaveFlagNameInfo(void);
 extern BOOL SaveTalkInfo(void);
+extern BOOL SaveSceneInfo(void);
 extern BOOL SaveStoryInfo(void);
 extern BOOL SaveFlagGroupInfo(void);
 extern int GetMapNo(DWORD);
@@ -562,6 +563,23 @@ static const DATAFIELD s_aFieldTalkLine[] = {
 	FLD (TALKLINEINFO, dwGiveGold,		"話した後に渡すお金",	FT_U32, 0, "ゴールド（0=渡さない。0〜999999。所持金の上限 999999 で止まる）。この行で話すたびに渡す（回数は数えない）。一度きりにしたい時は wGiveItem と同じく awSetOn・awNot の印で組む。渡すのは「印・数値を動かす時」と同じ時だけ（wTakeItem を持っていない・wGiveItem を受け取れない時は渡さない。byAsk=1 の行は「はい」の時だけ）。台詞のあとに「○○ゴールド手に入れました」と知らせる（討伐の報酬と同じ文）"),
 	FLD (TALKLINEINFO, dwGiveExp,		"話した後に渡す経験値",	FT_U32, 0, "経験値（0=渡さない。0〜99999999）。dwGiveGold と同じ時・同じ回数で渡し、討伐や依頼の報酬と同じ経験値の処理（レベルアップ・「経験値を得ました」の知らせ。最高レベルなら増えない）を通す"),
 	FLDS(TALKLINEINFO, szNoMsg,			"いいえの返事",			FT_STR, FF_MULTILINE, "byAsk=1 の行で「いいえ」を選んだ時の返事（台詞と同じ書き方）。最大 127 バイト。空だと「そうですか。また声をかけてくださいね。」"),
+	FLD (TALKLINEINFO, wScene,			"話し終えた後に流す寸劇",	FT_U16, 0, "scene の番号（wID。0=なし）。この行で話した後に、話した本人の画面の中だけで寸劇（役者が歩くなどの演出）を流す。台詞の窓が閉じてから始まる。流すのは「印・数値を動かす時」と同じ時だけ（wTakeItem を持っていない・wGiveItem を受け取れない時は流さない。byAsk=1 の行は「はい」の時だけ）。ほかの人の画面には何も起きない。scene が無い・byState=0 なら何も起きない"),
+};
+
+/* 寸劇（画面だけの演出。会話の行の wScene が wID で指す。役者（actors）・手順（steps）は項目表の外で扱う） */
+static const DATAFIELD s_aFieldScene[] = {
+	FLD (SCENEINFO, byState,			"状態",					FT_U8, 0, "0=使わない（会話の行から参照されても再生しない。枠だけ残る） 1=使う。足す時に省くと 1"),
+	FLD (SCENEINFO, wID,				"寸劇番号",				FT_U16, 0, "1〜999。会話データ（talk）の行の wScene がこの番号を指す。足す時に必ず指定（ほかの寸劇と重ならない）。あとから変えられない。id（配列の番号）とは別"),
+	FLDS(SCENEINFO, szName,				"名前",					FT_STR, 0, "管理用のメモ（プレイヤーには出ない）。最大 63 バイト"),
+};
+
+/* 寸劇の役者（見た目と名前は npcId の NPC から借りるか、wGrpID・szName を直接） */
+static const DATAFIELD s_aFieldSceneActor[] = {
+	FLDK(SCENEACTOR, dwNpcID,	"npcId",	"借りるNPC",				FT_U32, 0, "char の npcId（0=借りない）。0 以外なら、再生する時にその NPC の見た目・名前・名前の色を役者に写す。その NPC が見えていれば、寸劇の間だけその人の画面で隠す（役者と本物が重ならない）。終わったら、その人の印による見え方どおりに戻る。NPC が見つからない時は wGrpID・szName の直接指定を使う（それも無ければ体は描かない）"),
+	FLD (SCENEACTOR, wGrpMain,			"絵の種類",				FT_U16, 0, "npcId が 0（か見つからない）時の絵の種類。0=標準（32×32） 2=16×32 3=32×32（大） 4=48×48。1（戦場）は使えない"),
+	FLD (SCENEACTOR, wGrpID,			"絵のID",				FT_U16, 0, "npcId が 0（か見つからない）時の見た目（char の wGrpID と同じ）"),
+	FLD (SCENEACTOR, wGrpSub,			"絵の種類(サブ)",		FT_U16, 0, "通常は 0"),
+	FLDS(SCENEACTOR, szName,			"名前",					FT_STR, 0, "npcId が 0（か見つからない）時の名前（役者の足元に出る。空なら出ない）。最大 63 バイト"),
 };
 
 /* 依頼情報（ギルドの仕事依頼。npcs・goals は項目表の外で扱う） */
@@ -1201,6 +1219,7 @@ enum {
 	KIND_FLAGGROUP,
 	KIND_AFFIX,
 	KIND_TRIALROOM,
+	KIND_SCENE,
 	/* ここから下は読むだけ */
 	KIND_CHAR,
 	KIND_MAP,
@@ -1221,9 +1240,9 @@ static bool KindWritable(int nKind)
 	return (nKind < KIND_MAX) && (nKind != KIND_LEAVE) && (nKind != KIND_ITEMDERIVE);
 }
 
-static const char *s_apszKindName[] = { "magic", "magicUser", "equUser", "job", "stTmp", "item", "maker", "recipe", "quest", "flag", "talk", "story", "flagGroup", "affix", "trialRoom", "char", "map", "mapParts", "efc", "comEfc", "leave", "subGame", "itemDerive" };
+static const char *s_apszKindName[] = { "magic", "magicUser", "equUser", "job", "stTmp", "item", "maker", "recipe", "quest", "flag", "talk", "story", "flagGroup", "affix", "trialRoom", "scene", "char", "map", "mapParts", "efc", "comEfc", "leave", "subGame", "itemDerive" };
 static const char *s_apszKindLabel[] = {
-	"特技（魔法）情報", "特技を使える職業", "装備できる職業", "職業情報とレベルアップ情報", "ステータステンプレート（NPC・敵のひな形）", "アイテム情報", "作り手（料理人など）", "レシピ（作り手に頼んで作ってもらう物）", "ギルドの仕事依頼", "フラグの名前表（印・数値に付ける名前）", "会話データ（フラグで台詞を出し分ける）", "思い出の本のシナリオ（クリア済みのミニシナリオをやり直す）", "フラグのグループ（印・数値の番号の帯に「メイン-サブ」の名前を付ける）", "付与（装備に付く接頭辞・接尾辞）", "お試し個室（試し中の新機能を遊べる部屋）",
+	"特技（魔法）情報", "特技を使える職業", "装備できる職業", "職業情報とレベルアップ情報", "ステータステンプレート（NPC・敵のひな形）", "アイテム情報", "作り手（料理人など）", "レシピ（作り手に頼んで作ってもらう物）", "ギルドの仕事依頼", "フラグの名前表（印・数値に付ける名前）", "会話データ（フラグで台詞を出し分ける）", "思い出の本のシナリオ（クリア済みのミニシナリオをやり直す）", "フラグのグループ（印・数値の番号の帯に「メイン-サブ」の名前を付ける）", "付与（装備に付く接頭辞・接尾辞）", "お試し個室（試し中の新機能を遊べる部屋）", "寸劇（その人の画面の中だけで役者が動く演出）",
 	"キャラ情報（プレイヤー・NPC）", "マップ情報", "マップパーツ", "エフェクト情報", "吹き出し情報", "預かり所", "サブゲーム情報", "派生アイテム（付与付き・未鑑定の番号）"
 };
 static const char *s_apszKindNote[] = {
@@ -1242,6 +1261,7 @@ static const char *s_apszKindNote[] = {
 	"フラグのグループ（読み書き。削除は byState=0）。キャラのフラグの印（0〜1023）・数値（0〜127）の番号の帯（bands。1 グループ 16 本まで。互換で帯 1 は wFrom・wTo でも読み書きできる）に「メイン名」szName を付けて、「メイン-サブ」で管理するための層（例: ルシー＝印 100〜139。後から番号が飛んだ場所に続きの帯 300〜319 を足せる）。番号 n が有効なグループのどれかの帯に入る時、メイン=そのグループ・サブ=帯の順に続けて数えた番号（1 始まり。ルシー=100〜139＋300〜319 なら 100〜139 がサブ 1〜40・300〜319 がサブ 41〜60）で、「ルシー-3（103）」のように呼べる（flag の一覧にも計算した group・sub が出る。読むだけ）。見せ方・入力・絞り込みだけの層で、会話データ・依頼・NPC の見える条件・思い出の本などが覚えている番号は一切変わらない。同じ種類で有効なグループのすべての帯（同じグループの帯同士も）が重なるのは不可。足す時のグループ番号（wID 1〜255）は自動。ファイルが無い時は 0 件",
 	"装備に付く「鋭い」「の加護」などの付与表（読み書き。足す・直すだけで消せない）。位置 byPos（0=前・1=後ろ）・名前 szName・付く装備種別 wEquMask（ビット）・主の値（item の byData）への% chRate と固定加算 chAdd・魔防加算 chDFMagic・格 byRank（1〜3）・出やすさ wWeight（0 なら出ない）・売値の倍率 wGoldRate（100=そのまま）・ハズレ印 byBad。足す時の付与番号（wID。1〜）は自動で、派生アイテムがこの番号で指すので変わらない・使い回さない。敵（stTmp）の byAffixRate・byAffixRank で、ドロップした装備に付く。ファイルが無い時は 0 件（0 件なら付与は付かない）。詳しくは docs/item-affix.md",
 	"お試し個室（読み書き。実験場などで、試し中の新機能をテンプレートのキャラで遊べる部屋）。NPC の台詞を \"@xNN\"（NN は番号 2 桁、例 @x01）にすると、話しかけた時に説明文 szDesc を会話窓に出して「入りますか？」を聞き、はいなら wLoanStTmp のステータステンプレートの姿を借りて dwMapID の (dwX, dwY) へ移る。個室の範囲 dwX1,dwY1〜dwX2,dwY2（同じマップの四角）の外に出ると（出口は通常のマップのイベントで作る）元の姿・元の場所に戻る。倒れて復活を選んだ時・切断・サーバー停止でも元に戻る。経験値・お金・手に入れた物は中だけ。範囲の中から話す・傭兵と一緒・戦闘中・すでに借りている時は断る（パーティのままでも入れる。各自が受付に話して個別に入り、仲間と同じ部屋で会える）。削除は無く、止めるのは byState=0。ファイルが無い時は 0 件（SBODATA/SboDataTrialRoom.dat）",
+	"寸劇（読み書き。画面だけの演出。物語の演出——たとえば扉が開いたら 4 人が部屋へ歩いて入る——を、その人の画面の中だけで見せる）。NPC の本当の位置はサーバーに 1 つしか無く、NPC を歩かせると同じ NPC が見えている全員の画面で動いてしまう。寸劇は、その人の画面の中だけに役者（クライアントだけのキャラ）を出して動かす。ほかの人の画面・サーバーの NPC の位置には何も起きない。会話データ（talk）の行の wScene に寸劇の番号（wID）を入れると、その行で話した後（台詞の窓が閉じてから）、話した本人にだけ流れる（印・数値を動かす時と同じ時だけ。byAsk=1 の行は「はい」の時だけ）。actors（役者。最大 8）は {npcId（見た目・名前を借りる NPC。0=借りない）か wGrpID・szName（直接）}。npcId の本物の NPC が見えていれば、寸劇の間だけその人の画面で隠す。steps（手順。最大 64）は {actor（役者の番号 0〜。-1=全体）, op, x, y, dir, wait, balloon, noWait}。op は appear（役者を (x,y) に向き dir で出す）・walk（(x,y) まで縦→横の単純な経路で歩く。1 マス 0.28 秒・歩きアニメ・当たり判定は見ない）・face（向き dir を変える）・wait（wait ミリ秒待つ。全体）・balloon（吹き出し balloon=1〜99）・vanish（役者を消す）。向き dir は 0=上 1=下 2=左 3=右。手順は順番に実行し、歩く手順は歩き終わるまで次へ進まない。noWait=1 を付けると待たずに次の手順を始める（4 人を同時に歩かせる時）。寸劇が終わると役者を全部消し、隠していた本物の NPC はその人の見え方どおりに戻る。再生中はプレイヤーは動けず、Esc・決定キーで飛ばせる。マップを移ったり切断すると捨てる。足す時の寸劇番号 wID（1〜999）は必ず指定。あとから変えられない。削除は byState=0（枠だけ残る。足し直す時はその枠の byState を 1 に戻す）。actors・steps は配列で丸ごと置き換え。ファイルが無い時は 0 件（SBODATA/SboDataSceneInfo.dat）。詳しくは docs/ai-data.md の「寸劇（scene）」",
 	"プレイヤーと NPC（敵・町の人・発生元など）の全キャラ。番号（id）はキャラのテーブル番号で再起動で変わることがある。NPC は npcId（変わらない番号）で指す。isPlayer でプレイヤーか分かる。書き換えられるのは保存される NPC だけ（プレイヤー・発生した敵は不可）。足す時は dwMapID・dwX・dwY が要る。消す時は変更に {\"deleted\": true}。アカウント名・パスワード・IP は出さない",
 	"マップの情報・イベント・店・メッセージ・アイテム配置。番号は配列の番号（dwID はマップID で、キャラの dwMapID はこちら）。events・shops・messages は配列で丸ごと置き換え。マス目のパーツは sbo_map_tiles で読み、sbo_map_tiles_set で書く。大きさの変更・マップの追加はできない",
 	"マップパーツ（マス目の parts に入る番号）の表示・当たり判定。byHitType 0 なら通れる。anime は配列で丸ごと置き換え（コマ数 byAnimeCount も変わる）。追加できる（消せない）",
@@ -1251,7 +1271,7 @@ static const char *s_apszKindNote[] = {
 	"爆弾ゲーム・迷路・ダンジョン・戦場ゲーム・すごろく・SBOじゃんの設定。detail は byType ごとに項目が違う（省いた項目は前の値のまま）。種別（byType）の変更・追加・すごろくのマス（events・parts）は管理者ウィンドウで。ただしルールが土地取り（byRule 2）なら detail.events に START を 1 件（盤の左上の角。x・y は 0 でなく、24×24 マスがマップに収まること）書ける（parts は土地取りでは使わず無視）",
 	"読むだけ。付与が付いた装備のアイテム番号の表（番号 = 16384 + id）。{元のアイテム wBase・前の付与 wPre・後ろの付与 wSuf（affix の wID。0=なし）・未鑑定 byUnknown}。同じ組み合わせは同じ番号で、ドロップや鑑定で初めて出た組み合わせが自動で足される（SBODATA/SboDataItemDerive.dat）。プレイヤーの持ち物・預かり所・取引所などはこの番号で持つ"
 };
-static const int s_anKindMax[] = { 256, 256, 256, 256, 65535, 65535, MAX_MAKER, MAX_RECIPE, MAX_QUEST - 1, MAX_FLAGNAMEINFO, MAX_TALK - 1, MAX_STORY - 1, MAX_FLAGGROUP - 1, MAX_AFFIX, MAX_TRIALROOM, 0, 0, 65535, 255, MAX_COMEFC, 0, 0, MAX_ITEMDERIVE };
+static const int s_anKindMax[] = { 256, 256, 256, 256, 65535, 65535, MAX_MAKER, MAX_RECIPE, MAX_QUEST - 1, MAX_FLAGNAMEINFO, MAX_TALK - 1, MAX_STORY - 1, MAX_FLAGGROUP - 1, MAX_AFFIX, MAX_TRIALROOM, MAX_SCENE - 1, 0, 0, 65535, 255, MAX_COMEFC, 0, 0, MAX_ITEMDERIVE };
 
 static int KindFromName(const char *pszKind)
 {
@@ -1281,6 +1301,7 @@ static int KindCount(int nKind)
 	case KIND_FLAGGROUP:	return g_aFlagGroupInfo.GetSize();
 	case KIND_AFFIX:		return g_aAffixInfo.GetSize();
 	case KIND_TRIALROOM:	return g_aTrialRoomInfo.GetSize();
+	case KIND_SCENE:		return g_aSceneInfo.GetSize();
 	case KIND_ITEMDERIVE:	return g_aItemDerive.GetSize();
 	case KIND_CHAR:			return g_aCharInfo.GetSize();
 	case KIND_MAP:			return g_aMapInfo.GetSize();
@@ -2038,6 +2059,152 @@ static std::string TalkJson(const TALKINFO *pTalk)
 	return out;
 }
 
+/* 寸劇の手順の種類の名前（SCENEOP_* の並びと同じ） */
+static const char *s_apszSceneOp[SCENEOP_MAX] = { "appear", "walk", "face", "wait", "balloon", "vanish" };
+
+/* 寸劇の手順 1 件（actor は -1=全体） */
+static std::string SceneStepJson(const SCENESTEP *pStep)
+{
+	return "{\"actor\":" + JsonNum(pStep->byActor == SCENE_ACTOR_ALL ? -1 : (long long)pStep->byActor) +
+			",\"op\":" + JsonStr(pStep->byOp < SCENEOP_MAX ? s_apszSceneOp[pStep->byOp] : "") +
+			",\"x\":" + JsonNum(pStep->wX) + ",\"y\":" + JsonNum(pStep->wY) +
+			",\"dir\":" + JsonNum(pStep->byDir) + ",\"wait\":" + JsonNum(pStep->wWait) +
+			",\"balloon\":" + JsonNum(pStep->wBalloon) + ",\"noWait\":" + JsonNum(pStep->byNoWait ? 1 : 0) + "}";
+}
+
+/* 寸劇 1 件（actors・steps は使っている分だけ） */
+static std::string SceneJson(const SCENEINFO *pScene)
+{
+	std::string out = FieldsJson((const BYTE *)pScene, s_aFieldScene, COUNTOF(s_aFieldScene));
+
+	out += ",\"actors\":[";
+	for (int i = 0; i < MAX_SCENEACTOR && i < (int)pScene->byActorCount; i ++) {
+		if (i) out += ",";
+		out += "{" + FieldsJson((const BYTE *)&pScene->aActor[i], s_aFieldSceneActor, COUNTOF(s_aFieldSceneActor)) + "}";
+	}
+	out += "],\"steps\":[";
+	for (int i = 0; i < MAX_SCENESTEP && i < (int)pScene->byStepCount; i ++) {
+		if (i) out += ",";
+		out += SceneStepJson(&pScene->aStep[i]);
+	}
+	out += "]";
+	return out;
+}
+
+/* 寸劇の手順 1 件を読む（op は名前（appear・walk …）か番号。actor は -1=全体か役者の番号。足りない項目は 0。確認は呼び出し側） */
+static bool SceneStepParse(const JVal &l, SCENESTEP *pStep, std::string &strErr, const std::string &strName)
+{
+	static const char *apszKeys[] = { "actor", "op", "x", "y", "dir", "wait", "balloon", "noWait" };
+	long long n;
+
+	memset(pStep, 0, sizeof(*pStep));
+	pStep->byActor = SCENE_ACTOR_ALL;
+	if (l.t != JVal::OBJ) {
+		strErr = strName + "は手順（オブジェクト）で指定してください";
+		return false;
+	}
+	for (size_t i = 0; i < l.o.size(); i ++) {
+		bool bKnown = false;
+		for (size_t j = 0; j < sizeof(apszKeys) / sizeof(apszKeys[0]); j ++) {
+			if (l.o[i].first == apszKeys[j]) {
+				bKnown = true;
+			}
+		}
+		if (!bKnown) {
+			strErr = strName + "知らない項目です: " + l.o[i].first;
+			return false;
+		}
+	}
+	const JVal *pOp = l.Get("op");
+	if (pOp == NULL) {
+		strErr = strName + "op（appear・walk・face・wait・balloon・vanish）を指定してください";
+		return false;
+	}
+	if (pOp->t == JVal::STR) {
+		int nOp = -1;
+		for (int k = 0; k < SCENEOP_MAX; k ++) {
+			if (pOp->s == s_apszSceneOp[k]) {
+				nOp = k;
+			}
+		}
+		if (nOp < 0) {
+			strErr = strName + "op は appear・walk・face・wait・balloon・vanish のどれかで指定してください";
+			return false;
+		}
+		pStep->byOp = (BYTE)nOp;
+	} else {
+		if (!GetInt(*pOp, 0, SCENEOP_MAX - 1, n, strErr, strName + "op")) {
+			return false;
+		}
+		pStep->byOp = (BYTE)n;
+	}
+	if (const JVal *p = l.Get("actor")) {
+		if (!GetInt(*p, -1, MAX_SCENEACTOR - 1, n, strErr, strName + "actor")) {
+			return false;
+		}
+		pStep->byActor = (n < 0) ? (BYTE)SCENE_ACTOR_ALL : (BYTE)n;
+	} else if (pStep->byOp != SCENEOP_WAIT) {
+		strErr = strName + "actor（役者の番号 0〜" + JsonNum(MAX_SCENEACTOR - 1) + "）を指定してください";
+		return false;
+	}
+	if (const JVal *p = l.Get("x")) {
+		if (!GetInt(*p, 0, 255, n, strErr, strName + "x")) {
+			return false;
+		}
+		pStep->wX = (WORD)n;
+	}
+	if (const JVal *p = l.Get("y")) {
+		if (!GetInt(*p, 0, 255, n, strErr, strName + "y")) {
+			return false;
+		}
+		pStep->wY = (WORD)n;
+	}
+	if (const JVal *p = l.Get("dir")) {
+		if (!GetInt(*p, 0, 3, n, strErr, strName + "dir")) {
+			return false;
+		}
+		pStep->byDir = (BYTE)n;
+	}
+	if (const JVal *p = l.Get("wait")) {
+		if (!GetInt(*p, 0, SCENE_WAIT_MAX, n, strErr, strName + "wait")) {
+			return false;
+		}
+		pStep->wWait = (WORD)n;
+	}
+	if (const JVal *p = l.Get("balloon")) {
+		if (!GetInt(*p, 0, MAX_COMEFC, n, strErr, strName + "balloon")) {
+			return false;
+		}
+		pStep->wBalloon = (WORD)n;
+	}
+	if (const JVal *p = l.Get("noWait")) {
+		if (p->t == JVal::BOOL_) {
+			pStep->byNoWait = p->b ? 1 : 0;
+		} else {
+			if (!GetInt(*p, 0, 1, n, strErr, strName + "noWait")) {
+				return false;
+			}
+			pStep->byNoWait = (BYTE)n;
+		}
+	}
+	/* 内容の確認 */
+	if (pStep->byOp == SCENEOP_WAIT) {
+		pStep->byActor = SCENE_ACTOR_ALL;		/* 待つのは全体 */
+		if (pStep->wWait == 0) {
+			strErr = strName + "wait の手順は wait（待つミリ秒。1〜" + JsonNum(SCENE_WAIT_MAX) + "）が要ります";
+			return false;
+		}
+	} else if ((pStep->byActor == SCENE_ACTOR_ALL) && ((pStep->byOp == SCENEOP_APPEAR) || (pStep->byOp == SCENEOP_WALK))) {
+		strErr = strName + "appear・walk の actor は役者の番号（0〜" + JsonNum(MAX_SCENEACTOR - 1) + "）で指定してください（-1 の全員は wait・face・balloon・vanish だけ）";
+		return false;
+	}
+	if ((pStep->byOp == SCENEOP_BALLOON) && ((pStep->wBalloon < 1) || (pStep->wBalloon > MAX_COMEFC))) {
+		strErr = strName + "balloon は吹き出しの番号（1〜" + JsonNum(MAX_COMEFC) + "）で指定してください";
+		return false;
+	}
+	return true;
+}
+
 /* 思い出の本の「いまの目的」の 1 行を「無し」で埋めた姿にする（0 で埋めると印 0・数値 0 を指す条件になるので） */
 static void StoryGoalInit(STORYGOAL *pGoal)
 {
@@ -2774,6 +2941,19 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 		case KIND_TRIALROOM:
 			out += FieldSchemaJson(s_aFieldTrialRoom, COUNTOF(s_aFieldTrialRoom));
 			break;
+		case KIND_SCENE:
+			out += FieldSchemaJson(s_aFieldScene, COUNTOF(s_aFieldScene));
+			out.insert(out.size() - 1, ",{\"name\":\"actors\",\"type\":\"object[]\",\"label\":\"役者\",\"maxCount\":" + JsonNum(MAX_SCENEACTOR) + ",\"fields\":" + FieldSchemaJson(s_aFieldSceneActor, COUNTOF(s_aFieldSceneActor)) + ",\"note\":\"配列で丸ごと置き換え（省くと今のまま。足す時に省くと 0 人）。steps の actor はこの配列の番号（0 から）\"}"
+					",{\"name\":\"steps\",\"type\":\"object[]\",\"label\":\"手順\",\"maxCount\":" + JsonNum(MAX_SCENESTEP) + ",\"fields\":"
+					"[{\"name\":\"actor\",\"type\":\"s8\",\"label\":\"役者の番号\",\"min\":-1,\"max\":" + JsonNum(MAX_SCENEACTOR - 1) + ",\"note\":\"actors の番号（0 から）。-1=全体（wait だけ）\"},"
+					"{\"name\":\"op\",\"type\":\"string\",\"label\":\"種類\",\"note\":\"appear=役者を (x,y) に向き dir で出す（本物の NPC は寸劇の間だけ隠れる） walk=(x,y) まで縦→横の単純な経路で歩く（1 マス 0.28 秒・歩きアニメ・当たり判定は見ない） face=向き dir を変える wait=wait ミリ秒待つ（全体） balloon=吹き出し balloon（1〜99）を出す vanish=役者を消す。番号（0〜5）でも書ける\"},"
+					"{\"name\":\"x\",\"type\":\"u16\",\"label\":\"X\",\"min\":0,\"max\":255,\"note\":\"appear・walk\"},{\"name\":\"y\",\"type\":\"u16\",\"label\":\"Y\",\"min\":0,\"max\":255,\"note\":\"appear・walk\"},"
+					"{\"name\":\"dir\",\"type\":\"u8\",\"label\":\"向き\",\"min\":0,\"max\":3,\"note\":\"0=上 1=下 2=左 3=右（appear・face）\"},"
+					"{\"name\":\"wait\",\"type\":\"u16\",\"label\":\"待つミリ秒\",\"min\":0,\"max\":" + JsonNum(SCENE_WAIT_MAX) + ",\"note\":\"wait の手順（1 以上）\"},"
+					"{\"name\":\"balloon\",\"type\":\"u16\",\"label\":\"吹き出し\",\"min\":0,\"max\":" + JsonNum(MAX_COMEFC) + ",\"note\":\"balloon の手順（comEfc の番号 +1。ゲーム内の吹き出し番号 1〜99）\"},"
+					"{\"name\":\"noWait\",\"type\":\"u8\",\"label\":\"待たずに次へ\",\"min\":0,\"max\":1,\"note\":\"1=この手順が終わるのを待たずに次の手順を始める（歩く手順で、何人かを同時に歩かせる時）。省くと 0（順番に実行）\"}]"
+					",\"note\":\"配列で丸ごと置き換え（省くと今のまま。足す時に省くと 0 手順）。上から順に実行。歩く手順は歩き終わるまで次へ進まない（noWait=1 を除く）。同じ役者の次の手順は、その役者が歩き終わるまで待つ\"}");
+			break;
 		case KIND_RECIPE:
 			out += FieldSchemaJson(s_aFieldRecipe, COUNTOF(s_aFieldRecipe));
 			break;
@@ -2954,6 +3134,9 @@ static std::string RecordJson(int nKind, int nID)
 		break;
 	case KIND_TRIALROOM:
 		out += FieldsJson((const BYTE *)g_aTrialRoomInfo[nID], s_aFieldTrialRoom, COUNTOF(s_aFieldTrialRoom));
+		break;
+	case KIND_SCENE:
+		out += SceneJson(g_aSceneInfo[nID]);
 		break;
 	case KIND_RECIPE:
 		out += FieldsJson((const BYTE *)g_aRecipeInfo[nID], s_aFieldRecipe, COUNTOF(s_aFieldRecipe));
@@ -6324,6 +6507,117 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataApply(const char *pszKind,
 		}
 		break;
 
+	case KIND_SCENE:
+		{
+			static const char *apszSceneExtra[] = { "actors", "steps", NULL };
+			SCENEINFO Info;
+			WORD wIDOld;
+			memset(&Info, 0, sizeof(Info));
+			if (!bAdd) {
+				Info = *g_aSceneInfo[nID];
+			} else {
+				Info.byState = SCENESTATE_ON;
+			}
+			wIDOld = Info.wID;
+			if (!CheckKnownKeys(chg, s_aFieldScene, COUNTOF(s_aFieldScene), apszSceneExtra, strErr) ||
+					!ApplyFields((BYTE *)&Info, s_aFieldScene, COUNTOF(s_aFieldScene), chg, strErr, "")) {
+				goto Exit;
+			}
+			/* 寸劇番号は足す時に決め、あとから変えられない（同じ値を書き戻すのは許す） */
+			if (!bAdd && Info.wID != wIDOld) {
+				strErr = "wID は変えられません（足す時に決めます）";
+				goto Exit;
+			}
+			if (bAdd) {
+				if (chg.Get("wID") == NULL) {
+					strErr = "足す時は wID（寸劇番号 1〜" + JsonNum(MAX_SCENE - 1) + "）を指定してください";
+					goto Exit;
+				}
+				if (Info.wID < 1 || Info.wID >= MAX_SCENE) {
+					strErr = "wID（寸劇番号）は 1〜" + JsonNum(MAX_SCENE - 1) + " で指定してください";
+					goto Exit;
+				}
+				for (int k = 0; k < g_aSceneInfo.GetSize(); k ++) {
+					if (g_aSceneInfo[k]->wID == Info.wID) {
+						strErr = "wID " + JsonNum(Info.wID) + " の寸劇がもうあります（id " + JsonNum(k) + "。" +
+								(g_aSceneInfo[k]->byState == SCENESTATE_NONE ? "使わない状態の枠なので、足さずにその id の byState を 1 に戻してください）" : "足さずにその id を更新してください）");
+						goto Exit;
+					}
+				}
+			}
+			/* 役者（丸ごと置き換え） */
+			if (const JVal *pActors = chg.Get("actors")) {
+				if (pActors->t != JVal::ARR || pActors->a.size() > (size_t)MAX_SCENEACTOR) {
+					strErr = "actors はオブジェクトの配列で、" + JsonNum(MAX_SCENEACTOR) + " 人までです";
+					goto Exit;
+				}
+				memset(Info.aActor, 0, sizeof(Info.aActor));
+				for (size_t k = 0; k < pActors->a.size(); k ++) {
+					const JVal &l = pActors->a[k];
+					std::string strName = "actors[" + JsonNum((long long)k) + "].";
+					if (l.t != JVal::OBJ) {
+						strErr = "actors の要素はオブジェクトで指定してください";
+						goto Exit;
+					}
+					if (!CheckKnownKeys(l, s_aFieldSceneActor, COUNTOF(s_aFieldSceneActor), NULL, strErr) ||
+							!ApplyFields((BYTE *)&Info.aActor[k], s_aFieldSceneActor, COUNTOF(s_aFieldSceneActor), l, strErr, strName)) {
+						goto Exit;
+					}
+				}
+				Info.byActorCount = (BYTE)pActors->a.size();
+			}
+			/* 手順（丸ごと置き換え） */
+			if (const JVal *pSteps = chg.Get("steps")) {
+				if (pSteps->t != JVal::ARR || pSteps->a.size() > (size_t)MAX_SCENESTEP) {
+					strErr = "steps はオブジェクトの配列で、" + JsonNum(MAX_SCENESTEP) + " 手順までです";
+					goto Exit;
+				}
+				memset(Info.aStep, 0, sizeof(Info.aStep));
+				for (size_t k = 0; k < pSteps->a.size(); k ++) {
+					if (!SceneStepParse(pSteps->a[k], &Info.aStep[k], strErr, "steps[" + JsonNum((long long)k) + "].")) {
+						goto Exit;
+					}
+				}
+				Info.byStepCount = (BYTE)pSteps->a.size();
+			}
+			/* 内容の確認 */
+			if (Info.byState > SCENESTATE_ON) {
+				strErr = "byState は 0（使わない）か 1（使う）で指定してください";
+				goto Exit;
+			}
+			for (int k = 0; k < (int)Info.byActorCount && k < MAX_SCENEACTOR; k ++) {
+				const SCENEACTOR &A = Info.aActor[k];
+				std::string strName = "actors[" + JsonNum(k) + "].";
+				if (A.dwNpcID != 0 && CharFindByNpcId(A.dwNpcID) < 0) {
+					strErr = strName + "npcId " + JsonNum(A.dwNpcID) + " の NPC がいません（char の npcId で指定してください。0 は借りない）";
+					goto Exit;
+				}
+				if (A.wGrpMain > CHARGRP_MAIN_4848 || A.wGrpMain == CHARGRP_MAIN_SUBWAR) {
+					strErr = strName + "wGrpMain は 0（標準）・2（16×32）・3（32×32）・4（48×48）のどれかで指定してください";
+					goto Exit;
+				}
+			}
+			for (int k = 0; k < (int)Info.byStepCount && k < MAX_SCENESTEP; k ++) {
+				const SCENESTEP &S = Info.aStep[k];
+				if (S.byActor != SCENE_ACTOR_ALL && S.byActor >= Info.byActorCount) {
+					strErr = "steps[" + JsonNum(k) + "].actor は actors の番号（0〜" + JsonNum((long long)Info.byActorCount - 1) + "）で指定してください（今の役者は " + JsonNum(Info.byActorCount) + " 人）";
+					goto Exit;
+				}
+			}
+			strRecord = SceneJson(&Info);
+			if (bApply) {
+				if (bAdd) {
+					PSCENEINFO pNew = new SCENEINFO;
+					*pNew = Info;
+					g_aSceneInfo.Add(pNew);
+				} else {
+					*g_aSceneInfo[nID] = Info;
+				}
+				SaveSceneInfo();
+			}
+		}
+		break;
+
 	case KIND_RECIPE:
 		{
 			RECIPEINFO Info;
@@ -6942,6 +7236,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataApply(const char *pszKind,
 				}
 				if (L.byAsk > 1) {
 					strErr = strName + "byAsk は 0（今まで通り）か 1（はい・いいえで聞く）で指定してください";
+					goto Exit;
+				}
+				if (L.wScene >= MAX_SCENE) {
+					strErr = strName + "wScene は scene の番号（1〜" + JsonNum(MAX_SCENE - 1) + "。0 はなし）で指定してください";
 					goto Exit;
 				}
 				if (L.wQuestID != 0 && L.byQuestStepMax != QUESTNPC_NOSTEP && L.byQuestStepMin > L.byQuestStepMax) {

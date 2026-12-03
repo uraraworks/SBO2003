@@ -135,6 +135,12 @@ inline WORD CharFlagWireFix(WORD wWire)
 }
 #define FLAG_NONUM			(0xFF)									/* 数値の番号の「無し」 */
 #define MAX_TALK			1000									/* 会話セット番号の上限（番号は 1〜999。0 は使わない） */
+#define MAX_SCENE			1000									/* 寸劇番号の上限（番号 wID は 1〜999。0 は「寸劇なし」） */
+#define MAX_SCENEACTOR		8										/* 寸劇の役者の数（SCENEINFO の aActor） */
+#define MAX_SCENESTEP		64										/* 寸劇の手順の数（SCENEINFO の aStep） */
+#define MAX_SCENENAME		64										/* 寸劇の名前（管理用のメモ）の欄のバイト数（終端含む） */
+#define SCENE_ACTOR_ALL		0xFF									/* 手順の役者の番号：全体（待つ手順など） */
+#define SCENE_WAIT_MAX		60000									/* 寸劇の「待つ」の最大（ミリ秒） */
 #define MAX_TALKLINE		16										/* 1 つの会話セットの行数 */
 #define MAX_TALKNEED		4										/* 行の「立っている必要のある印」「立っていてはいけない印」の数 */
 #define MAX_TALKCOND		2										/* 行の数値の条件の数 */
@@ -438,6 +444,8 @@ enum {
 	CMD_MAPLAYER,												/* いま効いているレイヤーの一覧（その人の分。直後に CMD_MAPSWAP が続く。CMDPARA_MAPLAYER） */
 /* 以下、プレイヤー用（ピンボールの効果音。サーバー→台の近くの人のみ。クライアントは送らない） */
 	CMD_PINBALLSE,												/* ピンボールの効果音（サーバー→台の近くの人。CMDPARA_PINBALLSE。盤が見える距離にいる人だけに届く） */
+/* 以下、プレイヤー用（画面だけの寸劇。サーバー→本人だけ。クライアントは送らない） */
+	CMD_SCENE,													/* 寸劇（その人の画面の中だけで役者が動く演出。会話の行が使われた時、台詞の後に本人にだけ届く。CMDPARA_SCENE） */
 	CMD_MAX
 };
 
@@ -4399,6 +4407,7 @@ typedef struct _TALKLINEINFO {
 	char		szNoMsg[MAX_TALKNOMSG];								/* 「いいえ」の時の返事（byAsk=1 の時だけ。空なら TALK_NOMSG_DEFAULT） */
 	DWORD		dwGiveGold;											/* 話した後に渡すお金（0=渡さない。所持金の上限 999999 で止まる。印・数値を動かす時＝取り上げる→渡すが通った時だけ渡す） */
 	DWORD		dwGiveExp;											/* 話した後に渡す経験値（0=渡さない。レベルアップ処理を通す。最高レベルなら増えない。dwGiveGold と同じ時に渡す） */
+	WORD		wScene;												/* 話し終えた後に、本人の画面だけで流す寸劇の番号（SCENEINFO の wID。0=なし。印・品の受け渡しが通った時だけ。古いファイルには無く、0 で読める） */
 } TALKLINEINFO, *PTALKLINEINFO;
 
 /* 会話セットの状態(TALKINFO の byState) */
@@ -4415,6 +4424,64 @@ typedef struct _TALKINFO {
 	char		szName[MAX_TALKNAME];								/* 名前（管理用のメモ） */
 	TALKLINEINFO	aLine[MAX_TALKLINE];							/* 行 */
 } TALKINFO, *PTALKINFO;
+
+/* ------------------------------------------------------------------------- */
+/* 寸劇（画面だけの演出）													 */
+/*   物語の演出（扉が開いたら 4 人が部屋へ歩いて入る、など）を、その人の画面の中だけで見せる。*/
+/*   NPC の本当の位置はサーバーに 1 つしか無く、NPC を歩かせると見えている全員の画面で動いてしまうので、*/
+/*   寸劇は役者（クライアントだけのキャラ）を本人の画面の中だけで動かす。	 */
+/*   寸劇のデータはサーバーだけが持つ（SBODATA/SboDataSceneInfo.dat）。会話の行（TALKLINEINFO の wScene）が */
+/*   使われた時、台詞（CMD_TALKMSG）の後に、本人にだけ中身を CMD_SCENE で送る。 */
+/* ------------------------------------------------------------------------- */
+
+/* 寸劇の手順の種類(SCENESTEP の byOp) */
+enum {
+	SCENEOP_APPEAR = 0,											/* 役者を (wX,wY) に向き byDir で出す（同じ npcId の本物の NPC は、寸劇の間その人の画面で隠れる） */
+	SCENEOP_WALK,												/* (wX,wY) まで歩く（縦→横の単純な経路。マス単位・普通の歩きの速さ。当たり判定は見ない） */
+	SCENEOP_FACE,												/* 向き byDir を変える */
+	SCENEOP_WAIT,												/* wWait ミリ秒待つ（全体。役者は見ない） */
+	SCENEOP_BALLOON,											/* 吹き出し wBalloon（ゲーム内の吹き出し番号 1〜99）を出す */
+	SCENEOP_VANISH,												/* 役者を消す */
+	SCENEOP_MAX
+};
+
+/* 寸劇の状態(SCENEINFO の byState) */
+enum {
+	SCENESTATE_NONE = 0,										/* 使わない（会話の行から参照されても再生しない。枠だけ残る） */
+	SCENESTATE_ON,												/* 使う */
+};
+
+/* 寸劇の役者 */
+typedef struct _SCENEACTOR {
+	DWORD		dwNpcID;											/* 見た目と名前を借りる NPC の npcId（0=借りない。サーバーが送る時に、その NPC の絵・名前を役者に写す。同じ NPC が見えていれば寸劇の間は隠す） */
+	WORD		wGrpMain;											/* 絵の種類(CHARGRP_MAIN_*。dwNpcID が 0 か見つからない時に使う) */
+	WORD		wGrpID;												/* 絵の ID（同上） */
+	WORD		wGrpSub;											/* 絵の種類（サブ。同上） */
+	char		szName[MAX_CHARNAMEBUF];							/* 名前（同上。空なら名前は出ない） */
+} SCENEACTOR, *PSCENEACTOR;
+
+/* 寸劇の手順（基本は順番に実行。byNoWait=1 なら、この手順が終わるのを待たずに次の手順を始める） */
+typedef struct _SCENESTEP {
+	BYTE		byActor;											/* 役者の番号（0〜MAX_SCENEACTOR-1。SCENE_ACTOR_ALL=全体） */
+	BYTE		byOp;												/* 種類(SCENEOP_*) */
+	BYTE		byDir;												/* 向き（0=上 1=下 2=左 3=右。appear・face） */
+	BYTE		byNoWait;											/* 1=終わるのを待たずに次の手順を始める（歩く手順で、何人かを同時に歩かせる時） */
+	WORD		wX;													/* X（appear・walk） */
+	WORD		wY;													/* Y（appear・walk） */
+	WORD		wWait;												/* 待つ時間（ミリ秒。wait。SCENE_WAIT_MAX まで） */
+	WORD		wBalloon;											/* 吹き出しの番号（balloon。1〜MAX_COMEFC） */
+} SCENESTEP, *PSCENESTEP;
+
+/* 寸劇（サーバーだけが持つ） */
+typedef struct _SCENEINFO {
+	BYTE		byState;											/* 状態(SCENESTATE_*) */
+	WORD		wID;												/* 寸劇の番号（1〜999。会話の行の wScene が指す。ほかの寸劇と重ならない） */
+	char		szName[MAX_SCENENAME];								/* 名前（管理用のメモ） */
+	BYTE		byActorCount;										/* 使っている役者の数（0〜MAX_SCENEACTOR） */
+	BYTE		byStepCount;										/* 使っている手順の数（0〜MAX_SCENESTEP） */
+	SCENEACTOR	aActor[MAX_SCENEACTOR];								/* 役者 */
+	SCENESTEP	aStep[MAX_SCENESTEP];								/* 手順 */
+} SCENEINFO, *PSCENEINFO;
 
 /* 管理者ウィンドウのフラグの名前表の編集（CMD_ADMINFLAGNAME の byCmdSub） */
 enum {
@@ -4612,6 +4679,27 @@ typedef struct _CMDPARA_TALKMSG {
 	DWORD		dwTblID;											/* 話しかけた相手（NPC）のテーブルID */
 	WORD		wSize;												/* 台詞のバイト数（終端の 0 を含む） */
 } CMDPARA_TALKMSG, *PCMDPARA_TALKMSG;
+
+/* 寸劇（サーバー→本人だけ。CMD_SCENE）。この後ろに SCENEACTORSEND が byActorCount 個、続けて SCENESTEP が byStepCount 個続く。
+   役者の見た目・名前（npcId の NPC から借りる分）と、隠す本物の NPC のテーブル ID はサーバーが決めて送る（クライアントは npcId を知らない）。
+   マップ ID が今のマップと違う・大きさが合わない時は捨てる。クライアントは台詞の窓が閉じるまで溜めて、閉じてから再生する */
+#define SCENEACTOR_NOLOOK	1									/* SCENEACTORSEND の byFlag：見た目が決まらなかった役者（体を描かない。手順は動く） */
+typedef struct _SCENEACTORSEND {
+	BYTE		byFlag;												/* SCENEACTOR_* */
+	WORD		wGrpMain;											/* 絵の種類(CHARGRP_MAIN_*) */
+	WORD		wGrpID;												/* 絵の ID */
+	WORD		wGrpSub;											/* 絵の種類（サブ） */
+	DWORD		dwHideTblID;										/* 寸劇の間隠す本物の NPC のテーブル ID（0xFFFFFFFF=隠さない） */
+	COLORREF	clName;												/* 名前の色（0=白） */
+	char		szName[MAX_CHARNAMEBUF];							/* 名前 */
+} SCENEACTORSEND, *PSCENEACTORSEND;
+typedef struct _CMDPARA_SCENE {
+	BYTE		byCmd;												/* コマンドID */
+	BYTE		byActorCount;										/* 役者の数（0〜MAX_SCENEACTOR） */
+	BYTE		byStepCount;										/* 手順の数（0〜MAX_SCENESTEP） */
+	WORD		wSceneID;											/* 寸劇の番号（SCENEINFO の wID） */
+	DWORD		dwMapID;											/* 寸劇を流すマップ（本人が今いるマップ） */
+} CMDPARA_SCENE, *PCMDPARA_SCENE;
 
 /* 印で変わるマスの差し替え一覧（サーバー→本人だけ。いま効いている差し替え全部。前の一覧は取り消して置き換える。
    この後ろに wCount 件の MAPSWAPSEND が続く（差し替わっている行と調べられる行だけ）。マップ ID が今のマップと違えば捨てる） */

@@ -16,6 +16,7 @@
 #include "common/MazeAttack.h"
 #include "common/MazeTable.h"
 #include "Glbldata.h"
+#include "SboCliScene.h"
 #include "SboCliDrawWindow.h"
 #include "SboCliRecvCmd.h"
 #include "SboCliKeyProc.h"
@@ -4901,6 +4902,7 @@ BOOL DrawScreenMOVE(void)
 		}
 	}
 
+	SceneDrawBegin ();		/* 寸劇の役者を、描く間だけキャラの一覧へ足す（最後に SceneDrawEnd で外す） */
 	MapSeasonCheck ();		/* 季節・置き換え表が変わっていたら表を作り直す(保険) */
 	for (i = 0; i < DRAW_PARTS_Y * 2 + 3; i ++) {
 		DrawMapLine (i, -1);
@@ -4958,6 +4960,8 @@ BOOL DrawScreenMOVE(void)
 	DrawChar3 ();			/* 文字を描画 */
 	DrawDropEffects ();		/* アイテムドロップ演出を描画 */
 	DrawETC ();				/* ゲージ等の描画 */
+
+	SceneDrawEnd ();		/* 役者をキャラの一覧から外す */
 
 	if (g_hWndDebug) {
 		InvalidateRect (g_hWndDebug, NULL, TRUE);
@@ -5340,6 +5344,9 @@ static void DrawCharLightGlow(void)
 		if (pChar->byLightLevel == 0) {
 			continue;
 		}
+		if (SceneIsHidden (pChar)) {
+			continue;		/* 寸劇の間、役者に置き換わった本物の NPC の光も出さない */
+		}
 		xTmp = CamTileX () - (int)pChar->dwX;
 		yTmp = CamTileY () - (int)pChar->dwY;
 		if ((abs (xTmp) > DRAW_PARTS_X + 1) || (abs (yTmp) > DRAW_PARTS_Y + 1)) {
@@ -5665,12 +5672,17 @@ void DrawMapLine(int nLine, int nType)
 /* ========================================================================= */
 /* 関数名：	IsHideNpcPut												 */
 /* 内容：	NPC発生（管理者にだけ見える目印）を描かないか				 */
+/* 			寸劇の間、役者に置き換わった本物の NPC も描かない				 */
 /* 			一般プレイヤーには見せない。管理者もスクショ用に				 */
 /* 			「その他→各種通知」の「NPC発生を表示」を外すと隠れる			 */
 /* ========================================================================= */
 
 static BOOL IsHideNpcPut(PCHARINFO pChar)
 {
+	/* 寸劇の間、役者が演じている本物の NPC は描かない（終わったら今の状態のまま見える） */
+	if (SceneIsHidden (pChar)) {
+		return TRUE;
+	}
 	if (pChar->byNpcType != NPCTYPE_PUT) {
 		return FALSE;
 	}

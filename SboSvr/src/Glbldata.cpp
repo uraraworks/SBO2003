@@ -85,6 +85,7 @@ CmyArray<PFLAGNAMEINFO, PFLAGNAMEINFO> g_aFlagNameInfo;				/* フラグの名前
 CmyArray<PFLAGGROUPINFO, PFLAGGROUPINFO> g_aFlagGroupInfo;			/* フラグのグループ（メイン-サブの帯） */
 CmyArray<PTALKINFO, PTALKINFO> g_aTalkInfo;							/* 会話データ */
 CmyArray<PSTORYINFO, PSTORYINFO> g_aStoryInfo;						/* 思い出の本のシナリオ */
+CmyArray<PSCENEINFO, PSCENEINFO> g_aSceneInfo;						/* 寸劇（画面だけの演出） */
 
 
 /* 向き別縦横増減テーブル */
