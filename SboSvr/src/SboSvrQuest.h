@@ -43,12 +43,15 @@ inline BOOL IsCharSeenBy(PCHARINFO pSrc, PCHARINFO pViewer)
 	return !CharHasViewCond (pSrc) || CharViewCondOk (pSrc, pViewer);
 }
 
+extern BOOL BotBossPair(PCHARINFO pA, PCHARINFO pB);			/* 片方がボスで、もう片方が BOT側（BOT宣言したキャラ・BOT の傭兵）か（SboSvrRecvCmd.cpp） */
+
 /* 相手が「いまの相手にしてよいキャラ」か（依頼の見えるNPCではなく、同じ空間にいて、おたがいに見える）。
    攻撃・会話・取り引き・ついていくなど、キャラ同士の働きかけの前に確かめる */
 inline BOOL IsInteractable(PCHARINFO pChar, PCHARINFO pTarget)
 {
+	/* BOT側とボスは、おたがいに働きかけられない（攻撃・会話・範囲技・狙い探しなど。ボスの範囲技が BOT に当たらず、BOT の技がボスに当たらない） */
 	return (pTarget != NULL) && !IsQuestNpc (pTarget) && IsSameSpace (pChar, pTarget) &&
-			IsCharSeenBy (pTarget, pChar) && IsCharSeenBy (pChar, pTarget);
+			IsCharSeenBy (pTarget, pChar) && IsCharSeenBy (pChar, pTarget) && !BotBossPair (pChar, pTarget);
 }
 
 /* ========================================================================= */

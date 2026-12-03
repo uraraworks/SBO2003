@@ -35,6 +35,10 @@ extern void		SortItemList				(WORD *, BYTE *, int, BYTE, int *);				/* アイテ
 extern BOOL		SortMagicList				(BYTE *, BYTE, BYTE, BYTE);						/* 覚えている特技の並びを入れ替え・種類順・50音順に並べ替える */
 extern void		ChangeJobMagicKey			(PCHARINFO, BYTE, BYTE);						/* 転職で特技ショートカットを職業ごとに切り替える */
 extern BOOL		BotDeclare					(PCHARINFO);									/* BOT宣言を受ける（ゲームに入る前だけ） */
+extern BOOL		IsBossNpc					(PCHARINFO);									/* NPC発生で湧いたボスか（発生元の byBossMode と 最大発生数1・周期300以上） */
+extern BOOL		IsBotSide					(PCHARINFO);									/* BOT宣言したキャラか、持ち主が BOT の傭兵か */
+extern BOOL		BossIgnores					(PCHARINFO, PCHARINFO);							/* ボスが BOT側を狙い対象にしないか（狙い探し・乗り換え・範囲攻撃の対象外） */
+extern BOOL		BotCannotHitBoss			(PCHARINFO, PCHARINFO);							/* BOT宣言したキャラからボスへの攻撃は無効か（TRUE=弾く） */
 extern void		BotOnlineEnter				(PCHARINFO);									/* ゲームに入った時の人数（BOT は g_dwBotOnline） */
 extern void		BotOnlineLeave				(PCHARINFO);									/* ゲームから出た時の人数 */
 extern BOOL		RecvCmdIsTrading			(DWORD);										/* そのキャラが取り引き中か */

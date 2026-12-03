@@ -490,6 +490,10 @@ BOOL CharViewCondOk(PCHARINFO pSrc, PCHARINFO pViewer)
 /* pSrc の情報を pDst に送ってよいか */
 BOOL IsCharVisibleTo(PCHARINFO pSrc, PCHARINFO pDst)
 {
+	/* ボスは BOT宣言したキャラには見えない（出現・移動・技などボス本人の通知は送らない） */
+	if ((pDst != NULL) && pDst->byBot && IsBossNpc (pSrc)) {
+		return FALSE;
+	}
 	/* 空間が違えば見えない（管理者も、いま居る空間のものしか見えない）。
 	   ただし闘技場の空間とふつうの世界は、おたがいに見える（観客は戦いを観戦し、挑戦者からも観客が見える。
 	   見えるだけで、ぶつかり・攻撃・魔法・会話などは届かない） */
@@ -556,6 +560,13 @@ BOOL IsCharVisibleToPID(PCHARINFO pSrc, DWORD pIDDst)
 {
 	int nNo;
 
+	/* ボスは BOT宣言したキャラには見えない */
+	if (IsBossNpc (pSrc)) {
+		nNo = GetCharNo (pIDDst);
+		if ((nNo >= 0) && g_aCharInfo[nNo]->byBot) {
+			return FALSE;
+		}
+	}
 	/* ふつうの世界にいる、見えるNPC・印で見えるNPC以外は誰にでも送ってよい（人の多い所で毎回通るので先に返す） */
 	if (!IsQuestNpc (pSrc) && !CharHasViewCond (pSrc) && (pSrc->dwSpaceID == 0)) {
 		return TRUE;

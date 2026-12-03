@@ -127,6 +127,7 @@ static const char *s_aszName[] = {
 	"byPutOnce",			/* NPC発生：1=補充しない（決めた数を出したら、それ以上は出さない） */
 	"byPutWave",			/* NPC発生：拠点防衛の波番号（0=ふつう。1〜=その波の時だけ出す） */
 	"abyQuestClear",		/* 依頼の達成時刻（直近8件の 依頼番号WORD+時刻DWORD。再受注の待ち） */
+	"byBossMode",			/* NPC発生：ボス扱いの上書き（0=自動 1=必ずボス 2=ボスにしない） */
 	"z"
 };
 
@@ -572,6 +573,7 @@ static BOOL SaveCharInfoMain(void)
 			case 90:	dwDataSizeTmp += sizeof (BYTE);							break;	/* NPC発生：補充しない */
 			case 91:	dwDataSizeTmp += sizeof (BYTE);							break;	/* NPC発生：拠点防衛の波番号 */
 			case 92:	dwDataSizeTmp += MAX_QUESTCLEAR * (sizeof (WORD) + sizeof (DWORD));	break;	/* 依頼の達成時刻 */
+			case 93:	dwDataSizeTmp += sizeof (BYTE);							break;	/* NPC発生：ボス扱いの上書き */
 			}
 		}
 		aHeaderInfo[i].dwDataSize = dwDataSizeTmp;
@@ -1064,6 +1066,10 @@ static BOOL SaveCharInfoMain(void)
 				dwOffset += sizeof (pInfo->awQuestClearID);
 				CopyMemory (&pData[dwOffset], pInfo->adwQuestClearTime, sizeof (pInfo->adwQuestClearTime));
 				dwOffset += sizeof (pInfo->adwQuestClearTime);
+				break;
+			case 93:	/* NPC発生：ボス扱いの上書き */
+				CopyMemory (&pData[dwOffset], &pInfo->byBossMode, sizeof (BYTE));
+				dwOffset += sizeof (BYTE);
 				break;
 			}
 		}
@@ -1862,6 +1868,11 @@ BOOL LoadCharInfo(void)
 				dwOffsetTmp += sizeof (pInfo->awQuestClearID);
 				CopyMemory (pInfo->adwQuestClearTime, &pData[dwOffsetTmp], sizeof (pInfo->adwQuestClearTime));
 				dwOffsetTmp += sizeof (pInfo->adwQuestClearTime);
+			}
+
+			/* NPC発生：ボス扱いの上書き（無い古いデータは 0=自動） */
+			if (strcmp (aHeaderInfo[i].szName, s_aszName[93]) == 0) {
+				pInfo->byBossMode = pData[dwOffsetTmp ++];
 			}
 		}
 	}

@@ -2777,6 +2777,7 @@ typedef struct _CHARINFO {
 	BYTE		byPutCountNow;										/* 現在のNPC発生数 */
 	BYTE		byPutOnce;											/* NPC発生：1=補充しない（決めた数を出したら、それ以上は出さない。倒されても出し直さない） */
 	BYTE		byPutWave;											/* NPC発生：拠点防衛の波番号（0=ふつう。1〜=防衛モードの組の空間で、その波の時だけ出す） */
+	BYTE		byBossMode;											/* NPC発生：ボス扱いの上書き（0=自動(最大発生数1かつ発生周期300以上でボス) 1=必ずボス 2=ボスにしない）。BOT宣言したキャラとは互いに見えない・戦えない */
 	BYTE		byPutDone;											/* NPC発生：補充しない印の時に、これまでに出した数（実行中だけ・保存しない。ダンジョンの作り直しで 0 に戻す） */
 	BYTE		byCharEfcProc;										/* 処理中の文字エフェクト番号 */
 	BYTE		byDrunkPoint;										/* 酔いポイント */

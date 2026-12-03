@@ -6260,6 +6260,7 @@ static void TestLandSugoroku(const std::vector<int> &aLogin);
 static void TestLandEventsApi(void);
 static void TestLandCpu(const std::vector<int> &aLogin);
 static void TestBotDeclare(const std::vector<int> &aLogin);
+static void TestBossBotHide(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -6978,6 +6979,8 @@ static void TestWorld(void)
 	TestLandEventsApi();
 	/* AZ. BOT宣言（宣言→入場で g_dwBotOnline・ゲーム後の宣言は無視・切断で戻る） */
 	TestBotDeclare(aLogin);
+	/* AZ2. ボスと BOT宣言したキャラは見えない・攻撃が当たらない・狙われない */
+	TestBossBotHide(aLogin);
 	g_aItemInfo[1]->byType = byCoinTypeBack;
 	g_aItemInfo[1]->byFlg = byCoinFlgBack;
 	g_aItemInfo[1]->byEraseProbability = byCoinEraseBack;
@@ -29328,4 +29331,84 @@ static void TestBotDeclare(const std::vector<int> &aLogin)
 		OnDecPlayer((int)pA->dwTblID);
 		printf("bot leave before game online+%d bots+%d botFlag=%d\n", (int)(g_dwOnline - dwOnline0), (int)(g_dwBotOnline - dwBot0), (int)pA->byBot);
 	}
+}
+
+/* ------------------------------------------------------------------------- */
+/* AZ2. ボスと BOT：発生元（最大発生数1・周期300以上、または byBossMode）の子がボス。	 */
+/*      BOT宣言したキャラとは、見えない（送らない）・攻撃が当たらない・狙わない			 */
+/* ------------------------------------------------------------------------- */
+extern BOOL BattleProcAtack(PCHARINFO, PCHARINFO);
+static PCHARINFO BossTestMake(PCHARINFO pPC, BYTE byType, DWORD dwParent)
+{
+	PCHARINFO p = new CHARINFO;
+	ZeroMemory((PBYTE)p, sizeof(CHARINFO));
+	p->byNpcType = byType;
+	SetInitCharData(p);
+	p->byGameState = GAMESTATE_NPC;
+	p->byCharState = CHARSTATE_MOVE;
+	p->dwMapID = pPC->dwMapID;
+	p->dwX = p->dwXBack = p->dwStartX = pPC->dwX + 1;
+	p->dwY = p->dwYBack = p->dwStartY = pPC->dwY;
+	p->dwSpaceID = pPC->dwSpaceID;
+	p->dwParentTblID = dwParent;
+	p->wMaxHP = p->wHP = 30000;
+	strcpy(p->szName, "ボス");
+	return AddChar(p);
+}
+static void TestBossBotHide(const std::vector<int> &aLogin)
+{
+	printf("== AZ2. BossBotHide ==\n");
+	if (aLogin.empty()) {
+		return;
+	}
+	PCHARINFO pPC = g_aCharInfo[aLogin[0]];
+	BYTE byBotBack = pPC->byBot;
+	PCHARINFO pPut = BossTestMake(pPC, NPCTYPE_PUT, (DWORD)-1);
+	DWORD dwPut = pPut->dwTblID;
+	PCHARINFO pBoss = BossTestMake(pPC, NPCTYPE_BATTLE2, dwPut);
+	DWORD dwBoss = pBoss->dwTblID;
+	pPut = g_aCharInfo[dwPut];
+
+	/* 1. ボスの判定（自動：最大発生数1かつ周期300以上） */
+	pPut->byPutCount = 1; pPut->wTimePutInterval = 300; pPut->byBossMode = 0;
+	int nAuto = IsBossNpc(pBoss);
+	pPut->wTimePutInterval = 299;
+	int nShort = IsBossNpc(pBoss);
+	pPut->wTimePutInterval = 300; pPut->byPutCount = 2;
+	int nMany = IsBossNpc(pBoss);
+	pPut->byBossMode = 1; pPut->byPutCount = 5; pPut->wTimePutInterval = 10;
+	int nForce = IsBossNpc(pBoss);
+	pPut->byBossMode = 2; pPut->byPutCount = 1; pPut->wTimePutInterval = 600;
+	int nNever = IsBossNpc(pBoss);
+	pPut->byBossMode = 0; pPut->byPutCount = 1; pPut->wTimePutInterval = 300;
+	printf("boss judge auto=%d short=%d many=%d force=%d never=%d player=%d parent=%d\n", nAuto, nShort, nMany, nForce, nNever, (int)IsBossNpc(pPC), (int)IsBossNpc(pPut));
+
+	/* 2. BOT宣言していない人は、ふつうにボスと関われる */
+	pPC->byBot = 0;
+	printf("boss normal hit_guard=%d visible=%d interact=%d ignores=%d\n", (int)BotCannotHitBoss(pPC, pBoss), (int)IsCharVisibleTo(pBoss, pPC),
+		(int)IsInteractable(pPC, pBoss), (int)BossIgnores(pBoss, pPC));
+
+	/* 3. BOT：攻撃を弾く・見えない・働きかけられない・狙われない。ボスでない敵には今までどおり */
+	pPC->byBot = 1;
+	pBoss->dwTargetTblID = (DWORD)-1;
+	pPC->dwTargetTblID = dwBoss;
+	pPC->dwLastBattle = 1;
+	pPC->byAtackRate = ATACKRATE_JUST;
+	WORD wHP0 = pBoss->wHP;
+	BattleProcAtack(pPC, pBoss);
+	printf("boss bot hit_guard=%d visible=%d visiblePID=%d interact=%d ignores=%d hp_same=%d target_same=%d\n", (int)BotCannotHitBoss(pPC, pBoss),
+		(int)IsCharVisibleTo(pBoss, pPC), (int)IsCharVisibleToPID(pBoss, pPC->pID), (int)IsInteractable(pPC, pBoss), (int)BossIgnores(pBoss, pPC),
+		(int)(pBoss->wHP == wHP0), (int)(pBoss->dwTargetTblID == (DWORD)-1));
+	pPut->byBossMode = 2;	/* ボスにしない設定なら BOT も普通に当たる（ガードしない） */
+	printf("boss bot not_boss hit_guard=%d visible=%d\n", (int)BotCannotHitBoss(pPC, pBoss), (int)IsCharVisibleTo(pBoss, pPC));
+	pPut->byBossMode = 0;
+
+	/* 4. BOT の持ち主の傭兵ではない NPC・BOT 宣言なしの人は IsBotSide が偽 */
+	printf("boss botside bot=%d boss=%d\n", (int)IsBotSide(pPC), (int)IsBotSide(pBoss));
+
+	/* 片付け */
+	pPC->byBot = byBotBack;
+	pPC->dwTargetTblID = (DWORD)-1;
+	DeleteChar(dwBoss);
+	DeleteChar(dwPut);
 }

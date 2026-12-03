@@ -192,8 +192,8 @@ BOOL CCharProcBase::NpcProcSEARCH_Check(PCHARINFO pChar, PCHARINFO pCharTmp, int
 	}
 	/* プレイヤーにぶつかる？ */
 	if (dwTblID != -1) {
-		if (pChar->byNpcType == NPCTYPE_BATTLE2) {
-			/* ぶつかるキャラにタゲ変更 */
+		if ((pChar->byNpcType == NPCTYPE_BATTLE2) && !BossIgnores (pChar, g_aCharInfo[dwTblID])) {
+			/* ぶつかるキャラにタゲ変更（ボスは BOT には変えない） */
 			pChar->dwTargetTblID = dwTblID;
 		}
 

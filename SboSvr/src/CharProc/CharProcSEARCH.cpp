@@ -495,6 +495,10 @@ DWORD CCharProcSEARCH::FindTarget(void)
 		if ((pCharTmp->wHP == 0) || (pCharTmp->byGameState < GAMESTATE_MOVE)) {
 			continue;
 		}
+		/* ボスは BOT宣言したキャラ（と BOT の傭兵）には気づかない */
+		if (BossIgnores (m_pChar, pCharTmp)) {
+			continue;
+		}
 		/* 別の空間にいる人・自分（印で見えない敵）が見えない人には気づかない */
 		if (!IsSameSpace (m_pChar, pCharTmp) || !IsCharSeenBy (m_pChar, pCharTmp)) {
 			continue;
@@ -666,7 +670,7 @@ BOOL CCharProcSEARCH::StepToward(PCHARINFO pCharTmp, int nX, int nY)
 	   目の前のその人に狙いを変える（従来の「ぶつかったキャラにタゲ変更」） */
 	if (pCharTmp && (m_pChar->byNpcType == NPCTYPE_BATTLE2)) {
 		CanStep (pCharTmp, (int)m_pChar->dwX + anPosAddTblX[nDirMain], (int)m_pChar->dwY + anPosAddTblY[nDirMain], &dwBlockPC);
-		if ((dwBlockPC != -1) && (dwBlockPC != pCharTmp->dwTblID) && (g_aCharInfo[dwBlockPC]->wHP > 0)) {
+		if ((dwBlockPC != -1) && (dwBlockPC != pCharTmp->dwTblID) && (g_aCharInfo[dwBlockPC]->wHP > 0) && !BossIgnores (m_pChar, g_aCharInfo[dwBlockPC])) {
 			m_pChar->dwTargetTblID = dwBlockPC;
 			if (m_pChar->byDirection != (BYTE)nDirMain) {
 				m_pChar->byDirection = (BYTE)nDirMain;
@@ -1258,7 +1262,7 @@ BOOL CCharProcSEARCH::ProcMarch(DWORD dwTime)
 		if ((dwBlockPC == (DWORD)-1) && (dwBlock < (DWORD)g_aCharInfo.GetSize ())) {
 			pCharTmp = g_aCharInfo[dwBlock];
 			if (((pCharTmp->byNpcType == NPCTYPE_INIT) || IsMercenary (pCharTmp)) && (pCharTmp->wHP > 0) &&
-				(pCharTmp->byCharState != CHARSTATE_DEAD) && IsInteractable (m_pChar, pCharTmp)) {
+				(pCharTmp->byCharState != CHARSTATE_DEAD) && IsInteractable (m_pChar, pCharTmp) && !BossIgnores (m_pChar, pCharTmp)) {
 				dwBlockPC = dwBlock;
 				nDir = anDir[i];
 			}

@@ -483,6 +483,10 @@ BOOL DamageAfterProcNPC(PCHARINFO pChar, PCHARINFO pCharTarget)
 		if ((pChar->byNpcType != NPCTYPE_INIT) && !IsMercenary (pChar)) {
 			return FALSE;
 		}
+		/* ボスは BOT側（BOT宣言したキャラ・BOT の傭兵）に殴られても狙いを変えない */
+		if (BossIgnores (pCharTarget, pChar)) {
+			return FALSE;
+		}
 		if (pCharTarget->dwLastBattle == 0) {
 			/* 最初に攻撃してきたキャラをターゲットにする（向きは相手のいる方。離れた所から撃たれた時も） */
 			pCharTarget->dwTargetTblID = pChar->dwTblID;
@@ -1069,6 +1073,11 @@ BOOL BattleProcAtack(PCHARINFO pChar, PCHARINFO pCharTarget)
 
 	/* ターゲットしているキャラではない？ */
 	if (pChar->dwTargetTblID != pCharTarget->dwTblID) {
+		goto Exit;
+	}
+
+	/* BOT宣言したキャラ（と BOT の傭兵）からボスへは当たらない（ダメージ0・報酬記録なし・ボスの狙いも変えない） */
+	if (BotCannotHitBoss (pChar, pCharTarget)) {
 		goto Exit;
 	}
 
