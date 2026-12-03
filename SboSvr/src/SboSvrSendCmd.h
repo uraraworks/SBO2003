@@ -65,6 +65,7 @@ extern void SendCmdMAPMSG				(DWORD, LPSTR);									/* コマンド送信(メ�
 extern void SendCmdMAPMSGREQ			(DWORD, LPSTR);									/* コマンド送信(メッセージ通知) */
 extern void SendCmdSYSMSG				(DWORD, LPCTSTR, BYTE byFlg = SPEECHCMD_ALL);	/* コマンド送信(システムメッセージ) */
 extern void SendCmdTALKMSG				(DWORD, DWORD, LPCSTR);						/* コマンド送信(会話データで選ばれた台詞。本人だけ) */
+extern void SendCmdSCENE				(DWORD, const SCENEINFO *, DWORD, const SCENEACTORSEND *);	/* コマンド送信(寸劇。本人だけ。役者の見た目はサーバーが決めた物を渡す) */
 extern void SendCmdSYSMSGMAP			(DWORD, LPSTR, BYTE byFlg = SPEECHCMD_ALL);		/* コマンド送信(マップ内システムメッセージ) */
 extern void SendCmdEFECTCHG				(DWORD, DWORD, BYTE, BOOL bIdle = FALSE);		/* コマンド送信(エフェクト変更) */
 extern void SendCmdCOMEFC				(PCHARINFO);									/* コマンド送信(吹き出し通知) */

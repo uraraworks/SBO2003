@@ -65,6 +65,7 @@ void SendCmdMAPMSGREQ			(DWORD, LPSTR);								/* コマンド送信(メッセ�
 void SendCmdSYSMSG				(DWORD, LPTSTR, BYTE);						/* コマンド送信(システムメッセージ) */
 void SendCmdSYSMSGMAP			(DWORD, LPSTR, BYTE);						/* コマンド送信(マップ内システムメッセージ) */
 void SendCmdTALKMSG				(DWORD, DWORD, LPCSTR);						/* コマンド送信(会話データで選ばれた台詞) */
+void SendCmdSCENE				(DWORD, const SCENEINFO *, DWORD, const SCENEACTORSEND *);	/* コマンド送信(寸劇) */
 void SendCmdMAPSWAP				(DWORD, DWORD, const MAPSWAPSEND *, int);	/* コマンド送信(印で変わるマスの差し替え一覧) */
 void SendCmdDUNGEONMAP			(DWORD, DWORD);								/* コマンド送信(探索マップ用の情報) */
 void SendCmdDUNGEONMAPMAP		(DWORD);									/* コマンド送信(探索マップ用の情報をマップの全員へ) */
@@ -1851,6 +1852,37 @@ void SendCmdTALKMSG(DWORD pIDSend, DWORD dwNpcTblID, LPCSTR pszStr)
 	pSendData->wSize = (WORD)(nLen + 1);
 	memcpy (pData + sizeof (CMDPARA_TALKMSG), pszStr, nLen);
 
+	svrSock.SendTo (pIDSend, pData, nSize, SENDTIMEOUT);
+	delete [] pData;
+}
+
+/* ========================================================================= */
+/* 関数名：SendCmdSCENE														 */
+/* 内容：コマンド送信(寸劇。pIDSend の本人だけに送る)						 */
+/*       CMDPARA_SCENE の後ろに、役者（SCENEACTORSEND）→手順（SCENESTEP）の順に並べる */
+/* ========================================================================= */
+void SendCmdSCENE(DWORD pIDSend, const SCENEINFO *pScene, DWORD dwMapID, const SCENEACTORSEND *paActor)
+{
+	BYTE *pData;
+	PCMDPARA_SCENE pSendData;
+	int nActor = min ((int)pScene->byActorCount, (int)MAX_SCENEACTOR);
+	int nStep = min ((int)pScene->byStepCount, (int)MAX_SCENESTEP);
+	int nSize = (int)sizeof (CMDPARA_SCENE) + nActor * (int)sizeof (SCENEACTORSEND) + nStep * (int)sizeof (SCENESTEP);
+
+	pData = new BYTE[nSize];
+	ZeroMemory (pData, nSize);
+	pSendData = (PCMDPARA_SCENE)pData;
+	pSendData->byCmd = CMD_SCENE;
+	pSendData->byActorCount = (BYTE)nActor;
+	pSendData->byStepCount = (BYTE)nStep;
+	pSendData->wSceneID = pScene->wID;
+	pSendData->dwMapID = dwMapID;
+	if (nActor > 0) {
+		memcpy (pData + sizeof (CMDPARA_SCENE), paActor, nActor * sizeof (SCENEACTORSEND));
+	}
+	if (nStep > 0) {
+		memcpy (pData + sizeof (CMDPARA_SCENE) + nActor * sizeof (SCENEACTORSEND), pScene->aStep, nStep * sizeof (SCENESTEP));
+	}
 	svrSock.SendTo (pIDSend, pData, nSize, SENDTIMEOUT);
 	delete [] pData;
 }

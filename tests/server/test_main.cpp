@@ -7268,6 +7268,7 @@ static void TestAdminResurrect(const std::vector<int> &aLogin);
 static void TestFlagTalk(const std::vector<int> &aLogin);
 static void TestFlagGroup(const std::vector<int> &aLogin);
 static void TestStoryGoal(const std::vector<int> &aLogin);
+static void TestScene(const std::vector<int> &aLogin);
 static void TestMarket(const std::vector<int> &aLogin);
 static void TestRecycle(const std::vector<int> &aLogin);
 static void TestTailItemMove(const std::vector<int> &aLogin);
@@ -7966,6 +7967,8 @@ static void TestWorld(void)
 	/* AF. フラグのグループ（メイン-サブ。印の保存は触らないが、名前表・グループの保存を読み直すので最後） */
 	TestFlagGroup(aLogin);
 	TestStoryGoal(aLogin);
+	/* AH. 寸劇（画面だけの演出） */
+	TestScene(aLogin);
 	/* AJ. 戦闘モードの覚えが残ったまま入り直しても「ついていく」が届く */
 	TestTailRelogin(aLogin);
 	/* 攻撃の威力は、前の攻撃からの経過時間で切り詰める */
@@ -10910,6 +10913,213 @@ static void TestStoryGoal(const std::vector<int> &aLogin)
 	SaveStoryInfo();
 	memcpy(pPC->abyFlag, abyFlagBack, sizeof(abyFlagBack));
 	memcpy(pPC->abyFlagNum, abyNumBack, sizeof(abyNumBack));
+}
+
+/* ------------------------------------------------------------------------- */
+/* AH. 寸劇（画面だけの演出）：保存と読み直し・データAPI・会話の行からの送信（本人にだけ・印が動かなければ送らない）・送る中身 */
+/* ------------------------------------------------------------------------- */
+extern BOOL SaveSceneInfo(void);
+extern BOOL LoadSceneInfo(void);
+extern BOOL SaveTalkInfo(void);
+extern BOOL LoadTalkInfo(void);
+
+static void TestScene(const std::vector<int> &aLogin)
+{
+	printf("== AH. Scene ==\n");
+	if (aLogin.size() < 2) {
+		return;
+	}
+	PCHARINFO pPC = g_aCharInfo[aLogin[0]];
+	PCHARINFO pOther = g_aCharInfo[aLogin[1]];
+	std::vector<PSCENEINFO> aSceneBack;
+	std::vector<PTALKINFO> aTalkBack;
+	WORD awItemBack[sizeof(pPC->waItem) / sizeof(pPC->waItem[0])];
+	memcpy(awItemBack, pPC->waItem, sizeof(awItemBack));
+	for (int i = 0; i < g_aSceneInfo.GetSize(); i ++) aSceneBack.push_back(g_aSceneInfo[i]);
+	for (int i = 0; i < g_aTalkInfo.GetSize(); i ++) aTalkBack.push_back(g_aTalkInfo[i]);
+	g_aSceneInfo.RemoveAll();
+
+	/* データAPI：足す（扉が開いた後に 4 人が同時に歩く例）・取得・直す・断る */
+	const char *pszDoor =
+		"{\"wID\":7,\"byState\":1,\"szName\":\"扉の後\","
+		"\"actors\":[{\"wGrpMain\":2,\"wGrpID\":10,\"szName\":\"A\"},{\"wGrpMain\":2,\"wGrpID\":11,\"szName\":\"B\"},{\"wGrpMain\":2,\"wGrpID\":12,\"szName\":\"C\"},{\"wGrpMain\":2,\"wGrpID\":13,\"szName\":\"D\"}],"
+		"\"steps\":[{\"actor\":0,\"op\":\"appear\",\"x\":48,\"y\":77,\"dir\":0,\"noWait\":true},{\"actor\":1,\"op\":\"appear\",\"x\":49,\"y\":77,\"noWait\":true},"
+		"{\"actor\":2,\"op\":\"appear\",\"x\":50,\"y\":77,\"noWait\":true},{\"actor\":3,\"op\":\"appear\",\"x\":51,\"y\":77},"
+		"{\"actor\":0,\"op\":\"walk\",\"x\":48,\"y\":72,\"noWait\":true},{\"actor\":1,\"op\":\"walk\",\"x\":49,\"y\":72,\"noWait\":true},"
+		"{\"actor\":2,\"op\":\"walk\",\"x\":51,\"y\":72,\"noWait\":true},{\"actor\":3,\"op\":\"walk\",\"x\":52,\"y\":72},"
+		"{\"actor\":-1,\"op\":\"face\",\"dir\":2},{\"op\":\"wait\",\"wait\":500},{\"actor\":0,\"op\":\"balloon\",\"balloon\":3,\"wait\":1000},{\"actor\":-1,\"op\":\"vanish\"}]}";
+	printf("scene api add %s\n", FlagGroupApi("scene", g_aSceneInfo.GetSize(), pszDoor).c_str());
+	{
+		const char *pszGet = SboWebDataGet("scene", 0);
+		printf("scene api get n=%d name=%d steps=%d walk=%d all=%d nowait=%d\n", g_aSceneInfo.GetSize(), pszGet && strstr(pszGet, "\"szName\":\"扉の後\"") ? 1 : 0,
+			pszGet && strstr(pszGet, "\"op\":\"vanish\"") ? 1 : 0, pszGet && strstr(pszGet, "\"op\":\"walk\"") ? 1 : 0,
+			pszGet && strstr(pszGet, "\"actor\":-1") ? 1 : 0, pszGet && strstr(pszGet, "\"noWait\":1") ? 1 : 0);
+	}
+	printf("scene api dup %s\n", FlagGroupApi("scene", g_aSceneInfo.GetSize(), "{\"wID\":7}").c_str());
+	printf("scene api noid %s\n", FlagGroupApi("scene", g_aSceneInfo.GetSize(), "{\"szName\":\"x\"}").c_str());
+	printf("scene api badop %s\n", FlagGroupApi("scene", 0, "{\"steps\":[{\"actor\":0,\"op\":\"fly\"}]}").c_str());
+	printf("scene api actorover %s\n", FlagGroupApi("scene", 0, "{\"steps\":[{\"actor\":4,\"op\":\"face\",\"dir\":1}]}").c_str());
+	printf("scene api grp1 %s\n", FlagGroupApi("scene", 0, "{\"actors\":[{\"wGrpMain\":1,\"wGrpID\":1}]}").c_str());
+	printf("scene api nonpc %s\n", FlagGroupApi("scene", 0, "{\"actors\":[{\"npcId\":4000000}]}").c_str());
+	printf("scene api tomanyactor %s\n", FlagGroupApi("scene", 0, "{\"actors\":[{\"wGrpID\":1},{\"wGrpID\":1},{\"wGrpID\":1},{\"wGrpID\":1},{\"wGrpID\":1},{\"wGrpID\":1},{\"wGrpID\":1},{\"wGrpID\":1},{\"wGrpID\":1}]}").c_str());
+	{
+		std::string strSteps = "{\"steps\":[";
+		for (int i = 0; i < 65; i ++) strSteps += std::string(i ? "," : "") + "{\"op\":\"wait\",\"wait\":1}";
+		strSteps += "]}";
+		printf("scene api tomanystep %s\n", FlagGroupApi("scene", 0, strSteps.c_str()).c_str());
+	}
+	printf("scene api xover %s\n", FlagGroupApi("scene", 0, "{\"steps\":[{\"actor\":0,\"op\":\"walk\",\"x\":256,\"y\":1}]}").c_str());
+	printf("scene api rename %s", FlagGroupApi("scene", 0, "{\"szName\":\"改名\"}").c_str());
+	printf(" now=%s steps=%d\n", g_aSceneInfo[0]->szName, (int)g_aSceneInfo[0]->byStepCount);
+
+	/* 保存して読み直す */
+	{
+		BOOL bSaved = SaveSceneInfo();
+		for (int i = 0; i < g_aSceneInfo.GetSize(); i ++) delete g_aSceneInfo[i];
+		g_aSceneInfo.RemoveAll();
+		BOOL bLoaded = LoadSceneInfo();
+		PSCENEINFO p = g_aSceneInfo.GetSize() ? g_aSceneInfo[0] : NULL;
+		if (p) {
+			printf("scene save=%d load=%d n=%d id=%u state=%u name=%s actors=%u steps=%u a0=%u,%u,%s a3=%s s4=%u,%u,%u,%u nowait=%u s8actor=%u s9wait=%u s10=%u,%u s11op=%u\n", (int)bSaved, (int)bLoaded,
+				g_aSceneInfo.GetSize(), p->wID, p->byState, p->szName, p->byActorCount, p->byStepCount, p->aActor[0].wGrpMain, p->aActor[0].wGrpID, p->aActor[0].szName,
+				p->aActor[3].szName, p->aStep[4].byOp, p->aStep[4].byActor, p->aStep[4].wX, p->aStep[4].wY, p->aStep[4].byNoWait, p->aStep[8].byActor, p->aStep[9].wWait,
+				p->aStep[10].wBalloon, p->aStep[10].wWait, p->aStep[11].byOp);
+		} else {
+			printf("scene save=%d load=%d not found\n", (int)bSaved, (int)bLoaded);
+		}
+	}
+
+	/* 会話の行：寸劇を持つ行。話して、アイテムを取り上げる行が成功した時だけ本人にだけ届く */
+	{
+		PTALKINFO pTalk = new TALKINFO;
+		CHARINFO Npc;
+		char szSpeech[8];
+		const WORD wItemS = 2;
+		ZeroMemory(pTalk, sizeof(*pTalk));
+		pTalk->wID = 997; pTalk->byState = TALKSTATE_ON; pTalk->byLineCount = 1;
+		TalkTestLineInit(&pTalk->aLine[0], 1);
+		pTalk->aLine[0].wTakeItem = wItemS;
+		pTalk->aLine[0].wScene = 7;
+		g_aTalkInfo.Add(pTalk);
+		ZeroMemory((PBYTE)&Npc, sizeof(CHARINFO));
+		strcpy(szSpeech, "@t997");
+		Npc.pszNpcSpeech = szSpeech;
+		Npc.dwTblID = pPC->dwTblID;
+		PCHARINFO pLine0 = pPC;
+		(void)pLine0;
+
+		/* 持っていない：取り上げに失敗するので送らない */
+		ZeroMemory(pPC->waItem, sizeof(pPC->waItem));
+		int nS0 = MockCmdCount(1000, CMD_SCENE), nO0 = MockCmdCount(1001, CMD_SCENE), nT0 = MockCmdCount(1000, CMD_TALKMSG), nLen0 = MockCmdLen(1000);
+		TalkNpcTalk(pPC, &Npc);
+		printf("scene talk noitem scene=%d talkmsg=%d", MockCmdCount(1000, CMD_SCENE) - nS0, MockCmdCount(1000, CMD_TALKMSG) - nT0);
+		/* 持っている：成功。本人にだけ 1 回、セリフの窓の後 */
+		pPC->waItem[0] = wItemS;
+		nS0 = MockCmdCount(1000, CMD_SCENE); nO0 = MockCmdCount(1001, CMD_SCENE); nT0 = MockCmdCount(1000, CMD_TALKMSG); nLen0 = MockCmdLen(1000);
+		TalkNpcTalk(pPC, &Npc);
+		printf(" ok scene=%d other=%d talkmsg=%d order_window_first=%d", MockCmdCount(1000, CMD_SCENE) - nS0, MockCmdCount(1001, CMD_SCENE) - nO0,
+			MockCmdCount(1000, CMD_TALKMSG) - nT0, MockCmdBefore(1000, nLen0, CMD_TALKMSG, CMD_SCENE));
+		/* 寸劇が無効（状態 0）・存在しない番号・番号 0 は送らない */
+		g_aSceneInfo[0]->byState = SCENESTATE_NONE;
+		pPC->waItem[0] = wItemS;
+		nS0 = MockCmdCount(1000, CMD_SCENE);
+		TalkNpcTalk(pPC, &Npc);
+		printf(" off=%d", MockCmdCount(1000, CMD_SCENE) - nS0);
+		g_aSceneInfo[0]->byState = SCENESTATE_ON;
+		pTalk->aLine[0].wScene = 8;
+		pPC->waItem[0] = wItemS;
+		nS0 = MockCmdCount(1000, CMD_SCENE);
+		TalkNpcTalk(pPC, &Npc);
+		printf(" unknown=%d", MockCmdCount(1000, CMD_SCENE) - nS0);
+		pTalk->aLine[0].wScene = 0;
+		pPC->waItem[0] = wItemS;
+		nS0 = MockCmdCount(1000, CMD_SCENE);
+		TalkNpcTalk(pPC, &Npc);
+		printf(" none=%d\n", MockCmdCount(1000, CMD_SCENE) - nS0);
+		(void)pOther;
+
+		/* 行の wScene の保存・取得・データ API */
+		pTalk->aLine[0].wScene = 7;
+		BOOL bSaved = SaveTalkInfo();
+		for (int i = 0; i < g_aTalkInfo.GetSize(); i ++) if (g_aTalkInfo[i] == pTalk) { g_aTalkInfo.RemoveAt(i); break; }
+		delete pTalk;
+		g_aTalkInfo.RemoveAll();
+		BOOL bLoaded = LoadTalkInfo();
+		PTALKINFO pL = NULL;
+		int nIdx = 0;
+		for (int i = 0; i < g_aTalkInfo.GetSize(); i ++) if (g_aTalkInfo[i]->wID == 997) { pL = g_aTalkInfo[i]; nIdx = i; }
+		if (pL) {
+			const char *pszGet = SboWebDataGet("talk", nIdx);
+			printf("scene talk save=%d load=%d wScene=%u get=%d", (int)bSaved, (int)bLoaded, pL->aLine[0].wScene, pszGet && strstr(pszGet, "\"wScene\":7") ? 1 : 0);
+			printf(" api set %s", FlagGroupApi("talk", nIdx, "{\"lines\":[{\"wScene\":9}]}").c_str());
+			printf(" now=%u", pL->aLine[0].wScene);
+			printf(" over %s\n", FlagGroupApi("talk", nIdx, "{\"lines\":[{\"wScene\":1000}]}").c_str());
+		} else {
+			printf("scene talk save=%d load=%d not found\n", (int)bSaved, (int)bLoaded);
+		}
+	}
+
+	/* 送る中身：役者の見た目・手順（SceneSend の 1 つ目のパケットを取って調べる） */
+	{
+		std::vector<BYTE> aCap;
+		SvrSendCaptureBegin();
+		BOOL bSent = SceneSend(pPC, 7);
+		BOOL bCap = SvrSendCaptureEnd(aCap);
+		CMDPARA_SCENE Para;
+		memset(&Para, 0, sizeof(Para));
+		memcpy(&Para, &aCap[0], aCap.size() < sizeof(Para) ? aCap.size() : sizeof(Para));
+		size_t nWant = sizeof(CMDPARA_SCENE) + sizeof(SCENEACTORSEND) * Para.byActorCount + sizeof(SCENESTEP) * Para.byStepCount;
+		printf("scene body sent=%d cap=%d cmd=%d actors=%u steps=%u scene=%u map=%u size_ok=%d", (int)bSent, (int)bCap, (int)Para.byCmd == (int)CMD_SCENE, Para.byActorCount, Para.byStepCount,
+			Para.wSceneID, (unsigned)(Para.dwMapID == pPC->dwMapID), (int)(aCap.size() == nWant));
+		if (aCap.size() == nWant && Para.byActorCount >= 2) {
+			const SCENEACTORSEND *pA = (const SCENEACTORSEND *)&aCap[sizeof(CMDPARA_SCENE)];
+			const SCENESTEP *pS = (const SCENESTEP *)&aCap[sizeof(CMDPARA_SCENE) + sizeof(SCENEACTORSEND) * Para.byActorCount];
+			printf(" a0=%u,%u,%s,hide=%u a1=%u,%s step0=%u,%u,%u,%u,nw=%u step7=%u,%u,%u,%u,nw=%u", pA[0].wGrpMain, pA[0].wGrpID, pA[0].szName, (unsigned)(pA[0].dwHideTblID == 0xFFFFFFFF),
+				pA[1].wGrpID, pA[1].szName, pS[0].byActor, pS[0].byOp, pS[0].wX, pS[0].wY, pS[0].byNoWait, pS[7].byActor, pS[7].byOp, pS[7].wX, pS[7].wY, pS[7].byNoWait);
+		}
+		printf("\n");
+		/* 実在する保存 NPC を役者にすると、見た目と名前を写して、本物を隠す番号（dwHideTblID）を付ける */
+		PCHARINFO pNpc = NULL;
+		for (int i = 0; i < g_aCharInfo.GetSize() && !pNpc; i ++) {
+			PCHARINFO p = g_aCharInfo[i];
+			if (p && p->dwNpcID && p->szName[0] && CharFindByNpcId(p->dwNpcID) >= 0) pNpc = g_aCharInfo[CharFindByNpcId(p->dwNpcID)];
+		}
+		if (pNpc) {
+			PSCENEINFO pS = g_aSceneInfo[0];
+			SCENEACTOR Back = pS->aActor[0];
+			ZeroMemory(&pS->aActor[0], sizeof(SCENEACTOR));
+			pS->aActor[0].dwNpcID = pNpc->dwNpcID;
+			SvrSendCaptureBegin();
+			SceneSend(pPC, 7);
+			aCap.clear();
+			SvrSendCaptureEnd(aCap);
+			const SCENEACTORSEND *pA = (const SCENEACTORSEND *)&aCap[sizeof(CMDPARA_SCENE)];
+			printf("scene npc look=%d name=%d hide=%d\n", (int)(pA[0].wGrpID == pNpc->wGrpID && pA[0].wGrpMain == pNpc->wGrpMain), (int)(strcmp(pA[0].szName, pNpc->szName) == 0),
+				(int)(pA[0].dwHideTblID == pNpc->dwTblID));
+			/* 消えた NPC は見た目なし（NOLOOK）で送る */
+			pS->aActor[0].dwNpcID = 3999999;
+			SvrSendCaptureBegin();
+			SceneSend(pPC, 7);
+			aCap.clear();
+			SvrSendCaptureEnd(aCap);
+			pA = (const SCENEACTORSEND *)&aCap[sizeof(CMDPARA_SCENE)];
+			printf("scene npc gone flag=%u hide=%d\n", pA[0].byFlag, (int)(pA[0].dwHideTblID == 0xFFFFFFFF));
+			pS->aActor[0] = Back;
+		} else {
+			printf("scene npc none\n");
+		}
+	}
+
+	/* 片付け */
+	for (int i = 0; i < g_aSceneInfo.GetSize(); i ++) delete g_aSceneInfo[i];
+	g_aSceneInfo.RemoveAll();
+	for (size_t i = 0; i < aSceneBack.size(); i ++) g_aSceneInfo.Add(aSceneBack[i]);
+	SaveSceneInfo();
+	for (int i = 0; i < g_aTalkInfo.GetSize(); i ++) delete g_aTalkInfo[i];
+	g_aTalkInfo.RemoveAll();
+	for (size_t i = 0; i < aTalkBack.size(); i ++) g_aTalkInfo.Add(aTalkBack[i]);
+	SaveTalkInfo();
+	memcpy(pPC->waItem, awItemBack, sizeof(awItemBack));
 }
 
 static void TestFlagGroup(const std::vector<int> &aLogin)
@@ -15878,6 +16088,78 @@ static void TestEnemyDoor(const std::vector<int> &aLogin)
 		MimicPC(pPC, nX - 2, nY, 3);
 		SpaceEnemyDoorCheckMap(pPC->dwMapID);
 		printf("enemydoor inside leave open=%d\n", EnemyDoorOpen(pPC, pEvent, &Door));	/* 離れたら閉まる */
+	}
+
+	/* 範囲の中の宝箱：その扉が閉じて敵が残る間は開けられない（開けた記録のある人は除く）。倒して扉が開けば開けられる */
+	{
+		const int nSwBack = pMap->bySwapCount;
+		if (nSwBack < MAX_MAPSWAP) {
+			MAPSWAP SwBack = pMap->aSwap[nSwBack];
+			MAPSWAP *pSw = &pMap->aSwap[nSwBack];
+			ZeroMemory(pSw, sizeof(*pSw));
+			pSw->wX = (WORD)(nX + 2);
+			pSw->wY = (WORD)nY;
+			pSw->byKind = MAPSWAPKIND_CHEST;
+			pSw->wNeedFlag = FLAG_NOBIT;
+			pSw->wParts = pMap->pwMap[pSw->wX + pSw->wY * pMap->nCX];
+			pSw->wChestNo = 2040;
+			strcpy(pSw->szMsg, "宝箱を開けた！");
+			pMap->bySwapCount = (BYTE)(nSwBack + 1);
+			BYTE abyChestBack[MAX_CHESTBYTE];
+			memcpy(abyChestBack, pPC->abyChestOpened, sizeof(abyChestBack));
+			ChestOpenedSet(pPC, 2040, FALSE);
+			DWORD dwSpaceChest = pPC->dwSpaceID;
+			Door.wAreaX1 = (WORD)(nX + 2);		/* 範囲は宝箱のマスを含む（宝箱の隣のマスに立って東を向いて調べる） */
+			Door.wAreaX2 = (WORD)(nX + 3);
+			Door.wAreaY1 = (WORD)nY;
+			Door.wAreaY2 = (WORD)nY;
+			MimicPC(pPC, nX + 1, nY, 3);
+			PCHARINFO pB1 = EnemyDoorMake(pPC, nX + 3, nY, SPACE_NORMAL);
+			pB1->dwStTmplateID = 4321;				/* 残っている別の敵を数えないよう、この敵の種類だけ数える */
+			Door.wEnemyStTmp = 4321;
+			SpaceEnemyDoorCheckMap(pPC->dwMapID);
+			int nMsg0 = MockCmdCount(nConn, CMD_MAPMSG);
+			MimicExamine(pPC);
+			printf("enemydoor chest closed open=%d got=%d mapmsg=%d count=%d\n", EnemyDoorOpen(pPC, pEvent, &Door), (int)ChestOpenedGet(pPC, 2040),
+				MockCmdCount(nConn, CMD_MAPMSG) - nMsg0, SpaceDoorEnemyCount(pPC->dwMapID, &Door, SPACE_NORMAL));
+			/* 範囲が全部 0（マップ全体）でも同じ */
+			Door.wAreaX1 = Door.wAreaX2 = Door.wAreaY1 = Door.wAreaY2 = 0;
+			nMsg0 = MockCmdCount(nConn, CMD_MAPMSG);
+			MimicExamine(pPC);
+			printf("enemydoor chest whole map got=%d mapmsg=%d\n", (int)ChestOpenedGet(pPC, 2040), MockCmdCount(nConn, CMD_MAPMSG) - nMsg0);
+			/* 宝箱の範囲を戻して、敵を倒す */
+			Door.wAreaX1 = (WORD)(nX + 3);
+			Door.wAreaX2 = (WORD)(nX + 3);
+			Door.wAreaY1 = Door.wAreaY2 = (WORD)nY;
+			ChestOpenedSet(pPC, 2040, FALSE);
+			/* 倒すと扉が開き、宝箱も開けられる */
+			DeleteChar(pB1->dwTblID);
+			SpaceEnemyDoorCheckMap(pPC->dwMapID);
+			Door.wAreaX1 = (WORD)(nX + 2);
+			Door.wAreaX2 = (WORD)(nX + 3);
+			MimicExamine(pPC);
+			printf("enemydoor chest cleared open=%d got=%d\n", EnemyDoorOpen(pPC, pEvent, &Door), (int)ChestOpenedGet(pPC, 2040));
+			/* 開けた記録がある人は、扉が閉まっても今まで通り（断られない＝何も起きない） */
+			nMsg0 = MockCmdCount(nConn, CMD_MAPMSG);
+			MimicExamine(pPC);
+			int nMsgOpenDoor = MockCmdCount(nConn, CMD_MAPMSG) - nMsg0;	/* 扉が開いている時の同じ調べ方の返事の数 */
+			PCHARINFO pB2 = EnemyDoorMake(pPC, nX + 3, nY, SPACE_NORMAL);
+			pB2->dwStTmplateID = 4321;
+			MimicPC(pPC, nX - 1, nY, 3);			/* 扉の上から降りて閉まるのを待つ */
+			SpaceEnemyDoorCheckMap(pPC->dwMapID);
+			MimicPC(pPC, nX + 1, nY, 3);
+			nMsg0 = MockCmdCount(nConn, CMD_MAPMSG);
+			MimicExamine(pPC);
+			printf("enemydoor chest again open=%d same_as_open_door=%d\n", EnemyDoorOpen(pPC, pEvent, &Door), (int)(MockCmdCount(nConn, CMD_MAPMSG) - nMsg0 == nMsgOpenDoor));
+			DeleteChar(pB2->dwTblID);
+			Door.wEnemyStTmp = 65535;
+			pPC->dwSpaceID = dwSpaceChest;
+			memcpy(pPC->abyChestOpened, abyChestBack, sizeof(abyChestBack));
+			pMap->bySwapCount = (BYTE)nSwBack;
+			pMap->aSwap[nSwBack] = SwBack;
+		} else {
+			printf("enemydoor chest no room\n");
+		}
 	}
 
 	/* 片付け */

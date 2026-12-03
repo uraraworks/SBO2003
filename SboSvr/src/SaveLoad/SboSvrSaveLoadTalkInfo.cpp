@@ -5,7 +5,8 @@
 /* 作成日：		2026/11/15													 */
 /* ========================================================================= */
 /*
- * 保存先は SBODATA/SboDataFlagNameInfo.dat（フラグの名前表）と SBODATA/SboDataTalkInfo.dat（会話データ）。
+ * 保存先は SBODATA/SboDataFlagNameInfo.dat（フラグの名前表）と SBODATA/SboDataTalkInfo.dat（会話データ）、
+ * SBODATA/SboDataSceneInfo.dat（寸劇＝画面だけの演出）。
  * どちらも依頼情報（SboSvrSaveLoadQuestInfo.cpp）と同じ「カラム単位」の形式
  * （カラムの読み書きの部分は同じ作り）。
  * 会話セットは 16 行ぶんあるので、行ごとの項目は 16 行まとめた配列のカラム（awNeed・abyCondNo …）にして保存する。
@@ -373,6 +374,7 @@ typedef struct _TALKFILE {
 	char		aszNoMsg[MAX_TALKLINE][MAX_TALKNOMSG];	/* 「いいえ」の返事（古いファイルには無く、空で読める） */
 	DWORD		adwGiveGold[MAX_TALKLINE];			/* 渡すお金（0=渡さない。古いファイルには無く、0 で読める） */
 	DWORD		adwGiveExp[MAX_TALKLINE];			/* 渡す経験値（0=渡さない。古いファイルには無く、0 で読める） */
+	WORD		awScene[MAX_TALKLINE];				/* 話し終えた後に流す寸劇の番号（0=なし。古いファイルには無く、0 で読める） */
 } TALKFILE;
 
 /* 台詞は行ごとに別のカラム（szSpeech0〜szSpeech15）。名前は 1 つずつ書く */
@@ -415,6 +417,59 @@ static const COLINFO s_aTalkCol[] = {
 	TALKCOL_NOMSG (12), TALKCOL_NOMSG (13), TALKCOL_NOMSG (14), TALKCOL_NOMSG (15),
 	COLS(TALKFILE, adwGiveGold,		COL_U32ARR, MAX_TALKLINE),
 	COLS(TALKFILE, adwGiveExp,		COL_U32ARR, MAX_TALKLINE),
+	COLS(TALKFILE, awScene,			COL_U16ARR, MAX_TALKLINE),
+};
+
+/* ========================================================================= */
+/* 寸劇（SboDataSceneInfo.dat）												 */
+/* ========================================================================= */
+
+/* ファイルに書く 1 件ぶん（役者・手順の項目は、まとめた配列のカラムにして保存する。
+   役者の名前は役者ごとに別のカラム（szActorName0〜7）。古いサーバーは知らないカラムを読み飛ばすので壊れない） */
+typedef struct _SCENEFILE {
+	WORD		wID;
+	BYTE		byState;
+	BYTE		byActorCount;
+	BYTE		byStepCount;
+	char		szName[MAX_SCENENAME];
+	DWORD		adwActorNpc[MAX_SCENEACTOR];
+	WORD		awActorGrpMain[MAX_SCENEACTOR];
+	WORD		awActorGrpID[MAX_SCENEACTOR];
+	WORD		awActorGrpSub[MAX_SCENEACTOR];
+	char		aszActorName[MAX_SCENEACTOR][MAX_CHARNAMEBUF];
+	BYTE		abyStepActor[MAX_SCENESTEP];
+	BYTE		abyStepOp[MAX_SCENESTEP];
+	BYTE		abyStepDir[MAX_SCENESTEP];
+	BYTE		abyStepNoWait[MAX_SCENESTEP];
+	WORD		awStepX[MAX_SCENESTEP];
+	WORD		awStepY[MAX_SCENESTEP];
+	WORD		awStepWait[MAX_SCENESTEP];
+	WORD		awStepBalloon[MAX_SCENESTEP];
+} SCENEFILE;
+
+#define SCENECOL_ACTORNAME(n)	{ "szActorName" #n, COL_STR, offsetof (SCENEFILE, aszActorName[n]), MAX_CHARNAMEBUF }
+
+/* 寸劇のカラム */
+static const COLINFO s_aSceneCol[] = {
+	COL (SCENEFILE, wID,				COL_U16),
+	COL (SCENEFILE, byState,			COL_U8),
+	COL (SCENEFILE, byActorCount,		COL_U8),
+	COL (SCENEFILE, byStepCount,		COL_U8),
+	COLS(SCENEFILE, szName,				COL_STR, MAX_SCENENAME),
+	COLS(SCENEFILE, adwActorNpc,		COL_U32ARR, MAX_SCENEACTOR),
+	COLS(SCENEFILE, awActorGrpMain,		COL_U16ARR, MAX_SCENEACTOR),
+	COLS(SCENEFILE, awActorGrpID,		COL_U16ARR, MAX_SCENEACTOR),
+	COLS(SCENEFILE, awActorGrpSub,		COL_U16ARR, MAX_SCENEACTOR),
+	SCENECOL_ACTORNAME (0), SCENECOL_ACTORNAME (1), SCENECOL_ACTORNAME (2), SCENECOL_ACTORNAME (3),
+	SCENECOL_ACTORNAME (4), SCENECOL_ACTORNAME (5), SCENECOL_ACTORNAME (6), SCENECOL_ACTORNAME (7),
+	COLS(SCENEFILE, abyStepActor,		COL_U8ARR, MAX_SCENESTEP),
+	COLS(SCENEFILE, abyStepOp,			COL_U8ARR, MAX_SCENESTEP),
+	COLS(SCENEFILE, abyStepDir,			COL_U8ARR, MAX_SCENESTEP),
+	COLS(SCENEFILE, abyStepNoWait,		COL_U8ARR, MAX_SCENESTEP),
+	COLS(SCENEFILE, awStepX,			COL_U16ARR, MAX_SCENESTEP),
+	COLS(SCENEFILE, awStepY,			COL_U16ARR, MAX_SCENESTEP),
+	COLS(SCENEFILE, awStepWait,			COL_U16ARR, MAX_SCENESTEP),
+	COLS(SCENEFILE, awStepBalloon,		COL_U16ARR, MAX_SCENESTEP),
 };
 
 BOOL SaveFlagNameInfo(void);									/* フラグの名前表保存 */
@@ -423,6 +478,8 @@ BOOL SaveFlagGroupInfo(void);									/* フラグのグループ保存 */
 BOOL LoadFlagGroupInfo(void);									/* フラグのグループ読み込み */
 BOOL SaveTalkInfo(void);										/* 会話データ保存 */
 BOOL LoadTalkInfo(void);										/* 会話データ読み込み */
+BOOL SaveSceneInfo(void);										/* 寸劇保存 */
+BOOL LoadSceneInfo(void);										/* 寸劇読み込み */
 
 /* TALKINFO → ファイル用 */
 static void TalkToFile(TALKFILE *p, const TALKINFO *t)
@@ -460,6 +517,7 @@ static void TalkToFile(TALKFILE *p, const TALKINFO *t)
 		p->abyAsk[i] = l->byAsk;
 		memcpy (p->aszNoMsg[i], l->szNoMsg, MAX_TALKNOMSG);
 		p->adwGiveGold[i] = l->dwGiveGold;	p->adwGiveExp[i] = l->dwGiveExp;
+		p->awScene[i] = l->wScene;
 	}
 }
 
@@ -501,6 +559,7 @@ static void TalkFromFile(TALKINFO *t, const TALKFILE *p)
 		l->byAsk = p->abyAsk[i] ? 1 : 0;
 		memcpy (l->szNoMsg, p->aszNoMsg[i], MAX_TALKNOMSG);
 		l->dwGiveGold = p->adwGiveGold[i];	l->dwGiveExp = p->adwGiveExp[i];
+		l->wScene = p->awScene[i];
 		l->szNoMsg[MAX_TALKNOMSG - 1] = 0;
 		l->szSpeech[MAX_TALKMSG - 1] = 0;
 	}
@@ -694,6 +753,113 @@ BOOL LoadTalkInfo(void)
 		PTALKINFO pInfo = new TALKINFO;
 		TalkFromFile (pInfo, (const TALKFILE *)&aData[sizeof (TALKFILE) * i]);
 		g_aTalkInfo.Add (pInfo);
+	}
+	return TRUE;
+}
+
+/* SCENEINFO → ファイル用 */
+static void SceneToFile(SCENEFILE *p, const SCENEINFO *s)
+{
+	int i;
+
+	memset (p, 0, sizeof (*p));
+	p->wID = s->wID;	p->byState = s->byState;
+	p->byActorCount = s->byActorCount;	p->byStepCount = s->byStepCount;
+	memcpy (p->szName, s->szName, sizeof (p->szName));
+	for (i = 0; i < MAX_SCENEACTOR; i ++) {
+		p->adwActorNpc[i] = s->aActor[i].dwNpcID;
+		p->awActorGrpMain[i] = s->aActor[i].wGrpMain;
+		p->awActorGrpID[i] = s->aActor[i].wGrpID;
+		p->awActorGrpSub[i] = s->aActor[i].wGrpSub;
+		memcpy (p->aszActorName[i], s->aActor[i].szName, MAX_CHARNAMEBUF);
+	}
+	for (i = 0; i < MAX_SCENESTEP; i ++) {
+		p->abyStepActor[i] = s->aStep[i].byActor;
+		p->abyStepOp[i] = s->aStep[i].byOp;
+		p->abyStepDir[i] = s->aStep[i].byDir;
+		p->abyStepNoWait[i] = s->aStep[i].byNoWait;
+		p->awStepX[i] = s->aStep[i].wX;
+		p->awStepY[i] = s->aStep[i].wY;
+		p->awStepWait[i] = s->aStep[i].wWait;
+		p->awStepBalloon[i] = s->aStep[i].wBalloon;
+	}
+}
+
+/* ファイル用 → SCENEINFO（文字列の終端は必ず付け、個数は上限に収める） */
+static void SceneFromFile(SCENEINFO *s, const SCENEFILE *p)
+{
+	int i;
+
+	memset (s, 0, sizeof (*s));
+	s->wID = p->wID;	s->byState = p->byState;
+	s->byActorCount = (p->byActorCount > MAX_SCENEACTOR) ? MAX_SCENEACTOR : p->byActorCount;
+	s->byStepCount = (p->byStepCount > MAX_SCENESTEP) ? MAX_SCENESTEP : p->byStepCount;
+	memcpy (s->szName, p->szName, sizeof (s->szName));
+	s->szName[MAX_SCENENAME - 1] = 0;
+	for (i = 0; i < MAX_SCENEACTOR; i ++) {
+		s->aActor[i].dwNpcID = p->adwActorNpc[i];
+		s->aActor[i].wGrpMain = p->awActorGrpMain[i];
+		s->aActor[i].wGrpID = p->awActorGrpID[i];
+		s->aActor[i].wGrpSub = p->awActorGrpSub[i];
+		memcpy (s->aActor[i].szName, p->aszActorName[i], MAX_CHARNAMEBUF);
+		s->aActor[i].szName[MAX_CHARNAMEBUF - 1] = 0;
+	}
+	for (i = 0; i < MAX_SCENESTEP; i ++) {
+		s->aStep[i].byActor = p->abyStepActor[i];
+		s->aStep[i].byOp = p->abyStepOp[i];
+		s->aStep[i].byDir = p->abyStepDir[i];
+		s->aStep[i].byNoWait = p->abyStepNoWait[i];
+		s->aStep[i].wX = p->awStepX[i];
+		s->aStep[i].wY = p->awStepY[i];
+		s->aStep[i].wWait = p->awStepWait[i];
+		s->aStep[i].wBalloon = p->awStepBalloon[i];
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：SaveSceneInfo													 */
+/* 内容：寸劇保存															 */
+/* ========================================================================= */
+BOOL SaveSceneInfo(void)
+{
+	char szFile[MAX_PATH + 1];
+	std::vector<SCENEFILE> aData;
+	int i, nCount = g_aSceneInfo.GetSize ();
+
+	MakeFileName (szFile, "SboDataSceneInfo.dat");
+	/* 1 件も無く、ファイルも無い時は作らない（公開リポジトリにはデータを置かない） */
+	if (nCount == 0) {
+		HANDLE hFile = CreateFile (szFile, GENERIC_READ, 0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+		if (hFile == INVALID_HANDLE_VALUE) {
+			return TRUE;
+		}
+		CloseHandle (hFile);
+	}
+	aData.resize (nCount ? nCount : 1);
+	for (i = 0; i < nCount; i ++) {
+		SceneToFile (&aData[i], g_aSceneInfo[i]);
+	}
+	return SaveColumns (szFile, s_aSceneCol, sizeof (s_aSceneCol) / sizeof (s_aSceneCol[0]), (const BYTE *)&aData[0], sizeof (SCENEFILE), nCount);
+}
+
+/* ========================================================================= */
+/* 関数名：LoadSceneInfo													 */
+/* 内容：寸劇読み込み（ファイルが無ければ 0 件）							 */
+/* ========================================================================= */
+BOOL LoadSceneInfo(void)
+{
+	char szFile[MAX_PATH + 1];
+	std::vector<BYTE> aData;
+	int i, nCount = 0;
+
+	MakeFileName (szFile, "SboDataSceneInfo.dat");
+	if (!LoadColumns (szFile, s_aSceneCol, sizeof (s_aSceneCol) / sizeof (s_aSceneCol[0]), sizeof (SCENEFILE), MAX_SCENE, aData, &nCount)) {
+		return FALSE;
+	}
+	for (i = 0; i < nCount; i ++) {
+		PSCENEINFO pInfo = new SCENEINFO;
+		SceneFromFile (pInfo, (const SCENEFILE *)&aData[sizeof (SCENEFILE) * i]);
+		g_aSceneInfo.Add (pInfo);
 	}
 	return TRUE;
 }

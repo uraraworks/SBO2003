@@ -889,6 +889,8 @@ void ResendMapToPlayers(PMAPINFO pMap, int nID)
 	}
 }
 
+static BOOL IsInDoorArea(PEVENTINFO_DOOR pDoor, DWORD dwX, DWORD dwY);
+
 /* 目の前（byData=2 の調べる）のマスが「調べると開く」マス（宝箱・リサイクル箱）なら開ける。処理した時 TRUE。
    印がまだ立っていない人が調べると、品を渡して（受け取れなければ何も動かさない）印を立てて文を出す */
 BOOL MapSwapExamine(PCHARINFO pChar)
@@ -938,6 +940,36 @@ BOOL MapSwapExamine(PCHARINFO pChar)
 			ItemMsgAddWait (szMsg, sizeof (szMsg));
 			SendCmdMAPMSG (pChar->pID, szMsg);
 			return TRUE;
+		}
+		/* 「敵を全部倒すと開く扉」の数える範囲の中にある宝箱は、その扉がその人の空間で閉じている間は開けられない
+		   （範囲の外の人は扉を押し開けて入れるため、ボスを倒す前に奥の宝箱を取れてしまうのを防ぐ。開けた記録がある人は上で除外済み） */
+		{
+			int nDoor, nEnemy = 0;
+			BOOL bClosed = FALSE;
+			for (nDoor = 0; (pMap->pEvent != NULL) && (nDoor < pMap->nEventCount); nDoor ++) {
+				PEVENTINFO pEv = &pMap->pEvent[nDoor];
+				PEVENTINFO_DOOR pDoor;
+				if ((pEv->byType != EVENTTYPE_DOOR) || (pEv->pData == NULL)) {
+					continue;
+				}
+				pDoor = (PEVENTINFO_DOOR)pEv->pData;
+				if ((pDoor->byType != EVENTDOOTTYPE_ENEMY) || !IsInDoorArea (pDoor, (DWORD)x, (DWORD)y)) {
+					continue;
+				}
+				if (!SpaceDoorIsOpen (pChar->dwMapID, pEv, pDoor, pChar->dwSpaceID)) {
+					bClosed = TRUE;
+					nEnemy += SpaceDoorEnemyCount (pChar->dwMapID, pDoor, pChar->dwSpaceID);
+				}
+			}
+			if (bClosed) {
+				if (nEnemy > 0) {
+					wsprintf (szMsg, "魔物の気配がして、ふたがびくともしない…（残り%d体）@2", nEnemy);
+				} else {
+					strcpy (szMsg, "ふたがびくともしない…@2");
+				}
+				SendCmdMAPMSG (pChar->pID, szMsg);
+				return TRUE;
+			}
 		}
 		/* 品を渡す（宝箱・会話データと同じ渡し方と知らせ）。受け取れない時は記録を立てず、同じ知らせだけ出る */
 		/* 知らせの白文字は、文の窓を送った後に流す（窓が開いたまま重ならないように）。失敗の知らせは窓が無いのでその場で送る */

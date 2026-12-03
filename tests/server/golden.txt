@@ -2106,6 +2106,10 @@ enemydoor inside hall open=0
 enemydoor inside back open=1 mapmsg=2
 enemydoor inside stay open=1
 enemydoor inside leave open=0
+enemydoor chest closed open=0 got=0 mapmsg=1 count=1
+enemydoor chest whole map got=0 mapmsg=1
+enemydoor chest cleared open=1 got=1
+enemydoor chest again open=0 same_as_open_door=1
 == X2. DoorExtra ==
 doorextra api bad dx over ok=0 events=1
 doorextra api bad dx under ok=0 events=1
@@ -2759,6 +2763,25 @@ storygoal admin edit got=1 result=1 name=管理者改 goal=[残る目的] need=5
 storytake admin keep take=1,2
 storygoal admin add got=1 result=1 count=2 goal=[]
 storygoal save=1 load=1 row0=[ゼロの条件] need=0,65535 not=65535,1023 no=0,255 cmp=2 val=9 row1=[] row7=[最後の行] row7need=65535 row7no=255
+== AH. Scene ==
+scene api add {"ok":true,"id":0,"added":true,...}
+scene api get n=1 name=1 steps=1 walk=1 all=1 nowait=1
+scene api dup {"ok":false,"error":"wID 7 の寸劇がもうあります（id 0。足さずにその id を更新してください）"}
+scene api noid {"ok":false,"error":"足す時は wID（寸劇番号 1〜999）を指定してください"}
+scene api badop {"ok":false,"error":"steps[0].op は appear・walk・face・wait・balloon・vanish のどれかで指定してください"}
+scene api actorover {"ok":false,"error":"steps[0].actor は actors の番号（0〜3）で指定してください（今の役者は 4 人）"}
+scene api grp1 {"ok":false,"error":"actors[0].wGrpMain は 0（標準）・2（16×32）・3（32×32）・4（48×48）のどれかで指定してください"}
+scene api nonpc {"ok":false,"error":"actors[0].npcId 4000000 の NPC がいません（char の npcId で指定してください。0 は借りない）"}
+scene api tomanyactor {"ok":false,"error":"actors はオブジェクトの配列で、8 人までです"}
+scene api tomanystep {"ok":false,"error":"steps はオブジェクトの配列で、64 手順までです"}
+scene api xover {"ok":false,"error":"steps[0].x は 0〜255 の範囲で指定してください"}
+scene api rename {"ok":true,"id":0,"added":false,...} now=改名 steps=12
+scene save=1 load=1 n=1 id=7 state=1 name=改名 actors=4 steps=12 a0=2,10,A a3=D s4=1,0,48,72 nowait=1 s8actor=255 s9wait=500 s10=3,1000 s11op=5
+scene talk noitem scene=0 talkmsg=1 ok scene=1 other=0 talkmsg=1 order_window_first=1 off=0 unknown=0 none=0
+scene talk save=1 load=1 wScene=7 get=1 api set {"ok":true,"id":0,"added":false,...} now=9 over {"ok":false,"error":"lines[0].wScene は scene の番号（1〜999。0 はなし）で指定してください"}
+scene body sent=1 cap=1 cmd=1 actors=4 steps=12 scene=7 map=1 size_ok=1 a0=2,10,A,hide=1 a1=11,B step0=0,0,48,77,nw=1 step7=3,1,52,72,nw=0
+scene npc look=1 name=1 hide=1
+scene npc gone flag=1 hide=1
 == AJ. Tail relogin ==
 tailrelogin area found=1
 tailrelogin battle before=1

@@ -10,6 +10,7 @@
 #include "common/BowFlight.h"
 #include "SboCliAutoMap.h"
 #include "SboCliAmbient.h"
+#include "SboCliScene.h"
 #include <time.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -1981,6 +1982,7 @@ void ReleaseData(void)
 		FreeLibrary (g_hDllGrpData);
 	}
 
+	SceneEnd ();
 	SAFE_DELETE (g_pTargetSelectInfo);
 	SAFE_DELETE (g_pWarSelectTurn);
 	SAFE_DELETE (g_pWarInfo);
@@ -2180,8 +2182,11 @@ void TimerProc(void)
 		}
 	}
 
-	/* メッセージ窓が閉じていれば、窓の間に溜めた白文字を流す */
+	/* メッセージ窓が閉じていれば、窓の間に溜めた白文字・差し替え・寸劇を流す */
 	SysMsgPendFlush (FALSE);
+
+	/* 寸劇（その人の画面の中だけの演出）を進める */
+	SceneProc ();
 
 	/* メッセージ */
 	nCount = g_WndInfo.GetSize ();

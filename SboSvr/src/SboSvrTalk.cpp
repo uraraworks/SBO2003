@@ -20,6 +20,8 @@
 #include <string.h>
 #include <map>
 
+extern int CharFindByNpcId (DWORD);		/* NPC番号からテーブル番号を探す */
+
 /* 合う行が無い時（会話セットが無い・削除済みも）の台詞 */
 extern void ItemMsgAddWait (LPSTR, int);		/* 最後に入力待ちを足す(SboSvrItemProc.cpp) */
 #define TALK_NOANSWER		"……"
@@ -137,6 +139,70 @@ PTALKINFO TalkFind(int nNo)
 		}
 	}
 	return NULL;
+}
+
+/* ========================================================================= */
+/* 関数名：SceneFind / SceneSend											 */
+/* 内容：寸劇（画面だけの演出）を本人にだけ送る								 */
+/*       役者の見た目と名前は、npcId の NPC から写す（見つからなければ直接指定の絵・名前）。*/
+/*       その NPC のテーブル ID も一緒に送り、クライアントが寸劇の間だけ本物を隠す。*/
+/*       NPC の本当の位置・状態は動かさない（ほかの人の画面には何も起きない）	 */
+/* ========================================================================= */
+PSCENEINFO SceneFind(int nNo)
+{
+	int i;
+
+	for (i = 0; i < g_aSceneInfo.GetSize (); i ++) {
+		PSCENEINFO pScene = g_aSceneInfo[i];
+		if (pScene && (pScene->wID == nNo) && (pScene->byState == SCENESTATE_ON)) {
+			return pScene;
+		}
+	}
+	return NULL;
+}
+
+BOOL SceneSend(PCHARINFO pChar, WORD wScene)
+{
+	PSCENEINFO pScene;
+	SCENEACTORSEND aActor[MAX_SCENEACTOR];
+	int i, nActor;
+
+	if ((pChar == NULL) || (pChar->pID == 0) || (wScene == 0)) {
+		return FALSE;
+	}
+	pScene = SceneFind (wScene);
+	if ((pScene == NULL) || (pScene->byStepCount == 0)) {
+		return FALSE;
+	}
+	nActor = min ((int)pScene->byActorCount, (int)MAX_SCENEACTOR);
+	ZeroMemory (aActor, sizeof (aActor));
+	for (i = 0; i < nActor; i ++) {
+		const SCENEACTOR *pSrc = &pScene->aActor[i];
+		SCENEACTORSEND *pDst = &aActor[i];
+		BOOL bDirect = (pSrc->wGrpMain != 0) || (pSrc->wGrpID != 0) || (pSrc->szName[0] != 0);
+		int nNpc = CharFindByNpcId (pSrc->dwNpcID);
+
+		pDst->dwHideTblID = 0xFFFFFFFF;
+		if ((nNpc >= 0) && (nNpc < g_aCharInfo.GetSize ())) {
+			PCHARINFO pNpc = g_aCharInfo[nNpc];
+
+			pDst->wGrpMain = pNpc->wGrpMain;
+			pDst->wGrpID = pNpc->wGrpID;
+			pDst->wGrpSub = pNpc->wGrpSub;
+			pDst->clName = pNpc->clName;
+			SboTextCopy (pDst->szName, sizeof (pDst->szName), pNpc->szName);
+			pDst->dwHideTblID = pNpc->dwTblID;
+		} else if ((pSrc->dwNpcID == 0) || bDirect) {
+			pDst->wGrpMain = pSrc->wGrpMain;
+			pDst->wGrpID = pSrc->wGrpID;
+			pDst->wGrpSub = pSrc->wGrpSub;
+			SboTextCopy (pDst->szName, sizeof (pDst->szName), pSrc->szName);
+		} else {
+			pDst->byFlag = SCENEACTOR_NOLOOK;		/* npcId の NPC がいなくて、直接指定も無い：体は描かない（手順は動く） */
+		}
+	}
+	SendCmdSCENE (pChar->pID, pScene, pChar->dwMapID, aActor);
+	return TRUE;
 }
 
 /* ========================================================================= */
@@ -326,12 +392,14 @@ static void TalkLineApply(PCHARINFO pChar, const TALKLINEINFO *pLine)
 {
 	BYTE abyFlagBak[sizeof (pChar->abyFlag)];
 	BYTE abyNumBak[sizeof (pChar->abyFlagNum)];
+	BOOL bApplied = FALSE;
 
 	CopyMemory (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak));
 	CopyMemory (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak));
 	if (QuestTalkExchange (pChar, pLine->wTakeItem, pLine->wGiveItem)) {
 		TalkApplyLine (pLine, pChar->abyFlag, pChar->abyFlagNum);
 		TalkGiveGoldExp (pChar, pLine);
+		bApplied = TRUE;
 	}
 	/* 印・数値が動いたら、印で見える・消えるNPCや、印・数値で変わる範囲（レイヤー）も含めて見え直す */
 	if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) {
@@ -340,6 +408,10 @@ static void TalkLineApply(PCHARINFO pChar, const TALKLINEINFO *pLine)
 	/* 印・数値が動いたら、物語の「いまの目的」も送り直す */
 	if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) {
 		QuestSendStateSelf (pChar);
+	}
+	/* 話し終えた後の寸劇は、見え方の送り直しの後に、本人にだけ送る（印・品の受け渡しが通った時だけ） */
+	if (bApplied && pLine->wScene) {
+		SceneSend (pChar, pLine->wScene);
 	}
 }
 
@@ -429,6 +501,11 @@ void TalkNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 	/* 印・数値が動いたら、物語の「いまの目的」も送り直す */
 	if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) {
 		QuestSendStateSelf (pChar);
+	}
+	/* 話し終えた後の寸劇は、台詞（と見え方の送り直し）の後に、本人にだけ送る。
+	   印・品の受け渡しが通った行（pGiveLine）だけ。聞く行は「はい」の答えが通った時（TalkLineApply）に送る */
+	if (pGiveLine && pGiveLine->wScene) {
+		SceneSend (pChar, pGiveLine->wScene);
 	}
 }
 

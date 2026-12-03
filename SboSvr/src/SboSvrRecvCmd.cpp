@@ -559,6 +559,7 @@ const RECVDATAPROC RecvDataProcTbl[] = {
 	NULL,								/* CMD_MAPLOOK(サーバー→クライアントのみ) */
 	NULL,								/* CMD_MAPLAYER(サーバー→クライアントのみ) */
 	NULL,								/* CMD_PINBALLSE(サーバー→クライアントのみ) */
+	NULL,								/* CMD_SCENE(サーバー→クライアントのみ) */
 
 	NULL
 };

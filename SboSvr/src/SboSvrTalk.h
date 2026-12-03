@@ -27,6 +27,8 @@ extern int  TalkGetNo(PCHARINFO pNpc);									/* 会話セット番号（"@tNNN
 extern PTALKINFO TalkFind(int nNo);										/* 会話セット番号から探す（無い・削除済みは NULL） */
 extern int  TalkPickLine(const TALKINFO *pTalk, const BYTE *pbyFlag, const BYTE *pbyFlagNum, int nLevel, WORD wQuestID, BYTE byQuestStep, const WORD *pwItem, const WORD *pwImportant, DWORD dwRand);	/* 条件に合う行を選ぶ（無ければ -1。wQuestID・byQuestStep は話した人が今受けている依頼と段（0=受けていない）。dwRand は同じ順位が複数ある時のくじ） */
 extern void TalkApplyLine(const TALKLINEINFO *pLine, BYTE *pbyFlag, BYTE *pbyFlagNum);	/* 話した後の印・数値の動きを反映する */
+extern PSCENEINFO SceneFind(int nNo);									/* 寸劇番号から探す（無い・使わない状態は NULL） */
+extern BOOL SceneSend(PCHARINFO pChar, WORD wScene);					/* 寸劇を本人にだけ送る（番号が 0・無い・使わない状態・手順が無い時は送らず FALSE） */
 extern void TalkNpcTalk(PCHARINFO pChar, PCHARINFO pNpc);				/* 会話データの NPC に話しかけた（行を選び、印を動かし、本人にだけ台詞を送る） */
 extern void TalkAnswer(PCHARINFO pChar, DWORD dwNpcTblID, BOOL bYes);	/* 「はい・いいえ」の答え（保留中の問いが有効な時だけ、はい=反映・いいえ=返事。無効なら黙って捨てる） */
 

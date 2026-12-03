@@ -16,6 +16,7 @@
 #include "SboCliMsgLogWindow.h"
 #include "SboCliDrawScreen.h"
 #include "SboCliAutoMap.h"
+#include "SboCliScene.h"
 #include "common/FallingPuzzle.h"
 #include "common/Pinball.h"
 #include "SboCliPinball.h"
@@ -650,6 +651,10 @@ static void MazeKeyProc(BYTE byEvent, BYTE byCode)
 
 static void KeyProcDispatch(BYTE byEvent, BYTE byCode)
 {
+	/* 寸劇（その人の画面の中だけの演出）の再生中は、キーを全部ここで受ける（歩かない・コマンドも開かない。Esc・決定で飛ばせる） */
+	if (SceneKeyProc (byEvent, byCode)) {
+		return;
+	}
 	/* SBOじゃんの役の一覧（遊び方）を開いている間は、キーをここで受ける（歩かない・打牌しない。ESC・S・決定で閉じる。
 	   手番のゲージは進むので、閉じたあとすぐ打てる）。観戦中（座っていない）も、近くの卓があれば S で開ける（CmdProcSKey） */
 	static BOOL s_bSkipUpY = FALSE;		/* S キーで閉じた時、離した時の「調べる」で開き直さない */
@@ -1047,6 +1052,9 @@ void KeyProcMoveNext(void)
 	/* KeyProc と同じ条件の時だけ処理する */
 	if (!g_bWindowActive) {
 		return;
+	}
+	if (SceneIsPlaying ()) {
+		return;		/* 寸劇の再生中は続けて歩かない */
 	}
 	if (g_FadeInOutInfo.dwLastTime != 0) {
 		return;
