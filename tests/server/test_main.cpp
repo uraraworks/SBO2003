@@ -1214,6 +1214,106 @@ static void TestSoccerParts3b(void)
 	}
 	printf("tactic3b act cases=%d ok\n", (int)(sizeof(aCase) / sizeof(aCase[0])));
 
+	/* 歩く順（<名前>Order）：0（省略）＝従来どおり（長い軸を毎歩選び直す）・1＝横を先に・2＝縦を先に。
+	   (38,66) から目的 (35,64)（格子 GX5 GY2）へ着くまでの歩く向きを並べて確かめる */
+	{
+		struct WalkCase { int nAct; const char *pszParam; int nOrder; int bx, by; int sx, sy; const char *pszWant; };
+		const WalkCase aWalk[] = {
+			{SACT_STAND, "s", 0, 37, 65, 38, 66, "2,2,0,2,0"},		/* 従来：途中で縦へ切り替わる */
+			{SACT_STAND, "s", -1, 37, 65, 38, 66, "2,2,0,2,0"},		/* Order 無し＝0 と同じ */
+			{SACT_STAND, "s", 1, 37, 65, 38, 66, "2,2,2,0,0"},		/* 横を先 */
+			{SACT_STAND, "s", 2, 37, 65, 38, 66, "0,0,2,2,2"},		/* 縦を先 */
+			{SACT_WAIT_AT, "s", 1, 40, 65, 38, 66, "2,2,2,0,0"},
+			{SACT_WAIT_AT, "s", 2, 40, 65, 38, 66, "0,0,2,2,2"},
+			{SACT_HOLD, "s", 1, 40, 65, 38, 66, "2,2,2,0,0"},
+			{SACT_HOLD, "s", 2, 40, 65, 38, 66, "0,0,2,2,2"},
+			{SACT_HOLD, "s", 0, 40, 65, 38, 66, "2,2,0,2,0"},
+		};
+		int nWalkOk = 0;
+		for (size_t i = 0; i < sizeof(aWalk) / sizeof(aWalk[0]); i ++) {
+			const WalkCase &K = aWalk[i];
+			SOCCERTACTIC Tx = Tb;
+			if (K.nOrder >= 0) { Tx.mapParam[std::string(K.pszParam) + "Order"] = K.nOrder; }
+			SOCCERRULE R;
+			SOCCERACTION A; A.nType = K.nAct; A.strParam = K.pszParam;
+			R.aAct.push_back(A);
+			Tx.aRule.push_back(R);
+			int x = K.sx, y = K.sy;
+			std::string strGot;
+			Field.Blocked.clear();
+			Field.Blocked.insert(std::make_pair(K.bx, K.by));
+			for (int nStep = 0; nStep < 12; nStep ++) {
+				SOCCERCTX C;
+				TestSoccerCtx(C, &Field, 1, K.bx, K.by, x, y, x, y, x, y);
+				C.nCount = 1;
+				SOCCERMOVE aM[3];
+				SoccerTacticDecide(Tx, C, aM);
+				if (aM[0].nKind != SMOVE_STEP) { break; }
+				strGot += (strGot.empty() ? "" : ",") + std::to_string(aM[0].nDir);
+				x += (aM[0].nDir == 2) ? -1 : ((aM[0].nDir == 3) ? 1 : 0);
+				y += (aM[0].nDir == 0) ? -1 : ((aM[0].nDir == 1) ? 1 : 0);
+			}
+			if (strGot != K.pszWant || x != 35 || y != 64) { printf("ORDER FAIL case %d got %s (%d,%d) want %s\n", (int)i, strGot.c_str(), x, y, K.pszWant); abort(); }
+			nWalkOk ++;
+		}
+		/* follow（目的はボールの 2 マス後ろ・1 行下）と cutBack（ボールの反対側の行）にも効く */
+		{
+			SOCCERTACTIC Tx = Tb;
+			Tx.mapParam["fAhead"] = -2; Tx.mapParam["fOff"] = 1;
+			const int anOrder[3] = {0, 1, 2};
+			std::string astrGot[3];
+			for (int k = 0; k < 3; k ++) {
+				Tx.mapParam["fOrder"] = anOrder[k];
+				Tx.aRule.clear();
+				SOCCERRULE R;
+				SOCCERACTION A; A.nType = SACT_FOLLOW; A.strParam = "f";
+				R.aAct.push_back(A);
+				Tx.aRule.push_back(R);
+				int x = 38, y = 66;
+				Field.Blocked.clear();
+				Field.Blocked.insert(std::make_pair(37, 63));
+				for (int nStep = 0; nStep < 12; nStep ++) {
+					SOCCERCTX C;
+					TestSoccerCtx(C, &Field, 1, 37, 63, x, y, x, y, x, y);
+					C.nCount = 1;
+					SOCCERMOVE aM[3];
+					SoccerTacticDecide(Tx, C, aM);
+					if (aM[0].nKind != SMOVE_STEP) { break; }
+					astrGot[k] += (astrGot[k].empty() ? "" : ",") + std::to_string(aM[0].nDir);
+					x += (aM[0].nDir == 2) ? -1 : ((aM[0].nDir == 3) ? 1 : 0);
+					y += (aM[0].nDir == 0) ? -1 : ((aM[0].nDir == 1) ? 1 : 0);
+				}
+				if (x != 35 || y != 64) { printf("ORDER FAIL follow k=%d end (%d,%d)\n", k, x, y); abort(); }
+			}
+			/* 横を先＝先頭が全部 2・縦を先＝先頭が全部 0。既定は両者と違う並び */
+			if (astrGot[1] != "2,2,2,0,0" || astrGot[2] != "0,0,2,2,2" || astrGot[0] == astrGot[1] || astrGot[0] == astrGot[2]) {
+				printf("ORDER FAIL follow got %s | %s | %s\n", astrGot[0].c_str(), astrGot[1].c_str(), astrGot[2].c_str());
+				abort();
+			}
+			nWalkOk ++;
+		}
+		/* 先の軸がふさがっている時は、もう片方へずれる（動けなくなりはしない）：(38,66)→(35,64)・横を先で (37,66) が壁 */
+		{
+			SOCCERTACTIC Tx = Tb;
+			Tx.mapParam["sOrder"] = 1;
+			SOCCERRULE R;
+			SOCCERACTION A; A.nType = SACT_STAND; A.strParam = "s";
+			R.aAct.push_back(A);
+			Tx.aRule.push_back(R);
+			Field.Blocked.clear();
+			Field.Blocked.insert(std::make_pair(37, 65));
+			Field.Blocked.insert(std::make_pair(37, 66));
+			SOCCERCTX C;
+			TestSoccerCtx(C, &Field, 1, 37, 65, 38, 66, 38, 66, 38, 66);
+			C.nCount = 1;
+			SOCCERMOVE aM[3];
+			SoccerTacticDecide(Tx, C, aM);
+			if (aM[0].nKind != SMOVE_STEP || aM[0].nDir != 0) { printf("ORDER FAIL blocked got %s\n", TestSoccerKind(aM[0])); abort(); }
+			nWalkOk ++;
+		}
+		printf("tactic3b order cases=%d ok\n", nWalkOk);
+	}
+
 	/* 条件：当てはまれば rule0（採用は 0）・外れれば rule1（採用は 1） */
 	struct CondCase { int nType; const char *pszParam; int nValue; int nDir; int bx, by; int nEnemy; int ex, ey; int mx, my; int nStill; int nExpect; };
 	const CondCase aCond[] = {
@@ -1403,6 +1503,8 @@ static void TestSoccerConfig(TestSoccerEnv &E)
 			{ "gy-0", "\"aGX\":3,\"aGY\":0", "", "\"wait\"", "aGY" },
 			{ "face-6", "\"aFace\":6", "", "\"wait\"", "aFace" },
 			{ "dir-neg", "\"aDir\":-1", "", "\"wait\"", "aDir" },
+			{ "order-3", "\"aOrder\":3", "", "\"wait\"", "aOrder" },
+			{ "order-neg", "\"aOrder\":-1", "", "\"wait\"", "aOrder" },
 		};
 		int nNg3 = 0, nWhy3 = 0;
 		for (size_t i = 0; i < sizeof(aBad3) / sizeof(aBad3[0]); i ++) {
@@ -1956,11 +2058,18 @@ static void TestSoccerReception(TestSoccerEnv &E)
 		std::string strStart = SoccerReceptionGetLastTalk();
 		printf("soccerhear menu start handled=%d state=%d reply=%d end2=%d\n", bStartYes, SoccerMatchGetState(), strStart.find("試合を始めます。コートから離れて見ていてください。") != std::string::npos, strStart.size() >= 2 && strStart.compare(strStart.size() - 2, 2, "@2") == 0);
 		if (!bStartYes || SoccerMatchGetState() != SOCCERSTATE_ENTER || strStart.find("試合を始めます。") == std::string::npos) abort();
-		/* 試合中に話しかけると、メニューは出さず従来の案内（NPC だけの試合は片付く） */
+		/* 試合中に話しかけると、メニューは出さず案内だけ返る（NPC だけの試合でも終わらない。止めるには「終了」の発言） */
+		int nForced0 = SoccerMatchGetLastForcedEnd();
 		SoccerReceptionTalk(E.pHuman, pNpc);
 		std::string strBusy = SoccerReceptionGetLastTalk();
-		printf("soccerhear menu busy-talk idle=%d reply=%d no-menu=%d\n", SoccerMatchGetState() == SOCCERSTATE_IDLE, strBusy.find("試合を片付けました") != std::string::npos, strBusy.find("@m") == std::string::npos);
-		if (SoccerMatchGetState() != SOCCERSTATE_IDLE || strBusy.find("試合を片付けました") == std::string::npos || strBusy.find("@m") != std::string::npos) abort();
+		printf("soccerhear menu busy-talk idle=%d reply=%d no-menu=%d\n", SoccerMatchGetState() == SOCCERSTATE_IDLE, strBusy.find("近くで") != std::string::npos && strBusy.find("と話してください") != std::string::npos, strBusy.find("@m") == std::string::npos);
+		if (SoccerMatchGetState() == SOCCERSTATE_IDLE || SoccerMatchGetLastForcedEnd() != nForced0 || strBusy.find("と話してください") == std::string::npos || strBusy.find("@m") != std::string::npos) abort();
+		/* メニューの「試合を始める」を選んでも同じ（終わらない） */
+		TestSoccerTalkStart(E.pHuman, pNpc);
+		if (SoccerMatchGetState() == SOCCERSTATE_IDLE || SoccerMatchGetLastForcedEnd() != nForced0) abort();
+		/* 「終了」の発言では従来どおり中断できる */
+		SoccerReceptionHear(E.pHuman, "終了");
+		if (SoccerMatchGetState() != SOCCERSTATE_IDLE) abort();
 		/* 問い・項目名は texts で変えられる（再起動不要）。旧メニューの問い（talkMenuStart など）は受け付けるが効果なし */
 		FlagGroupApi("subGame", nSub, "{\"detail\":{\"texts\":{\"talkMenuAsk\":\"どうする？\",\"talkMenuItemStart\":\"開始\",\"talkMenuItemSheet\":\"登録\",\"talkMenuItemExplain\":\"説明\",\"talkMenuItemQuit\":\"閉じる\",\"talkMenuStart\":\"始める？\"}}}");
 		SoccerReceptionTalk(E.pHuman, pNpc);
@@ -2205,6 +2314,52 @@ static void TestSoccerPractice(TestSoccerEnv &E)
 		TestSoccerTuneClear(NULL);
 	}
 
+	/* 人間がボールを押した時は、NPC 選手の押しと同じに「押した最後のチーム」（nPusher）になる（作戦の条件 pusherEnemy 等が、人間の押しにも効く）。
+	   人間は左 1 人（35,65）・右 1 人（40,65）。押すのは RecvDataProcCHARPUSH と同じ「CharPushByChar → 押せたら SoccerNotifyBallPushed」。
+	   観戦者（始めたあとで床に入った人）・コートの外へ出た人の押しでは変わらない。NPC から見た「押した側」は、nPusher==自分のチームなら味方・違えば敵 */
+	{
+		extern void genrand_get_state(unsigned long *pMt, int *pnMti);
+		extern void genrand_set_state(const unsigned long *pMt, int nMti);
+		unsigned long aMtBack[624];
+		int nMtiBack = 0;
+		genrand_get_state(aMtBack, &nMtiBack);												/* 押すとサイコロの目で乱数を使うので、あとのテストの出目が動かないよう、終わりに戻す */
+		aH.clear(); aH.push_back(XY(35, 65)); aH.push_back(XY(40, 65));
+		if (TestSoccerPracticeStart("pusher", aH, aKeep, Def0, Def1) != SOCCER_START_OK) abort();
+		for (int nTick = 0; nTick < 300 && SoccerMatchGetState() != SOCCERSTATE_PLAY; nTick ++) TestSoccerTick(500);
+		if (SoccerMatchGetState() != SOCCERSTATE_PLAY) abort();
+		PCHARINFO pL = aKeep[0], pR = aKeep[1];
+		PCHARINFO pLate = TestSoccerNewChar(NPCTYPE_INIT, GAMESTATE_MOVE, 36, 64);			/* 始めたあとで床に入った人（選手ではない） */
+		auto doPush = [&](PCHARINFO p, int nDX) -> int {
+			E.pBall->dwXBack = E.pBall->dwX = p->dwX + nDX; E.pBall->dwYBack = E.pBall->dwY = p->dwY;
+			E.pBall->dwLastDotMove = 0;
+			BOOL b = CharPushByChar(p, E.pBall);
+			if (b) SoccerNotifyBallPushed(p, E.pBall);
+			return b ? 1 : 0;
+		};
+		int nPushR = doPush(pR, -1);														/* 右の人間が押す → チーム 1 */
+		int nAfterR = SoccerMatchGetPusher();
+		int nPushLate = doPush(pLate, 1);													/* 観戦者が押す → 変わらない */
+		int nAfterLate = SoccerMatchGetPusher();
+		DWORD dwLX = pL->dwX, dwLY = pL->dwY;
+		pL->dwX = 46; pL->dwY = 70;															/* 左の人間がコートの外へ出て、押したことにする → 変わらない */
+		SoccerNotifyBallPushed(pL, E.pBall);
+		int nAfterOut = SoccerMatchGetPusher();
+		pL->dwX = dwLX; pL->dwY = dwLY;
+		int nPushL = doPush(pL, 1);															/* 左の人間が押す → チーム 0 */
+		int nAfterL = SoccerMatchGetPusher();
+		int nEnemyOfR = (nAfterL < 0) ? -1 : ((nAfterL == 1) ? 0 : 1);						/* チーム 1 の NPC から見た押した側（0=味方 1=敵）：左の人間が押したので敵 */
+		int nEnemyOfL = (nAfterR < 0) ? -1 : ((nAfterR == 0) ? 0 : 1);						/* チーム 0 の NPC から見た（右の人間が押した時点）：敵 */
+		SoccerNotifyBallPushed(E.pBall, E.pBall);											/* ボール自身・NPC の選手は人間ではない → 変わらない */
+		SoccerNotifyBallPushed(SoccerMatchGetPlayer(1, 0), E.pBall);
+		int nAfterNpc = SoccerMatchGetPusher();
+		printf("practice human push right=%d pusher=%d late=%d pusher=%d out pusher=%d left=%d pusher=%d enemy-of-right=%d enemy-of-left=%d npc-notify pusher=%d\n",
+			nPushR, nAfterR, nPushLate, nAfterLate, nAfterOut, nPushL, nAfterL, nEnemyOfR, nEnemyOfL, nAfterNpc);
+		if (!nPushR || nAfterR != 1 || !nPushLate || nAfterLate != 1 || nAfterOut != 1 || !nPushL || nAfterL != 0 || nEnemyOfR != 1 || nEnemyOfL != 1 || nAfterNpc != 0) abort();
+		TestSoccerKillHuman(pLate);
+		TestSoccerPracticeEnd(aKeep);
+		genrand_set_state(aMtBack, nMtiBack);
+	}
+
 	/* 受付から：「試合」の発言で練習試合・返事に人数と目印・作戦の切り替え（埋め NPC の作戦）・4 人は断る・受付に直接話しかけても始まる */
 	{
 		PCHARINFO pNpc = TestSoccerNewChar(NPCTYPE_SCORE, GAMESTATE_NPC, 35, 70);
@@ -2350,7 +2505,7 @@ static void TestSoccerScript(void)
 		std::string strAll =
 			"{\"id\":77,\"name\":\"全部 #入り\",\"desc\":\"説明に \\\"引用符\\\" と # と  二重空白\","
 			"\"roles\":[\"追い手\",\"受け 手\",\"かつ\"],"
-			"\"params\":{\"pGX\":6,\"pGY\":3,\"pFace\":2,\"pDir\":5,\"qX\":4,\"qY\":65,\"fAhead\":-3,\"fOff\":1,\"fMax\":5,\"fSlack\":2,\"fFace\":0,\"plain\":-7,\"X\":3,\"受け 手GX\":9,\"受け 手GY\":2,\"wDir\":4,\"wGX\":4,\"wGY\":3},"
+			"\"params\":{\"pGX\":6,\"pGY\":3,\"pFace\":2,\"pDir\":5,\"qX\":4,\"qY\":65,\"fAhead\":-3,\"fOff\":1,\"fMax\":5,\"fSlack\":2,\"fOrder\":1,\"fFace\":0,\"plain\":-7,\"X\":3,\"受け 手GX\":9,\"受け 手GY\":2,\"wDir\":4,\"wGX\":4,\"wGY\":3},"
 			"\"rules\":["
 			"{\"name\":\"\",\"when\":[],\"do\":[\"wait\"]},"
 			"{\"name\":\"条件 全部1\",\"when\":[{\"type\":\"ballOwn\"},{\"type\":\"ballEnemy\",\"not\":true},{\"type\":\"ballWall\"},{\"type\":\"ballWall\",\"value\":2},{\"type\":\"ballCenter\",\"not\":true},{\"type\":\"ballCenter\",\"value\":3},{\"type\":\"pusherOwn\"},{\"type\":\"pusherEnemy\"}],"
@@ -2389,7 +2544,7 @@ static void TestSoccerScript(void)
 			nCondSeen += bSeen;
 		}
 		printf("script vocab cond-types=%d act-words=%d item-words=%d dir-words=%d cond-forms=%d seen cond=%d act=%d\n", SCOND_MAX, SACT_MAX, (int)aItem.size(), (int)aDir.size(), (int)aCond.size(), nCondSeen, nActSeen);
-		if (SCOND_MAX != 17 || SACT_MAX != 13 || (int)aAct.size() != SACT_MAX || nCondSeen != SCOND_MAX || nActSeen != SACT_MAX || aItem.size() != 10 || aDir.size() != 6) abort();
+		if (SCOND_MAX != 17 || SACT_MAX != 13 || (int)aAct.size() != SACT_MAX || nCondSeen != SCOND_MAX || nActSeen != SACT_MAX || aItem.size() != 11 || aDir.size() != 6) abort();
 		/* 文書の表（docs/soccer-script.md）に語彙が全部載っている */
 		int nDocMiss = 0;
 		for (size_t i = 0; i < aCond.size(); i ++) if (strDoc.find(aCond[i]) == std::string::npos) { nDocMiss ++; printf("  doc miss cond %s\n", aCond[i].c_str()); }
@@ -3563,6 +3718,71 @@ static void TestSoccerRealStalemate(const SoccerTeam &Def0, const SoccerTeam &De
 	}
 }
 
+/* 壁ぎわ・隅のボール：押す処理（CharPushByChar）は、押した先が壁だとボールの向きを逆にして、押した人のマスへ 1 マス動かす（壁への跳ね返り）。
+   NPC は、前が壁の隅・押す位置に立てない壁ぎわのボールを、内側の隣のマスから壁の方へ押して引き出し（跳ね返り）、そのあと回り込んで前へ押す。
+   相手が待つだけの試合で、コートの周り（上下の壁ぎわの行 y63・y67、左右端の列 x33・x41。四隅を含む 24 マス）の各マスにボールを置き、
+   攻める側の NPC だけで、30 秒の間に仕切り直しにならず、押し出してゴールまで運べるか（かつては隅・壁ぎわで全員が止まった） */
+static void TestSoccerRealWallBall(const SoccerTeam &Def0, const SoccerTeam &Def1)
+{
+	extern void genrand_get_state(unsigned long *pMt, int *pnMti);
+	extern void genrand_set_state(const unsigned long *pMt, int nMti);
+	unsigned long aMtBack[624];
+	int nMtiBack;
+	genrand_get_state(aMtBack, &nMtiBack);									/* 選手の押す反応の乱数を使うので、あとのテストの出目が動かないよう、終わりに戻す */
+	std::vector<SOCCERTACTIC> aDef, aTest;
+	SoccerTacticDefaults(aDef);
+	aTest = aDef;
+	SOCCERTACTIC T91;														/* 91＝全員待つ（相手） */
+	T91.nID = 91; T91.aRole.push_back("a"); T91.aRole.push_back("b"); T91.aRole.push_back("c");
+	T91.aRule.push_back(SOCCERRULE());
+	T91.aRule[0].aAct.resize(3);
+	aTest.push_back(T91);
+	SoccerTacticLoad(aTest);
+	static const int aTac[4][2] = {{1, 91}, {91, 1}, {2, 91}, {91, 2}};		/* 右へ攻める・左へ攻める × 押し継ぎ型・守り重視型 */
+	for (int tc = 0; tc < 4; tc ++) {
+		int nAtk = (aTac[tc][0] == 91) ? 1 : 0;
+		int nCells = 0, nGoals = 0, nRestarts = 0, nMoveMax = -1, nGoalMax = -1;
+		std::string strCorner;
+		for (int y = 63; y <= 67; y ++) for (int x = 33; x <= 41; x ++) {
+			if (!(x == 33 || x == 41 || y == 63 || y == 67)) continue;
+			TestSoccerRealEnv R;
+			TestSoccerRealBegin(R, 34, 61);
+			TestSoccerAddHuman(R.E, 46, 70);
+			SoccerTeam T0 = Def0, T1 = Def1;
+			T0.nTacticID = aTac[tc][0]; T1.nTacticID = aTac[tc][1];
+			TestSoccerRealToPlay(T0, T1);
+			R.E.pBall->dwXBack = R.E.pBall->dwX = (DWORD)x; R.E.pBall->dwYBack = R.E.pBall->dwY = (DWORD)y;
+			R.E.pBall->dwLastDotMove = 0;
+			int nStall0 = SoccerMatchGetStallCount(), nMove = -1, nGoal = -1;
+			int nScore0 = SoccerMatchGetScore(nAtk);
+			for (int k = 0; k < 120 && nGoal < 0; k ++) {					/* 250ms × 120 = 30 秒 */
+				TestSoccerTick(250);
+				if (nMove < 0 && ((int)R.E.pBall->dwX != x || (int)R.E.pBall->dwY != y)) nMove = k;
+				if (SoccerMatchGetScore(nAtk) > nScore0) nGoal = k;
+			}
+			nCells ++;
+			if (nGoal >= 0) nGoals ++;
+			if (SoccerMatchGetStallCount() > nStall0) nRestarts ++;
+			if (nMove > nMoveMax) nMoveMax = nMove;
+			if (nMove < 0) nMoveMax = 999;									/* 動かなかったマスがある */
+			if (nGoal > nGoalMax) nGoalMax = nGoal;
+			if (nGoal < 0) nGoalMax = 999;
+			if ((x == 33 || x == 41) && (y == 63 || y == 67)) {
+				char sz[48];
+				sprintf(sz, " %d,%d=%d", x, y, nGoal);
+				strCorner += sz;
+			}
+			SoccerMatchAbort();
+			TestSoccerRealEnd(R);
+		}
+		printf("real wallball tactic=%d/%d cells=%d goals=%d restarts=%d first-move-max=%d goal-max=%d corner-goal-tick:%s\n", aTac[tc][0], aTac[tc][1], nCells, nGoals, nRestarts, nMoveMax, nGoalMax, strCorner.c_str());
+		/* 24 マスぜんぶ：仕切り直しにならず、最初の押しは 5 秒（20 回）以内に出て、30 秒以内にゴールへ運ぶ */
+		if (s_bRealStrict && (nCells != 24 || nGoals != 24 || nRestarts != 0 || nMoveMax > 20)) abort();
+	}
+	SoccerTacticLoad(aDef);
+	genrand_set_state(aMtBack, nMtiBack);
+}
+
 /* 安全装置：①試合全体の時間の上限 ②ゴール無しの仕切り直しの連続 ③受付に話してのリセット。どれも選手・ボール・得点板・状態が元に戻る */
 static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1, const std::vector<SOCCERTACTIC> &aTest, const std::vector<SOCCERTACTIC> &aDef)
 {
@@ -3636,7 +3856,11 @@ static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1,
 		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
 		for (int k = 0; k < 10; k ++) TestSoccerTick(500);
 		SoccerReceptionTalk(R.E.pHuman, R.pReception);
-		int nEarly = (SoccerMatchGetState() == SOCCERSTATE_IDLE);			/* まだ 30 秒たっていないが、NPC だけなのですぐ片付く */
+		int nTalkKept = (SoccerMatchGetState() != SOCCERSTATE_IDLE);		/* 話しかけただけでは片付かない */
+		R.E.pHuman->dwX = 34; R.E.pHuman->dwY = 62;						/* 発言は受付の近く（hearRange 以内）で。コートの外 */
+		SoccerReceptionHear(R.E.pHuman, "リセット");
+		R.E.pHuman->dwX = 46; R.E.pHuman->dwY = 70;
+		int nEarly = nTalkKept && (SoccerMatchGetState() == SOCCERSTATE_IDLE);	/* まだ 30 秒たっていないが、NPC だけなので「リセット」の発言ですぐ片付く */
 		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
 		for (int k = 0; k < 70; k ++) TestSoccerTick(500);
 		R.E.pHuman->dwX = 35; R.E.pHuman->dwY = 65;						/* コートの床に人がいる */
@@ -3644,7 +3868,9 @@ static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1,
 		int nInCourt = (SoccerMatchGetState() != SOCCERSTATE_IDLE);
 		R.E.pHuman->dwX = 46; R.E.pHuman->dwY = 70;
 		int nCan = SoccerMatchCanReset();
-		SoccerReceptionTalk(R.E.pHuman, R.pReception);
+		R.E.pHuman->dwX = 34; R.E.pHuman->dwY = 62;
+		SoccerReceptionHear(R.E.pHuman, "リセット");
+		R.E.pHuman->dwX = 46; R.E.pHuman->dwY = 70;
 		int nOK = TestSoccerRealClean(R, nSaveEnv);
 		printf("real safety reset early-reset=%d in-court-refused=%d can=%d forced=%d clean=%d\n", nEarly, nInCourt, nCan, SoccerMatchGetLastForcedEnd(), nOK);
 		if (s_bRealStrict && (!nEarly || !nInCourt || !nCan || SoccerMatchGetLastForcedEnd() != SOCCER_FORCED_RESET || !nOK)) abort();
@@ -3694,14 +3920,17 @@ static void TestSoccerRealSafety(const SoccerTeam &Def0, const SoccerTeam &Def1,
 		int nOkB = TestSoccerRealClean(R, nSaveEnv);
 		printf("real safety end npc-only reset-word heard=%d idle=%d clean=%d\n", bResetB, SoccerMatchGetState() == SOCCERSTATE_IDLE, nOkB);
 		if (s_bRealStrict && (!bResetB || !nOkB)) abort();
-		/* NPC だけの試合で、受付に話しかけても（始まって 5 秒で）すぐ片付く */
+		/* NPC だけの試合で、受付に話しかけても片付かない（「終了」の発言で片付く） */
 		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
 		for (int k = 0; k < 10; k ++) TestSoccerTick(500);
+		int nForcedC = SoccerMatchGetLastForcedEnd();
 		SoccerReceptionTalk(pHuman, pReception);
 		std::string strTalk = SoccerReceptionGetLastTalk();
+		int nRunC = (SoccerMatchGetState() != SOCCERSTATE_IDLE) && SoccerMatchGetLastForcedEnd() == nForcedC;
+		SoccerReceptionHear(pHuman, "終了");
 		int nOkC = TestSoccerRealClean(R, nSaveEnv);
-		printf("real safety end npc-only talk idle=%d clean=%d msg=%d\n", SoccerMatchGetState() == SOCCERSTATE_IDLE, nOkC, strTalk.find("試合を片付けました") != std::string::npos);
-		if (s_bRealStrict && (!nOkC || strTalk.find("試合を片付けました") == std::string::npos)) abort();
+		printf("real safety end npc-only talk idle=%d clean=%d msg=%d\n", nRunC ? 0 : 1, nOkC, strTalk.find("近くで") != std::string::npos);
+		if (s_bRealStrict && (!nRunC || !nOkC || strTalk.find("近くで") == std::string::npos)) abort();
 
 		/* b) コートに人間がいる試合：コート外の人の「終了」「リセット」・話しかけは、180 秒を過ぎても効かない */
 		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
@@ -3825,15 +4054,27 @@ static void TestSoccerRealSample(const SoccerTeam &Def0, const SoccerTeam &Def1)
 	}
 	SoccerTacticLoad(aAll);
 
-	static const int aMatch[][2] = {{3, 1}, {1, 3}, {4, 2}, {2, 4}, {3, 4}, {4, 3}};
+	/* {チーム 0 の作戦, チーム 1 の作戦, ボールの最初のマス x, y（-1 ならキックオフのまま）}。
+	   最後の 2 試合は、相手が待つだけの中で自陣の壁ぎわ（壁から 1 つ内側の行）にボールを置いて、押す向きを決める行動（pushDir）を確実に使わせる
+	   （壁ぎわのボールを NPC が跳ね返りで引き出せるようになってから、通常の試合の流れでは壁ぎわにボールが居座らず、pushDir が当たらなくなった） */
+	static const int aMatch[][4] = {{3, 1, -1, -1}, {1, 3, -1, -1}, {4, 2, -1, -1}, {2, 4, -1, -1}, {3, 4, -1, -1}, {4, 3, -1, -1}, {4, 91, 35, 64}, {91, 4, 39, 64}};
 	int anUsed[SACT_MAX] = {0};
+	extern void genrand_get_state(unsigned long *pMt, int *pnMti);
+	extern void genrand_set_state(const unsigned long *pMt, int nMti);
+	unsigned long aMtBack[624];
+	int nMtiBack = 0;
 	for (size_t m = 0; m < sizeof(aMatch) / sizeof(aMatch[0]); m ++) {
+		if (m == 6) genrand_get_state(aMtBack, &nMtiBack);						/* 後ろの 2 試合は選手の押す反応の乱数を使うので、あとのテストの出目が動かないよう、終わりに戻す */
 		TestSoccerRealEnv R;
 		TestSoccerRealBegin(R, 34, 61);
 		TestSoccerAddHuman(R.E, 46, 70);
 		SoccerTeam T0 = Def0, T1 = Def1;
 		T0.nTacticID = aMatch[m][0]; T1.nTacticID = aMatch[m][1];
 		TestSoccerRealToPlay(T0, T1);
+		if (aMatch[m][2] >= 0) {
+			R.E.pBall->dwXBack = R.E.pBall->dwX = (DWORD)aMatch[m][2]; R.E.pBall->dwYBack = R.E.pBall->dwY = (DWORD)aMatch[m][3];
+			R.E.pBall->dwLastDotMove = 0;
+		}
 		int nStall0 = SoccerMatchGetStallCount(), nBallMoves = 0, nMoves = 0, nBadPos = 0;
 		DWORD adwPos[6] = {0, 0, 0, 0, 0, 0};
 		for (int k = 0; k < 480 && TestSoccerLive(SoccerMatchGetState()); k ++) {
@@ -3858,7 +4099,8 @@ static void TestSoccerRealSample(const SoccerTeam &Def0, const SoccerTeam &Def1)
 		SoccerMatchAbort();
 		TestSoccerRealEnd(R);
 	}
-	/* 6 試合のどこかで、新しい行動 3 つがどれも使われている */
+	genrand_set_state(aMtBack, nMtiBack);
+	/* 試合のどこかで、新しい行動 3 つがどれも使われている */
 	printf("real sample used stand=%d pushDir=%d waitAt=%d\n", anUsed[SACT_STAND] > 0, anUsed[SACT_PUSH_DIR] > 0, anUsed[SACT_WAIT_AT] > 0);
 	if (s_bRealStrict && (!anUsed[SACT_STAND] || !anUsed[SACT_PUSH_DIR] || !anUsed[SACT_WAIT_AT])) abort();
 	/* 押しの失敗：ボールが動かない（相手は全員待つ）と、3 秒たつまでは待ち、たつと条件 pushFailed が当てはまって全員が立つ位置へ向かう */
@@ -4136,6 +4378,7 @@ static void TestSoccerReal(void)
 	TestSoccerNew();
 	TestSoccerBoard();
 	TestSoccerSim();
+	TestSoccerRealWallBall(Def0, Def1);
 	s_dwFakeNow = dwNowBack;
 	g_dwTime = dwTimeBack;
 	g_nProcChar = nProcCharBack;
@@ -4569,8 +4812,8 @@ static TestSoccerEndTrace TestSoccerEndRun(int nKind, int nBX, int nBY, const ch
 	TestSoccerRealToPlay(T0, T1);
 	std::vector<PCHARINFO> aBlock;
 	int nMouthX = (nKind == 1) ? Court.nX1 : (nKind == 2) ? nBX : Court.nX2, nMouthY = Court.nBallY;
-	if (nBlock == 1) {
-		int nIX = (nMouthX == Court.nX1) ? nMouthX + 1 : nMouthX - 1;
+	int nIX = (nMouthX == Court.nX1) ? nMouthX + 1 : nMouthX - 1;
+	if (nBlock == 1 && nKind != 2) {
 		aBlock.push_back(TestSoccerNewChar(NPCTYPE_NOMOVE, GAMESTATE_NPC, nIX, nMouthY));
 	}
 	if (nKind <= 1) {
@@ -4587,6 +4830,8 @@ static TestSoccerEndTrace TestSoccerEndRun(int nKind, int nBX, int nBY, const ch
 		/* 時間切れの種別：時間切れの 0.1 秒前に、ボールを指定の位置へ置く（選手が押す前に終わる） */
 		if ((nKind == 2) && !nSeenFinish && !nPlaced && SoccerMatchGetState() == SOCCERSTATE_PLAY && SoccerMatchGetElapsed() >= 29900) {
 			nPlaced = 1;
+			/* 時間切れの種別でふさぐ時は、ボールを置く時に置く（途中の自然な得点が、ふさがれた口に入って押し戻せなくなり、時間切れまで来ないのを避ける） */
+			if (nBlock == 1) aBlock.push_back(TestSoccerNewChar(NPCTYPE_NOMOVE, GAMESTATE_NPC, nIX, nMouthY));
 			R.E.pBall->dwXBack = R.E.pBall->dwX = (DWORD)nBX;
 			R.E.pBall->dwYBack = R.E.pBall->dwY = (DWORD)nBY;
 			R.E.pBall->dwLastDotMove = 0;

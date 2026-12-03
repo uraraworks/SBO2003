@@ -8342,7 +8342,10 @@ void RecvDataProcCHARPUSH(PBYTE pData, DWORD dwDataSize)
 		return;
 	}
 	/* 押す処理本体は共通関数(サーバー内NPCの押す動作と同じ) */
-	CharPushByChar (pChar, pCharPush);
+	if (CharPushByChar (pChar, pCharPush)) {
+		/* サッカーの練習試合：人間がボールを押した（NPC 選手の押しは別の経路なので、ここは人間だけ） */
+		SoccerNotifyBallPushed (pChar, pCharPush);
+	}
 }
 
 /* ========================================================================= */

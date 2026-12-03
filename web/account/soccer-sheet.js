@@ -1308,7 +1308,7 @@
 	function paramNames(t) {
 		var seen = {}, list = [];
 		Object.keys(t.params || {}).forEach(function (k) {
-			var n = k.replace(/(GX|GY|X|Y|Face|Dir|Ahead|Off|Max|Slack)$/, '');
+			var n = k.replace(/(GX|GY|X|Y|Face|Dir|Ahead|Off|Max|Slack|Order)$/, '');
 			if (n && !seen[n]) {
 				seen[n] = true;
 				list.push(n);
