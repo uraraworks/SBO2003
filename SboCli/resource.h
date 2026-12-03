@@ -28,6 +28,7 @@
 #define IDD_ETC_SUBGAME_EDIT_PINBALL    246
 #define IDD_ETC_SUBGAME_EDIT_PINBALL_BOARD 261
 #define IDD_ETC_SUBGAME_PINBALL_BOARD_JSON 262
+#define IDD_ETC_SUBGAME_PINBALL_BOARDLIST 263
 #define IDD_ETC_SUBGAME_EDIT_JANJAN     247
 #define IDD_SUGOROKU_PARTS              223
 #define IDD_SUGOROKU_PARTS_EDIT         224
@@ -721,14 +722,32 @@
 #define IDC_PBB_LBLY2                      1691
 #define IDC_PBB_ADDROLL                    1692
 #define IDC_PBB_ADDSLING                   1693
+#define IDC_PB_BOARDLIST                   1694
+#define IDC_PBL_HELP                       1695
+#define IDC_PBL_NUM1                       1696
+#define IDC_PBL_NUM2                       1697
+#define IDC_PBL_NUM3                       1698
+#define IDC_PBL_NUM4                       1699
+#define IDC_PBL_NUM5                       1700
+#define IDC_PBL_NUM6                       1701
+#define IDC_PBL_NUM7                       1702
+#define IDC_PBL_NUM8                       1703
+#define IDC_PBL_NAME1                      1704
+#define IDC_PBL_NAME2                      1705
+#define IDC_PBL_NAME3                      1706
+#define IDC_PBL_NAME4                      1707
+#define IDC_PBL_NAME5                      1708
+#define IDC_PBL_NAME6                      1709
+#define IDC_PBL_NAME7                      1710
+#define IDC_PBL_NAME8                      1711
 
 // Next default values for new objects
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        263
+#define _APS_NEXT_RESOURCE_VALUE        264
 #define _APS_NEXT_COMMAND_VALUE         40038
-#define _APS_NEXT_CONTROL_VALUE         1694
+#define _APS_NEXT_CONTROL_VALUE         1712
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

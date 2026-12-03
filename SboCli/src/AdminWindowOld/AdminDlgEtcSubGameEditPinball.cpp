@@ -17,6 +17,7 @@
 /* ========================================================================= */
 static HWND s_hWndDlg = NULL;									/* ダイアログのウィンドウハンドル */
 static HWND s_hWndParent = NULL;								/* 親ウィンドウ */
+static HWND s_hWndBoardList = NULL;								/* 選べる盤の一覧の小窓 */
 
 /* ========================================================================= */
 /* 関数プロトタイプ宣言														 */
@@ -28,6 +29,13 @@ void ReloadPhysDlgEtcSubGameEditPinball(void);									/* 物理の入力欄を�
 static LRESULT CALLBACK DlgProc(HWND, UINT, WPARAM, LPARAM);					/* ダイアログ処理 */
 static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam);				/* メッセージハンドラ(WM_INITDIALOG) */
 static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify);		/* メッセージハンドラ(WM_COMMAND) */
+static LRESULT CALLBACK BoardListDlgProc(HWND, UINT, WPARAM, LPARAM);			/* 選べる盤の一覧の小窓の処理 */
+static BOOL OnBoardListInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam);	/* 小窓(WM_INITDIALOG) */
+static void OnBoardListCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify);	/* 小窓(WM_COMMAND) */
+static void ShowBoardListDlg(void);												/* 選べる盤の一覧の小窓を開く */
+static void CloseBoardListDlg(void);											/* 選べる盤の一覧の小窓を閉じる（編集内容は捨てる） */
+static void ApplyBoardListDlg(HWND hWnd);										/* 小窓の入力を pInfo へ反映 */
+static void UpdateBoardListButton(void);										/* 「選べる盤…」ボタンに件数を出す */
 static int GetNum(int nID);														/* 入力欄の数を取得 */
 static void SetNum(HWND hWnd, int nID, int nNum);								/* 入力欄に数を設定 */
 
@@ -58,6 +66,7 @@ void ShowDlgEtcSubGameEditPinball(HWND hWndParent)
 /* ========================================================================= */
 void CloseDlgEtcSubGameEditPinball(void)
 {
+	CloseBoardListDlg ();											/* 選べる盤の一覧が開いていれば、編集内容を捨てて閉じる */
 	CloseDlgEtcSubGameEditPinballBoard ();							/* 盤の配置の編集が開いていれば、編集内容を捨てて閉じる */
 	DestroyWindow (s_hWndDlg);
 	s_hWndDlg = NULL;
@@ -175,6 +184,12 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 		ReloadPhysDlgEtcSubGameEditPinball ();
 		ShowDlgEtcSubGameEditPinballBoard (g_hWndAdmin);
 		break;
+	case IDC_PB_BOARDLIST:
+		/* 盤の一覧は pInfo がそのまま持つ。開く前に今の入力欄を取り込んで丸めた値を欄へ戻す（盤の配置の編集と同じ） */
+		GetDataDlgEtcSubGameEditPinball ();
+		ReloadPhysDlgEtcSubGameEditPinball ();
+		ShowBoardListDlg ();
+		break;
 	}
 }
 
@@ -210,8 +225,176 @@ static BOOL OnInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
 	SetNum (hWnd, IDC_PB_VSSEC, pInfo->wVsSec);
 	SetNum (hWnd, IDC_PB_FLIPPOW, pInfo->wFlipPower);
 	SetNum (hWnd, IDC_PB_EFLIPPER, pInfo->wEFlipper);
+	UpdateBoardListButton ();
 
 	return FALSE;
+}
+
+/* ========================================================================= */
+/* 選べる盤の一覧の小窓（番号と名前を 8 行まで）							 */
+/* ========================================================================= */
+
+/* ========================================================================= */
+/* 関数名：UpdateBoardListButton											 */
+/* 内容：「選べる盤…」ボタンに今の件数を出す								 */
+/* 日付：2026/12/03															 */
+/* ========================================================================= */
+static void UpdateBoardListButton(void)
+{
+	char szTmp[64];
+	PSUBGAME_PINBALLINFOSAVE pInfo;
+
+	if (s_hWndDlg == NULL || g_pSubGameInfo == NULL || g_pSubGameInfo->pInfo == NULL) {
+		return;
+	}
+	pInfo = (PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo;
+	wsprintf (szTmp, "選べる盤(%d)…", (int)PbiClampInt (pInfo->byBoardCount, 0, PINBALLINFO_BOARDS));
+	SetWindowText (GetDlgItem (s_hWndDlg, IDC_PB_BOARDLIST), szTmp);
+}
+
+/* ========================================================================= */
+/* 関数名：ShowBoardListDlg													 */
+/* 内容：選べる盤の一覧の小窓を開く（盤 JSON の小窓と同じく CreateDialog のモードレス）	 */
+/*       開いている間は、このダイアログの入力欄は触れない					 */
+/* 日付：2026/12/03															 */
+/* ========================================================================= */
+static void ShowBoardListDlg(void)
+{
+	RECT rc;
+
+	if (s_hWndBoardList || s_hWndDlg == NULL) {
+		return;
+	}
+	s_hWndBoardList = CreateDialog (NULL, (LPCTSTR)IDD_ETC_SUBGAME_PINBALL_BOARDLIST, g_hWndAdmin, (DLGPROC)BoardListDlgProc);
+	if (s_hWndBoardList == NULL) {
+		return;
+	}
+	GetWindowRect (s_hWndDlg, &rc);
+	SetWindowPos (s_hWndBoardList, NULL, rc.left + 40, rc.top + 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+	EnableWindow (s_hWndDlg, FALSE);
+	ShowWindow (s_hWndBoardList, SW_SHOW);
+}
+
+/* ========================================================================= */
+/* 関数名：CloseBoardListDlg												 */
+/* 内容：選べる盤の一覧の小窓を閉じる（開いていなければ何もしない）			 */
+/* 日付：2026/12/03															 */
+/* ========================================================================= */
+static void CloseBoardListDlg(void)
+{
+	if (s_hWndBoardList == NULL) {
+		return;
+	}
+	if (s_hWndDlg) {
+		EnableWindow (s_hWndDlg, TRUE);
+	}
+	DestroyWindow (s_hWndBoardList);
+	s_hWndBoardList = NULL;
+}
+
+/* ========================================================================= */
+/* 関数名：BoardListDlgProc													 */
+/* 内容：選べる盤の一覧の小窓の処理											 */
+/* 日付：2026/12/03															 */
+/* ========================================================================= */
+static LRESULT CALLBACK BoardListDlgProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+	switch (msg) {
+	HANDLE_MSG (hWnd, WM_INITDIALOG, OnBoardListInitDialog);
+	HANDLE_MSG (hWnd, WM_COMMAND, OnBoardListCommand);
+	default:
+		return 0;
+	}
+	return 1;
+}
+
+/* ========================================================================= */
+/* 関数名：OnBoardListInitDialog											 */
+/* 内容：小窓(WM_INITDIALOG)。pInfo の盤の一覧を行へ入れる（空き行は空欄）	 */
+/* 日付：2026/12/03															 */
+/* ========================================================================= */
+static BOOL OnBoardListInitDialog(HWND hWnd, HWND hWndFocus, LPARAM lParam)
+{
+	PSUBGAME_PINBALLINFOSAVE pInfo;
+	int i, nCount;
+	char szName[PINBALLINFO_BOARDNAME];
+
+	s_hWndBoardList = hWnd;			/* CreateDialog の戻り値より先にここへ来るので、先に覚える */
+	SetDlgItemText (hWnd, IDC_PBL_HELP, "座る時に盤を選ぶ一覧です。番号はピンボールのサブゲーム情報の番号（自分自身も可）。名前が空なら「盤N」と表示します。空欄の行は使いません。上から詰めて入れてください。");
+
+	pInfo = (PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo;
+	nCount = PbiClampInt (pInfo->byBoardCount, 0, PINBALLINFO_BOARDS);
+	for (i = 0; i < PINBALLINFO_BOARDS; i ++) {
+		if (i < nCount && pInfo->awBoardInfo[i] != 0) {
+			char szNum[16];
+
+			wsprintf (szNum, "%d", (int)pInfo->awBoardInfo[i]);
+			SetDlgItemText (hWnd, IDC_PBL_NUM1 + i, szNum);
+			ZeroMemory (szName, sizeof (szName));
+			memcpy (szName, pInfo->aszBoardName[i], PINBALLINFO_BOARDNAME - 1);
+			SetDlgItemText (hWnd, IDC_PBL_NAME1 + i, szName);
+		} else {
+			SetDlgItemText (hWnd, IDC_PBL_NUM1 + i, "");
+			SetDlgItemText (hWnd, IDC_PBL_NAME1 + i, "");
+		}
+	}
+	return TRUE;
+}
+
+/* ========================================================================= */
+/* 関数名：OnBoardListCommand												 */
+/* 内容：小窓(WM_COMMAND)。OK で pInfo へ反映、キャンセルは何も変えず閉じる	 */
+/* 日付：2026/12/03															 */
+/* ========================================================================= */
+static void OnBoardListCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
+{
+	switch (nID) {
+	case IDOK:
+		ApplyBoardListDlg (hWnd);
+		CloseBoardListDlg ();
+		UpdateBoardListButton ();
+		break;
+	case IDCANCEL:
+		CloseBoardListDlg ();
+		break;
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：ApplyBoardListDlg												 */
+/* 内容：小窓の入力を pInfo の 1 か所へ反映する							 */
+/*       番号が 0・空の行は使わず、上から詰めて入れる。名前は編集欄の文字列	 */
+/*       （他の管理画面と同じ UTF-8）のまま 31 バイトに丸める				 */
+/* 日付：2026/12/03															 */
+/* ========================================================================= */
+static void ApplyBoardListDlg(HWND hWnd)
+{
+	PSUBGAME_PINBALLINFOSAVE pInfo;
+	int i, nCount, nNum;
+	char szNum[32], szName[PINBALLINFO_BOARDNAME];
+
+	pInfo = (PSUBGAME_PINBALLINFOSAVE)g_pSubGameInfo->pInfo;
+	nCount = 0;
+	for (i = 0; i < PINBALLINFO_BOARDS; i ++) {
+		ZeroMemory (szNum, sizeof (szNum));
+		GetDlgItemText (hWnd, IDC_PBL_NUM1 + i, szNum, sizeof (szNum) - 1);
+		nNum = PbiClampInt (atoi (szNum), 0, 65535);
+		if (nNum == 0) {
+			continue;				/* 空欄・0 の行は使わない */
+		}
+		ZeroMemory (szName, sizeof (szName));
+		GetDlgItemText (hWnd, IDC_PBL_NAME1 + i, szName, sizeof (szName));	/* 31 バイトで切れる */
+		PinballBoardNameFix (szName);
+		pInfo->awBoardInfo[nCount] = (WORD)nNum;
+		memcpy (pInfo->aszBoardName[nCount], szName, PINBALLINFO_BOARDNAME);
+		nCount ++;
+	}
+	pInfo->byBoardCount = (BYTE)nCount;
+	for (i = nCount; i < PINBALLINFO_BOARDS; i ++) {
+		pInfo->awBoardInfo[i] = 0;
+		ZeroMemory (pInfo->aszBoardName[i], PINBALLINFO_BOARDNAME);
+	}
+	PinballInfoClamp (pInfo);
 }
 
 /* Copyright(C)URARA-works 2003-2005 */
