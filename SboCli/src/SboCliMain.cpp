@@ -23,6 +23,7 @@
 #include "SboCliDrawWindow.h"
 #include "SboCliDrawScreen.h"
 #include "SboCliKeyProc.h"
+#include "SboCliPinball.h"
 #include "SboCliRecvCmd.h"
 #include "SboCliSendCmd.h"
 #include "SboAdminWindow.h"
@@ -167,6 +168,19 @@ static int MainLoopStep(void)
 	AmbientProc ();									/* 環境音 */
 	dwTimeTmp = timeGetTime ();
 	s_dwFpsCount ++;
+
+	/* ピンボールの席に座っている間は、フリッパーのキーを下の 66ms ごと（KeyProc は 33ms の枠のうち奇数の枠の最初の 1 回だけ）ではなく、
+	   このループごと（ブラウザ版は描画フレームごと＝約 16.7ms。ほかは 8ms 以上あけて）に読む。押してからフリッパーが動き出すまでの
+	   待ちが、平均 33ms・最大 66ms 減る（版 8。押した時・離した時に送る処理は PinballKeyPoll の中で、何度呼んでも二重には送らない） */
+	{
+		static DWORD s_dwTimePinKey = 0;
+		if (g_bWindowActive && (g_FadeInOutInfo.dwLastTime == 0) && (dwTimeTmp - s_dwTimePinKey >= 8) && IsPinballSeated ()) {
+			s_dwTimePinKey = dwTimeTmp;
+			BYTE abyKey[256];
+			GetKeyboardState (abyKey);
+			PinballKeyPoll (abyKey);
+		}
+	}
 	dwTmp = 33;
 
 	/* 時間的に描画するだろうフレーム番号を求める */
@@ -257,6 +271,9 @@ static BOOL IsDrawEveryFrame(void)
 			s_dwTimeLastMove = dwTime;
 			return TRUE;
 		}
+	}
+	if (IsPinballSeated ()) {
+		return TRUE;		/* ピンボールの席：フリッパー・ボールの動きを 30ms の枠に絞らず毎フレーム描く（押してから動いて見えるまでの待ちを減らす。版 8） */
 	}
 	return (dwTime - s_dwTimeLastMove < 200) ? TRUE : FALSE;
 }

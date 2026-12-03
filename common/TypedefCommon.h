@@ -5129,6 +5129,7 @@ enum {
 	PINBALLSE_FLIPPER,												/* フリッパーを上げた（座っている本人には送らない。本人は押した時にすぐ鳴らす） */
 	PINBALLSE_DRAIN,												/* 球が落ちた（ボールセーブで戻った時も） */
 	PINBALLSE_LAUNCH,												/* 打ち出した */
+	PINBALLSE_BALLBONUS,											/* 球ごとのボーナスが入った（物理の版 8。音ではなく画面の「BALL BONUS n」を約 1.5 秒出す合図。点は CMDPARA_PINBALLSE の wValue。古いクライアントは PINBALLSE_MAX 以上の種類を無視する） */
 	PINBALLSE_MAX
 };
 #pragma pack(push, 1)
@@ -5136,6 +5137,7 @@ typedef struct _CMDPARA_PINBALLSE {
 	BYTE		byCmd;												/* コマンドID */
 	BYTE		bySe;												/* PINBALLSE_* */
 	DWORD		dwNpc;												/* 台NPCのテーブルID（その台の盤を持っている人だけが鳴らす） */
+	WORD		wValue;												/* 種類に付く値（PINBALLSE_BALLBONUS の時は球ごとのボーナス点。ほかは 0。末尾に足した欄で、古いサーバーはこの欄ぶん短い CMDPARA_PINBALLSE を送る＝クライアントは大きさを見て 0 とみなす） */
 } CMDPARA_PINBALLSE, *PCMDPARA_PINBALLSE;
 #pragma pack(pop)
 

@@ -89,7 +89,7 @@ function wasmSim(api, boardJson, inputs) {
 			lines.push([s.step, 'phase=' + s.phase, 'x=' + s.ballX, 'y=' + s.ballY, 'vx=' + s.vx, 'vy=' + s.vy,
 				'angL=' + s.angL, 'angR=' + s.angR, 'mask=' + (s.targetMask >>> 0), 'flash=' + (s.flash >>> 0), 'ev=' + s.events,
 				'score=' + (s.score >>> 0), 'left=' + s.ballsLeft, 'combo=' + s.combo, 'ramp=' + s.ramp,
-				'drains=' + s.drains, 'saves=' + s.saves].join(' '));
+				'drains=' + s.drains, 'saves=' + s.saves, 'comboPct=' + s.comboPct, 'hits=' + s.ballHits, 'bonus=' + s.bonus, 'bonusNo=' + s.bonusNo].join(' '));
 		}
 	}
 	return lines.join('\n') + '\n';
@@ -150,6 +150,7 @@ function scenarioRandom(seed, steps) {
 		const scores = out.trim().split('\n').map(l => +/score=(\d+)/.exec(l)[1]);
 		cond('既定の盤の不規則プレイで得点が入る（' + scores[scores.length - 1] + '）', scores[scores.length - 1] > 0);
 		cond('球が落ちる・次の球が出る', /drains=[1-9]/.test(out));
+		cond('コンボの倍率が上がる（comboPct>100）・球ごとのボーナスが入る（bonusNo>=1）', /comboPct=1[2-9]\d|comboPct=200/.test(out) && /bonusNo=[1-9]/.test(out) && /bonus=[1-9]/.test(out));
 	}
 
 	/* ===== 盤 JSON の往復 ===== */
@@ -210,7 +211,7 @@ function scenarioRandom(seed, steps) {
 	add('小数', Rep(base, '"x": 58,', '"x": 58.5,'));
 	add('整数値の小数（通る）', Rep(base, '"x": 58,', '"x": 58.0,'));
 	add('真偽値', Rep(base, '"x": 58,', '"x": true,'));
-	add('不明なキー（通る）', Rep(base, '"version": 1,', '"version": 1, "physicsVer": 7, "future": {"a": [1, 2]},'));
+	add('不明なキー（通る）', Rep(base, '"version": 1,', '"version": 1, "physicsVer": 8, "future": {"a": [1, 2]},'));
 	add('name が数', Rep(base, '"name": "標準の盤"', '"name": 5'));
 	add('off が数', Rep(base, '{ "x": 100, "y": 286 }', '{ "x": 100, "y": 286, "off": 1 }'));
 	add('name が長い', Rep(base, '標準の盤', 'あいうえおかきくけこさ'));

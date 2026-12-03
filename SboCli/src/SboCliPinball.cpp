@@ -32,6 +32,7 @@
 #define PINBALL_CAM_MS			(90)		/* 窓がボールに寄る速さ（残りの差が半分以下になるのに約この時間×0.7。小さいほど速い） */
 #define PINBALL_SNAP_PX			(24)		/* 作り直しでこれ以上ずれたら、寄せずに飛ばす */
 #define PINBALL_SE_GAP_MS		(60)		/* 同じ種類の効果音をこれ以内に重ねて鳴らさない */
+#define PINBALL_BONUS_MS		(1500)		/* 「BALL BONUS n」を出す時間(ms)。サーバーが知らせた（PINBALLSE_BALLBONUS）時から。観戦は絵の遅れ PINBALL_INTERP_MS ぶん遅らせて出し始める */
 
 /* 効果音の割り当て（PINBALLSE_* → 既存の効果音 SOUND_*。新しい音源は作らず、ゲーム内の既存の SE を使う。差し替えはこの表だけ）。
    音は台の位置に関係なく、盤が見える距離にいる人に同じ大きさで鳴る */
@@ -78,6 +79,8 @@ typedef struct _PBVIEW {
 	PinballTable			Tbl;			/* Shape から作った盤（描画が使う。先読みの Sim は自分の分を持つ） */
 	int						nArt;			/* 絵のセット番号（0〜PBI_ART_MAX） */
 	DWORD					dwOverTime;		/* 本人のゲームオーバーを受けた時刻（0=なし） */
+	int						nBonus;			/* 直近の球ごとのボーナス点（PINBALLSE_BALLBONUS の wValue） */
+	DWORD					dwBonusTime;	/* 「BALL BONUS」を出し始める時刻（0=なし。観戦は受けた時刻＋PINBALL_INTERP_MS） */
 	DWORD					dwFlashTime[PB_FLASH_BITS_ALL];	/* 当たった印を受けた時刻（バンパー・ターゲット・狙い的・ランプの入口の順。足した部品の分は後ろ） */
 	DWORD					dwFlashEx, dwTargetsEx;	/* 盤の形の末尾に付いてきた、足した部品の当たった印（PB_FLASH_BITS ビット目以降）・倒れた印（8 ビット目以降）。付いていなければ 0 */
 	/* 本人の先読み */
@@ -327,12 +330,23 @@ void RecvDataProcPINBALLSE(PBYTE pData, DWORD dwDataSize)
 	PCMDPARA_PINBALLSE pPara = (PCMDPARA_PINBALLSE)pData;
 	PBVIEW *pView;
 
-	if (dwDataSize < sizeof (CMDPARA_PINBALLSE)) {
+	if (dwDataSize < offsetof (CMDPARA_PINBALLSE, wValue)) {		/* wValue は版 8 で末尾に足した欄。古いサーバーはそれを付けない（0 とみなす） */
 		return;
 	}
 	pView = ViewFind (pPara->dwNpc, FALSE);
 	if ((pView == NULL) || pView->St.byIdle || pView->bSelect) {
 		return;		/* 盤を持っていない・待機中（リプレイ再生を含む）・選択中は鳴らさない */
+	}
+	if (pPara->bySe == PINBALLSE_BALLBONUS) {
+		/* 球ごとのボーナス：音は鳴らさず（落ちた音は PINBALLSE_DRAIN のまま）、画面の「BALL BONUS n」を約 1.5 秒出す。観戦・対戦相手の盤は絵が PINBALL_INTERP_MS 遅れるので、同じだけ遅らせて出し始める */
+		WORD wValue = (dwDataSize >= sizeof (CMDPARA_PINBALLSE)) ? pPara->wValue : 0;
+		if (wValue > 0) {
+			DWORD dwStart = timeGetTime () + (Predictable (pView) ? 0 : PINBALL_INTERP_MS);
+			pView->nBonus = wValue;
+			pView->dwBonusTime = dwStart ? dwStart : 1;
+			g_bDraw = TRUE;
+		}
+		return;
 	}
 	SePlay (pPara->bySe, Predictable (pView) ? 0 : PINBALL_INTERP_MS);
 }
@@ -929,6 +943,18 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 		pOut->dwFlashAge[i] = pView->dwFlashTime[i] ? (DWORD)(dwNow - pView->dwFlashTime[i]) : 0xFFFFFFFF;
 		if (pOut->dwFlashAge[i] < PINBALL_FLASH_MS) {
 			g_bDraw = TRUE;
+		}
+	}
+	/* 球ごとのボーナス（出し始める時刻から PINBALL_BONUS_MS の間だけ nBonus に入れる。出し始める前は 0 のまま、描き続ける） */
+	if (pView->dwBonusTime != 0) {
+		int nAge = (int)(dwNow - pView->dwBonusTime);
+		if (nAge < PINBALL_BONUS_MS) {
+			g_bDraw = TRUE;
+			if (nAge >= 0) {
+				pOut->nBonus = pView->nBonus;
+			}
+		} else {
+			pView->dwBonusTime = 0;
 		}
 	}
 	if (pView->St.byIdle || (pView->dwOverTime != 0)) {

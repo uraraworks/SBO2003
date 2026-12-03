@@ -1004,7 +1004,7 @@ static void Leave(int nTable, BOOL bOver, BOOL bNotifySelf, BOOL bSolo = TRUE)
    リプレイ再生の仮想の台と盤工房は、この関数を通らないので無音のまま。
    球の動きに伴う音（バンパー・ターゲット・ランプ・落ちた・打ち出し）は本人にも送る（本人の絵は先読みだが、音の元になる出来事はサーバーの結果だけ）。
    フリッパーを上げた音だけ、本人には送らない（本人のクライアントは押した時にすぐ鳴らす） */
-static void SendSe(int nTable, BYTE bySe, PCHARINFO pSkip)
+static void SendSe(int nTable, BYTE bySe, PCHARINFO pSkip, WORD wValue = 0)
 {
 	PINBALLTABLE &Table = s_aTable[nTable];
 	int i;
@@ -1021,7 +1021,7 @@ static void SendSe(int nTable, BYTE bySe, PCHARINFO pSkip)
 		if ((pChar == NULL) || (pChar == pSkip)) {
 			continue;
 		}
-		SendCmdPINBALLSE (pChar->pID, bySe, Table.dwNpc);
+		SendCmdPINBALLSE (pChar->pID, bySe, Table.dwNpc, wValue);
 	}
 }
 
@@ -1050,6 +1050,10 @@ static void SendEventSe(int nTable, int nEv)
 	}
 	if (nEv & PB_EV_LAUNCH) {
 		SendSe (nTable, PINBALLSE_LAUNCH, NULL);
+	}
+	if (nEv & PB_EV_BALLBONUS) {
+		/* 球ごとのボーナス（版 8）：画面の「BALL BONUS n」の合図。観戦者・対戦相手にも送る（クライアントが絵の遅れ PINBALL_INTERP_MS に合わせて出す）。ボーナスの点は最大 PB_BALL_BONUS_MAX で WORD に収まる */
+		SendSe (nTable, PINBALLSE_BALLBONUS, NULL, (WORD)g.nLastBonus);
 	}
 }
 
