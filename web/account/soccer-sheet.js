@@ -52,7 +52,9 @@
 		{ id: 'ballAt', label: 'ボールが持ち場のマスにある', param: 2, value: 1, vlabel: '許容距離（省くとそのマスだけ）' },
 		{ id: 'enemyAt', label: '敵の選手が持ち場のマスにいる', param: 2, value: 1, vlabel: '許容距離' },
 		{ id: 'mateAt', label: '味方の選手が持ち場のマスにいる', param: 2, value: 1, vlabel: '許容距離' },
-		{ id: 'pushFailed', label: '直前の押しが失敗した', value: 1, vlabel: '何秒動かないと失敗か（省くと3）' }
+		{ id: 'pushFailed', label: '直前の押しが失敗した', value: 1, vlabel: '何秒動かないと失敗か（省くと3）' },
+		{ id: 'ballNear', label: 'ボールが自分の隣にある（選手ごと）', value: 1, vlabel: '0=どの隣でも 1=上 2=下 3=左 4=右 5=前 6=後ろ（省くとどの隣でも）' },
+		{ id: 'myPushFailed', label: '自分の押しが失敗した（選手ごと）', value: 1, vlabel: '押してから何ミリ秒以内か（100〜3000。省くと800）' }
 	];
 	var ACTS = [
 		{ id: 'wait', label: '待つ' },
@@ -67,7 +69,8 @@
 		{ id: 'stand', label: '立つ（持ち場で向きを合わせる）', param: 2 },
 		{ id: 'pushDir', label: '向きを決めて押す', param: 2 },
 		{ id: 'follow', label: 'ボールに付いていく', param: 2 },
-		{ id: 'waitAt', label: '先読み待ち（隣に来たら押す）', param: 2 }
+		{ id: 'waitAt', label: '先読み待ち（隣に来たら押す）', param: 2 },
+		{ id: 'approachPush', label: '隣へ寄って押す', param: 1 }
 	];
 	var MAX_RULES = 32;
 	var MAX_WHEN = 8;

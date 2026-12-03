@@ -450,6 +450,15 @@ BOOL ReadCond(const JVal &v, const std::vector<std::string> &aRole, SOCCERCOND &
 		if (!GetInt (*p, CondNeedsCell (Cond.nType) ? 0 : -9999, CondNeedsCell (Cond.nType) ? 20 : 9999, Cond.nValue, strPath + ".value", strErr)) {
 			return FALSE;
 		}
+		/* 条件ごとの範囲（ballNear の向き 0〜6・myPushFailed のミリ秒 0 か 100〜3000） */
+		{
+			std::string strRange;
+
+			if (!SoccerCondValueOk (Cond.nType, Cond.nValue, strRange)) {
+				strErr = strPath + ".value は " + strRange + " にしてください";
+				return FALSE;
+			}
+		}
 	}
 	Cond.bNot = false;
 	if ((p = v.Get ("not")) != NULL) {

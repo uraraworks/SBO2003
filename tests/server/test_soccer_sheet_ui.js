@@ -49,8 +49,8 @@ Module['sboAccount'] = {
 
 /* ---- C 側の代わり ---- */
 var COND = ['ballOwn', 'ballEnemy', 'ballWall', 'ballCenter', 'pusherOwn', 'pusherEnemy', 'pusherNone', 'nearest', 'remainLe', 'remainGe',
-	'diffGe', 'diffLe', 'stalemate', 'ballAt', 'enemyAt', 'mateAt', 'pushFailed'];
-var ACT = ['wait', 'pushAround', 'tap', 'receive', 'switchPush', 'waitReturn', 'hold', 'cutBack', 'sidePush', 'stand', 'pushDir', 'follow', 'waitAt'];
+	'diffGe', 'diffLe', 'stalemate', 'ballAt', 'enemyAt', 'mateAt', 'pushFailed', 'ballNear', 'myPushFailed'];
+var ACT = ['wait', 'pushAround', 'tap', 'receive', 'switchPush', 'waitReturn', 'hold', 'cutBack', 'sidePush', 'stand', 'pushDir', 'follow', 'waitAt', 'approachPush'];
 var ACT_NEED_PARAM = ['stand', 'pushDir', 'follow', 'waitAt'];
 var aMem = [];
 global.stringToNewUTF8 = function (s) { aMem.push(s); return aMem.length - 1; };

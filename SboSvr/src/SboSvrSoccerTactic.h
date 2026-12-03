@@ -52,6 +52,8 @@ enum {
 	SCOND_ENEMY_AT,												/* 相手の選手が strParam の格子マスにいる（nValue は同上） */
 	SCOND_MATE_AT,												/* 味方の選手が strParam の格子マスにいる（nValue は同上。自分も数える） */
 	SCOND_PUSH_FAILED,											/* 直前の押しが失敗：ボールが nValue 秒（既定 3）以上、動いていない */
+	SCOND_BALL_NEAR,											/* 【選手ごと】ボールがその選手の隣（上下左右）にある（nValue 0=どの隣でも・1=上・2=下・3=左・4=右・5=前〈攻める向きの隣〉・6=後ろ〈自陣ゴール側の隣〉） */
+	SCOND_MY_PUSH_FAILED,										/* 【選手ごと】その選手の最後の押しから nValue ミリ秒（既定 800・範囲 100〜3000）以内に、ボールが押した先へ行かなかった（押し返された・動かなかった・敵に押された） */
 	SCOND_MAX
 };
 
@@ -70,6 +72,7 @@ enum {
 	SACT_PUSH_DIR,												/* 向きを決めて押す（<名前>Dir の向きへボールを押せるマスへ回り込んで押す） */
 	SACT_WAIT_AT,												/* 先読み待ち（strParam の格子マスで待ち、隣にボールが来たら押す。<名前>Dir があればその向きへ押す時だけ） */
 	SACT_FOLLOW,												/* ボールに付いていく（ボールの <名前>Ahead 列先（攻める向きが正。既定 -2＝2 マス後ろ）・<名前>Off 行ずれ（既定 0）・<名前>Max 前へ出る上限の列・<名前>Slack 動かない余裕のマスへ歩き、着いたら攻める向きを向いて待つ。ボールは押さない） */
+	SACT_APPROACH_PUSH,											/* 隣へ寄って押す（<名前>Dir の向きへ押せる隣のマスへ歩き、着いたら 1 回押す。Dir を省くと、ボールがもう隣ならその場で押し、隣でなければボールの手前〈ゴール方向へ押せる側〉へ歩く。押せない向き・立てない向きは回り込んで押す） */
 	SACT_MAX
 };
 
@@ -130,6 +133,8 @@ extern int  SoccerActFromName(const char *pszName);								/* 名前 → SACT_* 
 
 /* 格子位置・向きの params の検証（名前の末尾が GX・GY・Face・Dir の時の範囲。当てはまる名前なら true で nMin・nMax を返す） */
 extern bool SoccerTacticParamLimit(const std::string &strName, int &nMin, int &nMax);
+/* 条件の数（value）の範囲の検証（条件ごとに決まっているもの。SCOND_BALL_NEAR は 0〜6・SCOND_MY_PUSH_FAILED は 0 か 100〜3000。範囲の外なら false で、strRange に範囲の説明を返す。ほかの条件は常に true） */
+extern bool SoccerCondValueOk(int nType, int nValue, std::string &strRange);
 /* 持ち場 strName が決まっているか（bBoth＝X・Y の両方。false なら片方でよい。GX・GY も数える） */
 extern bool SoccerTacticCellDefined(const SOCCERTACTIC &Tactic, const char *pszName, bool bBoth);
 
@@ -155,6 +160,11 @@ typedef struct _SOCCERCTX {
 	int		anY[SOCCER_TEAM_MAX];
 	int		anDir[SOCCER_TEAM_MAX];
 	bool	abTapDone[SOCCER_TEAM_MAX];							/* ちょん押しを済ませている（行動が変わるまで押し直さない） */
+	int		anPushAgoMs[SOCCER_TEAM_MAX];						/* 選手の最後の押しから何ミリ秒か（押していない・試合の区切りで忘れた時は -1。SCOND_MY_PUSH_FAILED 用） */
+	int		anPushExpX[SOCCER_TEAM_MAX];						/* その押しで、ボールが行くはずだったマス（押す前のボールの隣の先） */
+	int		anPushExpY[SOCCER_TEAM_MAX];
+	int		anPushBy[SOCCER_TEAM_MAX];							/* その押しのあとにボールを押した者：0=いない・1=味方（自分以外）・2=敵 */
+	bool	bPushRec;											/* anPushAgoMs・anPushExpX/Y・anPushBy を呼び側が入れている（false なら SCOND_MY_PUSH_FAILED は常に偽） */
 	int		nEnemyCount;										/* 相手の選手の数（SOCCER_TEAM_MAX まで） */
 	int		anEnemyX[SOCCER_TEAM_MAX];							/* 相手の選手の位置 */
 	int		anEnemyY[SOCCER_TEAM_MAX];
