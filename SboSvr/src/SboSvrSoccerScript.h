@@ -5,7 +5,7 @@
 /* ========================================================================= */
 /*
  * 仕様は docs/soccer-script.md。汎用の字句・構文は SboSvrScript.h（サッカーを知らない）、ここは「語彙表」＝条件名・行動名・パラメータ名の
- * 日本語 ↔ 内部名（SCOND_*・SACT_*・params の末尾 X/Y/GX/GY/Face/Dir/Ahead/Off/Max/Slack）の対応と、作戦表への変換・書き出し。
+ * 日本語 ↔ 内部名（SCOND_*・SACT_*・params の末尾 X/Y/GX/GY/Face/Dir/Ahead/Off/Max/Slack/Order）の対応と、作戦表への変換・書き出し。
  * 語彙表は SboSvrSoccerScript.cpp の先頭の表（s_aCond・s_aAct・s_aParamItem・s_aDirWord）1 か所に集約している。
  * 傭兵・ミニゲーム CPU・敵 NPC など別の用途に使う時は、この表と変換だけを差し替える（汎用層はそのまま）。
  *

@@ -114,7 +114,8 @@ const ParamItem s_aParamItem[] = {
 	{"Ahead",	"先",		"",			false},					/* follow：ボールの何列先（攻める向きが正） */
 	{"Off",		"横ずれ",	"行ずれ",	false},					/* follow：ボールの何行ずれ */
 	{"Max",		"上限",		"",			false},					/* follow：前へ出る上限の列 */
-	{"Slack",	"余裕",		"",			false}					/* follow：動かないずれのマス数 */
+	{"Slack",	"余裕",		"",			false},					/* follow：動かないずれのマス数 */
+	{"Order",	"歩く順",	"",			false}					/* 歩く動き全般：0=従来どおり 1=横を先に 2=縦を先に */
 };
 const int s_nParamItem = (int)(sizeof (s_aParamItem) / sizeof (s_aParamItem[0]));
 

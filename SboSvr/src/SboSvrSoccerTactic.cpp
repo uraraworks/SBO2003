@@ -360,6 +360,9 @@ bool SoccerTacticParamLimit(const std::string &strName, int &nMin, int &nMax)
 	} else if (EndsWith (strName, "Face") || EndsWith (strName, "Dir")) {
 		nMin = 0;
 		nMax = 5;
+	} else if (EndsWith (strName, "Order")) {
+		nMin = 0;											/* 歩く順：0＝従来どおり 1＝横を先に 2＝縦を先に */
+		nMax = 2;
 	} else {
 		return false;
 	}
@@ -410,8 +413,10 @@ struct Mover {
 		return Wait ();
 	}
 
-	/* 指定のマスへ近づく（長い方の軸から。着いていれば待つ） */
-	SOCCERMOVE GoTo(int nTX, int nTY) const {
+	/* 指定のマスへ近づく。着いていれば待つ。
+	   nOrder 0＝残りの長い方の軸から（毎歩選び直す。従来どおり）・1＝横（x）を先に進み切ってから縦・2＝縦（y）を先に進み切ってから横。
+	   先の軸が進めない（ふさがっている）時は、もう片方の軸へ 1 歩ずれる（動けなくなるのを避ける） */
+	SOCCERMOVE GoTo(int nTX, int nTY, int nOrder = 0) const {
 		int nDX = nTX - nPX, nDY = nTY - nPY;
 		int nHori = (nDX < 0) ? 2 : 3, nVert = (nDY < 0) ? 0 : 1;
 
@@ -423,6 +428,12 @@ struct Mover {
 		}
 		if (nDY == 0) {
 			return First (nHori);
+		}
+		if (nOrder == 1) {
+			return First (nHori, nVert);
+		}
+		if (nOrder == 2) {
+			return First (nVert, nHori);
 		}
 		return (abs (nDX) >= abs (nDY)) ? First (nHori, nVert) : First (nVert, nHori);
 	}
@@ -593,6 +604,13 @@ struct Mover {
 		return (it != T.mapParam.end ()) ? it->second : nDef;
 	}
 
+	/* 歩く順（<名前>Order。0＝従来どおり・1＝横を先に・2＝縦を先に。それ以外は 0 として扱う） */
+	int OrderOf(const SOCCERACTION &Act) const {
+		int nOrder = Param (Act, "Order", 0);
+
+		return ((nOrder == 1) || (nOrder == 2)) ? nOrder : 0;
+	}
+
 	/* 行動の持ち場の名前（param を省くと役割名） */
 	std::string ActName(const SOCCERACTION &Act) const {
 		return Act.strParam.empty () ? T.aRole[(size_t)nMe < T.aRole.size () ? nMe : T.aRole.size () - 1] : Act.strParam;
@@ -610,8 +628,8 @@ struct Mover {
 	}
 
 	/* 指定のマスへ。まっすぐ行く先がふさがって進めない時は、横へ 1 歩ずれる */
-	SOCCERMOVE Approach(int nTX, int nTY) const {
-		SOCCERMOVE M = GoTo (nTX, nTY);
+	SOCCERMOVE Approach(int nTX, int nTY, int nOrder = 0) const {
+		SOCCERMOVE M = GoTo (nTX, nTY, nOrder);
 
 		if ((M.nKind == SMOVE_WAIT) && ((nPX != nTX) || (nPY != nTY))) {
 			M = (nPX == nTX) ? First (2, 3) : ((nPY == nTY) ? First (0, 1) : M);
@@ -644,7 +662,7 @@ struct Mover {
 		if ((nPX == nTX) && (nPY == nTY)) {
 			return Face (nFace);
 		}
-		return Approach (nTX, nTY);
+		return Approach (nTX, nTY, OrderOf (Act));
 	}
 
 	/* 向きを決めて押す：ボールを nDir へ押せるマス（ボールの反対側）へ回り込んで押す。ゴール方向（または決まらない向き）はふつうの回り込み */
@@ -665,7 +683,7 @@ struct Mover {
 		if ((nPX == nSX) && (nPY == nSY)) {
 			return Push ();
 		}
-		return Approach (nSX, nSY);
+		return Approach (nSX, nSY, OrderOf (Act));
 	}
 
 	/* 先読み待ち：持ち場で待ち、隣にボールが来たら押す。Dir があれば、その向きにボールが来た時だけ押す。待つ間は押す向きへ向きを合わせておく */
@@ -679,7 +697,7 @@ struct Mover {
 			nTY = Spec.bY ? nTY : nPY;
 		}
 		if ((nPX != nTX) || (nPY != nTY)) {
-			return Approach (nTX, nTY);
+			return Approach (nTX, nTY, OrderOf (Act));
 		}
 		if (nCode >= 0) {
 			if (CanPushDir (nPush)) {
@@ -722,7 +740,7 @@ struct Mover {
 		if (((nPX == nTX) && (nPY == nTY)) || ((nSlack > 0) && (abs (nPX - nTX) <= nSlack) && (abs (nPY - nTY) <= nSlack) && ((nPX != C.nBallX) || (nPY != C.nBallY)))) {
 			return Face (DirOf (2, nPY));
 		}
-		return Approach (nTX, nTY);
+		return Approach (nTX, nTY, OrderOf (Act));
 	}
 
 	/* 行動を 1 手にする */
@@ -750,7 +768,7 @@ struct Mover {
 				M = Push ();
 			} else {
 				Home (Act, nX, nY);
-				M = GoTo (nX, nY);
+				M = GoTo (nX, nY, OrderOf (Act));
 			}
 			break;
 		case SACT_SIDE_PUSH:
@@ -764,7 +782,7 @@ struct Mover {
 			break;
 		case SACT_HOLD:
 			Home (Act, nX, nY);
-			M = GoTo (nX, nY);
+			M = GoTo (nX, nY, OrderOf (Act));
 			break;
 		case SACT_STAND:
 			M = Stand (Act);
@@ -783,7 +801,7 @@ struct Mover {
 			Home (Act, nX, nY);
 			nY = 2 * nCY - C.nBallY;
 			nY = (nY < SoccerGetCourt ().nY1) ? SoccerGetCourt ().nY1 : ((nY > SoccerGetCourt ().nY2) ? SoccerGetCourt ().nY2 : nY);
-			M = GoTo (nX, nY);
+			M = GoTo (nX, nY, OrderOf (Act));
 			break;
 		}
 		M.nAct = Act.nType;
