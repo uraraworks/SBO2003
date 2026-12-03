@@ -1264,6 +1264,16 @@ static void MakeLineup(void)
 				nX = (nDir > 0) ? C.nX1 + 3 : C.nX2 - 3;
 				nY = nCY;
 			}
+			/* 持ち場が相手側へはみ出す作戦（受け手など）でも、整列は自陣の半分に収める（中央列より先には立たせない） */
+			if (nDir > 0) {
+				if (nX > C.nBallX - 1) {
+					nX = C.nBallX - 1;
+				}
+			} else {
+				if (nX < C.nBallX + 1) {
+					nX = C.nBallX + 1;
+				}
+			}
 			nDist = (nDir > 0) ? nX - C.nX1 : C.nX2 - nX;
 			/* キックオフでない側は、ボールに隣り合わない位置まで自陣へ下がる（最低でもゴールの 1 マス前） */
 			if (t != g_Match.nKickoff) {

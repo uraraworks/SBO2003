@@ -3881,6 +3881,44 @@ static void TestSoccerRealPlay(const SoccerTeam &Def0, const SoccerTeam &Def1, i
 	(void)Court;
 }
 
+/* 整列は自陣の半分に収まる：入場の整列が済んだ笛の前と、ゴールのあとの整列が済んだ笛の前に、team0 は x<=ballX-1・team1 は x>=ballX+1（中央列にも相手側にも立たない）。
+   既定作戦 1（受け手の持ち場が相手側へはみ出す）・2、持ち場に GX を大きく書いた試験用作戦 93 の組み合わせ。ゴールのあとの整列も見る（試験用作戦は点が入らないことがあるので、入場の 1 回だけでもよい） */
+static void TestSoccerRealLineupHalf(int nTactic0, int nTactic1, const char *pszLabel, int nNeedChecks = 2)
+{
+	const SOCCERCOURT &Court = SoccerGetCourt();
+	TestSoccerRealEnv R;
+	TestSoccerRealBegin(R, 34, 61);
+	TestSoccerAddHuman(R.E, 46, 70);
+	SoccerTeam T0 = SoccerTeamDefault(0), T1 = SoccerTeamDefault(1);
+	T0.nTacticID = nTactic0;
+	T1.nTacticID = nTactic1;
+	if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
+	int nPrev = -1, nChecks = 0, nBad = 0, nGoals = 0, nPrevScore = 0;
+	for (int nTick = 0; nTick < 1200 && nGoals < 2; nTick ++) {
+		TestSoccerTick(500);
+		int nState = SoccerMatchGetState();
+		int nScore = SoccerMatchGetScore(0) + SoccerMatchGetScore(1);
+		if (nScore != nPrevScore) { nGoals ++; nPrevScore = nScore; }
+		/* 整列が済んで笛を待つ状態（READY・DOTS・WHISTLE）に入った最初の 1 回ずつ */
+		bool bWait = (nState == SOCCERSTATE_READY || nState == SOCCERSTATE_DOTS || nState == SOCCERSTATE_WHISTLE);
+		bool bPrevWait = (nPrev == SOCCERSTATE_READY || nPrev == SOCCERSTATE_DOTS || nPrev == SOCCERSTATE_WHISTLE);
+		if (bWait && !bPrevWait) {
+			nChecks ++;
+			for (int t = 0; t < 2; t ++) for (int i = 0; i < 3; i ++) {
+				PCHARINFO p = SoccerMatchGetPlayer(t, i);
+				if (!p) continue;
+				if (t == 0 ? ((int)p->dwX > Court.nBallX - 1) : ((int)p->dwX < Court.nBallX + 1)) nBad ++;
+			}
+		}
+		nPrev = nState;
+		if (nState == SOCCERSTATE_IDLE) break;
+	}
+	printf("real lineup-half %s checks=%d goals=%d wrong-half=%d\n", pszLabel, nChecks, nGoals, nBad);
+	if (s_bRealStrict && (nChecks < nNeedChecks || nBad)) abort();
+	SoccerMatchAbort();
+	TestSoccerRealEnd(R);
+}
+
 /* 試合を PLAY まで進めて、選手を指定の位置へ置く（選手 6 人の位置を {x,y}×6 で渡す。team0 の 0〜2・team1 の 0〜2 の順） */
 static void TestSoccerRealToPlay(const SoccerTeam &T0, const SoccerTeam &T1)
 {
@@ -4648,6 +4686,26 @@ static void TestSoccerReal(void)
 	TestSoccerRealPlay(Def0, Def1, 33, 66, "ball-in-corner", 120);
 	TestSoccerRealOverlap(Def0, Def1);
 	TestSoccerRealStalemate(Def0, Def1);
+	TestSoccerRealLineupHalf(1, 2, "id1-vs-id2");
+	TestSoccerRealLineupHalf(2, 1, "id2-vs-id1");
+	TestSoccerRealLineupHalf(1, 1, "id1-vs-id1");
+	{
+		/* 持ち場に GX を大きく書いた試験用作戦 93（a は GX 30＝壁の外まで・b は GX 20・c は GX 12）でも、整列は自陣の半分に収まる */
+		std::vector<SOCCERTACTIC> aDef0, aWide;
+		SoccerTacticDefaults(aDef0);
+		aWide = aDef0;
+		SOCCERTACTIC T93 = aDef0[0];
+		T93.nID = 93;
+		T93.mapParam.clear();
+		T93.mapParam["aGX"] = 30; T93.mapParam["aGY"] = 3; T93.mapParam["bGX"] = 20; T93.mapParam["bGY"] = 2; T93.mapParam["cGX"] = 12; T93.mapParam["cGY"] = 4;
+		T93.aRole.clear();
+		T93.aRole.push_back("a"); T93.aRole.push_back("b"); T93.aRole.push_back("c");
+		aWide.push_back(T93);
+		SoccerTacticLoad(aWide);
+		TestSoccerRealLineupHalf(93, 93, "wide-vs-wide", 1);
+		TestSoccerRealLineupHalf(93, 1, "wide-vs-id1", 1);
+		SoccerTacticLoad(aDef0);
+	}
 	TestSoccerRealSample(Def0, Def1);
 	{
 		std::vector<SOCCERTACTIC> aDef, aTest;
@@ -5116,8 +5174,8 @@ static TestSoccerEndTrace TestSoccerEndRun(int nKind, int nBX, int nBY, const ch
 	for (int p = 0; p < 6; p ++) { PCHARINFO q = SoccerMatchGetPlayer(p / 3, p % 3); adwX[p] = q->dwX; adwY[p] = q->dwY; }
 	adwX[6] = R.E.pBall->dwX; adwY[6] = R.E.pBall->dwY;
 	for (int k = 0; k < 15000; k ++) {
-		/* 時間切れの種別：時間切れの 0.1 秒前に、ボールを指定の位置へ置く（選手が押す前に終わる） */
-		if ((nKind == 2) && !nSeenFinish && !nPlaced && SoccerMatchGetState() == SOCCERSTATE_PLAY && SoccerMatchGetElapsed() >= 29900) {
+		/* 時間切れの種別：時間切れの 0.01 秒前に、ボールを指定の位置へ置く（選手が押す前に終わる） */
+		if ((nKind == 2) && !nSeenFinish && !nPlaced && SoccerMatchGetState() == SOCCERSTATE_PLAY && SoccerMatchGetElapsed() >= 29990) {		/* 時間切れの 0.01 秒前（10ms 刻み。整列の位置が変わると、ここより前に置いたボールが押し込まれてゴールになることがあるので、ぎりぎりまで待つ） */
 			nPlaced = 1;
 			/* 時間切れの種別でふさぐ時は、ボールを置く時に置く（途中の自然な得点が、ふさがれた口に入って押し戻せなくなり、時間切れまで来ないのを避ける） */
 			if (nBlock == 1) aBlock.push_back(TestSoccerNewChar(NPCTYPE_NOMOVE, GAMESTATE_NPC, nIX, nMouthY));
