@@ -8,6 +8,7 @@
 #include "Glbldata.h"
 #include "CharProc/CharProcSOCCER.h"
 #include "SboSvrSoccerTactic.h"
+#include "SboSvrSoccerBrain.h"
 #include "SboSvrSoccerConfig.h"
 #include "SboSvrSoccerScript.h"
 #include <stdio.h>
@@ -570,7 +571,7 @@ BOOL ReadRule(const JVal &v, const std::vector<std::string> &aRole, SOCCERRULE &
 
 BOOL ReadTactic(const JVal &v, SOCCERTACTIC &T, const std::string &strPath, std::string &strErr)
 {
-	static const char *const apszKey[] = { "id", "name", "desc", "roles", "params", "rules", NULL };
+	static const char *const apszKey[] = { "id", "name", "desc", "roles", "params", "rules", "brainScript", NULL };
 	const JVal *p;
 	size_t i, j;
 	int n;
@@ -660,6 +661,35 @@ BOOL ReadTactic(const JVal &v, SOCCERTACTIC &T, const std::string &strPath, std:
 			return FALSE;
 		}
 		T.aRule.push_back (Rule);
+	}
+	/* チームの頭脳スクリプト（Lua。docs/soccer-brain.md）：長さ・文字・構文・最上位の実行・decide 関数を見て、だめなら書き込む前に断る。
+	   rules は、スクリプトが使えない時の退避として残る（空でもよい。空なら退避の間は全員待つ） */
+	if ((p = v.Get ("brainScript")) != NULL) {
+		if (p->t != JVal::STR) {
+			strErr = strPath + ".brainScript は文字列（Lua のスクリプト）で指定してください";
+			return FALSE;
+		}
+		if (p->s.size () > (size_t)SOCCERBRAIN_SCRIPT_MAX) {
+			strErr = strPath + ".brainScript は " + Num (SOCCERBRAIN_SCRIPT_MAX) + " バイト以内にしてください（" + Num ((int)p->s.size ()) + " バイトありました）";
+			return FALSE;
+		}
+		for (i = 0; i < p->s.size (); i ++) {
+			unsigned char c = (unsigned char)p->s[i];
+
+			if ((c < 0x20) && (c != '\n') && (c != '\r') && (c != '\t')) {
+				strErr = strPath + ".brainScript に制御文字は使えません（改行・タブは使えます）";
+				return FALSE;
+			}
+		}
+		if (!p->s.empty ()) {
+			std::string strWhy;
+
+			if (!SoccerBrainCheck (p->s, strWhy)) {
+				strErr = strPath + ".brainScript の書き間違い：" + strWhy;
+				return FALSE;
+			}
+			T.strBrain = p->s;
+		}
 	}
 	/* 格子マス・向きの名前が params にあるか（条件と行動が引く先。書き間違いを下見で断る） */
 	for (i = 0; i < T.aRule.size (); i ++) {
@@ -790,6 +820,9 @@ JVal TacticToJVal(const SOCCERTACTIC &T)
 		Arr.a.push_back (Rule);
 	}
 	Add (Obj, "rules", Arr);
+	if (!T.strBrain.empty ()) {
+		Add (Obj, "brainScript", MakeStr (T.strBrain));
+	}
 	return Obj;
 }
 
@@ -1647,7 +1680,7 @@ BOOL SheetDescOk(const std::string &strDesc, std::string &strErr)
 }
 
 /* 作戦表（JVal）を検証して T に読む。id は無ければ 0・あっても 0 にする。名前は strName、説明は pstrDesc（NULL なら作戦表のまま）。正規化した JSON も返す */
-BOOL ReadSheetTactic(JVal v, const std::string &strName, const std::string *pstrDesc, SOCCERTACTIC &T, std::string &strNormal, std::string &strErr)
+BOOL ReadSheetTactic(JVal v, const std::string &strName, const std::string *pstrDesc, SOCCERTACTIC &T, std::string &strNormal, std::string &strErr, bool bAllowBrain = false)
 {
 	if (v.t != JVal::OBJ) {
 		strErr = "tactic（作戦表）はオブジェクトで指定してください";
@@ -1660,6 +1693,10 @@ BOOL ReadSheetTactic(JVal v, const std::string &strName, const std::string *pstr
 	if (!ReadTactic (v, T, "tactic", strErr)) {
 		return FALSE;
 	}
+	if (!bAllowBrain && !T.strBrain.empty ()) {
+		strErr = "brainScript（チームの頭脳スクリプト）は、プレイヤーの指示書には使えません（作戦の表だけ）";
+		return FALSE;
+	}
 	T.nID = 0;
 	T.strName = strName;
 	if (pstrDesc) {
@@ -1667,7 +1704,7 @@ BOOL ReadSheetTactic(JVal v, const std::string &strName, const std::string *pstr
 	}
 	strNormal.clear ();
 	DungeonGen::WriteJson (TacticToJVal (T), strNormal);
-	if (strNormal.size () > (size_t)SOCCERCFG_SHEET_JSON_MAX) {
+	if (strNormal.size () > (size_t)SOCCERCFG_SHEET_JSON_MAX + (bAllowBrain ? (size_t)SOCCERBRAIN_SCRIPT_MAX * 2 : 0)) {	/* 頭脳スクリプトを許す試せるページでは、その分（エスケープ込み）を足す */
 		strErr = "tactic（作戦表）が大きすぎます（" + Num ((int)strNormal.size ()) + " バイト。上限は " + Num (SOCCERCFG_SHEET_JSON_MAX) + " バイト）。ルールか params を減らしてください";
 		return FALSE;
 	}
@@ -2038,7 +2075,7 @@ BOOL SimReadSide(const JVal *pSide, const char *pszSide, SoccerSimSide &Out, std
 		if (strName.empty ()) {
 			strName = "無題";
 		}
-		if (!ReadSheetTactic (*pTactic, strName, NULL, T, strNormal, strWhy)) {
+		if (!ReadSheetTactic (*pTactic, strName, NULL, T, strNormal, strWhy, true)) {
 			strOut = SimErrJson(std::string (pszWord) + "チームの作戦表が使えません：" + strWhy, pszSide, NULL);
 			return FALSE;
 		}

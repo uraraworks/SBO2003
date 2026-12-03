@@ -163,6 +163,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
   - `when`：条件の配列（8 個まで）。条件は `{"type": 部品名, "role": 役割名, "param": 持ち場の名前, "value": 数, "not": true}`。`role` は `nearest` だけ、`value` は数を取る条件だけ、`not` は省けます（`true` で「当てはまらない時に満たす」）。
   - `do`：**役割ごとの行動**（`roles` と同じ並び。足りない役割は待つ）。行動は部品名の文字列か `{"act": 部品名, "param": 名前}`。
 - `name`・`desc` は管理用で、判断には使いません。
+- `brainScript`（省略可・試作）：**チームの頭脳スクリプト**（Lua）。あれば、3 人分の命令を `rules` の代わりにそのスクリプトが決め、`rules` は失敗した時の退避になります。サーバーの再起動なしで、スクリプトの更新だけで動きが変わります。書き方・観測・命令・安全装置・試作ブレインは [soccer-brain.md](soccer-brain.md)。保存の時に構文を検査して、書き間違いは断ります（プレイヤーの指示書には使えません）。
 
 ### 持ち場（`params`）
 
@@ -681,6 +682,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 - 練習試合（段階3-c）：`SboSvrSoccer.cpp` の `MatchStart`（`SoccerMatchStart` が practice なし・`SoccerMatchStartPractice` が受付用）・左右の人数 `CountHumanSides`・途中退場の見張り `WatchPracticeHumans`。目印・説明などの文と `helperMode`・`helperLeaveSec` は `SboSvrSoccerConfig.cpp`（`helperMode` は 0 が有効な値なので、保存は 1 を足した値で持つ。保存が 0＝未設定は既定の 1）。テスト：`TestSoccerPractice`（`practice` の行。人間 1/2/3 人・両側・中央の列・4 人・0 人・`helperMode` 0/1・目印・途中退場と戻り・最後までの進行・受付の返事と作戦の切り替え）。
 - テスト：`tests/server/test_main.cpp` の `TestSoccerConfig`（`soccercfg` の行。不正な部品名・33 ルールの拒否・次の試合から新しい設定・設定を消すと既定に戻る・保存と読み直し）。
 - 指示書の登録ページ（段階3-d の 2 段目）：ページは `web/account/soccer-sheet.{html,js}`（`/soccer-sheet`。`sbosvr_net.js` が `/soccer-sheet.html` へ回す。`tools/web/build.sh` が配信フォルダへ写す）。ゲーム内のポップアップは `web/shell/sbocli.html` の `#sbo-sheet-pop`・`sboOpenSoccerSheet`。通知は `WEBACC_OPENSHEET`（`common/TypedefCommon.h`）・サーバー側 `SendCmdWEBACCOUNT`（`SboSvrSendCmd.cpp`）・`SoccerReceptionHear` の `SOCCERCMD_REGISTER`・クライアント側 `WebAccOpenSheet`。
+- チームの頭脳スクリプト（Lua。試作）：`SboSvrSoccerBrain.{h,cpp}`（Lua は `third_party/lua/`）。`JudgeTeam` が作戦の `brainScript` があれば `BrainJudge` でルール表の代わりに呼ぶ。詳細は [soccer-brain.md](soccer-brain.md)。
 - 指示書のスクリプト（段階3-d の 3 段目）：汎用層は `SboSvrScript.{h,cpp}`、語彙表と変換・書き出しは `SboSvrSoccerScript.{h,cpp}`、検証つきの入口は `SboSvrSoccerConfig.cpp` の `SoccerScriptCompile`・`SoccerScriptToTacticJson`・`SoccerScriptFromTacticJson`（Node への入口は `web_data_svr.cpp` の `SboWebSoccerScriptCompile`・`SboWebSoccerScriptExport`）。詳細は上の「指示書のスクリプト」と [soccer-script.md](soccer-script.md)。
 - プレイヤーの指示書（段階3-d）：保存と API は `server/node/sbosvr_soccer_sheet.js`（`/api/soccer/sheets/*`）。検証・登録の写し・探し方は `SboSvrSoccerConfig.cpp` の `SoccerSheetCheck`・`SoccerSheetLoad`・`SoccerSheetFindMine`・`SoccerSheetFindPublic`・`SoccerSheetIsOthersPrivate`（`web_data_svr.cpp` の `SboWebSoccerSheetCheck`・`SboWebSoccerSheetsLoad` が Node から呼ばれる入口）。試合側は `SboSvrSoccer.cpp` の `Match::abSheet`・`aSheet`（作戦表の写し）・`TeamTactic`（チームの今の作戦表）・`SoccerReceptionHear` の `SOCCERCMD_SHEET`。テスト：`tests/server/test_main.cpp` の `TestSoccerSheet`（`sheet` の行。検証・登録の読み込み・解析・権限・再読み込み・同じ指示書同士の対戦）と、API の `node tests/server/test_soccer_sheet.js`。
 - 作戦の試し場（`/soccer-lab`）：`web/account/soccer-sim.{html,js}` の試し場のモード（上の「作戦の試し場」）。`sbosvr_net.js` が `/soccer-lab` を `/soccer-sim.html` へ回す。`tools/web/build.sh` が `soccer-sim-court.png`・`soccer-sim-chars.png` も配信フォルダへ写す。

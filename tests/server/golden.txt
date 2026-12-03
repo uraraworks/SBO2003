@@ -752,6 +752,27 @@ sim same-sheet ok=1 players=6
 sim script ok=1 error=1 untouched=1 no-base=1 bad-seed=1 garbage=1
 sim wait-only forced=1 truncated=0 finished=0 restart-event=1 forced-event=1 size-ok=1
 sim bases json=1 count=2
+== SOCCER BRAIN ==
+brain cmds ok=[ok S3 T0 P] wait=[ok W W W] bad=[ok W W W] bad2=[ok W W W] short=[ok P W W] nil=[ok W W W] num=[ok W W W] float=[ok S3 W T1] extra=[ok P P P]
+brain badcount bad=6 calls=2 errors=0 no-act=1
+brain obs [ok S0 S0 S0]
+brain sandbox box=[ok P P P] os-call=[decide-fail W W W nil=1] load=[decide-fail W W W]
+brain abuse loop=[decide-fail W W W msg=1] tail=[decide-fail W W W msg=1] recursion=[decide-fail W W W msg=1] memory=[decide-fail W W W msg=1] memory2=[decide-fail W W W] error=[decide-fail W W W msg=1] errobj=[decide-fail W W W] toploop=[load-fail ? ? ? msg=1] undef=[decide-fail W W W]
+brain disable fails=30 disabled=1 errors=30 reload=1 works-again=1 loads=2 cmds=[P P P] disabled-after=0
+brain state-and-random memory=1230 same-seed-same=1 other-seed-differs=1 game-random-untouched=1 log=a,7
+brain check good=1 syntax=1[brain:4: unexpected symbol near 'end'] no-decide=1 long=1 just-fit=1 bytecode=1
+brain vs id1 matches=6 goals=22-28 pushes=394-338 stalemates=0 restarts=0 idle-max-ms=2000/750 play-ms=736300 errors=0 bad=0 insn-max=7000 insn-avg-max=377 finished=6 forced=0
+brain vs id2 matches=6 goals=10-30 pushes=407-427 stalemates=5 restarts=0 idle-max-ms=2000/4500 play-ms=774160 errors=0 bad=0 insn-max=9000 insn-avg-max=494 finished=6 forced=0
+brain reference id1-vs-id2 matches=6 goals=29-14 pushes=438-423 stalemates=4 restarts=0 idle-max-ms=1000/2000
+brain determinism same=1 other-seed-differs=1 size-ok=1
+brain sim error finished=1 errors>0=1 disabled=1 event=1 pushes>0=1 no-brain-key-for-plain=1
+brain sim-json ok=1 bad-ng=1
+brain config bad-ng=1 table-kept=1 long-ng=1 control-ng=1 no-decide-ng=1 good=1 live=1 saved=1 roundtrip=1 sheet-ng=1
+brain live wait-moves=0 other-moves=0 team1-brain=1 loads=1 calls>=30=1 log-A=1 put-ok=1 before-old=1 after-new=1 moved-after-update=1 state=3
+brain live-fail error ticks=30 state-play=1 fallback-moved=1 errors>0=1 disabled=1 bad>0=0
+brain live-fail loop ticks=30 state-play=1 fallback-moved=1 errors>0=1 disabled=1 bad>0=0
+brain live-fail memory ticks=30 state-play=1 fallback-moved=1 errors>0=1 disabled=1 bad>0=0
+brain live-fail invalid ticks=30 state-play=1 fallback-moved=0 errors>0=0 disabled=0 bad>0=1
 real wallball tactic=1/91 cells=24 goals=24 restarts=0 first-move-max=15 goal-max=78 corner-goal-tick: 33,63=63 41,63=23 33,67=66 41,67=30
 real wallball tactic=91/1 cells=24 goals=24 restarts=0 first-move-max=17 goal-max=101 corner-goal-tick: 33,63=22 41,63=66 33,67=41 41,67=69
 real wallball tactic=2/91 cells=24 goals=24 restarts=0 first-move-max=17 goal-max=80 corner-goal-tick: 33,63=68 41,63=30 33,67=66 41,67=27

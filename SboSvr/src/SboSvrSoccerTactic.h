@@ -113,6 +113,7 @@ typedef struct _SOCCERTACTIC {
 	std::vector<std::string>	aRole;							/* 役割名のリスト（選手 i が aRole[i]。選手が多ければ最後の役割） */
 	std::map<std::string, int>	mapParam;						/* 数値（名前→値） */
 	std::vector<SOCCERRULE>		aRule;							/* 上から評価 */
+	std::string					strBrain;						/* チームの頭脳スクリプト（Lua。SboSvrSoccerBrain.h・docs/soccer-brain.md。空なら使わず、aRule で動く）。あれば 3 人分の命令をこれが決め、aRule は失敗した時の退避に使う。aRole・params は整列の持ち場に使う */
 	_SOCCERTACTIC() : nID (0) {}
 } SOCCERTACTIC;
 

@@ -11,7 +11,7 @@
 # ブラウザ版クライアントは tools/web/build.sh でビルドする（こちらは使わない）。
 # ===========================================================================
 cmake_minimum_required(VERSION 3.16)
-project(Sbo2003 CXX)
+project(Sbo2003 C CXX)
 
 if(NOT EMSCRIPTEN)
 	message(FATAL_ERROR "Emscripten でビルドしてください（cmake --preset mac-debug）")
@@ -72,13 +72,25 @@ set(SBOSVR_PLATFORM_SOURCES
 	server/web_data_svr.cpp
 	server/web_dungeon_svr.cpp)
 
+# ---------------------------------------------------------------------------
+# Lua 5.4（third_party/lua。サッカーNPCの「チームの頭脳」スクリプト用。docs/soccer-brain.md）
+#   コア＋ base・string・table・math だけ。io・os・package・debug・coroutine は置いていない。
+#   エラーの巻き戻し（lua_error）は setjmp/longjmp。Emscripten の既定（JS の例外で代用）でそのまま動く。
+# ---------------------------------------------------------------------------
+file(GLOB SBO_LUA_SOURCES "${CMAKE_SOURCE_DIR}/third_party/lua/*.c")
+add_library(sbo_lua STATIC ${SBO_LUA_SOURCES})
+target_include_directories(sbo_lua PUBLIC "${CMAKE_SOURCE_DIR}/third_party/lua")
+target_compile_options(sbo_lua PRIVATE -O2 -w -include "${CMAKE_SOURCE_DIR}/third_party/lua/sbo_lua_extra.h")
+
 add_executable(SboSvr
 	${SBOSVR_GAME_SOURCES}
 	${SBOSVR_PLATFORM_SOURCES}
 	server/server_main.cpp)
 add_dependencies(SboSvr sbosvr_prepare)
+target_link_libraries(SboSvr PRIVATE sbo_lua)
 
 target_include_directories(SboSvr PRIVATE
+	"${CMAKE_SOURCE_DIR}/third_party/lua"
 	"${CMAKE_SOURCE_DIR}/platform/include"
 	"${SBO_SRC}"
 	"${SBO_SRC}/SboSvr"
@@ -151,7 +163,9 @@ add_executable(SboSvrTests EXCLUDE_FROM_ALL
 	${SBOSVR_PLATFORM_SOURCES}
 	tests/server/test_main.cpp)
 add_dependencies(SboSvrTests sbosvr_prepare sbosvr_client_automap_test)
+target_link_libraries(SboSvrTests PRIVATE sbo_lua)
 target_include_directories(SboSvrTests PRIVATE
+	"${CMAKE_SOURCE_DIR}/third_party/lua"
     "${SBO_GEN}"
 	"${CMAKE_SOURCE_DIR}/platform/include"
 	"${SBO_SRC}"
