@@ -11,7 +11,7 @@
 	  ・プレイヤー   … 「取得」を押した時にログイン中のプレイヤーのキャラ名と、今いるマップ（ID：名前）を一覧する
 	  ・復旧の承認   … アカウント復旧の申請を承認・却下する（前の recover-admin.html と同じ）
 	  ・ご意見箱     … /feedback に届いた投稿を全部見て、返事・対応済み・隠す・消すをする
-	  ・試し場       … ログイン不要のサッカー作戦の試し場（/api/soccer/lab/*）の制限値（全体の同時上限・接続元ごとの回数と同時数・1 試合の最大時間）を再起動なしで変える。実行中・待ち・直近の拒否数も見る（API は server/node/sbosvr_soccer_sheet.js の /api/admin/soccer-lab/*。仕様は docs/soccer-script.md「AIで改善ループを回す」）
+	  ・試し場       … ログイン不要のサッカー作戦の試し場（/api/soccer/lab/*）の制限値（全体の同時上限・接続元ごとの回数と同時数・1 試合の最大時間）を再起動なしで変える。実行中・待ち・直近の拒否数も見る（API は server/node/sbosvr_soccer_sheet.js の /api/admin/soccer-lab/*。仕様は docs/soccer-script.md「AIで改善ループを回す」）。同じタブに、本番の試合での頭脳（Lua）の稼働状況（失敗があれば赤）と、頭脳の編集・試験・更新の管理者ページ（/soccer-brain）へのリンクがある（docs/soccer-brain.md「段階 2」）
 	  ・更新履歴     … /changes に出す「何が変わったか」を足す・直す・公開/非公開・消す（API は server/node/sbosvr_changes.js）
 	  ・取引所       … 取引所（委託販売）の出品（出品中・期限切れ）と、アカウントごとの出品数・受付に貯まっている売上を見る（読むだけ。API は /api/admin/data/market。仕様は docs/market.md）
 	  ・リサイクル   … リサイクルボックス（マップに置いた共有の箱）の中身と、誰がいつ何を入れた・もらったかの記録を見る（読むだけ。API は /api/admin/data/recycle。仕様は docs/recycle.md）
@@ -756,6 +756,11 @@
 			変えるとすぐ効きます（再起動は要りません。サーバーの <code>SBODATA/SboWebSoccerLab.json</code> に残るので、再起動しても保たれます）。
 			数が範囲の外だと、何も変えずに断られます。
 		</p>
+		<div class="card" id="brain-status">
+			<div class="name">サッカーのチームの頭脳（Lua）</div>
+			<div class="message" id="brain-status-text">読み込み中…</div>
+			<a href="/soccer-brain" target="_blank" rel="noopener">頭脳の編集・試験・更新・元に戻す（/soccer-brain）を開く</a>
+		</div>
 		<div class="card" id="lab-status">
 			<div class="name">いまの利用状況</div>
 			<div class="message" id="lab-status-text">読み込み中…</div>
@@ -2340,7 +2345,27 @@
 			'1 試合の実行時間の目安 ' + st.avgRunMs + 'ms（書式チェックは接続元ごとに 1 分 ' + data.checkPerMin + ' 回まで。ここでは変えられません）';
 		$('lab-status-text').style.whiteSpace = 'pre-wrap';
 	}
+	/* 本番の試合での頭脳（Lua）の稼働状況。失敗（ルール表へ退避した判断）があれば赤く出す（docs/soccer-brain.md「運用」） */
+	function loadBrainStatus() {
+		api('/api/admin/soccer-brain/status', { session: session }).then(function (data) {
+			var box = $('brain-status-text');
+			if (!data.ok) {
+				box.textContent = data.httpStatus === 503 ? 'サーバーの準備中です。' : '読み込めませんでした。';
+				return;
+			}
+			var st = data.status, bad = st.errors > 0 || st.badCmds > 0 || st.disabled > 0;
+			box.style.whiteSpace = 'pre-wrap';
+			box.style.color = bad ? '#ff9b8a' : '';
+			box.textContent = (bad ? '頭脳の失敗があります。\n' : '') +
+				'頭脳を使った試合 ' + st.matches + ' 回・判断 ' + st.calls + ' 回・失敗（ルール表へ退避）' + st.errors + ' 回・不正な命令 ' + st.badCmds + '・使わなくなった ' + st.disabled + ' 回\n' +
+				new Date(st.since * 1000).toLocaleString('ja-JP') + ' 以降の通算（再起動で 0 に戻る。試せるページの分は数えない）' +
+				(st.errors > 0 ? '\n最後の失敗：' + new Date(st.lastErrorAt * 1000).toLocaleString('ja-JP') + '／作戦「' + st.lastTactic + '」／' + st.lastError : '');
+		}).catch(function () {
+			$('brain-status-text').textContent = 'サーバーにつながりませんでした。';
+		});
+	}
 	function loadLab() {
+		loadBrainStatus();
 		api('/api/admin/soccer-lab/get', { session: session }).then(function (data) {
 			if (data.ok) {
 				renderLab(data);

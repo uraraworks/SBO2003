@@ -4750,6 +4750,13 @@ static std::string TestBrainOnce(const char *pszScript, std::shared_ptr<SoccerBr
 }
 
 static bool TestBrainHas(const std::string &str, const char *psz) { return str.find(psz) != std::string::npos; }
+/* JSON の文字列から "key":数 の数を取る（無ければ -1） */
+static long long TestBrainJsonNum(const std::string &str, const char *pszKey)
+{
+	std::string strKey = std::string("\"") + pszKey + "\":";
+	size_t n = str.find(strKey);
+	return (n == std::string::npos) ? -1 : atoll(str.c_str() + n + strKey.size());
+}
 
 static void TestBrainUnit(void)
 {
@@ -5089,6 +5096,20 @@ static void TestSoccerBrainLive(void)
 		TestBrainMoved(0, anX, anY);
 		int nMoveRight = 0;
 		for (int k = 0; k < 10; k ++) { TestSoccerTick(100); nMoveRight += TestBrainMoved(0, anX, anY); }
+		/* 元に戻す（履歴の undo・しおりの rollback は、変更前の作戦の表をデータ API の同じ入口で入れ直す）：前の版に戻すと、次の判断からまた前の版で動く */
+		std::string strBack = TestBrainPut(91, strWait);
+		TestSoccerTick(100);
+		SOCCERBRAINSTAT StBack;
+		SoccerMatchGetBrainStat(0, &StBack);
+		bool bBackOld = strBack.find("\"ok\":true") != std::string::npos && StBack.nLoads == 1 && StBack.nCalls == 1 && !StBack.aLog.empty() && StBack.aLog.back() == "A";
+		TestBrainMoved(0, anX, anY);
+		int nMoveBack = 0;
+		for (int k = 0; k < 10; k ++) { TestSoccerTick(100); nMoveBack += TestBrainMoved(0, anX, anY); }
+		printf("brain live undo back-to-old=%d still=%d\n", bBackOld, nMoveBack == 0);
+		if (!bBackOld || nMoveBack != 0) { fflush(stdout); abort(); }
+		/* 更新後の頭脳を全員が右へ歩くものに戻して、続きの確認（以降は右へ歩く版のまま次へ） */
+		TestBrainPut(91, strRight);
+		TestSoccerTick(100);
 		printf("brain live wait-moves=%d other-moves=%d team1-brain=%d loads=%d calls>=30=%d log-A=%d put-ok=%d before-old=%d after-new=%d moved-after-update=%d state=%d\n",
 			nMoveWait, nMoveOther, bBrain1, nLoads0, nCalls0 >= 30, bLogA, strPut.find("\"ok\":true") != std::string::npos, bBeforeOld, bAfterNew, nMoveRight > 0, SoccerMatchGetState());
 		if (nMoveWait != 0 || nMoveOther != 0 || !bBrain1 || nLoads0 != 1 || nCalls0 < 30 || !bLogA || strPut.find("\"ok\":true") == std::string::npos || !bBeforeOld || !bAfterNew || nMoveRight <= 0) abort();
@@ -5130,6 +5151,15 @@ static void TestSoccerBrainLive(void)
 			if (!aCase[c].bFallback && (S2.nErrors != 0 || S2.nBadCmds == 0)) abort();
 			SoccerMatchAbort();
 			TestSoccerRealEnd(R2);
+		}
+		/* 本番の稼働状況（SoccerBrainStatusJson）：失敗・使わなくなった数・不正な命令が数えられ、最後のエラーと作戦の名前が残る。管理者が /admin で気づける */
+		{
+			std::string strSt = SoccerBrainStatusJson();
+			bool bSt = TestBrainJsonNum(strSt, "calls") > 100 && TestBrainJsonNum(strSt, "errors") >= 60 && TestBrainJsonNum(strSt, "disabled") == 3 && TestBrainJsonNum(strSt, "badCmds") > 0 &&
+				TestBrainJsonNum(strSt, "matches") >= 5 && TestBrainHas(strSt, "\"lastTactic\":\"頭脳\"") && !TestBrainHas(strSt, "\"lastError\":\"\"") && TestBrainJsonNum(strSt, "lastErrorAt") > 0 &&
+				TestBrainJsonNum(strSt, "failMax") == SOCCERBRAIN_FAIL_MAX;
+			printf("brain status counted=%d\n", bSt);
+			if (!bSt) { fprintf(stderr, "brain status json: %s\n", strSt.c_str()); fflush(stdout); abort(); }
 		}
 	}
 	TestSoccerTuneClear(&aDef);
@@ -5220,6 +5250,45 @@ static void TestSoccerBrainBody(void)
 		bool bBad = TestBrainHas(strBad, "\"ok\":false") && TestBrainHas(strBad, "brainScript") && TestBrainHas(strBad, "\"side\":\"left\"");
 		printf("brain sim-json ok=%d bad-ng=%d\n", bOk, bBad);
 		if (!bOk || !bBad) abort();
+	}
+
+	/* ⑧d 管理者の頭脳エディタの入口（段階 2。docs/soccer-brain.md）：検査だけ（保存と同じ検査）・kind=brain の試合・作戦の表の全部・
+	       試せるページの試合は本番の稼働状況（SoccerBrainStatusJson）に数えない */
+	{
+		std::string strOkChk = SoccerBrainCheckJson("function decide(o) return { WAIT, WAIT, WAIT } end");
+		bool bChkOk = TestBrainHas(strOkChk, "\"ok\":true") && TestBrainJsonNum(strOkChk, "limit") == SOCCERBRAIN_SCRIPT_MAX && TestBrainJsonNum(strOkChk, "bytes") > 10;
+		std::string strBadChk = SoccerBrainCheckJson("function decide(o)\n  retrun {\nend");
+		bool bChkBad = TestBrainHas(strBadChk, "\"ok\":false") && TestBrainJsonNum(strBadChk, "line") == 3 && TestBrainHas(strBadChk, "\"reason\":");
+		std::string strNoDecide = SoccerBrainCheckJson("x = 1");
+		bool bChkNo = TestBrainHas(strNoDecide, "\"ok\":false") && TestBrainHas(strNoDecide, "decide");
+		std::string strLongChk = SoccerBrainCheckJson(std::string(SOCCERBRAIN_SCRIPT_MAX + 1, ' ').c_str());
+		bool bChkLong = TestBrainHas(strLongChk, "\"ok\":false") && TestBrainHas(strLongChk, "バイト以内");
+		std::string strCtlChk = SoccerBrainCheckJson("function decide(o) end\x01");
+		bool bChkCtl = TestBrainHas(strCtlChk, "\"ok\":false") && TestBrainHas(strCtlChk, "制御文字");
+		std::string strEmptyChk = SoccerBrainCheckJson("");
+		bool bChkEmpty = TestBrainHas(strEmptyChk, "\"ok\":false");
+		/* 検査が通るものは、作戦の保存（ReadTactic）も通る（同じ関数）。通らないものは保存も通らない */
+		bool bSame = (TestBrainHas(TestBrainPut(95, "function decide(o) return { WAIT, WAIT, WAIT } end"), "\"ok\":true")) && !TestBrainHas(TestBrainPut(96, "function decide(o)\n  retrun {\nend"), "\"ok\":true");
+		long long nCalls0 = TestBrainJsonNum(SoccerBrainStatusJson(), "calls");
+		std::string strLeft = "{\"kind\":\"brain\",\"name\":\"編集中\",\"script\":\"function decide(o) log('X') return { WAIT, WAIT, WAIT } end\",\"fallback\":1}";
+		std::string strBrainRun = SoccerSimRunJson(TestSimReq(strLeft.c_str(), "{\"kind\":\"base\",\"id\":2}", 4).c_str());
+		bool bRunOk = TestBrainHas(strBrainRun, "\"ok\":true") && TestBrainHas(strBrainRun, "\"brain\":[{") && TestBrainHas(strBrainRun, "\"log\":[\"X\"") && TestBrainHas(strBrainRun, "\"label\":\"編集中\"");
+		std::string strSyn = "{\"kind\":\"brain\",\"script\":\"function decide(o)\\n  retrun {\\nend\"}";
+		std::string strBadRun = SoccerSimRunJson(TestSimReq(strSyn.c_str(), "{\"kind\":\"base\",\"id\":2}", 4).c_str());
+		bool bRunBad = TestBrainHas(strBadRun, "\"ok\":false") && TestBrainHas(strBadRun, "\"side\":\"left\"") && TestBrainJsonNum(strBadRun, "line") == 3;
+		std::string strBadFb = SoccerSimRunJson(TestSimReq("{\"kind\":\"brain\",\"script\":\"function decide(o) end\",\"fallback\":9999}", "{\"kind\":\"base\",\"id\":2}", 4).c_str());
+		bool bRunFb = TestBrainHas(strBadFb, "\"ok\":false") && TestBrainHas(strBadFb, "fallback");
+		std::string strNoScript = SoccerSimRunJson(TestSimReq("{\"kind\":\"brain\",\"name\":\"x\"}", "{\"kind\":\"base\",\"id\":2}", 4).c_str());
+		bool bRunNo = TestBrainHas(strNoScript, "\"ok\":false") && TestBrainHas(strNoScript, "\"side\":\"left\"");
+		/* kind=tactic の brainScript の書き間違いにも行が付く（頭脳エディタが行を示す） */
+		std::string strTacBad = SoccerSimRunJson(TestSimReq(("{\"kind\":\"tactic\",\"tactic\":" + TestBrainTacticJson(0, "function decide(o)\n  retrun {\nend") + "}").c_str(), "{\"kind\":\"base\",\"id\":2}", 4).c_str());
+		bool bTacLine = TestBrainHas(strTacBad, "\"ok\":false") && TestBrainJsonNum(strTacBad, "line") == 3;
+		long long nCalls1 = TestBrainJsonNum(SoccerBrainStatusJson(), "calls");
+		std::string strFull = SoccerTacticsFullJson();
+		bool bFull = TestBrainHas(strFull, "\"id\":1,") && TestBrainHas(strFull, "\"id\":2,");
+		printf("brain editor check-ok=%d check-bad-line=%d no-decide=%d long=%d control=%d empty=%d same-as-save=%d run-ok=%d run-bad-line=%d run-fallback-ng=%d run-no-script-ng=%d tactic-bad-line=%d sim-not-counted=%d tactics-full=%d\n",
+			bChkOk, bChkBad, bChkNo, bChkLong, bChkCtl, bChkEmpty, bSame, bRunOk, bRunBad, bRunFb, bRunNo, bTacLine, nCalls0 == nCalls1, bFull);
+		if (!bChkOk || !bChkBad || !bChkNo || !bChkLong || !bChkCtl || !bChkEmpty || !bSame || !bRunOk || !bRunBad || !bRunFb || !bRunNo || !bTacLine || nCalls0 != nCalls1 || !bFull) { fflush(stdout); abort(); }
 	}
 	TestSoccerRealEnd(R);
 	TestSoccerBrainLive();

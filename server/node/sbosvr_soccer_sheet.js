@@ -1420,6 +1420,347 @@ Module['sboSoccerSheet'] = (function () {
 		reply(res, 200, labAdminView());
 	}
 
+	/* ------------------------------------------------------------------ */
+	/* 管理者の頭脳エディタ（/soccer-brain。段階 2。docs/soccer-brain.md）										 */
+	/*   作戦の brainScript（Lua）を、管理者が安全に「編集 → 検査 → 試合で試験 → 保存 → 元に戻す」するための API。			 */
+	/*   /api/admin/soccer-brain/*（管理ページのログイン＝Cookie が要る。プレイヤーには開かない）。						 */
+	/*   保存はデータ API と同じ入口（sbosvr_data.js の ext.applyOne＝検査 → 反映 → 変更履歴 1 件）なので、					 */
+	/*   履歴 ID がつき、/admin の「AI連携」の履歴・しおり・元に戻すにそのまま載る（再起動なしで次の判断から効く）。		 */
+	/* ------------------------------------------------------------------ */
+	var BRAIN_NOTE = '頭脳：';					/* 保存の履歴の note の頭（頭脳エディタの履歴一覧がこれで見分ける） */
+	var BRAIN_LABEL = '管理者（頭脳エディタ）';	/* 履歴の「誰が」 */
+	var BRAIN_SCRIPT_MAX = 16384;				/* C 側 SOCCERBRAIN_SCRIPT_MAX と同じ（画面の表示用。検査そのものは C 側） */
+	var BRAIN_RUN_QUEUE_MAX = 4;				/* 管理者の試験の順番待ちの上限（走っている 1 つのほかに） */
+	var BRAIN_RUN_SEC_DEFAULT = 180, BRAIN_RUN_SEC_MAX = 600;
+
+	function brainReady() {
+		var D = Module['sboData'];
+		return !!(D && D.ext) && cSimReady() && typeof _SboWebSoccerBrainCheck === 'function' && typeof _SboWebSoccerBrainStatus === 'function' &&
+			typeof _SboWebSoccerTacticsFull === 'function';
+	}
+
+	/* 管理者だけ通す。通れば data.js の ext を返す（だめなら返事を出して null） */
+	function brainAdmin(body, res) {
+		if (!acc().isAdminSession(body.session)) {
+			fail(res, 401, 'session', '管理ページ（/admin）にログインし直してください');
+			return null;
+		}
+		if (!brainReady()) {
+			fail(res, 503, 'not_ready');
+			return null;
+		}
+		return Module['sboData'].ext;
+	}
+
+	/* data.js の ApiError（status・code・message）を返事にする。ほかの失敗は上へ投げる（handleHttp が 500 にする） */
+	function brainGuard(res, fn) {
+		try {
+			fn();
+		} catch (e) {
+			if (e && e.status && e.code && e.message != null && Module['sboData'].ext.ApiError && e instanceof Module['sboData'].ext.ApiError) {
+				fail(res, e.status, e.code, e.message, e.extra);
+				return;
+			}
+			throw e;
+		}
+	}
+
+	/* サブゲーム情報のサッカー（byType 9）のうち番号が一番小さい 1 件（ゲームが使うのと同じ）。無ければ null */
+	function brainSoccerRecord(ext) {
+		var n = ext.count('subGame');
+		for (var i = 0; i < n; i++) {
+			var r = ext.getRecord('subGame', i);
+			if (r && r.byType === 9) {
+				return r;
+			}
+		}
+		return null;
+	}
+
+	function brainTactics() {
+		var a = callC(_SboWebSoccerTacticsFull, []);
+		return Array.isArray(a) ? a : [];
+	}
+
+	function brainStatus() {
+		return callC(_SboWebSoccerBrainStatus, []);
+	}
+
+	/* 一覧（今効いている作戦の表。設定が無ければ既定の 2 種）。brainScript つき */
+	function apiBrainGet(body, req, res) {
+		var ext = brainAdmin(body, res);
+		if (!ext) {
+			return;
+		}
+		brainGuard(res, function () {
+			var rec = brainSoccerRecord(ext);
+			var tactics = brainTactics().map(function (t) {
+				return { id: t.id, name: t.name || '', desc: t.desc || '', roles: t.roles || [], ruleCount: (t.rules || []).length, brainScript: t.brainScript || '' };
+			});
+			var teams = (rec && rec.detail && Array.isArray(rec.detail.teams)) ? rec.detail.teams.map(function (t) { return { name: t.name, tacticId: t.tacticId }; }) : [];
+			var bases = callC(_SboWebSoccerSimBases, []);
+			reply(res, 200, { ok: true, subGameId: rec ? rec.id : -1, tactics: tactics, teams: teams, bases: Array.isArray(bases) ? bases : [], scriptMax: BRAIN_SCRIPT_MAX, status: brainStatus() });
+		});
+	}
+
+	/* 稼働状況（本番の試合での頭脳の判断数・失敗数など） */
+	function apiBrainStatus(body, req, res) {
+		var ext = brainAdmin(body, res);
+		if (!ext) {
+			return;
+		}
+		reply(res, 200, { ok: true, status: brainStatus() });
+	}
+
+	/* 構文チェックだけ（保存しない。保存と同じ検査＝長さ・制御文字・構文・最上位の実行・decide の有無）。{ok:true,bytes,limit} か {ok:false,error,line,reason,bytes,limit} */
+	function apiBrainCheck(body, req, res) {
+		var ext = brainAdmin(body, res);
+		if (!ext) {
+			return;
+		}
+		if (typeof body.script !== 'string' || body.script.indexOf('\u0000') >= 0) {
+			fail(res, 400, 'invalid', 'script（Lua のスクリプトの文字列）を指定してください');
+			return;
+		}
+		var r = callC(_SboWebSoccerBrainCheck, [body.script]);
+		reply(res, 200, r);		/* 書き間違いも 200（ok:false で返す。画面は行を示す） */
+	}
+
+	/* 保存：作戦 tacticId の brainScript を書き換える（空文字なら外す＝ルール表に戻る）。newTactic:{name, fallback?} なら新しい作戦を足してそこへ書く。
+	   expect（画面が読んだ時のスクリプト）が今と違えば 409（別の人が先に更新している）。履歴 ID を返す */
+	function apiBrainSave(body, req, res) {
+		var ext = brainAdmin(body, res);
+		if (!ext) {
+			return;
+		}
+		if (typeof body.brainScript !== 'string' || body.brainScript.indexOf('\u0000') >= 0) {
+			fail(res, 400, 'invalid', 'brainScript（Lua のスクリプトの文字列。空なら外す）を指定してください');
+			return;
+		}
+		var strNote = str(body.note, 200).replace(/[\r\n]+/g, ' ');
+		brainGuard(res, function () {
+			if (body.brainScript !== '') {
+				var c = callC(_SboWebSoccerBrainCheck, [body.brainScript]);
+				if (!c.ok) {
+					fail(res, 400, 'invalid', c.error, { line: c.line | 0, reason: c.reason || c.error });
+					return;
+				}
+			}
+			var tactics = brainTactics(), t = null, bNew = false;
+			if (body.newTactic && typeof body.newTactic === 'object') {
+				var nm = str(body.newTactic.name, 31).trim();
+				if (!nm) {
+					fail(res, 400, 'invalid', '新しい作戦の名前を入れてください');
+					return;
+				}
+				if (body.brainScript === '') {
+					fail(res, 400, 'invalid', '新しい作戦には Lua のスクリプトが要ります');
+					return;
+				}
+				var fbId = typeof body.newTactic.fallback === 'number' ? body.newTactic.fallback : 1;
+				var fb = tactics.filter(function (x) { return x.id === fbId; })[0];
+				if (!fb) {
+					fail(res, 400, 'invalid', '退避に使う基本の作戦 ' + fbId + ' がありません');
+					return;
+				}
+				var nId = 10;
+				tactics.forEach(function (x) { if (x.id >= nId) { nId = x.id + 1; } });
+				t = JSON.parse(JSON.stringify(fb));
+				t.id = nId;
+				t.name = nm;
+				t.desc = str(body.newTactic.desc, 120);
+				tactics.push(t);
+				bNew = true;
+			} else {
+				t = tactics.filter(function (x) { return x.id === body.tacticId; })[0];
+				if (!t) {
+					fail(res, 404, 'not_found', '作戦 ' + body.tacticId + ' はありません');
+					return;
+				}
+				if (typeof body.expect === 'string' && (t.brainScript || '') !== body.expect) {
+					fail(res, 409, 'conflict', 'この作戦の頭脳は、あなたが読み込んだ後で別の人が更新しています。読み込み直してから、もう一度保存してください（履歴は /admin の「AI連携」で見られます）');
+					return;
+				}
+				if ((t.brainScript || '') === body.brainScript) {
+					reply(res, 200, { ok: true, unchanged: true, tacticId: t.id });
+					return;
+				}
+			}
+			if (tactics.length > 8) {
+				fail(res, 400, 'too_many', '作戦は 8 個までです。使わない作戦を減らしてから足してください');
+				return;
+			}
+			if (body.brainScript === '') {
+				delete t.brainScript;
+			} else {
+				t.brainScript = body.brainScript;
+			}
+			var rec = brainSoccerRecord(ext), r;
+			var strWhat = BRAIN_NOTE + '作戦 ' + t.id + '「' + t.name + '」' + (bNew ? 'を足した' : (body.brainScript === '' ? 'の頭脳を外した' : 'の頭脳を更新')) + '（' + Buffer.byteLength(body.brainScript) + ' バイト）' + (strNote ? '／' + strNote : '');
+			if (rec) {
+				r = ext.applyOne('subGame', rec.id, { detail: { tactics: tactics } }, false, BRAIN_LABEL, strWhat);
+			} else if (body.createSubGame === true) {
+				r = ext.applyOne('subGame', 0, { byType: 9, detail: { tactics: tactics } }, true, BRAIN_LABEL, strWhat + '（サッカーの設定を新しく足した）');
+			} else {
+				fail(res, 409, 'no_soccer', 'サブゲーム情報にサッカー（byType 9）の設定がありません。新しく足してから保存します（createSubGame を付けて保存し直してください）');
+				return;
+			}
+			log('頭脳エディタ：' + strWhat + '（履歴 ' + r.historyId + '）');
+			reply(res, 200, { ok: true, tacticId: t.id, historyId: r.historyId, created: bNew });
+		});
+	}
+
+	/* 履歴：頭脳エディタの保存（note が「頭脳：」で始まる）と、その元に戻し。新しい順 */
+	function brainChanges(e) {
+		var out = [];
+		(e.items || []).forEach(function (d) {
+			var bf = {}, af = {};
+			((d.before && d.before.detail && d.before.detail.tactics) || []).forEach(function (t) { bf[t.id] = t; });
+			((d.after && d.after.detail && d.after.detail.tactics) || []).forEach(function (t) { af[t.id] = t; });
+			Object.keys(Object.assign({}, bf, af)).forEach(function (k) {
+				var b = bf[k], a = af[k], sb = b && b.brainScript || '', sa = a && a.brainScript || '';
+				if (sb !== sa) {
+					out.push({ tacticId: Number(k), name: (a || b).name || '', beforeBytes: sb ? Buffer.byteLength(sb) : 0, afterBytes: sa ? Buffer.byteLength(sa) : 0, before: sb, after: sa });
+				}
+			});
+		});
+		return out;
+	}
+	function apiBrainHistory(body, req, res) {
+		var ext = brainAdmin(body, res);
+		if (!ext) {
+			return;
+		}
+		var h = ext.history(), mine = {}, a = [];
+		h.entries.forEach(function (e) {
+			if (e.kind === 'subGame' && ((typeof e.note === 'string' && e.note.indexOf(BRAIN_NOTE) === 0) || (e.undoOf && mine[e.undoOf]))) {
+				mine[e.historyId] = true;
+				a.push(e);
+			}
+		});
+		var nLimit = Math.min(100, Math.max(1, Math.floor(Number(body.limit) || 30)));
+		var bWith = body.historyId != null;
+		var list = a.slice().reverse().filter(function (e) { return !bWith || e.historyId === Number(body.historyId); }).slice(0, nLimit).map(function (e) {
+			var ch = brainChanges(e);
+			return {
+				historyId: e.historyId, at: new Date(e.at).toISOString(), op: e.op, by: e.by, note: e.note || '', undoOf: e.undoOf || undefined, undoneBy: e.undoneBy || undefined,
+				changes: ch.map(function (c) {
+					var o = { tacticId: c.tacticId, name: c.name, beforeBytes: c.beforeBytes, afterBytes: c.afterBytes };
+					if (bWith) { o.before = c.before; o.after = c.after; }
+					return o;
+				})
+			};
+		});
+		reply(res, 200, { ok: true, entries: list });
+	}
+
+	/* 片側の指定を C へ渡す形にする。管理者の試験用：base（基本の作戦＝今効いている作戦の表の番号。頭脳つきの保存済みの作戦もこれ）・
+	   brain（Lua を直接渡す。script・name?・fallback?）・tactic（作戦表そのもの。brainScript を含んでよい）。だめなら {error} */
+	function brainSide(v, strWord) {
+		if (!v || typeof v !== 'object' || Array.isArray(v)) {
+			return { error: strWord + 'の作戦が指定されていません' };
+		}
+		var kind = String(v.kind || '');
+		if (kind === 'base') {
+			if (typeof v.id !== 'number' || !isFinite(v.id)) {
+				return { error: strWord + 'の基本の作戦は id で指定してください' };
+			}
+			return { side: { kind: 'base', id: v.id } };
+		}
+		if (kind === 'brain') {
+			if (typeof v.script !== 'string' || v.script.indexOf('\u0000') >= 0) {
+				return { error: strWord + 'の script（Lua のスクリプトの文字列）を指定してください' };
+			}
+			var o = { kind: 'brain', script: v.script, name: typeof v.name === 'string' ? v.name.slice(0, 31) : '' };
+			if (v.fallback != null) {
+				if (typeof v.fallback !== 'number') {
+					return { error: strWord + 'の fallback は基本の作戦の番号（数）で指定してください' };
+				}
+				o.fallback = v.fallback;
+			}
+			return { side: o };
+		}
+		if (kind === 'tactic') {
+			if (!v.tactic || typeof v.tactic !== 'object' || Array.isArray(v.tactic)) {
+				return { error: strWord + 'の tactic（作戦表）はオブジェクトで指定してください' };
+			}
+			return { side: { kind: 'tactic', tactic: v.tactic, name: typeof v.name === 'string' ? v.name.slice(0, 31) : '' } };
+		}
+		return { error: strWord + 'の kind は base・brain・tactic のどれかで指定してください' };
+	}
+
+	/* 試験：左（自分＝編集中の頭脳）と右（相手）で試合を最後まで進めて、結果・頭脳の記録を返す。保存しない。
+	   {left, right, seed?, maxSec?（既定 180・上限 600）, include?:['events']} → {ok, summary, text, brain[], brainErrors[], …} */
+	function apiBrainRun(body, req, res) {
+		var ext = brainAdmin(body, res);
+		if (!ext) {
+			return;
+		}
+		var sl = brainSide(body.left, '左（自分）');
+		var sr = sl.error ? null : brainSide(body.right, '右（相手）');
+		var err = sl.error || (sr && sr.error);
+		if (err) {
+			fail(res, 400, 'invalid', err);
+			return;
+		}
+		var req2 = { left: sl.side, right: sr.side };
+		if (body.seed != null) {
+			if (typeof body.seed !== 'number' || !(body.seed >= 0) || body.seed > 4294967295 || Math.floor(body.seed) !== body.seed) {
+				fail(res, 400, 'invalid', 'seed は 0〜4294967295 の整数で指定してください');
+				return;
+			}
+			req2.seed = body.seed;
+		}
+		var nSec = BRAIN_RUN_SEC_DEFAULT;
+		if (body.maxSec != null) {
+			if (typeof body.maxSec !== 'number' || !isFinite(body.maxSec) || Math.floor(body.maxSec) !== body.maxSec || body.maxSec < 10) {
+				fail(res, 400, 'invalid', 'maxSec は 10 以上の整数（秒）で指定してください（上限 ' + BRAIN_RUN_SEC_MAX + '）');
+				return;
+			}
+			nSec = Math.min(BRAIN_RUN_SEC_MAX, body.maxSec);
+		}
+		req2.maxSec = nSec;
+		var bEvents = Array.isArray(body.include) && body.include.indexOf('events') >= 0;
+		if (aSimQueue.length > BRAIN_RUN_QUEUE_MAX) {
+			fail(res, 503, 'busy', 'いま試合を試している人が多いので、少し待ってからもう一度どうぞ');
+			return;
+		}
+		aSimQueue.push({
+			req: req2,
+			lab: true,			/* プレイヤーの試せるページの順番待ちの数には数えない */
+			done: function (r, strErr) {
+				if (strErr) {
+					console.error('[soccer-sheet] 頭脳エディタの試験で失敗: ' + strErr);
+					fail(res, 500, 'internal');
+					return;
+				}
+				if (!r || !r.ok) {
+					fail(res, 400, 'invalid', (r && r.error) || '試合を始められませんでした',
+						{ line: (r && r.line) | 0, col: (r && r.col) | 0, reason: (r && (r.reason || r.error)) || '', hint: (r && r.hint) || '', side: (r && r.side) || '' });
+					return;
+				}
+				var out;
+				try {
+					var summary = labSummarize(r, 'left');
+					var ev = r.events || [];
+					out = {
+						ok: true, summary: summary, text: labText(summary),
+						brain: r.brain || [],			/* 頭脳を使ったチームだけ入る [左, 右]（使わない側は null）。calls・errors・badCmds・insnMax・insnAvg・memMax・disabled・lastError・log */
+						brainErrors: ev.filter(function (e) { return e.kind === 'brain-error'; }).map(function (e) { return { tSec: labRound(e.t / 1000, 1), team: e.team, side: e.team === 0 ? 'left' : 'right', text: e.text || '' }; }),
+						maxSec: nSec
+					};
+					if (bEvents) { out.events = ev; }
+				} catch (e) {
+					console.error('[soccer-sheet] 頭脳エディタの集計で失敗: ' + (e && e.stack || e));
+					fail(res, 500, 'internal');
+					return;
+				}
+				reply(res, 200, out);
+			}
+		});
+		simPump();
+	}
+
 	var API = {
 		'/api/soccer/sheets/mine': apiMine,
 		'/api/soccer/sheets/get': apiGet,
@@ -1433,7 +1774,13 @@ Module['sboSoccerSheet'] = (function () {
 		'/api/soccer/sim/options': apiSimOptions,
 		'/api/soccer/sim/run': apiSimRun,
 		'/api/admin/soccer-lab/get': apiAdminLabGet,
-		'/api/admin/soccer-lab/set': apiAdminLabSet
+		'/api/admin/soccer-lab/set': apiAdminLabSet,
+		'/api/admin/soccer-brain/get': apiBrainGet,
+		'/api/admin/soccer-brain/status': apiBrainStatus,
+		'/api/admin/soccer-brain/check': apiBrainCheck,
+		'/api/admin/soccer-brain/save': apiBrainSave,
+		'/api/admin/soccer-brain/history': apiBrainHistory,
+		'/api/admin/soccer-brain/run': apiBrainRun
 	};
 
 	/* sbosvr_net.js の HTTP から呼ばれる。ここの API だけ受け持つ */

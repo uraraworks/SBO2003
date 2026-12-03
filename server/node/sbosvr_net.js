@@ -656,6 +656,10 @@ Module['sboNet'] = (function () {
 		if (url === '/soccer-lab') {
 			url = '/soccer-sim.html';
 		}
+		/* サッカーの頭脳（Lua）の編集・試験・更新の管理者ページ（ページ自体は静的。API は /api/admin/soccer-brain/* で、管理ページのログイン Cookie が要る） */
+		if (url === '/soccer-brain') {
+			url = '/soccer-brain.html';
+		}
 		if (Module['sboFeedback'] && Module['sboFeedback'].handleHttp(req, res, url)) {
 			return;
 		}

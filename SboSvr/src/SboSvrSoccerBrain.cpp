@@ -212,7 +212,7 @@ static int OpenSandbox(lua_State *L)
 
 SoccerBrain::SoccerBrain()
 	: m_pObs (NULL), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (SOCCERBRAIN_MEM_MAX), m_nMemMax (0),
-	  m_pL (NULL), m_dwSeed (1), m_nFailRun (0), m_nLogged (0)
+	  m_pL (NULL), m_dwSeed (1), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
 
@@ -246,13 +246,13 @@ void SoccerBrain::AddLog(const std::string &str)
 }
 
 /* ログへ（出しすぎない：1 つの頭脳で 5 件まで。その後は記録（Stat）にだけ残る） */
-void SoccerBrain::LogError(const char *pszWhat, const std::string &strErr)
+void SoccerBrain::LogError(const char *pszWhat, const std::string &strErr, bool bForce)
 {
-	if (m_nLogged >= 5) {
+	if (m_bQuiet || (!bForce && (m_nLogged >= 5))) {
 		return;
 	}
 	m_nLogged ++;
-	printf ("[soccer-brain] %s: %s%s\n", pszWhat, strErr.c_str (), (m_nLogged >= 5) ? "（以降のエラーはログに出しません）" : "");
+	printf ("[soccer-brain] %s%s%s: %s%s\n", m_strLabel.empty () ? "" : "作戦「", m_strLabel.empty () ? "" : (m_strLabel + "」 ").c_str (), pszWhat, strErr.c_str (), (!bForce && (m_nLogged == 5)) ? "（以降のエラーはログに出しません）" : "");
 }
 
 /* エラーの値（スタックの先頭）を文字列にして取り除く */
@@ -518,7 +518,7 @@ bool SoccerBrain::Decide(const SOCCERBRAINOBS &Obs, SOCCERMOVE *aMove, std::stri
 	LogError ("判断に失敗（ルール表へ退避）", strErr);
 	if (m_nFailRun >= SOCCERBRAIN_FAIL_MAX) {
 		m_Stat.bDisabled = true;
-		LogError ("失敗が続いたので、このスクリプトはこの試合では使いません", strErr);
+		LogError ("失敗が続いたので、このスクリプトはこの試合では使いません", strErr, true);
 	}
 	return false;
 }

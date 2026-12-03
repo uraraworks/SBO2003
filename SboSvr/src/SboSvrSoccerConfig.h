@@ -140,4 +140,7 @@ struct SoccerSimSide {
 extern BOOL SoccerSimRun(const SoccerSimSide &SideL, const SoccerSimSide &SideR, DWORD dwSeed, std::string &strOut, std::string &strErr, DWORD dwMaxSec = 0);	/* dwMaxSec が 0 でなければ、simMaxSec とこの秒数の小さいほうで試合時間を打ち切る（ログイン不要の試し場が使う） */
 extern std::string SoccerSimRunJson(const char *pszRequest);
 extern std::string SoccerSimBaseListJson(void);
+extern std::string SoccerTacticsFullJson(void);							/* 今効いている作戦の表の全部（作戦表の JSON の配列。brainScript も入る） */
+extern std::string SoccerBrainCheckJson(const char *pszScript);			/* 頭脳スクリプトの検査だけ（保存しない。保存と同じ検査）。{"ok":true,"bytes","limit"} か {"ok":false,"error","line","reason"} */
+extern std::string SoccerBrainStatusJson(void);							/* 本番の試合での頭脳の稼働状況（通算の判断数・失敗数・不正な命令数・最後のエラーなど。試せるページの分は数えない） */
 extern std::string SoccerBaseScriptJson(int nID, const char *pszName);		/* 基本の作戦（番号か名前）をスクリプトに書き出す。{"ok":true,"id","name","script"} か {"ok":false,"error"}（ログイン不要の試し場の「元のスクリプト」用） */

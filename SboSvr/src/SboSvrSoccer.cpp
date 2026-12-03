@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>
 #include <vector>
 #include <map>
 #include <algorithm>
@@ -234,6 +235,7 @@ struct SimRec {
 #define SOCCERSIM_BRAINNOTE_MAX	(20)											/* 頭脳スクリプトのエラーの記録数の上限 */
 #define SOCCERSIM_ACTNOTE_MAX	(6000)										/* 行動ログ（rule・act）の記録数の上限（記録の大きさを抑える。超えたら増やさない） */
 SimRec *g_pSim = NULL;
+int g_nMatchSerial = 0;								/* 試合を始めた通し番号（頭脳の稼働状況が「頭脳を使った試合」を 1 試合 1 回だけ数えるために使う） */
 } /* namespace */
 
 BOOL SoccerResetBall(PCHARINFO pBall, BOOL bCheckBlock)
@@ -1867,6 +1869,7 @@ static int MatchStart(const SoccerTeam &Team0, const SoccerTeam &Team1, BOOL bPr
 		}
 	}
 	g_Match.dwMatchStart = dwNow;
+	g_nMatchSerial ++;
 	g_Match.bPractice = (nInCourt > 0);
 	g_Match.anHuman[0] = anSide[0];
 	g_Match.anHuman[1] = anSide[1];
@@ -1930,6 +1933,21 @@ static BOOL PushReactReady(int nTeam, int nIndex, PCHARINFO pBall, BOOL bDue)
 	return ((int)(g_dwTime - dwAt) >= 0) ? TRUE : FALSE;
 }
 
+/* 本番の試合での頭脳の稼働状況（管理者が「頭脳が失敗していないか」を見る。試せるページの試合は数えない。サーバーを起動してからの通算。再起動で 0 に戻る） */
+namespace {
+struct BRAINGLOBAL {
+	double		dCalls, dErrors, dBadCmds;							/* 判断の数・失敗した判断（ルール表へ退避した）・不正な命令（待ちにした選手 1 人分ずつ） */
+	int			nDisabled;											/* 続けて失敗して、その試合では使わなくなった回数 */
+	int			nMatches;											/* 頭脳を使った試合の数（その試合で最初の判断をした時に数える） */
+	std::string	strLastError, strLastTactic;						/* 最後の失敗の理由・作戦の名前 */
+	DWORD		dwLastErrorAt;										/* その時刻（Unix 秒。0＝まだ無い） */
+	DWORD		dwSince;											/* 数え始めた時刻（Unix 秒） */
+	int			nMatchMark;											/* 最後に数えた試合の通し番号（試合ごとに 1 回だけ nMatches を増やす） */
+	BRAINGLOBAL() : dCalls (0), dErrors (0), dBadCmds (0), nDisabled (0), nMatches (0), dwLastErrorAt (0), dwSince ((DWORD)time (NULL)), nMatchMark (0) {}
+};
+BRAINGLOBAL s_BrainGlobal;
+} /* namespace */
+
 /* チームの頭脳スクリプト（作戦の brainScript）に、3 人分の命令を決めさせる。TRUE=命令が決まった（aMove に入っている）。
    FALSE=頭脳が使えない（スクリプトの読み込み失敗・エラー・上限超え。呼び側がルール表へ退避する）。
    スクリプトが前回と違えば（データ API で作戦が更新された）、この判断から新しいスクリプトで動く（Lua の状態は作り直す） */
@@ -1938,12 +1956,36 @@ static BOOL BrainJudge(int nTeam, const SOCCERTACTIC &T, const SOCCERBRAINOBS &O
 	std::shared_ptr<SoccerBrain> &pBrain = g_Match.apBrain[nTeam];
 	std::string strErr;
 	BOOL bOk;
+	bool bWasDisabled;
+	int nBad0;
 
 	if (!pBrain || (pBrain->Script () != T.strBrain)) {
 		pBrain = SoccerBrain::Create ((unsigned long)(g_Match.dwMatchStart * 2654435761u) ^ (unsigned long)((nTeam + 1) * 0x9E3779B9u));
+		pBrain->SetLogInfo (T.strName, g_pSim != NULL);			/* ログに作戦の名前を付ける（試せるページの試合ではログを出さない） */
 		pBrain->Load (T.strBrain, strErr);						/* 読み込みの失敗は、下の Decide が同じ理由で FALSE を返す */
 	}
+	bWasDisabled = pBrain->Stat ().bDisabled;
+	nBad0 = pBrain->Stat ().nBadCmds;
 	bOk = pBrain->Decide (Obs, aMove, strErr) ? TRUE : FALSE;
+	if (!g_pSim) {
+		BRAINGLOBAL &G = s_BrainGlobal;
+
+		if (G.nMatchMark != g_nMatchSerial) {
+			G.nMatchMark = g_nMatchSerial;
+			G.nMatches ++;
+		}
+		G.dCalls ++;
+		G.dBadCmds += (double)(pBrain->Stat ().nBadCmds - nBad0);
+		if (!bOk) {
+			G.dErrors ++;
+			G.strLastError = strErr;
+			G.strLastTactic = T.strName;
+			G.dwLastErrorAt = (DWORD)time (NULL);
+			if (!bWasDisabled && pBrain->Stat ().bDisabled) {
+				G.nDisabled ++;
+			}
+		}
+	}
 	if (!bOk && g_pSim && (g_pSim->nBrainNote < SOCCERSIM_BRAINNOTE_MAX) && (g_pSim->astrBrainErr[nTeam] != strErr)) {
 		g_pSim->astrBrainErr[nTeam] = strErr;
 		g_pSim->nBrainNote ++;
@@ -3897,6 +3939,18 @@ void SimFrame(std::string &strFrames, int nFrame, DWORD dwBoard0, DWORD dwBoard1
 }
 
 } /* namespace */
+
+std::string SoccerBrainStatusJson(void)
+{
+	const BRAINGLOBAL &G = s_BrainGlobal;
+	std::string o = "{\"calls\":" + std::to_string ((long long)G.dCalls) + ",\"errors\":" + std::to_string ((long long)G.dErrors) +
+		",\"badCmds\":" + std::to_string ((long long)G.dBadCmds) + ",\"disabled\":" + std::to_string (G.nDisabled) +
+		",\"matches\":" + std::to_string (G.nMatches) + ",\"since\":" + std::to_string ((long long)G.dwSince) +
+		",\"lastErrorAt\":" + std::to_string ((long long)G.dwLastErrorAt) + ",\"lastError\":" + SimQ (G.strLastError) +
+		",\"lastTactic\":" + SimQ (G.strLastTactic) + ",\"failMax\":" + std::to_string (SOCCERBRAIN_FAIL_MAX) + "}";
+
+	return o;
+}
 
 BOOL SoccerSimRun(const SoccerSimSide &SideL, const SoccerSimSide &SideR, DWORD dwSeed, std::string &strOut, std::string &strErr, DWORD dwMaxSec)
 {
