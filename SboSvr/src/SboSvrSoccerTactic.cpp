@@ -479,17 +479,55 @@ struct Mover {
 		return Wait ();
 	}
 
-	/* 回り込んで押す（段階 1 の動き。ボールの手前＝敵ゴールと反対側のマスへ行って押す。先がふさがっていれば別の行へずらす） */
+	/* 壁への跳ね返りで、壁ぎわ・隅のボールを自分のマスへ引き出す向き（押す向き。無ければ -1）。
+	   押す処理（CharPushByChar）は、押した先が壁だとボールの向きを逆にして、押した人のマスへ 1 マス動かす
+	   （「人・ボール・壁」と並んで壁の方へ押すと「ボール・人・壁」になる。ボールは人と同じマスに入る）。
+	   bFront=true：ボールの先（攻める向き）が壁（隅）。ボールが上下の壁ぎわの行にあるので、その壁の方へ押して、ボールを 1 つ内側の行へ引く。
+	   bFront=false：ボールの手前（攻める向きと反対側）が壁で、手前に立てない。その壁の方へ押して、ボールを攻める向きへ 1 マス引く。
+	   どちらも、壁の反対側（内側）の隣のマスが歩ける床でなければ使えない */
+	int PullDir(bool bFront) const {
+		int nBX = C.nBallX, nBY = C.nBallY, nDir;
+
+		if (!bFront) {
+			nDir = (C.nAttackDir > 0) ? 2 : 3;
+			if (!C.pField->CanBall (nBX + s_anAddX[nDir], nBY) && C.pField->IsFloor (nBX - s_anAddX[nDir], nBY)) {
+				return nDir;
+			}
+			return -1;
+		}
+		/* 上下の壁ぎわの行（コートの端の行）だけ。そこは縦にずらせない（ずらす向きの押す側が壁の外）ので、引き出すしかない。
+		   端の行でなければ、ふさがっているのは壁ではなく人・物なので、これまでどおり縦からずらす（Sidestep） */
+		nDir = (nBY <= SoccerGetCourt ().nY1) ? 0 : ((nBY >= SoccerGetCourt ().nY2) ? 1 : -1);
+		if ((nDir >= 0) && !C.pField->CanBall (nBX, nBY + s_anAddY[nDir]) && C.pField->IsFloor (nBX, nBY - s_anAddY[nDir])) {
+			return nDir;
+		}
+		return -1;
+	}
+
+	/* 引き出す：ボールの壁と反対側の隣のマスへ行って、壁の方へ押す */
+	SOCCERMOVE Pull(int nDir) const {
+		int nSX = C.nBallX - s_anAddX[nDir], nSY = C.nBallY - s_anAddY[nDir];
+
+		if ((nPX == nSX) && (nPY == nSY)) {
+			return Push ();
+		}
+		return Approach (nSX, nSY);
+	}
+
+	/* 回り込んで押す（段階 1 の動き。ボールの手前＝敵ゴールと反対側のマスへ行って押す。先がふさがっていれば別の行へずらす。
+	   壁ぎわ・隅で、先が壁（縦にずらせない）か手前に立てない時は、跳ね返りで引き出す） */
 	SOCCERMOVE PushAround(void) const {
 		int nD = C.nAttackDir, nBX = C.nBallX, nBY = C.nBallY, nTX = nBX - nD;
-		int nHori = (nTX < nPX) ? 2 : 3, nToBall = (nBY < nPY) ? 0 : 1, nVert;
+		int nHori = (nTX < nPX) ? 2 : 3, nToBall = (nBY < nPY) ? 0 : 1, nVert, nPull;
 
-		/* ボールの先が通れない時は縦からずらす。手前に立てない時は押せないので待つ */
+		/* ボールの先が通れない時は、壁ぎわの行なら引き出し、そうでなければ縦からずらす。手前に立てない時は、手前が壁なら引き出し、そうでなければ縦からずらす（ゴールの口の行など。ずらせなければ待つ） */
 		if (!C.pField->CanBall (nBX + nD, nBY)) {
-			return Sidestep ();
+			nPull = PullDir (true);
+			return (nPull >= 0) ? Pull (nPull) : Sidestep ();
 		}
 		if (!C.pField->IsFloor (nTX, nBY)) {
-			return Wait ();
+			nPull = PullDir (false);
+			return (nPull >= 0) ? Pull (nPull) : Sidestep ();
 		}
 		if ((nPX == nTX) && (nPY == nBY)) {
 			return Push ();
