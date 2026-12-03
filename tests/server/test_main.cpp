@@ -15812,6 +15812,78 @@ static void TestEnemyDoor(const std::vector<int> &aLogin)
 		printf("enemydoor inside leave open=%d\n", EnemyDoorOpen(pPC, pEvent, &Door));	/* 離れたら閉まる */
 	}
 
+	/* 範囲の中の宝箱：その扉が閉じて敵が残る間は開けられない（開けた記録のある人は除く）。倒して扉が開けば開けられる */
+	{
+		const int nSwBack = pMap->bySwapCount;
+		if (nSwBack < MAX_MAPSWAP) {
+			MAPSWAP SwBack = pMap->aSwap[nSwBack];
+			MAPSWAP *pSw = &pMap->aSwap[nSwBack];
+			ZeroMemory(pSw, sizeof(*pSw));
+			pSw->wX = (WORD)(nX + 2);
+			pSw->wY = (WORD)nY;
+			pSw->byKind = MAPSWAPKIND_CHEST;
+			pSw->wNeedFlag = FLAG_NOBIT;
+			pSw->wParts = pMap->pwMap[pSw->wX + pSw->wY * pMap->nCX];
+			pSw->wChestNo = 2040;
+			strcpy(pSw->szMsg, "宝箱を開けた！");
+			pMap->bySwapCount = (BYTE)(nSwBack + 1);
+			BYTE abyChestBack[MAX_CHESTBYTE];
+			memcpy(abyChestBack, pPC->abyChestOpened, sizeof(abyChestBack));
+			ChestOpenedSet(pPC, 2040, FALSE);
+			DWORD dwSpaceChest = pPC->dwSpaceID;
+			Door.wAreaX1 = (WORD)(nX + 2);		/* 範囲は宝箱のマスを含む（宝箱の隣のマスに立って東を向いて調べる） */
+			Door.wAreaX2 = (WORD)(nX + 3);
+			Door.wAreaY1 = (WORD)nY;
+			Door.wAreaY2 = (WORD)nY;
+			MimicPC(pPC, nX + 1, nY, 3);
+			PCHARINFO pB1 = EnemyDoorMake(pPC, nX + 3, nY, SPACE_NORMAL);
+			pB1->dwStTmplateID = 4321;				/* 残っている別の敵を数えないよう、この敵の種類だけ数える */
+			Door.wEnemyStTmp = 4321;
+			SpaceEnemyDoorCheckMap(pPC->dwMapID);
+			int nMsg0 = MockCmdCount(nConn, CMD_MAPMSG);
+			MimicExamine(pPC);
+			printf("enemydoor chest closed open=%d got=%d mapmsg=%d count=%d\n", EnemyDoorOpen(pPC, pEvent, &Door), (int)ChestOpenedGet(pPC, 2040),
+				MockCmdCount(nConn, CMD_MAPMSG) - nMsg0, SpaceDoorEnemyCount(pPC->dwMapID, &Door, SPACE_NORMAL));
+			/* 範囲が全部 0（マップ全体）でも同じ */
+			Door.wAreaX1 = Door.wAreaX2 = Door.wAreaY1 = Door.wAreaY2 = 0;
+			nMsg0 = MockCmdCount(nConn, CMD_MAPMSG);
+			MimicExamine(pPC);
+			printf("enemydoor chest whole map got=%d mapmsg=%d\n", (int)ChestOpenedGet(pPC, 2040), MockCmdCount(nConn, CMD_MAPMSG) - nMsg0);
+			/* 宝箱の範囲を戻して、敵を倒す */
+			Door.wAreaX1 = (WORD)(nX + 3);
+			Door.wAreaX2 = (WORD)(nX + 3);
+			Door.wAreaY1 = Door.wAreaY2 = (WORD)nY;
+			ChestOpenedSet(pPC, 2040, FALSE);
+			/* 倒すと扉が開き、宝箱も開けられる */
+			DeleteChar(pB1->dwTblID);
+			SpaceEnemyDoorCheckMap(pPC->dwMapID);
+			Door.wAreaX1 = (WORD)(nX + 2);
+			Door.wAreaX2 = (WORD)(nX + 3);
+			MimicExamine(pPC);
+			printf("enemydoor chest cleared open=%d got=%d\n", EnemyDoorOpen(pPC, pEvent, &Door), (int)ChestOpenedGet(pPC, 2040));
+			/* 開けた記録がある人は、扉が閉まっても今まで通り（断られない＝何も起きない） */
+			nMsg0 = MockCmdCount(nConn, CMD_MAPMSG);
+			MimicExamine(pPC);
+			int nMsgOpenDoor = MockCmdCount(nConn, CMD_MAPMSG) - nMsg0;	/* 扉が開いている時の同じ調べ方の返事の数 */
+			PCHARINFO pB2 = EnemyDoorMake(pPC, nX + 3, nY, SPACE_NORMAL);
+			pB2->dwStTmplateID = 4321;
+			MimicPC(pPC, nX - 1, nY, 3);			/* 扉の上から降りて閉まるのを待つ */
+			SpaceEnemyDoorCheckMap(pPC->dwMapID);
+			MimicPC(pPC, nX + 1, nY, 3);
+			nMsg0 = MockCmdCount(nConn, CMD_MAPMSG);
+			MimicExamine(pPC);
+			printf("enemydoor chest again open=%d same_as_open_door=%d\n", EnemyDoorOpen(pPC, pEvent, &Door), (int)(MockCmdCount(nConn, CMD_MAPMSG) - nMsg0 == nMsgOpenDoor));
+			DeleteChar(pB2->dwTblID);
+			Door.wEnemyStTmp = 65535;
+			pPC->dwSpaceID = dwSpaceChest;
+			memcpy(pPC->abyChestOpened, abyChestBack, sizeof(abyChestBack));
+			pMap->bySwapCount = (BYTE)nSwBack;
+			pMap->aSwap[nSwBack] = SwBack;
+		} else {
+			printf("enemydoor chest no room\n");
+		}
+	}
+
 	/* 片付け */
 	DeleteChar(pE->dwTblID);
 	DeleteChar(pOut->dwTblID);

@@ -2104,6 +2104,10 @@ enemydoor inside hall open=0
 enemydoor inside back open=1 mapmsg=2
 enemydoor inside stay open=1
 enemydoor inside leave open=0
+enemydoor chest closed open=0 got=0 mapmsg=1 count=1
+enemydoor chest whole map got=0 mapmsg=1
+enemydoor chest cleared open=1 got=1
+enemydoor chest again open=0 same_as_open_door=1
 == X2. DoorExtra ==
 doorextra api bad dx over ok=0 events=1
 doorextra api bad dx under ok=0 events=1
