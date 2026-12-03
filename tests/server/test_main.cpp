@@ -1214,6 +1214,106 @@ static void TestSoccerParts3b(void)
 	}
 	printf("tactic3b act cases=%d ok\n", (int)(sizeof(aCase) / sizeof(aCase[0])));
 
+	/* 歩く順（<名前>Order）：0（省略）＝従来どおり（長い軸を毎歩選び直す）・1＝横を先に・2＝縦を先に。
+	   (38,66) から目的 (35,64)（格子 GX5 GY2）へ着くまでの歩く向きを並べて確かめる */
+	{
+		struct WalkCase { int nAct; const char *pszParam; int nOrder; int bx, by; int sx, sy; const char *pszWant; };
+		const WalkCase aWalk[] = {
+			{SACT_STAND, "s", 0, 37, 65, 38, 66, "2,2,0,2,0"},		/* 従来：途中で縦へ切り替わる */
+			{SACT_STAND, "s", -1, 37, 65, 38, 66, "2,2,0,2,0"},		/* Order 無し＝0 と同じ */
+			{SACT_STAND, "s", 1, 37, 65, 38, 66, "2,2,2,0,0"},		/* 横を先 */
+			{SACT_STAND, "s", 2, 37, 65, 38, 66, "0,0,2,2,2"},		/* 縦を先 */
+			{SACT_WAIT_AT, "s", 1, 40, 65, 38, 66, "2,2,2,0,0"},
+			{SACT_WAIT_AT, "s", 2, 40, 65, 38, 66, "0,0,2,2,2"},
+			{SACT_HOLD, "s", 1, 40, 65, 38, 66, "2,2,2,0,0"},
+			{SACT_HOLD, "s", 2, 40, 65, 38, 66, "0,0,2,2,2"},
+			{SACT_HOLD, "s", 0, 40, 65, 38, 66, "2,2,0,2,0"},
+		};
+		int nWalkOk = 0;
+		for (size_t i = 0; i < sizeof(aWalk) / sizeof(aWalk[0]); i ++) {
+			const WalkCase &K = aWalk[i];
+			SOCCERTACTIC Tx = Tb;
+			if (K.nOrder >= 0) { Tx.mapParam[std::string(K.pszParam) + "Order"] = K.nOrder; }
+			SOCCERRULE R;
+			SOCCERACTION A; A.nType = K.nAct; A.strParam = K.pszParam;
+			R.aAct.push_back(A);
+			Tx.aRule.push_back(R);
+			int x = K.sx, y = K.sy;
+			std::string strGot;
+			Field.Blocked.clear();
+			Field.Blocked.insert(std::make_pair(K.bx, K.by));
+			for (int nStep = 0; nStep < 12; nStep ++) {
+				SOCCERCTX C;
+				TestSoccerCtx(C, &Field, 1, K.bx, K.by, x, y, x, y, x, y);
+				C.nCount = 1;
+				SOCCERMOVE aM[3];
+				SoccerTacticDecide(Tx, C, aM);
+				if (aM[0].nKind != SMOVE_STEP) { break; }
+				strGot += (strGot.empty() ? "" : ",") + std::to_string(aM[0].nDir);
+				x += (aM[0].nDir == 2) ? -1 : ((aM[0].nDir == 3) ? 1 : 0);
+				y += (aM[0].nDir == 0) ? -1 : ((aM[0].nDir == 1) ? 1 : 0);
+			}
+			if (strGot != K.pszWant || x != 35 || y != 64) { printf("ORDER FAIL case %d got %s (%d,%d) want %s\n", (int)i, strGot.c_str(), x, y, K.pszWant); abort(); }
+			nWalkOk ++;
+		}
+		/* follow（目的はボールの 2 マス後ろ・1 行下）と cutBack（ボールの反対側の行）にも効く */
+		{
+			SOCCERTACTIC Tx = Tb;
+			Tx.mapParam["fAhead"] = -2; Tx.mapParam["fOff"] = 1;
+			const int anOrder[3] = {0, 1, 2};
+			std::string astrGot[3];
+			for (int k = 0; k < 3; k ++) {
+				Tx.mapParam["fOrder"] = anOrder[k];
+				Tx.aRule.clear();
+				SOCCERRULE R;
+				SOCCERACTION A; A.nType = SACT_FOLLOW; A.strParam = "f";
+				R.aAct.push_back(A);
+				Tx.aRule.push_back(R);
+				int x = 38, y = 66;
+				Field.Blocked.clear();
+				Field.Blocked.insert(std::make_pair(37, 63));
+				for (int nStep = 0; nStep < 12; nStep ++) {
+					SOCCERCTX C;
+					TestSoccerCtx(C, &Field, 1, 37, 63, x, y, x, y, x, y);
+					C.nCount = 1;
+					SOCCERMOVE aM[3];
+					SoccerTacticDecide(Tx, C, aM);
+					if (aM[0].nKind != SMOVE_STEP) { break; }
+					astrGot[k] += (astrGot[k].empty() ? "" : ",") + std::to_string(aM[0].nDir);
+					x += (aM[0].nDir == 2) ? -1 : ((aM[0].nDir == 3) ? 1 : 0);
+					y += (aM[0].nDir == 0) ? -1 : ((aM[0].nDir == 1) ? 1 : 0);
+				}
+				if (x != 35 || y != 64) { printf("ORDER FAIL follow k=%d end (%d,%d)\n", k, x, y); abort(); }
+			}
+			/* 横を先＝先頭が全部 2・縦を先＝先頭が全部 0。既定は両者と違う並び */
+			if (astrGot[1] != "2,2,2,0,0" || astrGot[2] != "0,0,2,2,2" || astrGot[0] == astrGot[1] || astrGot[0] == astrGot[2]) {
+				printf("ORDER FAIL follow got %s | %s | %s\n", astrGot[0].c_str(), astrGot[1].c_str(), astrGot[2].c_str());
+				abort();
+			}
+			nWalkOk ++;
+		}
+		/* 先の軸がふさがっている時は、もう片方へずれる（動けなくなりはしない）：(38,66)→(35,64)・横を先で (37,66) が壁 */
+		{
+			SOCCERTACTIC Tx = Tb;
+			Tx.mapParam["sOrder"] = 1;
+			SOCCERRULE R;
+			SOCCERACTION A; A.nType = SACT_STAND; A.strParam = "s";
+			R.aAct.push_back(A);
+			Tx.aRule.push_back(R);
+			Field.Blocked.clear();
+			Field.Blocked.insert(std::make_pair(37, 65));
+			Field.Blocked.insert(std::make_pair(37, 66));
+			SOCCERCTX C;
+			TestSoccerCtx(C, &Field, 1, 37, 65, 38, 66, 38, 66, 38, 66);
+			C.nCount = 1;
+			SOCCERMOVE aM[3];
+			SoccerTacticDecide(Tx, C, aM);
+			if (aM[0].nKind != SMOVE_STEP || aM[0].nDir != 0) { printf("ORDER FAIL blocked got %s\n", TestSoccerKind(aM[0])); abort(); }
+			nWalkOk ++;
+		}
+		printf("tactic3b order cases=%d ok\n", nWalkOk);
+	}
+
 	/* 条件：当てはまれば rule0（採用は 0）・外れれば rule1（採用は 1） */
 	struct CondCase { int nType; const char *pszParam; int nValue; int nDir; int bx, by; int nEnemy; int ex, ey; int mx, my; int nStill; int nExpect; };
 	const CondCase aCond[] = {
@@ -1403,6 +1503,8 @@ static void TestSoccerConfig(TestSoccerEnv &E)
 			{ "gy-0", "\"aGX\":3,\"aGY\":0", "", "\"wait\"", "aGY" },
 			{ "face-6", "\"aFace\":6", "", "\"wait\"", "aFace" },
 			{ "dir-neg", "\"aDir\":-1", "", "\"wait\"", "aDir" },
+			{ "order-3", "\"aOrder\":3", "", "\"wait\"", "aOrder" },
+			{ "order-neg", "\"aOrder\":-1", "", "\"wait\"", "aOrder" },
 		};
 		int nNg3 = 0, nWhy3 = 0;
 		for (size_t i = 0; i < sizeof(aBad3) / sizeof(aBad3[0]); i ++) {
@@ -2403,7 +2505,7 @@ static void TestSoccerScript(void)
 		std::string strAll =
 			"{\"id\":77,\"name\":\"全部 #入り\",\"desc\":\"説明に \\\"引用符\\\" と # と  二重空白\","
 			"\"roles\":[\"追い手\",\"受け 手\",\"かつ\"],"
-			"\"params\":{\"pGX\":6,\"pGY\":3,\"pFace\":2,\"pDir\":5,\"qX\":4,\"qY\":65,\"fAhead\":-3,\"fOff\":1,\"fMax\":5,\"fSlack\":2,\"fFace\":0,\"plain\":-7,\"X\":3,\"受け 手GX\":9,\"受け 手GY\":2,\"wDir\":4,\"wGX\":4,\"wGY\":3},"
+			"\"params\":{\"pGX\":6,\"pGY\":3,\"pFace\":2,\"pDir\":5,\"qX\":4,\"qY\":65,\"fAhead\":-3,\"fOff\":1,\"fMax\":5,\"fSlack\":2,\"fOrder\":1,\"fFace\":0,\"plain\":-7,\"X\":3,\"受け 手GX\":9,\"受け 手GY\":2,\"wDir\":4,\"wGX\":4,\"wGY\":3},"
 			"\"rules\":["
 			"{\"name\":\"\",\"when\":[],\"do\":[\"wait\"]},"
 			"{\"name\":\"条件 全部1\",\"when\":[{\"type\":\"ballOwn\"},{\"type\":\"ballEnemy\",\"not\":true},{\"type\":\"ballWall\"},{\"type\":\"ballWall\",\"value\":2},{\"type\":\"ballCenter\",\"not\":true},{\"type\":\"ballCenter\",\"value\":3},{\"type\":\"pusherOwn\"},{\"type\":\"pusherEnemy\"}],"
@@ -2442,7 +2544,7 @@ static void TestSoccerScript(void)
 			nCondSeen += bSeen;
 		}
 		printf("script vocab cond-types=%d act-words=%d item-words=%d dir-words=%d cond-forms=%d seen cond=%d act=%d\n", SCOND_MAX, SACT_MAX, (int)aItem.size(), (int)aDir.size(), (int)aCond.size(), nCondSeen, nActSeen);
-		if (SCOND_MAX != 17 || SACT_MAX != 13 || (int)aAct.size() != SACT_MAX || nCondSeen != SCOND_MAX || nActSeen != SACT_MAX || aItem.size() != 10 || aDir.size() != 6) abort();
+		if (SCOND_MAX != 17 || SACT_MAX != 13 || (int)aAct.size() != SACT_MAX || nCondSeen != SCOND_MAX || nActSeen != SACT_MAX || aItem.size() != 11 || aDir.size() != 6) abort();
 		/* 文書の表（docs/soccer-script.md）に語彙が全部載っている */
 		int nDocMiss = 0;
 		for (size_t i = 0; i < aCond.size(); i ++) if (strDoc.find(aCond[i]) == std::string::npos) { nDocMiss ++; printf("  doc miss cond %s\n", aCond[i].c_str()); }
