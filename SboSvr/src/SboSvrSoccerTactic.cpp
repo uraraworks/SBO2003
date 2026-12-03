@@ -15,6 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* 既定の作戦 id1・id2 の頭脳スクリプト（Lua。docs/soccer-brain-base1.lua・base2.lua から tools/soccer/make-brain-defaults.py で作る） */
+#include "SboSvrSoccerBrainDefaults.inl"
+
 /* 向きごとの 1 歩の増分（0=上 1=下 2=左 3=右。サーバー全体の anPosAddTbl と同じ） */
 static const int s_anAddX[4] = {0, 0, -1, 1};
 static const int s_anAddY[4] = {-1, 1, 0, 0};
@@ -72,7 +75,7 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	T = SOCCERTACTIC ();
 	T.nID = 1;
 	T.strName = "押し継ぎ型";
-	T.strDesc = "ボールが隣なら動かず押し、取り返されたら別の側から押し直す。受け手は先回りで押し継ぎ、守りは自陣でボールの3マス後ろに付く";
+	T.strDesc = "【Lua】ボールが隣なら動かず押し、取られたら別の側から押し直す。受け手は先回りで押し継ぎ、守りは自陣でボールの3マス後ろに付く";
 	T.aRole.push_back ("chaser");		/* 追い手：ボールを追って押す */
 	T.aRole.push_back ("relay");		/* 受け手：ボールの先へ先回りして押し継ぎの相手になる */
 	T.aRole.push_back ("keeper");		/* 守り：ボールの 3 マス後ろに付いていく（整列はゴール前） */
@@ -115,6 +118,8 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	T.aRule.push_back (MakeRule ("受け手が近い", aC, 2, MakeAct (SACT_TAP), MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_FOLLOW, "keeper")));
 	/* それ以外：追い手が追い、受け手はボールの先へ先回りし、守りはボールの後ろに付いていく */
 	T.aRule.push_back (MakeRule ("通常", NULL, 0, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_RECEIVE), MakeAct (SACT_FOLLOW, "keeper")));
+	/* 動きは頭脳スクリプト（Lua）が決める。上のルール表は、Lua が失敗した判断・整列の持ち場の元・ルール表エディタに読み込んだ時の退避版（Lua と同じ動き） */
+	T.strBrain = s_szBrainBase1;
 	aTactic.push_back (T);
 
 	/* id2 守り重視型：1 人が追い、残る 2 人はボールの後ろに付いて守る。ボールが壁際なら戻り球を待つ。
@@ -122,7 +127,7 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	T = SOCCERTACTIC ();
 	T.nID = 2;
 	T.strName = "守り重視型";
-	T.strDesc = "ボールが隣なら動かず押し、取り返されたら別の側から押し直す。守りは自陣でボールの4マス後ろ・1行上、中央の人は2マス後ろ・1行下に付く";
+	T.strDesc = "【Lua】ボールが隣なら動かず押し、取られたら別の側から押し直す。守りは自陣でボールの4マス後ろ・1行上、中央の人は2マス後ろ・1行下に付く";
 	T.aRole.push_back ("chaser");		/* 追い手 */
 	T.aRole.push_back ("keeper");		/* 守り：ボールの 4 マス後ろ・1 行上に付いていく（整列はゴール前） */
 	T.aRole.push_back ("mid");		/* 中央：ボールの 2 マス後ろ・1 行下に付いていく */
@@ -173,6 +178,7 @@ void SoccerTacticDefaults(std::vector<SOCCERTACTIC> &aTactic)
 	T.aRule.push_back (MakeRule ("中央", aC, 1, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_FOLLOW, "keeper"), MakeAct (SACT_TAP)));
 	/* それ以外：追い手が追い、2 人はボールの後ろに付いていく */
 	T.aRule.push_back (MakeRule ("通常", NULL, 0, MakeAct (SACT_PUSH_AROUND), MakeAct (SACT_FOLLOW, "keeper"), MakeAct (SACT_FOLLOW, "mid")));
+	T.strBrain = s_szBrainBase2;								/* id1 と同じ：動きは Lua、ルール表は退避 */
 	aTactic.push_back (T);
 }
 

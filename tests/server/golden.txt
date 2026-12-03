@@ -742,7 +742,7 @@ board finish at-goal=0 state=7 board=1,0 busy=0 walked=0
 board finish leave state=0 board=0,0
 board abort mid-walk away=1 state=0 board=0,0 (before-abort=0) reception=34,61 busy=0
 == SOCCER SIM ==
-sim run ok=1 finished=1 score=[5,4] arrays=761 events=1
+sim run ok=1 finished=1 score=[5,4] arrays=764 events=1
 sim determinism same=1 other-seed-differs=1
 sim untouched idle=1 chars=1 maps=1
 sim during-match start=0 state-before=11 same=1 record-same-as-idle=1 state-after-ticks=3
@@ -765,6 +765,8 @@ brain vs id1 matches=6 goals=22-28 pushes=394-338 stalemates=0 restarts=0 idle-m
 brain vs id2 matches=6 goals=10-30 pushes=407-427 stalemates=5 restarts=0 idle-max-ms=2000/4500 play-ms=774160 errors=0 bad=0 insn-max=9000 insn-avg-max=494 finished=6 forced=0
 brain reference id1-vs-id2 matches=6 goals=29-14 pushes=438-423 stalemates=4 restarts=0 idle-max-ms=1000/2000
 brain determinism same=1 other-seed-differs=1 size-ok=1
+brain base-embedded same-as-docs=1 rules-kept=1
+brain base-vs-rules matches=12 same-record=12 errors=0 bad=0 insn-max=2000 restarts=0 forced=0 finished=12 stalemates=8
 brain sim error finished=1 errors>0=1 disabled=1 event=1 pushes>0=1 no-brain-key-for-plain=1
 brain sim-json ok=1 bad-ng=1
 brain editor check-ok=1 check-bad-line=1 no-decide=1 long=1 control=1 empty=1 same-as-save=1 run-ok=1 run-bad-line=1 run-fallback-ng=1 run-no-script-ng=1 tactic-bad-line=1 sim-not-counted=1 tactics-full=1

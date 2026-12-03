@@ -1907,7 +1907,7 @@ static void TestSoccerConfig(TestSoccerEnv &E)
 		printf("soccercfg reuse ok=%d info=%d win=%d teams=%d tactic1=%d\n", strReuse.find("\"ok\":true") != std::string::npos, pR != NULL, pR ? pR->byWinScore : -1, SoccerConfigGetTeamCount(), SoccerTacticGet(1) != NULL);
 		/* docs/soccer.md に載せた「既定の作戦 2 種」の JSON が、組み込みの既定（SoccerTacticDefaults）と同じ表になる */
 		{
-			const char *pszDefJson = R"JSONEND([{"id":1,"name":"押し継ぎ型","desc":"ボールが隣なら動かず押し、取り返されたら別の側から押し直す。受け手は先回りで押し継ぎ、守りは自陣でボールの3マス後ろに付く","roles":["chaser","relay","keeper"],"params":{"chaserX":4,"chaserY":65,"relayX":6,"relayY":64,"backX":3,"backY":66,"keeperX":1,"keeperY":65,"keeperAhead":-3,"keeperOff":0,"keeperMax":5,"keeperSlack":1,"retreatAhead":-3,"retreatOff":0,"retreatSlack":1,"toCenterDir":5,"toCenterOrder":1},"rules":[{"name":"膠着で押し手を引く","when":[{"type":"stalemate","value":1}],"do":[{"act":"follow","param":"retreat"},{"act":"hold"},{"act":"hold"}]},{"name":"膠着で横へ逃がす","when":[{"type":"stalemate","value":2}],"do":[{"act":"sidePush"},{"act":"hold"},{"act":"hold"}]},{"name":"押しが失敗したら中央側から","when":[{"type":"myPushFailed"}],"do":[{"act":"approachPush","param":"toCenter"},{"act":"pushAround"},{"act":"follow","param":"keeper"}]},{"name":"前のボールをその場で押す","when":[{"type":"ballNear","value":5}],"do":[{"act":"approachPush"},{"act":"approachPush"},{"act":"approachPush"}]},{"name":"隣のボールを中央側へ押す","when":[{"type":"ballNear"}],"do":[{"act":"approachPush","param":"toCenter"},{"act":"pushAround"},{"act":"follow","param":"keeper"}]},{"name":"敵が押している自陣","when":[{"type":"pusherEnemy"},{"type":"ballOwn"}],"do":[{"act":"pushAround"},{"act":"waitReturn","param":"back"},{"act":"follow","param":"keeper"}]},{"name":"敵が押している","when":[{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"pushAround"},{"act":"follow","param":"keeper"}]},{"name":"敵陣の壁際で押し継ぎ","when":[{"type":"ballEnemy"},{"type":"ballWall","value":1},{"type":"pusherOwn"}],"do":[{"act":"pushAround"},{"act":"receive"},{"act":"follow","param":"keeper"}]},{"name":"受け手が近い","when":[{"type":"nearest","role":"relay"},{"type":"ballEnemy"}],"do":[{"act":"tap"},{"act":"pushAround"},{"act":"follow","param":"keeper"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"receive"},{"act":"follow","param":"keeper"}]}]},{"id":2,"name":"守り重視型","desc":"ボールが隣なら動かず押し、取り返されたら別の側から押し直す。守りは自陣でボールの4マス後ろ・1行上、中央の人は2マス後ろ・1行下に付く","roles":["chaser","keeper","mid"],"params":{"chaserX":4,"chaserY":65,"keeperX":1,"keeperY":64,"midX":4,"midY":66,"waitX":5,"waitY":65,"keeperAhead":-4,"keeperOff":-1,"keeperMax":4,"keeperSlack":1,"midAhead":-2,"midOff":1,"midSlack":1,"farX":5,"farY":66,"retreatAhead":-3,"retreatOff":0,"retreatSlack":1,"sideX":3,"sideY":64,"toCenterDir":5,"toCenterOrder":1},"rules":[{"name":"膠着で押し手を引く","when":[{"type":"stalemate","value":1}],"do":[{"act":"follow","param":"retreat"},{"act":"stand","param":"side"},{"act":"follow","param":"mid"}]},{"name":"膠着で横へ逃がす","when":[{"type":"stalemate","value":2}],"do":[{"act":"sidePush"},{"act":"stand","param":"side"},{"act":"stand","param":"far"}]},{"name":"負けていて残りわずか","when":[{"type":"remainLe","value":60},{"type":"diffLe","value":-1}],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"pushAround"}]},{"name":"壁際で戻り球","when":[{"type":"ballWall"},{"type":"pusherEnemy"}],"do":[{"act":"waitReturn","param":"wait"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"押しが失敗したら中央側から","when":[{"type":"myPushFailed"}],"do":[{"act":"approachPush","param":"toCenter"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"前のボールをその場で押す","when":[{"type":"ballNear","value":5}],"do":[{"act":"approachPush"},{"act":"approachPush"},{"act":"follow","param":"mid"}]},{"name":"自陣のボールをその場で押す","when":[{"type":"ballNear"},{"type":"ballOwn"}],"do":[{"act":"approachPush"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"隣のボールを中央側へ押す","when":[{"type":"ballNear"}],"do":[{"act":"approachPush","param":"toCenter"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"敵に押されている自陣","when":[{"type":"ballOwn"},{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"敵に押されている","when":[{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"pushAround"}]},{"name":"中央","when":[{"type":"ballCenter","value":1}],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"tap"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]}]}])JSONEND";
+			const char *pszDefJson = R"JSONEND([{"id":1,"name":"押し継ぎ型","desc":"【Lua】ボールが隣なら動かず押し、取られたら別の側から押し直す。受け手は先回りで押し継ぎ、守りは自陣でボールの3マス後ろに付く","roles":["chaser","relay","keeper"],"params":{"chaserX":4,"chaserY":65,"relayX":6,"relayY":64,"backX":3,"backY":66,"keeperX":1,"keeperY":65,"keeperAhead":-3,"keeperOff":0,"keeperMax":5,"keeperSlack":1,"retreatAhead":-3,"retreatOff":0,"retreatSlack":1,"toCenterDir":5,"toCenterOrder":1},"rules":[{"name":"膠着で押し手を引く","when":[{"type":"stalemate","value":1}],"do":[{"act":"follow","param":"retreat"},{"act":"hold"},{"act":"hold"}]},{"name":"膠着で横へ逃がす","when":[{"type":"stalemate","value":2}],"do":[{"act":"sidePush"},{"act":"hold"},{"act":"hold"}]},{"name":"押しが失敗したら中央側から","when":[{"type":"myPushFailed"}],"do":[{"act":"approachPush","param":"toCenter"},{"act":"pushAround"},{"act":"follow","param":"keeper"}]},{"name":"前のボールをその場で押す","when":[{"type":"ballNear","value":5}],"do":[{"act":"approachPush"},{"act":"approachPush"},{"act":"approachPush"}]},{"name":"隣のボールを中央側へ押す","when":[{"type":"ballNear"}],"do":[{"act":"approachPush","param":"toCenter"},{"act":"pushAround"},{"act":"follow","param":"keeper"}]},{"name":"敵が押している自陣","when":[{"type":"pusherEnemy"},{"type":"ballOwn"}],"do":[{"act":"pushAround"},{"act":"waitReturn","param":"back"},{"act":"follow","param":"keeper"}]},{"name":"敵が押している","when":[{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"pushAround"},{"act":"follow","param":"keeper"}]},{"name":"敵陣の壁際で押し継ぎ","when":[{"type":"ballEnemy"},{"type":"ballWall","value":1},{"type":"pusherOwn"}],"do":[{"act":"pushAround"},{"act":"receive"},{"act":"follow","param":"keeper"}]},{"name":"受け手が近い","when":[{"type":"nearest","role":"relay"},{"type":"ballEnemy"}],"do":[{"act":"tap"},{"act":"pushAround"},{"act":"follow","param":"keeper"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"receive"},{"act":"follow","param":"keeper"}]}]},{"id":2,"name":"守り重視型","desc":"【Lua】ボールが隣なら動かず押し、取られたら別の側から押し直す。守りは自陣でボールの4マス後ろ・1行上、中央の人は2マス後ろ・1行下に付く","roles":["chaser","keeper","mid"],"params":{"chaserX":4,"chaserY":65,"keeperX":1,"keeperY":64,"midX":4,"midY":66,"waitX":5,"waitY":65,"keeperAhead":-4,"keeperOff":-1,"keeperMax":4,"keeperSlack":1,"midAhead":-2,"midOff":1,"midSlack":1,"farX":5,"farY":66,"retreatAhead":-3,"retreatOff":0,"retreatSlack":1,"sideX":3,"sideY":64,"toCenterDir":5,"toCenterOrder":1},"rules":[{"name":"膠着で押し手を引く","when":[{"type":"stalemate","value":1}],"do":[{"act":"follow","param":"retreat"},{"act":"stand","param":"side"},{"act":"follow","param":"mid"}]},{"name":"膠着で横へ逃がす","when":[{"type":"stalemate","value":2}],"do":[{"act":"sidePush"},{"act":"stand","param":"side"},{"act":"stand","param":"far"}]},{"name":"負けていて残りわずか","when":[{"type":"remainLe","value":60},{"type":"diffLe","value":-1}],"do":[{"act":"pushAround"},{"act":"hold"},{"act":"pushAround"}]},{"name":"壁際で戻り球","when":[{"type":"ballWall"},{"type":"pusherEnemy"}],"do":[{"act":"waitReturn","param":"wait"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"押しが失敗したら中央側から","when":[{"type":"myPushFailed"}],"do":[{"act":"approachPush","param":"toCenter"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"前のボールをその場で押す","when":[{"type":"ballNear","value":5}],"do":[{"act":"approachPush"},{"act":"approachPush"},{"act":"follow","param":"mid"}]},{"name":"自陣のボールをその場で押す","when":[{"type":"ballNear"},{"type":"ballOwn"}],"do":[{"act":"approachPush"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"隣のボールを中央側へ押す","when":[{"type":"ballNear"}],"do":[{"act":"approachPush","param":"toCenter"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"敵に押されている自陣","when":[{"type":"ballOwn"},{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]},{"name":"敵に押されている","when":[{"type":"pusherEnemy"}],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"pushAround"}]},{"name":"中央","when":[{"type":"ballCenter","value":1}],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"tap"}]},{"name":"通常","when":[],"do":[{"act":"pushAround"},{"act":"follow","param":"keeper"},{"act":"follow","param":"mid"}]}]}])JSONEND";
 			std::string strDef = FlagGroupApi("subGame", nSub, (std::string("{\"detail\":{\"tactics\":") + pszDefJson + "}}").c_str());
 			std::vector<SOCCERTACTIC> aDef;
 			SoccerTacticDefaults(aDef);
@@ -2714,6 +2714,14 @@ static bool TestScriptCompile(const std::string &strScript, std::string &strJson
 	return SoccerScriptCompile(strScript.c_str(), pszName, pszDesc, strJson, strName, strDesc, Err) != FALSE;
 }
 
+/* 作戦の表（ルール表）だけの JSON：既定の作戦は頭脳スクリプト（Lua）を持つので、指示書スクリプト・docs の JSON と比べる時は外す */
+static std::string TestRuleJson(const SOCCERTACTIC &T)
+{
+	SOCCERTACTIC C = T;
+	C.strBrain.clear();
+	return SoccerTacticToJson(C);
+}
+
 static const char *TEST_SCRIPT_HEAD = "役割 a b c\n持ち場 a GX 4 GY 3\n持ち場 b GX 5 GY 2 向き ゴール方向 押す向き 中央側\n";
 
 static void TestSoccerScript(void)
@@ -2756,7 +2764,7 @@ static void TestSoccerScript(void)
 		SoccerTacticDefaults(aBuiltin);
 		for (size_t i = 0; i < aBuiltin.size(); i ++) {
 			nRound ++;
-			if (TestScriptRound(("builtin-" + std::to_string(i)).c_str(), SoccerTacticToJson(aBuiltin[i]), NULL, NULL)) nRoundOk ++;
+			if (TestScriptRound(("builtin-" + std::to_string(i)).c_str(), TestRuleJson(aBuiltin[i]), NULL, NULL)) nRoundOk ++;
 		}
 	}
 
@@ -3084,7 +3092,7 @@ static void TestSoccerScript(void)
 		std::string astrWant[4];									/* 組み込み 2 種・サンプル 2 種の元の作戦表（正規化した JSON） */
 		{
 			std::string strErr;
-			for (size_t i = 0; i < 2 && i < aBuiltin.size(); i ++) SoccerTacticNormalizeJson(SoccerTacticToJson(aBuiltin[i]).c_str(), astrWant[i], strErr);
+			for (size_t i = 0; i < 2 && i < aBuiltin.size(); i ++) SoccerTacticNormalizeJson(TestRuleJson(aBuiltin[i]).c_str(), astrWant[i], strErr);
 			astrWant[2] = astrNormFile[2];
 			astrWant[3] = astrNormFile[3];
 		}
@@ -3132,7 +3140,7 @@ static void TestSoccerScript(void)
 			const DungeonGen::JVal *pS = B.Get("script"), *pN = B.Get("name"), *pD = B.Get("desc");
 			std::string strBaseScript = pS ? pS->s : "", strBaseName = pN ? pN->s : "", strBaseDesc = pD ? pD->s : "", strTactic, strN, strD, strFull, strFN, strFD;
 			bool bBaseC = TestScriptCompile(strBaseScript, strTactic, Err, strBaseName.c_str(), strBaseDesc.c_str());
-			bool bFullC = SoccerScriptCompile(astrBlock[i].c_str(), "", "", strFull, strFN, strFD, Err) != FALSE;
+			bool bFullC = SoccerScriptCompile(astrBlock[i].c_str(), "", strBaseDesc.c_str(), strFull, strFN, strFD, Err) != FALSE;		/* 説明は登録ページの基本の作戦のもの（既定は md・JSON の先頭の「【Lua】」を外した文）に合わせて比べる */
 			bool bBase = bBaseC && bFullC && strTactic == strFull && strBaseScript.find("作戦 ") != 0 && strBaseScript.find("\n作戦 ") == std::string::npos && strBaseScript.find('#') != std::string::npos && strBaseName == strFN;
 			nBaseOk += bBase;
 			printf("script default-scripts %s same=%d plain-same=%d comment-lines=%d body-lines=%d bare=%d round=%d base-script=%d\n", apszLabel[i], bSame, bPlain, nComment, nBody, nBare, bRound, bBase);
@@ -4962,6 +4970,20 @@ static SoccerSimSide TestBrainSide(const std::string &strScript, const char *psz
 	S.strLabel = pszName;
 	return S;
 }
+/* 既定の作戦（nIdx 0=id1・1=id2）のルール表だけの版（頭脳スクリプトを外す。旧既定と同じ動き） */
+static SoccerSimSide TestRulesSide(int nIdx)
+{
+	std::vector<SOCCERTACTIC> aDef;
+	SoccerTacticDefaults(aDef);
+	SoccerSimSide S;
+	S.nKind = 1;
+	S.Tactic = aDef[nIdx];
+	S.Tactic.nID = 0;
+	S.Tactic.strBrain.clear();
+	S.strLabel = aDef[nIdx].strName + "（表）";
+	S.Tactic.strName = S.strLabel;
+	return S;
+}
 static SoccerSimSide TestBrainBase(int nID)
 {
 	SoccerSimSide S;
@@ -5225,6 +5247,51 @@ static void TestSoccerBrainBody(void)
 		if (strA != strB || strA == strC || strA.size() >= 2000000) abort();
 	}
 
+	/* ⑧a 既定の作戦 id1・id2 は Lua の頭脳で動く（段階 3）。(1) 組み込みの Lua が docs の .lua と一致（make-brain-defaults.py の生成物）・退避のルール表が残っている。
+	       (2) Lua 版とルール表版（頭脳を外した旧既定）が、同じ seed なら記録（コマの位置・イベント・得点・押し数）まで 1 手ずつ同じ。
+	       (3) 頭脳の記録：エラー 0・不正な命令 0・命令数の最大が上限の半分以下・仕切り直し 0・強制終了なし。
+	       （総当たり 3〜8 seed の比較は段階 3 の確認で取った：docs/soccer-brain.md の「段階 3」の表） */
+	{
+		std::vector<SOCCERTACTIC> aD;
+		SoccerTacticDefaults(aD);
+		std::string strChk;
+		bool bSame = aD.size() >= 2;
+		bool bRules = aD.size() >= 2 && aD[0].aRule.size() == 10 && aD[1].aRule.size() == 12;
+		for (int n = 0; n < 2 && bSame; n ++) {
+			std::string strDoc = TestScriptReadFile(n == 0 ? "docs/soccer-brain-base1.lua" : "docs/soccer-brain-base2.lua");
+			bSame = !strDoc.empty() && aD[n].strBrain == strDoc && strDoc.size() <= (size_t)SOCCERBRAIN_SCRIPT_MAX && SoccerBrainCheck(aD[n].strBrain, strChk);
+		}
+		printf("brain base-embedded same-as-docs=%d rules-kept=%d\n", bSame, bRules);
+		if (!bSame || !bRules) abort();
+
+		const int aPair[3][2] = {{0, 1}, {0, 0}, {1, 1}};
+		int nMatch = 0, nSame = 0, nErr = 0, nBad = 0, nInsnMax = 0, nRestart = 0, nForced = 0, nFin = 0, nStale = 0;
+		for (int pr = 0; pr < 3; pr ++) {
+			for (unsigned sd = 1; sd <= 2; sd ++) {
+				for (int sw = 0; sw < 2; sw ++) {
+					SoccerSimSide L0 = TestRulesSide(aPair[pr][0]), R0 = TestRulesSide(aPair[pr][1]), L1 = L0, R1 = R0;
+					for (int k = 0; k < 2; k ++) {			/* 頭脳側は、役割・持ち場・ルール表を元の既定のままにして brainScript だけ足す（名前はルール表版と同じ） */
+						SoccerSimSide &S = (k == 0) ? L1 : R1;
+						S.Tactic = aD[aPair[pr][k]];
+						S.Tactic.nID = 0;
+						S.Tactic.strName = (k == 0) ? L0.Tactic.strName : R0.Tactic.strName;
+					}
+					std::string strRef, strLua;
+					TestBrainMatch(sw ? R0 : L0, sw ? L0 : R0, sd, -1, &strRef);
+					TestBrainResult T = TestBrainMatch(sw ? R1 : L1, sw ? L1 : R1, sd, 0, &strLua), T1 = TestBrainParse(strLua, 1);		/* 両チームとも頭脳。記録は両方を足す */
+					T.nErrors += T1.nErrors; T.nBadCmds += T1.nBadCmds; T.nInsnMax = max(T.nInsnMax, T1.nInsnMax);
+					size_t nCut = strLua.find(",\"brain\":[");
+					bool bEq = nCut != std::string::npos && strLua.substr(0, nCut) + "}" == strRef;		/* 記録の末尾に足される brain の項目を除けば同じ */
+					nMatch ++; nSame += bEq ? 1 : 0;
+					nErr += T.nErrors; nBad += T.nBadCmds; nInsnMax = max(nInsnMax, T.nInsnMax);
+					nRestart += T.nRestarts; nForced += T.nForced ? 1 : 0; nFin += T.bFinished ? 1 : 0; nStale += T.nStalemate;
+				}
+			}
+		}
+		printf("brain base-vs-rules matches=%d same-record=%d errors=%d bad=%d insn-max=%d restarts=%d forced=%d finished=%d stalemates=%d\n", nMatch, nSame, nErr, nBad, nInsnMax, nRestart, nForced, nFin, nStale);
+		if (nSame != nMatch || nErr || nBad || nInsnMax > SOCCERBRAIN_INSN_MAX / 2 || nRestart || nForced || nFin != nMatch) abort();
+	}
+
 	/* ⑧b 試せるページ：頭脳がエラーを出し続けても試合は終わりまで進む（ルール表へ退避）。記録に brain-error の行と brain の項目が付く。
 	       頭脳を使わない試合の記録には brain の項目が付かない（従来と同じ形） */
 	{
@@ -5232,7 +5299,7 @@ static void TestSoccerBrainBody(void)
 		std::string strRaw;
 		TestBrainResult T = TestBrainMatch(Bad, TestBrainBase(2), 5, 0, &strRaw);
 		std::string strPlain;
-		TestBrainMatch(TestBrainBase(1), TestBrainBase(2), 5, -1, &strPlain);
+		TestBrainMatch(TestRulesSide(0), TestRulesSide(1), 5, -1, &strPlain);
 		printf("brain sim error finished=%d errors>0=%d disabled=%d event=%d pushes>0=%d no-brain-key-for-plain=%d\n", T.bFinished, T.nErrors > 0, TestBrainHas(strRaw, "\"disabled\":true"), TestBrainHas(strRaw, "\"kind\":\"brain-error\""),
 			T.anPush[0] > 0, !TestBrainHas(strPlain, "\"brain\""));
 		if (!T.bFinished || T.nErrors == 0 || !TestBrainHas(strRaw, "\"disabled\":true") || !TestBrainHas(strRaw, "\"kind\":\"brain-error\"") || T.anPush[0] <= 0 || TestBrainHas(strPlain, "\"brain\"")) abort();
@@ -5330,6 +5397,7 @@ static void TestSoccerReal(void)
 		aWide = aDef0;
 		SOCCERTACTIC T93 = aDef0[0];
 		T93.nID = 93;
+		T93.strBrain.clear();				/* 既定の作戦は Lua を持つので、持ち場の試験用に外す（ルール表の整列だけを見る） */
 		T93.mapParam.clear();
 		T93.mapParam["aGX"] = 30; T93.mapParam["aGY"] = 3; T93.mapParam["bGX"] = 20; T93.mapParam["bGY"] = 2; T93.mapParam["cGX"] = 12; T93.mapParam["cGY"] = 4;
 		T93.aRole.clear();

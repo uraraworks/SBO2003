@@ -458,7 +458,7 @@
 			$('new-box').hidden = true;
 			selectTactic(pick == null ? null : pick);
 			if (r.data.subGameId < 0) {
-				setMsg('warn', 'サブゲーム情報にサッカーの設定がまだありません（コードの既定で動いています）。保存すると、設定を新しく足すか確かめます。');
+				setMsg('warn', 'サブゲーム情報にサッカーの設定がまだありません（コードの既定で動いています。基本の作戦 1・2 は既定の Lua です）。保存すると、設定を新しく足すか確かめます。保存した時の作戦の表が全部設定に入り、以降は保存側が正になります（コードの既定の Lua を直しても、保存済みの作戦には効きません）。');
 			}
 			renderStatus(r.data.status);
 			loadHistory();
