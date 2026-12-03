@@ -194,4 +194,5 @@ extern int  SoccerMatchGetCoin(void);											/* 今の試合のコイント�
 extern int  SoccerMatchGetReturnCount(int nKind);								/* ゴールのあとのボールの戻し方の回数（試合を始めると 0 に戻る。nKind 0=選手が押して戻した・1=時間切れでワープで戻した・2=押せる人が立てず最後の手段でサーバーが 1 マス転がした） */
 extern int  SoccerMatchGetBoardCount(int nKind);								/* 得点板の書き換えの回数（試合を始めると 0 に戻る。nKind 0=選手（受付）が歩いて書き換え終えた板・1=押した回数・2=歩けず自動書き換えに退避した回数） */
 extern int  SoccerMatchGetBoardBusy(void);										/* 得点板を歩いて書き換えている最中か（1=最中。終わるまで再開のキックオフを待つ） */
+extern BOOL SoccerMatchGetBrainStat(int nTeam, struct _SOCCERBRAINSTAT *pStat);		/* チーム nTeam の頭脳スクリプト（作戦の brainScript。SboSvrSoccerBrain.h）の記録を返す（そのチームがまだ頭脳を使っていなければ FALSE。テスト用） */
 extern int  SoccerMatchGetNoticeFlags(void);									/* 残り時間の案内を済ませたか（1=残り5分 2=残り1分） */

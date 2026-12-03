@@ -11,6 +11,7 @@
 #include "SboSvrSendCmd.h"
 #include "SboSvrQuest.h"
 #include "SboSvrSoccerTactic.h"
+#include "SboSvrSoccerBrain.h"
 #include "SboSvrSoccer.h"
 #include "SboSvrSoccerConfig.h"
 #include <stdio.h>
@@ -217,7 +218,9 @@ struct SimRec {
 	int						anLastRule[2];									/* 行動ログ用：チームごとに最後に記録した採用ルールの番号（-2=まだ） */
 	int						anLastAct[2][3];								/* 行動ログ用：選手ごとに最後に記録した行動（SACT_*。-1=まだ） */
 	int						nActNote;										/* 行動ログ（rule・act）を記録した数（上限 SOCCERSIM_ACTNOTE_MAX） */
-	SimRec() : nActNote (0) {
+	std::string				astrBrainErr[2];								/* チームの頭脳スクリプト（brain）の最後に記録したエラー（同じエラーを続けて記録しない） */
+	int						nBrainNote;										/* brain-error を記録した数（上限 SOCCERSIM_BRAINNOTE_MAX） */
+	SimRec() : nActNote (0), nBrainNote (0) {
 		int t, i;
 
 		for (t = 0; t < 2; t ++) {
@@ -228,6 +231,7 @@ struct SimRec {
 		}
 	}
 };
+#define SOCCERSIM_BRAINNOTE_MAX	(20)											/* 頭脳スクリプトのエラーの記録数の上限 */
 #define SOCCERSIM_ACTNOTE_MAX	(6000)										/* 行動ログ（rule・act）の記録数の上限（記録の大きさを抑える。超えたら増やさない） */
 SimRec *g_pSim = NULL;
 } /* namespace */
@@ -367,6 +371,7 @@ struct Match {
 	bool		abSheet[2];										/* チームの作戦はプレイヤーの指示書（受付の「<チーム名>指示書<名前>」）。true の間は aSheet を使う（nTacticID は見ない） */
 	SOCCERTACTIC aSheet[2];										/* 指示書の作戦表の写し（その時点の中身。あとで指示書が直されても消されても、この試合は変わらない。両チームが同じ指示書でも別々の写し） */
 	std::string	astrSheetName[2];								/* 指示書の名前 */
+	std::shared_ptr<SoccerBrain>	apBrain[2];					/* チームの頭脳スクリプト（作戦の brainScript）の実行状態。JudgeTeam が最初に使う時（またはスクリプトが変わった時）に作る。試合の間だけ持つ */
 	bool		abHelper[2][SOCCER_TEAM_MAX];					/* 埋め NPC（人間のいる側の味方 NPC。名前に目印が付く） */
 	bool		bNoHuman;										/* 練習試合で、コートの床に人間がいない状態が続いている */
 	DWORD		dwNoHumanTime;									/* その状態になった時刻 */
@@ -426,6 +431,7 @@ struct Match {
 			abSheet[i] = false;
 			aSheet[i] = SOCCERTACTIC ();
 			astrSheetName[i].clear ();
+			apBrain[i].reset ();
 		}
 		nWinner = -1;
 		nWinScore = SOCCER_WIN_SCORE;
@@ -1924,6 +1930,28 @@ static BOOL PushReactReady(int nTeam, int nIndex, PCHARINFO pBall, BOOL bDue)
 	return ((int)(g_dwTime - dwAt) >= 0) ? TRUE : FALSE;
 }
 
+/* チームの頭脳スクリプト（作戦の brainScript）に、3 人分の命令を決めさせる。TRUE=命令が決まった（aMove に入っている）。
+   FALSE=頭脳が使えない（スクリプトの読み込み失敗・エラー・上限超え。呼び側がルール表へ退避する）。
+   スクリプトが前回と違えば（データ API で作戦が更新された）、この判断から新しいスクリプトで動く（Lua の状態は作り直す） */
+static BOOL BrainJudge(int nTeam, const SOCCERTACTIC &T, const SOCCERBRAINOBS &Obs, SOCCERMOVE *aMove)
+{
+	std::shared_ptr<SoccerBrain> &pBrain = g_Match.apBrain[nTeam];
+	std::string strErr;
+	BOOL bOk;
+
+	if (!pBrain || (pBrain->Script () != T.strBrain)) {
+		pBrain = SoccerBrain::Create ((unsigned long)(g_Match.dwMatchStart * 2654435761u) ^ (unsigned long)((nTeam + 1) * 0x9E3779B9u));
+		pBrain->Load (T.strBrain, strErr);						/* 読み込みの失敗は、下の Decide が同じ理由で FALSE を返す */
+	}
+	bOk = pBrain->Decide (Obs, aMove, strErr) ? TRUE : FALSE;
+	if (!bOk && g_pSim && (g_pSim->nBrainNote < SOCCERSIM_BRAINNOTE_MAX) && (g_pSim->astrBrainErr[nTeam] != strErr)) {
+		g_pSim->astrBrainErr[nTeam] = strErr;
+		g_pSim->nBrainNote ++;
+		SimNote ("brain-error", nTeam, -1, strErr.c_str ());	/* 試せるページの記録に、頭脳が失敗した理由を残す（ルール表へ退避した） */
+	}
+	return bOk;
+}
+
 /* チーム 1 つの判断と実行（今回の 1 行動を各選手へ） */
 static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 {
@@ -2007,10 +2035,55 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 		Ctx.nStalemate = (nTeam == nYield) ? 1 : 2;
 	}
 	Ctx.pField = &Field;
-	int nRule = SoccerTacticDecide (*pT, Ctx, aMove);
+	int nRule = -1;
+	BOOL bBrain = FALSE;
+
+	/* チームの頭脳スクリプトがあれば、ルール表の代わりにそれが 3 人分の命令を決める（失敗したらこの判断だけルール表で動く）。
+	   命令は下の実行の処理（stepMs・押しの 300ms の制限・押す反応の遅れなど）に、ルール表の行動と同じに渡る */
+	if (!pT->strBrain.empty ()) {
+		SOCCERBRAINOBS Obs;
+
+		ZeroMemory (&Obs, sizeof (Obs));
+		Obs.pCtx = &Ctx;
+		Obs.nNowMs = (int)(dwElapsed > 3600000 ? 3600000 : dwElapsed);
+		Obs.nX1 = Court ().nX1;		Obs.nY1 = Court ().nY1;		Obs.nX2 = Court ().nX2;		Obs.nY2 = Court ().nY2;
+		Obs.nGoalY1 = Court ().nGoalY1;		Obs.nGoalY2 = Court ().nGoalY2;
+		Obs.nKickX = Court ().nBallX;		Obs.nKickY = Court ().nBallY;
+		Obs.nBallDir = (int)pBall->byDirection;
+		{
+			DWORD dwSince = (DWORD)(g_dwTime - pBall->dwLastDotMove);
+
+			Obs.nBallLockMs = (dwSince >= 300) ? 0 : (int)(300 - dwSince);
+		}
+		Obs.nPusherAgoMs = (Ctx.nPusher < 0) ? -1 : (int)((dwNow >= g_Match.dwPusherTime) ? ((dwNow - g_Match.dwPusherTime) > 60000 ? 60000 : (dwNow - g_Match.dwPusherTime)) : 0);
+		Obs.nScoreMe = g_Match.anScore[nTeam];
+		Obs.nScoreFoe = g_Match.anScore[1 - nTeam];
+		Obs.nStepMs = (int)SoccerConfigTune (SOCCERTUNE_STEP_MS);
+		for (i = 0; i < nCount; i ++) {
+			Obs.abReady[i] = (StepDue (apPlayer[i]) != FALSE);
+		}
+		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
+			PCHARINFO pEnemy = GetPlayer (1 - nTeam, i);
+			int nEnemy = 0, k;
+
+			if (pEnemy == NULL) {
+				continue;
+			}
+			for (k = 0; k < i; k ++) {
+				if (GetPlayer (1 - nTeam, k) != NULL) {
+					nEnemy ++;											/* Ctx.anEnemyX/Y と同じ詰めた並び */
+				}
+			}
+			Obs.anFoeDir[nEnemy] = (int)pEnemy->byDirection;
+		}
+		bBrain = BrainJudge (nTeam, *pT, Obs, aMove);
+	}
+	if (!bBrain) {
+		nRule = SoccerTacticDecide (*pT, Ctx, aMove);
+	}
 
 	/* 試せるページの行動ログ：採用したルールと各選手の行動が変わった時だけ記録する（kind=rule / act。team・idx つき） */
-	if (g_pSim && (nTeam >= 0) && (nTeam < 2) && (g_pSim->nActNote < SOCCERSIM_ACTNOTE_MAX)) {
+	if (g_pSim && !bBrain && (nTeam >= 0) && (nTeam < 2) && (g_pSim->nActNote < SOCCERSIM_ACTNOTE_MAX)) {
 		if (nRule != g_pSim->anLastRule[nTeam]) {
 			g_pSim->anLastRule[nTeam] = nRule;
 			SimNote ("rule", nTeam, -1, ((nRule >= 0) && (nRule < (int)pT->aRule.size ())) ? pT->aRule[nRule].strName.c_str () : "");
@@ -3576,6 +3649,15 @@ int SoccerMatchGetBoardBusy(void)
 	return g_Match.Board.bActive ? 1 : 0;
 }
 
+BOOL SoccerMatchGetBrainStat(int nTeam, struct _SOCCERBRAINSTAT *pStat)
+{
+	if ((nTeam < 0) || (nTeam > 1) || !g_Match.apBrain[nTeam] || (pStat == NULL)) {
+		return FALSE;
+	}
+	*pStat = g_Match.apBrain[nTeam]->Stat ();
+	return TRUE;
+}
+
 int SoccerMatchGetNoticeFlags(void)
 {
 	return (g_Match.bNotice1 ? 1 : 0) | (g_Match.bNotice2 ? 2 : 0);
@@ -4223,7 +4305,46 @@ BOOL SoccerSimRun(const SoccerSimSide &SideL, const SoccerSimSide &SideR, DWORD 
 				}
 			}
 		}
-		o += "]}}";
+		o += "]}";
+		/* チームの頭脳スクリプトを使ったチームだけ、その記録（命令数・エラー・不正な命令・log）。使っていなければこの項目は出さない（従来の記録と同じ形） */
+		if (g_Match.apBrain[0] || g_Match.apBrain[1]) {
+			o += ",\"brain\":[";
+			for (t = 0; t < 2; t ++) {
+				if (t) {
+					o += ",";
+				}
+				if (!g_Match.apBrain[t]) {
+					o += "null";
+					continue;
+				}
+				const SOCCERBRAINSTAT &B = g_Match.apBrain[t]->Stat ();
+
+				o += "{\"calls\":";
+				SimInt (o, B.nCalls);
+				o += ",\"errors\":";
+				SimInt (o, B.nErrors);
+				o += ",\"badCmds\":";
+				SimInt (o, B.nBadCmds);
+				o += ",\"insnMax\":";
+				SimInt (o, B.nInsnMax);
+				o += ",\"insnAvg\":";
+				SimInt (o, (B.nCalls > 0) ? (long)(B.dInsnTotal / B.nCalls) : 0);
+				o += ",\"memMax\":";
+				SimInt (o, B.nMemMax);
+				o += ",\"disabled\":";
+				o += B.bDisabled ? "true" : "false";
+				o += ",\"lastError\":" + SimQ (B.strLastError) + ",\"log\":[";
+				for (k = 0; k < (int)B.aLog.size (); k ++) {
+					if (k) {
+						o += ",";
+					}
+					o += SimQ (B.aLog[k]);
+				}
+				o += "]}";
+			}
+			o += "]";
+		}
+		o += "}";
 	}
 	return TRUE;
 }

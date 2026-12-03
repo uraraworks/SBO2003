@@ -43,6 +43,7 @@
 #include "SboSvrSoccerTactic.h"
 #include "SboSvrSoccerConfig.h"
 #include "SboSvrSoccerScript.h"
+#include "SboSvrSoccerBrain.h"
 /* 傭兵の道さがしを中から確かめるため、protected も見えるようにして読み込む */
 #define protected public
 #include "CharProcMERCENARY.h"
@@ -4478,6 +4479,7 @@ static void TestSoccerFlow(void);
 
 /* ===== 試せるページ（SoccerSimRun：偽のコートで素早く進めて記録を返す） ===== */
 extern void genrand_get_state(unsigned long *pMt, int *pnMti);
+extern void genrand_set_state(const unsigned long *pMt, int nMti);
 
 /* JSON 文字列の中に入れる文字列にする（改行・引用符・バックスラッシュ） */
 static std::string TestSimEsc(const char *psz)
@@ -4675,6 +4677,568 @@ static void TestSoccerSim(void)
 	TestSoccerRealEnd(R);
 }
 
+
+/* ===== 試作ブレイン（チームの頭脳スクリプト。Lua。docs/soccer-brain.md） ===== */
+
+/* 部品の単体：作り物のコート（20×10・(5,5) だけ歩けない）で、観測を渡して命令を受け取る */
+struct TestBrainField : public SoccerField {
+	virtual bool IsFloor(int x, int y) const { return x >= 0 && x < 20 && y >= 0 && y < 10; }
+	virtual bool CanWalk(int x, int y) const { return IsFloor(x, y) && !(x == 5 && y == 5); }
+	virtual bool CanBall(int x, int y) const { return IsFloor(x, y); }
+};
+
+struct TestBrainRun {
+	SOCCERCTX C;
+	SOCCERBRAINOBS O;
+	TestBrainField F;
+	SOCCERMOVE aMove[3];
+	std::string strErr;
+	TestBrainRun() {
+		memset(&C, 0, sizeof(C));
+		memset(&O, 0, sizeof(O));
+		C.nAttackDir = 1;
+		C.nBallX = 5; C.nBallY = 6;
+		C.nPusher = -1;
+		C.nRemainSec = 90;
+		C.nDiff = 2;
+		C.nCount = 3;
+		for (int i = 0; i < 3; i ++) { C.anX[i] = 2 + i; C.anY[i] = 4; C.anDir[i] = 3; C.anPushAgoMs[i] = -1; }
+		C.nEnemyCount = 3;
+		for (int i = 0; i < 3; i ++) { C.anEnemyX[i] = 15 + i; C.anEnemyY[i] = 3 + i; }
+		C.pField = &F;
+		O.pCtx = &C;
+		O.nX1 = 0; O.nY1 = 0; O.nX2 = 19; O.nY2 = 9; O.nGoalY1 = 4; O.nGoalY2 = 6; O.nKickX = 10; O.nKickY = 5;
+		O.nScoreMe = 2; O.nScoreFoe = 0; O.nStepMs = 280; O.nPusherAgoMs = -1;
+		for (int i = 0; i < 3; i ++) { O.abReady[i] = true; O.anFoeDir[i] = 2; }
+		for (int i = 0; i < 3; i ++) { aMove[i].nKind = -9; aMove[i].nDir = -9; aMove[i].nAct = -9; }
+	}
+	bool Do(SoccerBrain &B) { return B.Decide(O, aMove, strErr); }
+	/* 3 人の命令を "S3 T0 P" のような文字列にする（W=待つ・S=歩く・T=向き・P=押す。数は向き） */
+	std::string Str() const {
+		std::string str;
+		for (int i = 0; i < 3; i ++) {
+			if (i) str += " ";
+			switch (aMove[i].nKind) {
+			case SMOVE_WAIT: str += "W"; break;
+			case SMOVE_STEP: str += "S" + std::to_string(aMove[i].nDir); break;
+			case SMOVE_TURN: str += "T" + std::to_string(aMove[i].nDir); break;
+			case SMOVE_PUSH: str += "P"; break;
+			default: str += "?"; break;
+			}
+		}
+		return str;
+	}
+};
+
+/* スクリプトを読み込んで 1 回判断する。結果を "ok|load-fail|decide-fail 命令" の形で返す */
+static std::string TestBrainOnce(const char *pszScript, std::shared_ptr<SoccerBrain> *ppKeep = NULL, std::string *pstrErr = NULL)
+{
+	std::shared_ptr<SoccerBrain> pB = SoccerBrain::Create(1);
+	std::string strErr;
+	TestBrainRun R;
+	std::string strRet;
+	if (!pB->Load(pszScript, strErr)) {
+		strRet = "load-fail";
+	} else {
+		strRet = R.Do(*pB) ? "ok" : "decide-fail";
+		strErr = R.strErr;
+	}
+	strRet += " " + R.Str();
+	if (pstrErr) *pstrErr = strErr;
+	if (ppKeep) *ppKeep = pB;
+	return strRet;
+}
+
+static bool TestBrainHas(const std::string &str, const char *psz) { return str.find(psz) != std::string::npos; }
+
+static void TestBrainUnit(void)
+{
+	std::string strErr;
+	/* ① 命令の種類と、書き方が不正な命令の扱い（不正は待ちにして落ちない） */
+	std::string rOk = TestBrainOnce("function decide(obs) return { step(DIR.RIGHT), face(DIR.UP), PUSH } end");
+	std::string rWait = TestBrainOnce("function decide(obs) return { WAIT, WAIT, WAIT } end");
+	std::string rBad = TestBrainOnce("function decide(obs) return { {kind='step', dir=9}, {kind='fly'}, 5 } end");
+	std::string rBad2 = TestBrainOnce("function decide(obs) return { {kind='step'}, {dir=2}, {kind='face', dir=-1} } end");
+	std::string rShort = TestBrainOnce("function decide(obs) return { 'push' } end");
+	std::string rNil = TestBrainOnce("function decide(obs) end");
+	std::string rNum = TestBrainOnce("function decide(obs) return 42 end");
+	std::string rFloat = TestBrainOnce("function decide(obs) return { step(3.0), step(2.5), face(1) } end");
+	std::string rExtra = TestBrainOnce("function decide(obs) local t = {} for i = 1, 100 do t[i] = PUSH end return t end");
+	printf("brain cmds ok=[%s] wait=[%s] bad=[%s] bad2=[%s] short=[%s] nil=[%s] num=[%s] float=[%s] extra=[%s]\n",
+		rOk.c_str(), rWait.c_str(), rBad.c_str(), rBad2.c_str(), rShort.c_str(), rNil.c_str(), rNum.c_str(), rFloat.c_str(), rExtra.c_str());
+	if (rOk != "ok S3 T0 P" || rWait != "ok W W W" || rBad != "ok W W W" || rBad2 != "ok W W W" || rShort != "ok P W W" || rNil != "ok W W W" || rNum != "ok W W W" ||
+		rFloat != "ok S3 W T1" || rExtra != "ok P P P") abort();
+	{
+		/* 不正な命令の数は記録に残る（nBadCmds）。nAct は -1（ルール表の行動ではない） */
+		std::shared_ptr<SoccerBrain> pB;
+		TestBrainOnce("function decide(obs) return { {kind='step', dir=9}, {kind='fly'}, 5 } end", &pB);
+		TestBrainRun R;
+		bool bNoAct = true;
+		pB->Decide(R.O, R.aMove, strErr);
+		for (int i = 0; i < 3; i ++) if (R.aMove[i].nAct != -1) bNoAct = false;
+		printf("brain badcount bad=%d calls=%d errors=%d no-act=%d\n", pB->Stat().nBadCmds, pB->Stat().nCalls, pB->Stat().nErrors, bNoAct);
+		if (pB->Stat().nBadCmds != 6 || pB->Stat().nCalls != 2 || pB->Stat().nErrors != 0 || !bNoAct) abort();
+	}
+
+	/* ② 観測の中身（スクリプトが条件を全部確かめて、合っている時だけ歩く） */
+	std::string rObs = TestBrainOnce(
+		"function decide(o)\n"
+		"  local ok = o.ball.x == 5 and o.ball.y == 6 and #o.me == 3 and #o.foe == 3 and o.me[2].x == 3 and o.me[2].y == 4 and o.me[2].dir == 3 and o.me[1].ready == true\n"
+		"    and o.foe[3].x == 17 and o.foe[3].y == 5 and o.foe[3].dir == 2 and o.court.ownGoalX == 0 and o.court.foeGoalX == 19 and o.court.kickX == 10 and o.court.goalY1 == 4\n"
+		"    and o.attackDir == 1 and o.score.me == 2 and o.score.foe == 0 and o.score.diff == 2 and o.remainSec == 90 and o.pusher == -1 and o.pusherAgoMs == -1\n"
+		"    and o.stalemate == 0 and o.stepMs == 280 and o.me[3].pushAgoMs == -1 and o.ball.lockMs == 0 and o.now == 0\n"
+		"    and can_walk(1, 1) and not can_walk(5, 5) and not can_walk(-1, 0) and not can_walk(1.5, 1) and not can_walk('a') and can_ball(5, 5) and is_floor(19, 9) and not is_floor(20, 9)\n"
+		"  if ok then return { step(0), step(0), step(0) } end\n"
+		"  return { WAIT, WAIT, WAIT }\n"
+		"end");
+	printf("brain obs [%s]\n", rObs.c_str());
+	if (rObs != "ok S0 S0 S0") abort();
+
+	/* ③ 使える関数の制限（外した関数が全部無い・文字列の拡張が無い。math.random・pcall・load・io・os・require・print・collectgarbage・debug・package・coroutine） */
+	std::string rBox = TestBrainOnce(
+		"function decide(o)\n"
+		"  if os == nil and io == nil and load == nil and require == nil and print == nil and loadstring == nil and dofile == nil and loadfile == nil and collectgarbage == nil and debug == nil and package == nil\n"
+		"     and coroutine == nil and pcall == nil and xpcall == nil and math.random == nil and math.randomseed == nil and string.find == nil and string.gsub == nil and string.rep == nil and string.dump == nil\n"
+		"     and string.format ~= nil and table.sort ~= nil and math.floor ~= nil and type(random) == 'function' and getmetatable('').__index == string and utf8 == nil then\n"
+		"    return { PUSH, PUSH, PUSH }\n"
+		"  end\n"
+		"  return { WAIT, WAIT, WAIT }\n"
+		"end");
+	std::string rCall = TestBrainOnce("function decide(o) os.exit() end", NULL, &strErr);
+	bool bCallNil = TestBrainHas(strErr, "nil");
+	std::string rLoad = TestBrainOnce("function decide(o) local f = load('return 1') return { WAIT, WAIT, WAIT } end", NULL, &strErr);
+	printf("brain sandbox box=[%s] os-call=[%s nil=%d] load=[%s]\n", rBox.c_str(), rCall.c_str(), bCallNil, rLoad.c_str());
+	if (rBox != "ok P P P" || rCall != "decide-fail W W W" || !bCallNil || rLoad != "decide-fail W W W") abort();
+
+	/* ④ 無限ループ・深い再帰・メモリの食いすぎ・エラーでも止まらない（判断が失敗として返り、全員待ち）。最上位の無限ループは読み込みで断る */
+	clock_t tLoop = clock();
+	std::string rLoop = TestBrainOnce("function decide(o) while true do end end", NULL, &strErr);
+	bool bLoopMsg = TestBrainHas(strErr, "命令数");
+	std::string rTail = TestBrainOnce("function decide(o) local function f() return f() end return f() end", NULL, &strErr);
+	bool bTailMsg = TestBrainHas(strErr, "命令数");
+	std::string rRec = TestBrainOnce("function decide(o) local function f(n) return 1 + f(n + 1) end return { step(f(0)) } end", NULL, &strErr);
+	bool bRecMsg = TestBrainHas(strErr, "stack overflow") || TestBrainHas(strErr, "メモリ") || TestBrainHas(strErr, "命令数");
+	std::string rMem = TestBrainOnce("function decide(o) local s = 'xxxxxxxxxxxxxxxx' for i = 1, 30 do s = s .. s end return { WAIT, WAIT, WAIT } end", NULL, &strErr);
+	bool bMemMsg = TestBrainHas(strErr, "メモリ");
+	std::string rMem2 = TestBrainOnce("function decide(o) local t = {} for i = 1, 1000000 do t[i] = {i, i, i} end return { WAIT, WAIT, WAIT } end", NULL, &strErr);
+	std::string rErr = TestBrainOnce("function decide(o) error('boom') end", NULL, &strErr);
+	bool bErrMsg = TestBrainHas(strErr, "boom") && TestBrainHas(strErr, "brain:1:");
+	std::string rErrObj = TestBrainOnce("function decide(o) error({}) end", NULL, &strErr);
+	std::string rTopLoop = TestBrainOnce("while true do end function decide(o) end", NULL, &strErr);
+	bool bTopMsg = TestBrainHas(strErr, "命令数");
+	std::string rUndef = TestBrainOnce("function decide(o) return { step(o.nothing.x) } end", NULL, &strErr);
+	if (getenv("SOCCER_BRAIN_TIME")) fprintf(stderr, "brain abuse time %d ms\n", (int)((clock() - tLoop) * 1000 / CLOCKS_PER_SEC));
+	printf("brain abuse loop=[%s msg=%d] tail=[%s msg=%d] recursion=[%s msg=%d] memory=[%s msg=%d] memory2=[%s] error=[%s msg=%d] errobj=[%s] toploop=[%s msg=%d] undef=[%s]\n",
+		rLoop.c_str(), bLoopMsg, rTail.c_str(), bTailMsg, rRec.c_str(), bRecMsg, rMem.c_str(), bMemMsg, rMem2.c_str(), rErr.c_str(), bErrMsg, rErrObj.c_str(), rTopLoop.c_str(), bTopMsg, rUndef.c_str());
+	if (rLoop != "decide-fail W W W" || !bLoopMsg || rTail != "decide-fail W W W" || !bTailMsg || rRec != "decide-fail W W W" || !bRecMsg || rMem != "decide-fail W W W" || !bMemMsg ||
+		rMem2 != "decide-fail W W W" || rErr != "decide-fail W W W" || !bErrMsg || rErrObj != "decide-fail W W W" || rTopLoop != "load-fail ? ? ?" || !bTopMsg || rUndef != "decide-fail W W W") abort();
+
+	/* ⑤ 続けて失敗したら使わなくする。スクリプトを読み直す（更新）と、また動く */
+	{
+		std::shared_ptr<SoccerBrain> pB = SoccerBrain::Create(1);
+		TestBrainRun R;
+		int nFail = 0;
+		pB->Load("function decide(o) error('x') end", strErr);
+		for (int i = 0; i < 30; i ++) if (!R.Do(*pB)) nFail ++;
+		bool bDis = pB->Stat().bDisabled;
+		int nErr = pB->Stat().nErrors;
+		bool bReload = pB->Load("function decide(o) return { PUSH, PUSH, PUSH } end", strErr);
+		bool bAgain = R.Do(*pB);
+		printf("brain disable fails=%d disabled=%d errors=%d reload=%d works-again=%d loads=%d cmds=[%s] disabled-after=%d\n", nFail, bDis, nErr, bReload, bAgain, pB->Stat().nLoads, R.Str().c_str(), pB->Stat().bDisabled);
+		if (nFail != 30 || !bDis || nErr != 30 || !bReload || !bAgain || R.Str() != "P P P" || pB->Stat().bDisabled) abort();
+	}
+
+	/* ⑥ 記憶（最上位の変数は判断をまたいで残る）・random（種が同じなら同じ並び・違えば違う・ゲーム本体の乱数は使わない）・log */
+	{
+		std::shared_ptr<SoccerBrain> pB = SoccerBrain::Create(5), pB2 = SoccerBrain::Create(5), pB3 = SoccerBrain::Create(6);
+		TestBrainRun R;
+		std::string strMem, strA, strB, strC;
+		pB->Load("local n = 0\nfunction decide(o) n = n + 1 log('n=' .. n) return { step(n % 4), WAIT, WAIT } end", strErr);
+		for (int i = 0; i < 4; i ++) { R.Do(*pB); strMem += std::to_string(R.aMove[0].nDir); }
+		const char *pszRand = "function decide(o) return { step(random(4) - 1), step(random(4) - 1), step(random(4) - 1) } end";
+		pB->Load(pszRand, strErr);
+		pB2->Load(pszRand, strErr);
+		pB3->Load(pszRand, strErr);
+		unsigned long aMt0[624]; int nMti0;
+		genrand_get_state(aMt0, &nMti0);
+		for (int i = 0; i < 20; i ++) {
+			R.Do(*pB); strA += R.Str() + ";";
+			R.Do(*pB2); strB += R.Str() + ";";
+			R.Do(*pB3); strC += R.Str() + ";";
+		}
+		unsigned long aMt1[624]; int nMti1;
+		genrand_get_state(aMt1, &nMti1);
+		bool bGameRandUntouched = (nMti0 == nMti1) && memcmp(aMt0, aMt1, sizeof(aMt0)) == 0;
+		std::shared_ptr<SoccerBrain> pL = SoccerBrain::Create(1);
+		pL->Load("function decide(o) log('a') log(7) return { WAIT, WAIT, WAIT } end", strErr);
+		R.Do(*pL);
+		std::string strLog = (pL->Stat().aLog.size() == 2) ? pL->Stat().aLog[0] + "," + pL->Stat().aLog[1] : "?";
+		printf("brain state-and-random memory=%s same-seed-same=%d other-seed-differs=%d game-random-untouched=%d log=%s\n", strMem.c_str(), strA == strB, strA != strC, bGameRandUntouched, strLog.c_str());
+		if (strMem != "1230" || strA != strB || strA == strC || !bGameRandUntouched || strLog != "a,7") abort();
+	}
+
+	/* ⑦ 保存時の検査（SoccerBrainCheck）：通る・構文エラー（行番号つき）・decide が無い・長すぎ・コンパイル済みの塊・最上位の暴走 */
+	{
+		std::string e1, e2, e3, e4, e5;
+		bool bGood = SoccerBrainCheck("function decide(o) return {} end", strErr);
+		bool bSyn = !SoccerBrainCheck("-- 1行目\nfunction decide(o)\n  retrun {\nend", e1);
+		bool bNoDecide = !SoccerBrainCheck("x = 1", e2);
+		bool bLong = !SoccerBrainCheck(std::string(SOCCERBRAIN_SCRIPT_MAX + 1, ' '), e3);
+		bool bJustFit = SoccerBrainCheck("function decide(o) end\n" + std::string(SOCCERBRAIN_SCRIPT_MAX - 30, ' '), e4);
+		bool bBin = !SoccerBrainCheck(std::string("\x1bLua\x54\x00", 6), e5);
+		printf("brain check good=%d syntax=%d[%s] no-decide=%d long=%d just-fit=%d bytecode=%d\n", bGood, bSyn, e1.c_str(), bNoDecide, bLong, bJustFit, bBin);
+		if (!bGood || !bSyn || !TestBrainHas(e1, "brain:4:") || !bNoDecide || !bLong || !bJustFit || !bBin) abort();
+	}
+}
+
+/* 1 試合の結果（試せるページの記録から） */
+struct TestBrainResult {
+	bool bOk;
+	int anScore[2], anPush[2], nStalemate, nRestarts, nForced, nErrors, nBadCmds, nInsnMax, nInsnAvg, nCalls;
+	int nPlayMs;
+	int anIdleMax[2];			/* 3 人とも動かなかった最長（プレイ中。ミリ秒） */
+	bool bFinished;
+	TestBrainResult() : bOk(false), nStalemate(0), nRestarts(0), nForced(0), nErrors(0), nBadCmds(0), nInsnMax(0), nInsnAvg(0), nCalls(0), nPlayMs(0), bFinished(false) {
+		anScore[0] = anScore[1] = anPush[0] = anPush[1] = anIdleMax[0] = anIdleMax[1] = 0;
+	}
+};
+
+static TestBrainResult TestBrainParse(const std::string &str, int nBrainTeam)
+{
+	TestBrainResult R;
+	DungeonGen::JVal v;
+	if (!DungeonGen::ParseJson(str.c_str(), v)) return R;
+	const DungeonGen::JVal *pRes = v.Get("result"), *pSt = v.Get("stats"), *pFr = v.Get("frames");
+	if (!pRes || !pSt || !pFr) return R;
+	const DungeonGen::JVal *pSc = pRes->Get("score"), *pPu = pSt->Get("push");
+	if (!pSc || !pPu || pSc->a.size() != 2 || pPu->a.size() != 2) return R;
+	for (int t = 0; t < 2; t ++) { R.anScore[t] = (int)pSc->a[t].n; R.anPush[t] = (int)pPu->a[t].n; }
+	R.nStalemate = pSt->Int("stalemate", 0);
+	R.nRestarts = pSt->Int("restarts", 0);
+	R.nForced = pRes->Int("forced", 0);
+	R.bFinished = pRes->Int("finished", 0) != 0;
+	R.nPlayMs = pRes->Int("durationMs", 0);
+	int nFrameMs = v.Int("frameMs", 250);
+	/* 全員静止の最長：プレイ中（state 3）の連続するコマで、チームの 3 人の位置が前のコマと同じ間 */
+	int anRun[2] = {0, 0};
+	for (size_t k = 1; k < pFr->a.size(); k ++) {
+		const std::vector<DungeonGen::JVal> &f = pFr->a[k].a, &g = pFr->a[k - 1].a;
+		if (f.size() < 25 || g.size() < 25) continue;
+		bool bPlay = (int)f[0].n == SOCCERSTATE_PLAY && (int)g[0].n == SOCCERSTATE_PLAY;
+		for (int t = 0; t < 2; t ++) {
+			bool bSame = true;
+			for (int i = 0; i < 6; i ++) if (f[7 + t * 9 + i].n != g[7 + t * 9 + i].n) bSame = false;
+			if (bPlay && bSame) anRun[t] ++; else anRun[t] = 0;
+			if (anRun[t] * nFrameMs > R.anIdleMax[t]) R.anIdleMax[t] = anRun[t] * nFrameMs;
+		}
+	}
+	const DungeonGen::JVal *pBr = v.Get("brain");
+	if (pBr && nBrainTeam >= 0 && pBr->a.size() == 2 && pBr->a[nBrainTeam].t == DungeonGen::JVal::OBJ) {
+		const DungeonGen::JVal &b = pBr->a[nBrainTeam];
+		R.nErrors = b.Int("errors", 0); R.nBadCmds = b.Int("badCmds", 0); R.nInsnMax = b.Int("insnMax", 0); R.nInsnAvg = b.Int("insnAvg", 0); R.nCalls = b.Int("calls", 0);
+	}
+	R.bOk = true;
+	return R;
+}
+
+/* 頭脳の側（基本の作戦 id1 の役割・持ち場・ルールを写して、頭脳スクリプトを足したもの。整列の持ち場と、失敗した時の退避はルール表を使う） */
+static SoccerSimSide TestBrainSide(const std::string &strScript, const char *pszName)
+{
+	std::vector<SOCCERTACTIC> aDef;
+	SoccerTacticDefaults(aDef);
+	SoccerSimSide S;
+	S.nKind = 1;
+	S.Tactic = aDef[0];
+	S.Tactic.nID = 0;
+	S.Tactic.strName = pszName;
+	S.Tactic.strBrain = strScript;
+	S.strLabel = pszName;
+	return S;
+}
+static SoccerSimSide TestBrainBase(int nID)
+{
+	SoccerSimSide S;
+	S.nKind = 0;
+	S.nTacticID = nID;
+	S.strLabel = std::to_string(nID);
+	return S;
+}
+
+static TestBrainResult TestBrainMatch(const SoccerSimSide &L, const SoccerSimSide &R, unsigned nSeed, int nBrainTeam, std::string *pstrRaw = NULL)
+{
+	std::string strOut, strErr;
+	clock_t tClk = clock();
+	BOOL bRun = SoccerSimRun(L, R, nSeed, strOut, strErr, 180);
+	if (getenv("SOCCER_BRAIN_TIME")) fprintf(stderr, "brain match seed %u time %d ms\n", nSeed, (int)((clock() - tClk) * 1000 / CLOCKS_PER_SEC));
+	if (!bRun) { printf("brain match failed: %s\n", strErr.c_str()); abort(); }
+	if (pstrRaw) *pstrRaw = strOut;
+	return TestBrainParse(strOut, nBrainTeam);
+}
+
+
+/* 頭脳つきの作戦（基本の作戦 id1 の役割・持ち場・ルール＝退避用に、頭脳スクリプトを足したもの）の JSON */
+static std::string TestBrainTacticJson(int nID, const std::string &strScript)
+{
+	std::vector<SOCCERTACTIC> aDef;
+	SoccerTacticDefaults(aDef);
+	SOCCERTACTIC T = aDef[0];
+	T.nID = nID;
+	T.strName = "頭脳";
+	T.strBrain = strScript;
+	return SoccerTacticToJson(T);
+}
+
+/* サブゲーム情報（データ API と同じ入口）で、作戦 1 つを入れる。戻り値は API の返事の JSON */
+static std::string TestBrainPut(int nID, const std::string &strScript)
+{
+	std::vector<SOCCERTACTIC> aDef;
+	SoccerTacticDefaults(aDef);
+	std::string strJson = "{\"byType\":9,\"detail\":{\"tactics\":[" + SoccerTacticToJson(aDef[0]) + "," + SoccerTacticToJson(aDef[1]) + "," + TestBrainTacticJson(nID, strScript) + "," + TestBrainTacticJson(92, "function decide(o) log('Z') return { WAIT, WAIT, WAIT } end") + "]}}";	/* 基本の 2 種も残す（設定は表を丸ごと入れ替える）。作戦 92 は相手用の「全員待つ」頭脳 */
+	if (s_nTuneSub < 0) s_nTuneSub = g_aSubaGameInfo.GetSize();
+	return FlagGroupApi("subGame", s_nTuneSub, strJson.c_str());
+}
+
+/* 選手の動き：前回からのマス数の合計（チーム nTeam の 3 人） */
+static int TestBrainMoved(int nTeam, int *panX, int *panY)
+{
+	int nMoved = 0;
+	for (int i = 0; i < 3; i ++) {
+		PCHARINFO p = SoccerMatchGetPlayer(nTeam, i);
+		if (!p) continue;
+		if (panX[i] >= 0) nMoved += abs((int)p->dwX - panX[i]) + abs((int)p->dwY - panY[i]);
+		panX[i] = (int)p->dwX; panY[i] = (int)p->dwY;
+	}
+	return nMoved;
+}
+
+/* 本物のマップ 7 で、頭脳つきの作戦を動かす：データ API で保存・検証・すぐ反映、エラー・暴走・不正でも試合が続く */
+static void TestSoccerBrainLive(void)
+{
+	std::vector<SOCCERTACTIC> aDef;
+	SoccerTacticDefaults(aDef);
+	const std::string strWait = "function decide(o) log('A') return { WAIT, WAIT, WAIT } end";
+
+	/* ⑨ 保存時の検査：書き間違い（構文）・長すぎ・制御文字・decide なしは断る（表は変わらない）。通れば表にそのまま入る（再起動なし）。指示書には使えない */
+	{
+		std::string strBad = TestBrainPut(91, "function decide(o)\n  retrun {\nend");
+		bool bBadNg = strBad.find("\"ok\":true") == std::string::npos && TestBrainHas(strBad, "brainScript") && TestBrainHas(strBad, "brain:3:");
+		bool bNone = SoccerTacticGet(91) == NULL;
+		std::string strLong = TestBrainPut(91, std::string(SOCCERBRAIN_SCRIPT_MAX + 1, ' '));
+		bool bLongNg = strLong.find("\"ok\":true") == std::string::npos && TestBrainHas(strLong, "brainScript");
+		std::string strCtl = TestBrainPut(91, std::string("function decide(o) end\x01"));
+		bool bCtlNg = strCtl.find("\"ok\":true") == std::string::npos;
+		std::string strNo = TestBrainPut(91, "x = 1");
+		bool bNoNg = strNo.find("\"ok\":true") == std::string::npos && TestBrainHas(strNo, "decide");
+		std::string strGood = TestBrainPut(91, strWait);
+		bool bGood = strGood.find("\"ok\":true") != std::string::npos;
+		const SOCCERTACTIC *pT = SoccerTacticGet(91);
+		bool bLive = pT != NULL && pT->strBrain == strWait;
+		std::string strCfg = SoccerConfigToJson((PSUBGAME_SOCCERINFO)g_aSubaGameInfo[s_nTuneSub]->pInfo);
+		bool bSaved = TestBrainHas(strCfg, "brainScript");
+		/* 保存した JSON を読み直しても同じ（往復） */
+		SUBGAME_SOCCERINFO *pCopy = new SUBGAME_SOCCERINFO;
+		SoccerConfigSetDefault(pCopy);
+		DungeonGen::JVal Detail;
+		DungeonGen::ParseJson(strCfg.c_str(), Detail);
+		std::string strErr;
+		BOOL bApply = SoccerConfigApply(pCopy, Detail, strErr);
+		bool bRound = bApply && SoccerConfigToJson(pCopy) == strCfg;
+		delete pCopy;
+		std::string strSheet;
+		bool bSheetNg = !SoccerSheetCheck("頭脳", "", TestBrainTacticJson(0, strWait).c_str(), strSheet) && TestBrainHas(strSheet, "brainScript");
+		printf("brain config bad-ng=%d table-kept=%d long-ng=%d control-ng=%d no-decide-ng=%d good=%d live=%d saved=%d roundtrip=%d sheet-ng=%d\n", bBadNg, bNone, bLongNg, bCtlNg, bNoNg, bGood, bLive, bSaved, bRound, bSheetNg);
+		if (!bBadNg || !bNone || !bLongNg || !bCtlNg || !bNoNg || !bGood || !bLive || !bSaved || !bRound || !bSheetNg) abort();
+	}
+
+	/* ⑩ 試合：チーム 0 が頭脳つきの作戦 91（全員待つ）・チーム 1 が基本の作戦 2。更新は次の判断から（再起動なし） */
+	{
+		TestSoccerRealEnv R;
+		TestSoccerRealBegin(R, 34, 61);
+		TestSoccerAddHuman(R.E, 46, 70);
+		SoccerTeam T0 = SoccerTeamDefault(0), T1 = SoccerTeamDefault(1);
+		T0.nTacticID = 91;
+		T1.nTacticID = 92;
+		if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
+		for (int nTick = 0; nTick < 400 && SoccerMatchGetState() != SOCCERSTATE_PLAY; nTick ++) TestSoccerTick(500);
+		int anX[3] = {-1, -1, -1}, anY[3] = {-1, -1, -1};
+		int anX1[3] = {-1, -1, -1}, anY1[3] = {-1, -1, -1};
+		TestBrainMoved(0, anX, anY);
+		TestBrainMoved(1, anX1, anY1);
+		int nMoveWait = 0, nMoveOther = 0;
+		for (int k = 0; k < 40; k ++) {
+			TestSoccerTick(100);
+			nMoveWait += TestBrainMoved(0, anX, anY);
+			nMoveOther += TestBrainMoved(1, anX1, anY1);
+		}
+		SOCCERBRAINSTAT St;
+		BOOL bSt = SoccerMatchGetBrainStat(0, &St);
+		bool bBrain1 = SoccerMatchGetBrainStat(1, &St) && !St.aLog.empty() && St.aLog.back() == "Z";
+		bSt = SoccerMatchGetBrainStat(0, &St);
+		int nLoads0 = St.nLoads, nCalls0 = St.nCalls;
+		bool bLogA = !St.aLog.empty() && St.aLog.back() == "A";
+		/* 更新：チーム 0 が右へ歩き続けるスクリプトにする。API の直後（判断の前）はまだ前のまま、次の判断（1 回の見回り）で新しいスクリプトになる */
+		std::string strRight = "function decide(o) log('B') return { step(DIR.RIGHT), step(DIR.RIGHT), step(DIR.RIGHT) } end";
+		std::string strPut = TestBrainPut(91, strRight);
+		SOCCERBRAINSTAT StBefore;
+		SoccerMatchGetBrainStat(0, &StBefore);
+		bool bBeforeOld = (StBefore.nLoads == nLoads0) && !StBefore.aLog.empty() && StBefore.aLog.back() == "A";
+		TestSoccerTick(100);
+		SOCCERBRAINSTAT StAfter;
+		SoccerMatchGetBrainStat(0, &StAfter);
+		bool bAfterNew = (StAfter.nLoads == 1) && (StAfter.nCalls == 1) && !StAfter.aLog.empty() && StAfter.aLog.back() == "B";	/* 新しいスクリプトの新しい頭脳（記録は 0 から）。最初の判断が新しい中身 */
+		TestBrainMoved(0, anX, anY);
+		int nMoveRight = 0;
+		for (int k = 0; k < 10; k ++) { TestSoccerTick(100); nMoveRight += TestBrainMoved(0, anX, anY); }
+		printf("brain live wait-moves=%d other-moves=%d team1-brain=%d loads=%d calls>=30=%d log-A=%d put-ok=%d before-old=%d after-new=%d moved-after-update=%d state=%d\n",
+			nMoveWait, nMoveOther, bBrain1, nLoads0, nCalls0 >= 30, bLogA, strPut.find("\"ok\":true") != std::string::npos, bBeforeOld, bAfterNew, nMoveRight > 0, SoccerMatchGetState());
+		if (nMoveWait != 0 || nMoveOther != 0 || !bBrain1 || nLoads0 != 1 || nCalls0 < 30 || !bLogA || strPut.find("\"ok\":true") == std::string::npos || !bBeforeOld || !bAfterNew || nMoveRight <= 0) abort();
+
+		/* 失敗しても試合は止まらない：エラー・無限ループ・メモリの食いすぎ・不正な命令。頭脳が失敗した判断はルール表（作戦 91 に写した id1 の表）で動く。
+		   不正な命令だけ返すスクリプトは「失敗」ではなく待ち（エラーにはならない） */
+		struct { const char *pszLabel; const char *pszScript; bool bFallback; } aCase[] = {
+			{ "error", "function decide(o) error('boom') end", true },
+			{ "loop", "function decide(o) while true do end end", true },
+			{ "memory", "function decide(o) local s = 'xxxxxxxxxxxxxxxx' for i = 1, 30 do s = s .. s end end", true },
+			{ "invalid", "function decide(o) return { {kind='step', dir=99}, {kind='fly'}, 5 } end", false },
+		};
+		SoccerMatchAbort();
+		TestSoccerRealEnd(R);
+		for (size_t c = 0; c < sizeof(aCase) / sizeof(aCase[0]); c ++) {
+			/* ケースごとに新しい試合（長く続けると、ルール表へ退避したチームが点を取って流れが変わるので） */
+			TestSoccerRealEnv R2;
+			TestSoccerRealBegin(R2, 34, 61);
+			TestSoccerAddHuman(R2.E, 46, 70);
+			TestBrainPut(91, aCase[c].pszScript);
+			if (SoccerMatchStart(T0, T1) != SOCCER_START_OK) abort();
+			for (int nTick = 0; nTick < 400 && SoccerMatchGetState() != SOCCERSTATE_PLAY; nTick ++) TestSoccerTick(500);
+			clock_t tClk = clock();
+			int ax[3] = {-1, -1, -1}, ay[3] = {-1, -1, -1};
+			int nMoved = 0, nTicks = 0;
+			TestBrainMoved(0, ax, ay);
+			for (int k = 0; k < 30 && SoccerMatchGetState() == SOCCERSTATE_PLAY; k ++) {
+				TestSoccerTick(30);
+				nTicks ++;
+				nMoved += TestBrainMoved(0, ax, ay);
+			}
+			SOCCERBRAINSTAT S2;
+			SoccerMatchGetBrainStat(0, &S2);
+			if (getenv("SOCCER_BRAIN_TIME")) fprintf(stderr, "brain live %s time %d ms\n", aCase[c].pszLabel, (int)((clock() - tClk) * 1000 / CLOCKS_PER_SEC));
+			printf("brain live-fail %s ticks=%d state-play=%d fallback-moved=%d errors>0=%d disabled=%d bad>0=%d\n", aCase[c].pszLabel, nTicks, SoccerMatchGetState() == SOCCERSTATE_PLAY,
+				nMoved > 0, S2.nErrors > 0, S2.bDisabled, S2.nBadCmds > 0);
+			if (SoccerMatchGetState() != SOCCERSTATE_PLAY || nTicks < 25) abort();
+			if (aCase[c].bFallback && (S2.nErrors == 0 || !S2.bDisabled || nMoved <= 0)) abort();
+			if (!aCase[c].bFallback && (S2.nErrors != 0 || S2.nBadCmds == 0)) abort();
+			SoccerMatchAbort();
+			TestSoccerRealEnd(R2);
+		}
+	}
+	TestSoccerTuneClear(&aDef);
+}
+
+static void TestSoccerBrainBody(void)
+{
+	TestBrainUnit();
+
+	TestSoccerRealEnv R;
+	TestSoccerRealBegin(R, 34, 61);
+	std::string strLua = TestScriptReadFile(getenv("SOCCER_BRAIN_FILE") ? getenv("SOCCER_BRAIN_FILE") : "docs/soccer-brain-neighbor.lua");
+	if (strLua.empty()) abort();
+
+	/* ⑧ 試作ブレイン（隣押し型。docs/soccer-brain-neighbor.lua）を、旧既定作戦（id1 押し継ぎ型・id2 守り重視型）と対戦させる。
+	      3 分の試合を seed 3 つ・左右入れ替えで。ルール表の既定どうしの対戦（id1 対 id2）を基準にして、動く・固まらない・同程度に押せることを見る */
+	{
+		const unsigned aSeed[3] = {1, 2, 3};
+		struct { const char *pszLabel; int nBase; } aOpp[2] = { {"id1", 1}, {"id2", 2} };
+		SoccerSimSide Brain = TestBrainSide(strLua, "隣押しLua");
+		int nBadAll = 0;
+		for (int o = 0; o < 2; o ++) {
+			int nGoalFor = 0, nGoalAgainst = 0, nPushBrain = 0, nPushOpp = 0, nStale = 0, nRestart = 0, nIdle = 0, nIdleOpp = 0, nPlayMs = 0, nErr = 0, nBad = 0, nInsnMax = 0, nInsnAvg = 0, nFin = 0, nForced = 0;
+			for (int sd = 0; sd < 3; sd ++) {
+				for (int side = 0; side < 2; side ++) {
+					TestBrainResult T = TestBrainMatch(side == 0 ? Brain : TestBrainBase(aOpp[o].nBase), side == 0 ? TestBrainBase(aOpp[o].nBase) : Brain, aSeed[sd], side);
+					if (!T.bOk) abort();
+					nGoalFor += T.anScore[side]; nGoalAgainst += T.anScore[1 - side];
+					nPushBrain += T.anPush[side]; nPushOpp += T.anPush[1 - side];
+					nStale += T.nStalemate; nRestart += T.nRestarts; nPlayMs += T.nPlayMs;
+					nIdle = max(nIdle, T.anIdleMax[side]); nIdleOpp = max(nIdleOpp, T.anIdleMax[1 - side]);
+					nErr += T.nErrors; nBad += T.nBadCmds; nInsnMax = max(nInsnMax, T.nInsnMax); nInsnAvg = max(nInsnAvg, T.nInsnAvg);
+					nFin += T.bFinished ? 1 : 0; nForced += T.nForced ? 1 : 0;
+				}
+			}
+			printf("brain vs %s matches=6 goals=%d-%d pushes=%d-%d stalemates=%d restarts=%d idle-max-ms=%d/%d play-ms=%d errors=%d bad=%d insn-max=%d insn-avg-max=%d finished=%d forced=%d\n",
+				aOpp[o].pszLabel, nGoalFor, nGoalAgainst, nPushBrain, nPushOpp, nStale, nRestart, nIdle, nIdleOpp, nPlayMs, nErr, nBad, nInsnMax, nInsnAvg, nFin, nForced);
+			/* 合格の目安：エラー・不正な命令なし・命令数が上限の半分以下・押す数が相手の 6 割以上（ルール表の既定と同程度）・全員静止が 20 秒以内・強制終了なし */
+			if (nErr || nBad || nInsnMax > SOCCERBRAIN_INSN_MAX / 2 || nPushBrain * 10 < nPushOpp * 6 || nIdle > 20000 || nForced || nRestart > 6) nBadAll ++;
+		}
+		/* 基準：ルール表の既定どうし（id1 対 id2）。同じ seed・同じ長さ */
+		{
+			int nPush1 = 0, nPush2 = 0, nStale = 0, nRestart = 0, nIdle1 = 0, nIdle2 = 0, nG1 = 0, nG2 = 0;
+			for (int sd = 0; sd < 3; sd ++) {
+				for (int side = 0; side < 2; side ++) {
+					TestBrainResult T = TestBrainMatch(TestBrainBase(side == 0 ? 1 : 2), TestBrainBase(side == 0 ? 2 : 1), aSeed[sd], -1);
+					nPush1 += T.anPush[side]; nPush2 += T.anPush[1 - side];
+					nG1 += T.anScore[side]; nG2 += T.anScore[1 - side];
+					nStale += T.nStalemate; nRestart += T.nRestarts;
+					nIdle1 = max(nIdle1, T.anIdleMax[side]); nIdle2 = max(nIdle2, T.anIdleMax[1 - side]);
+				}
+			}
+			printf("brain reference id1-vs-id2 matches=6 goals=%d-%d pushes=%d-%d stalemates=%d restarts=%d idle-max-ms=%d/%d\n", nG1, nG2, nPush1, nPush2, nStale, nRestart, nIdle1, nIdle2);
+		}
+		if (nBadAll) { printf("brain match NOT GOOD\n"); abort(); }
+
+		/* 同じ seed なら同じ記録（頭脳があっても決定的） */
+		std::string strA, strB, strC;
+		TestBrainMatch(Brain, TestBrainBase(1), 11, 0, &strA);
+		TestBrainMatch(Brain, TestBrainBase(1), 11, 0, &strB);
+		TestBrainMatch(Brain, TestBrainBase(1), 12, 0, &strC);
+		printf("brain determinism same=%d other-seed-differs=%d size-ok=%d\n", strA == strB, strA != strC, strA.size() < 2000000);
+		if (strA != strB || strA == strC || strA.size() >= 2000000) abort();
+	}
+
+	/* ⑧b 試せるページ：頭脳がエラーを出し続けても試合は終わりまで進む（ルール表へ退避）。記録に brain-error の行と brain の項目が付く。
+	       頭脳を使わない試合の記録には brain の項目が付かない（従来と同じ形） */
+	{
+		SoccerSimSide Bad = TestBrainSide("function decide(o) error('boom') end", "こわれ");
+		std::string strRaw;
+		TestBrainResult T = TestBrainMatch(Bad, TestBrainBase(2), 5, 0, &strRaw);
+		std::string strPlain;
+		TestBrainMatch(TestBrainBase(1), TestBrainBase(2), 5, -1, &strPlain);
+		printf("brain sim error finished=%d errors>0=%d disabled=%d event=%d pushes>0=%d no-brain-key-for-plain=%d\n", T.bFinished, T.nErrors > 0, TestBrainHas(strRaw, "\"disabled\":true"), TestBrainHas(strRaw, "\"kind\":\"brain-error\""),
+			T.anPush[0] > 0, !TestBrainHas(strPlain, "\"brain\""));
+		if (!T.bFinished || T.nErrors == 0 || !TestBrainHas(strRaw, "\"disabled\":true") || !TestBrainHas(strRaw, "\"kind\":\"brain-error\"") || T.anPush[0] <= 0 || TestBrainHas(strPlain, "\"brain\"")) abort();
+	}
+
+	/* ⑧c 試せるページの入口（SoccerSimRunJson）：作戦表（tactic）に brainScript を入れて渡せる。書き間違いは行つきで断る。指示書のスクリプト（kind=script）は頭脳を使えない */
+	{
+		std::string strTactic = TestBrainTacticJson(0, "function decide(o) return { WAIT, WAIT, WAIT } end");
+		std::string strSide = "{\"kind\":\"tactic\",\"name\":\"あたま\",\"tactic\":" + strTactic + "}";
+		std::string strOk = SoccerSimRunJson(TestSimReq(strSide.c_str(), "{\"kind\":\"base\",\"id\":2}", 3).c_str());
+		bool bOk = TestBrainHas(strOk, "\"ok\":true") && TestBrainHas(strOk, "\"brain\":[{");
+		std::string strBadTactic = TestBrainTacticJson(0, "function decide(o) retrun end");
+		std::string strBadSide = "{\"kind\":\"tactic\",\"tactic\":" + strBadTactic + "}";
+		std::string strBad = SoccerSimRunJson(TestSimReq(strBadSide.c_str(), "{\"kind\":\"base\",\"id\":2}", 3).c_str());
+		bool bBad = TestBrainHas(strBad, "\"ok\":false") && TestBrainHas(strBad, "brainScript") && TestBrainHas(strBad, "\"side\":\"left\"");
+		printf("brain sim-json ok=%d bad-ng=%d\n", bOk, bBad);
+		if (!bOk || !bBad) abort();
+	}
+	TestSoccerRealEnd(R);
+	TestSoccerBrainLive();
+}
+
+/* 試作ブレイン。後ろのテストの出力（時計・乱数に左右される行）を変えないよう、偽の時計とゲーム本体の乱数は終わったら元に戻す */
+static void TestSoccerBrain(void)
+{
+	printf("== SOCCER BRAIN ==\n");
+	DWORD dwNowBack = s_dwFakeNow, dwTimeBack = g_dwTime;
+	unsigned long aMt[624];
+	int nMti;
+	genrand_get_state(aMt, &nMti);
+	TestSoccerBrainBody();
+	s_dwFakeNow = dwNowBack;
+	g_dwTime = dwTimeBack;
+	genrand_set_state(aMt, nMti);
+}
+
 static void TestSoccerReal(void)
 {
 	printf("== SOCCER REAL MAP ==\n");
@@ -4726,6 +5290,7 @@ static void TestSoccerReal(void)
 	TestSoccerNew();
 	TestSoccerBoard();
 	TestSoccerSim();
+	TestSoccerBrain();
 	TestSoccerRealWallBall(Def0, Def1);
 	s_dwFakeNow = dwNowBack;
 	g_dwTime = dwTimeBack;
