@@ -557,6 +557,11 @@ static void BuildState(PINBALLTABLE &Table, BYTE byKind, std::vector<BYTE> &aBuf
 		if (!bIdle) {
 			Sh.dwFlashEx = bFlash ? (g.nFlash >> PB_FLASH_BITS) : 0;
 			Sh.dwTargetsEx = g.nTargetMask >> 8;
+			/* ロールオーバー・スリングショット・スキルショットの今の状態（物理の版 9。部品が無い盤は 0 のまま） */
+			Sh.byFlash2 = (BYTE)(bFlash ? (g.nFlash2 & 0xFF) : 0);
+			Sh.byRollMask = (BYTE)(g.nRollMask & 0xFF);
+			Sh.byRollLevel = (BYTE)g.nRollLevel;
+			Sh.bySkill = (BYTE)((((g.nSkillLane >= 0) ? (g.nSkillLane + 1) : 0) & 7) | (g.bSkillOk ? 8 : 0) | (g.bSkillGot ? 16 : 0));
 		}
 		aBuf.resize (sizeof (Head) + sizeof (Sh));
 		memcpy (&aBuf[sizeof (Head)], &Sh, sizeof (Sh));
@@ -726,6 +731,8 @@ static void SendTable(int nTable, BYTE byKind, PCHARINFO pSkip = NULL)
 	}
 	Table.Game.nFlash = 0;
 	Table.Rep.Game.nFlash = 0;
+	Table.Game.nFlash2 = 0;
+	Table.Rep.Game.nFlash2 = 0;
 	Table.dwLastSend = g_dwTime;
 }
 
@@ -1051,6 +1058,13 @@ static void SendEventSe(int nTable, int nEv)
 	if (nEv & PB_EV_LAUNCH) {
 		SendSe (nTable, PINBALLSE_LAUNCH, NULL);
 	}
+	if (nEv & PB_EV_SLING) {
+		SendSe (nTable, PINBALLSE_SLING, NULL);		/* スリングショットに当たった（版 9。音はクライアントが既存の SE を使い回す） */
+	}
+	if (nEv & PB_EV_SKILL) {
+		/* スキルショット（版 9）：画面の「SKILL SHOT +n」の合図（BALL BONUS と同じ流儀。観戦者・対戦相手にも送る） */
+		SendSe (nTable, PINBALLSE_SKILL, NULL, (WORD)PB_SKILL_BONUS);
+	}
 	if (nEv & PB_EV_BALLBONUS) {
 		/* 球ごとのボーナス（版 8）：画面の「BALL BONUS n」の合図。観戦者・対戦相手にも送る（クライアントが絵の遅れ PINBALL_INTERP_MS に合わせて出す）。ボーナスの点は最大 PB_BALL_BONUS_MAX で WORD に収まる */
 		SendSe (nTable, PINBALLSE_BALLBONUS, NULL, (WORD)g.nLastBonus);
@@ -1083,7 +1097,7 @@ static BOOL HandleEvents(int nTable, int nEv)
 		return FALSE;
 	}
 	/* 得点・球・状態が変わった時はすぐ送る */
-	if (nEv & (PB_EV_BUMPER | PB_EV_TARGET | PB_EV_RAMP | PB_EV_BONUS | PB_EV_DRAIN | PB_EV_LAUNCH | PB_EV_NEXT | PB_EV_SAVE | PB_EV_STALL)) {
+	if (nEv & (PB_EV_BUMPER | PB_EV_TARGET | PB_EV_RAMP | PB_EV_BONUS | PB_EV_DRAIN | PB_EV_LAUNCH | PB_EV_NEXT | PB_EV_SAVE | PB_EV_STALL | PB_EV_ROLL | PB_EV_SKILL | PB_EV_SLING)) {
 		SendTable (nTable, PINBALLSTATE_FULL);
 	}
 	return TRUE;
@@ -1998,7 +2012,7 @@ static void ReplayProc(int nTable)
 
 		Table.dwLastTick = g_dwTime;
 		nEv = Table.Rep.Update (dwDt);
-		if ((nEv & (PB_EV_BUMPER | PB_EV_TARGET | PB_EV_RAMP | PB_EV_BONUS | PB_EV_DRAIN | PB_EV_LAUNCH | PB_EV_NEXT | PB_EV_SAVE | PB_EV_STALL | PB_EV_OVER)) ||
+		if ((nEv & (PB_EV_BUMPER | PB_EV_TARGET | PB_EV_RAMP | PB_EV_BONUS | PB_EV_DRAIN | PB_EV_LAUNCH | PB_EV_NEXT | PB_EV_SAVE | PB_EV_STALL | PB_EV_ROLL | PB_EV_SKILL | PB_EV_SLING | PB_EV_OVER)) ||
 			((DWORD)(g_dwTime - Table.dwLastSend) >= PINBALL_SEND_MS)) {
 			SendTable (nTable, PINBALLSTATE_FULL);
 		}

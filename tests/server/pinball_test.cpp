@@ -31,6 +31,8 @@ struct TestInfo {
 	unsigned int dwPartsOff;
 	unsigned char byBumperCount, byTargetCount;
 	unsigned short awBumperXEx[7], awBumperYEx[7], awTargetX1Ex[6], awTargetX2Ex[6], awTargetYEx[6];
+	unsigned char byRollCount, bySlingCount;
+	unsigned short awRollX1[3], awRollX2[3], awRollY[3], awSlingX1[2], awSlingY1[2], awSlingX2[2], awSlingY2[2];
 };
 
 static int g_nNg = 0;
@@ -160,7 +162,8 @@ static unsigned int PbHash(const PinballGame &g)
 {
 	unsigned int h = 2166136261u;
 	const int an[] = { g.nX, g.nY, g.nVx, g.nVy, g.nAngL, g.nAngR, g.bHoldL, g.bHoldR, (int)g.nTargetMask, (int)g.dwScore,
-		g.nBallsLeft, g.nCombo, g.nSaveSteps, g.nPhase, g.nStall, (int)g.dwStep, g.nRamp, g.nRampNo, g.bRampOk };
+		g.nBallsLeft, g.nCombo, g.nSaveSteps, g.nPhase, g.nStall, (int)g.dwStep, g.nRamp, g.nRampNo, g.bRampOk,
+		(int)g.nFlash2, (int)g.nRollMask, g.nRollLevel, g.nSkillLane, g.bSkillOk, g.bSkillGot };
 	for (size_t i = 0; i < sizeof (an) / sizeof (an[0]); i ++) {
 		h = (h ^ (unsigned int)an[i]) * 16777619u;
 	}
@@ -1520,7 +1523,7 @@ int main()
 			int nScoreRamp = PB_SCORE_TARGET * PB_RAMP_SCORE_NUM / PB_RAMP_SCORE_DEN;
 
 			D.SetDefault ();
-			CHECK (PB_RAMPS == 2 && PB_SHAPE_RAMPS == 2 && PB_RAMP_STEPS == 40 && PB_PHYSICS_VER == 8 && (PB_EV_RAMP & (PB_EV_STALL | PB_EV_WALL | PB_EV_FLIPHIT | PB_EV_LAUNCH)) == 0);
+			CHECK (PB_RAMPS == 2 && PB_SHAPE_RAMPS == 2 && PB_RAMP_STEPS == 40 && PB_PHYSICS_VER == 9 && (PB_EV_RAMP & (PB_EV_STALL | PB_EV_WALL | PB_EV_FLIPHIT | PB_EV_LAUNCH)) == 0);
 			CHECK (nScoreRamp == 500);
 			/* 既定：入口は壁ぎわの横線（左右は 147-x の鏡。右端はレーンの仕切りの手前）、出口は盤の中ほどで、ほぼ真上へ出る。範囲に丸めても変わらない */
 			CHECK (D.aRampX1[0] == 8 && D.aRampX2[0] == 53 && D.aRampX1[1] == 94 && D.aRampX2[1] == 139 && D.aRampY[0] == 330 && D.aRampY[1] == 330);
@@ -1858,8 +1861,8 @@ int main()
 
 		D.SetDefault ();
 		CHECK (D.dwOff == 0);
-		CHECK (PB_OFF_BITS == 19 && PB_OFF_BUMPER0 == 0 && PB_OFF_TARGET0 == 9 && PB_OFF_AIM0 == 15 && PB_OFF_RAMP0 == 17 && dwSimple == 0x78100);
-		CHECK (PB_OFF_BUMPER0 + PB_SHAPE_BUMPERS == PB_OFF_TARGET0 && PB_OFF_TARGET0 + PB_SHAPE_TARGETS == PB_OFF_AIM0 && PB_OFF_AIM0 + PB_SHAPE_AIMS == PB_OFF_RAMP0 && PB_OFF_RAMP0 + PB_SHAPE_RAMPS == PB_OFF_BITS);
+		CHECK (PB_OFF_BITS == 24 && PB_OFF_BUMPER0 == 0 && PB_OFF_TARGET0 == 9 && PB_OFF_AIM0 == 15 && PB_OFF_RAMP0 == 17 && PB_OFF_ROLL0 == 19 && PB_OFF_SLING0 == 22 && dwSimple == 0x78100);
+		CHECK (PB_OFF_BUMPER0 + PB_SHAPE_BUMPERS == PB_OFF_TARGET0 && PB_OFF_TARGET0 + PB_SHAPE_TARGETS == PB_OFF_AIM0 && PB_OFF_AIM0 + PB_SHAPE_AIMS == PB_OFF_RAMP0 && PB_OFF_RAMP0 + PB_SHAPE_RAMPS == PB_OFF_ROLL0 && PB_OFF_ROLL0 + PB_SHAPE_ROLLS == PB_OFF_SLING0 && PB_OFF_SLING0 + PB_SHAPE_SLINGS == PB_OFF_BITS);
 
 		/* (1) dwOff=0 は今までと完全に同じ：既定の盤で始めたゲームと、dwOff=0 を明示して始めたゲームが、同じ入力で毎ステップ同じ（線分の数・番号も同じ） */
 		{
@@ -1887,12 +1890,12 @@ int main()
 		/* (5) 範囲外のビットは丸めて落とす。この盤に無い部品のビットも落ちる */
 		{
 			PinballShape S = D;
-			unsigned int dwValid = PB_UPPER ? ((1u << PB_OFF_BITS) - 1) : ((7u | (1u << 8)) | (7u << PB_OFF_TARGET0));
+			unsigned int dwValid = PB_UPPER ? ((1u << PB_OFF_RAMP0 + PB_SHAPE_RAMPS) - 1) : ((7u | (1u << 8)) | (7u << PB_OFF_TARGET0));		/* 既定の盤（ロールオーバー・スリングショットは 0 個）で立てられるビット */
 
 			CHECK (PbOffValidMask () == dwValid && PbOffBumperBit (PB_BUMPERS - 1) == 8);
 			S.dwOff = 0xFFFFFFFFu; S.Clamp ();
 			CHECK (S.dwOff == dwValid);
-			S.dwOff = 0xFFF80000u | (1u << 8) | (1u << 15); S.Clamp ();
+			S.dwOff = 0xFF000000u | (1u << 8) | (1u << 15); S.Clamp ();
 			CHECK (S.dwOff == ((1u << 8) | (1u << 15)));
 			S.dwOff = dwSimple; S.Clamp ();
 			CHECK (S.dwOff == dwSimple);
@@ -1907,7 +1910,7 @@ int main()
 				TestInfo Info;
 				PinballInfoSetDefault (&Info);
 				CHECK (Info.dwPartsOff == 0);
-				Info.dwPartsOff = 0xFFF80000u | dwSimple;
+				Info.dwPartsOff = 0xFF000000u | dwSimple;
 				PinballInfoClamp (&Info);
 				CHECK (Info.dwPartsOff == dwSimple);
 			}
@@ -2054,6 +2057,9 @@ int main()
 					unsigned char byBumperCount, byTargetCount;
 					unsigned short awBumperXEx[7], awBumperYEx[7], awTargetX1Ex[6], awTargetX2Ex[6], awTargetYEx[6];
 					unsigned int dwFlashEx, dwTargetsEx;
+					unsigned char byRollCount, bySlingCount;
+					unsigned short awRollX1[3], awRollX2[3], awRollY[3], awSlingX1[2], awSlingY1[2], awSlingX2[2], awSlingY2[2];
+					unsigned char byFlash2, byRollMask, byRollLevel, bySkill;
 				} W;
 				const unsigned int dwBase = 94, dwAim = 106, dwRamp = 134, dwFull = 138;		/* 版ごとの大きさ（TypedefCommon.h の static_assert と同じ） */
 
@@ -2199,7 +2205,7 @@ int main()
 		CHECK (D0.nBumpers == PB_BUMPERS && D0.nTargets == PB_TARGETS && PinballShapeIsDefault (D0));
 		CHECK (PB_BUMPERS_MAX >= PB_BUMPERS && PB_TARGETS_MAX >= PB_TARGETS && PB_SHAPE_BUMPERS_MAX == 16 && PB_SHAPE_TARGETS_MAX == 12);
 		CHECK (PB_FLASH_BITS_ALL <= 32 && PB_SEG_MAX >= 8 + PB_TARGETS_MAX + PB_AIMS);
-		CHECK (PB_PHYSICS_VER == 8);		/* 個数が既定なら物理は個数の変更では変わらない（版 7 はフリッパーの付け根の変更・版 8 はフリッパーの速さ・コンボの倍率・球ごとのボーナスで上げた） */
+		CHECK (PB_PHYSICS_VER == 9);		/* 個数が既定なら物理は個数の変更では変わらない（版 7 はフリッパーの付け根の変更・版 8 はフリッパーの速さ・コンボの倍率・球ごとのボーナスで上げた） */
 
 		/* 個数が既定（9/6）の盤は今までと同じ：足して消すと元の形に戻る・印の番号は既定の個数までは今までと同じ */
 		{
@@ -2296,12 +2302,15 @@ int main()
 				unsigned char byBumperCount, byTargetCount;
 				unsigned short awBumperXEx[7], awBumperYEx[7], awTargetX1Ex[6], awTargetX2Ex[6], awTargetYEx[6];
 				unsigned int dwFlashEx, dwTargetsEx;
+				unsigned char byRollCount, bySlingCount;
+				unsigned short awRollX1[3], awRollX2[3], awRollY[3], awSlingX1[2], awSlingY1[2], awSlingX2[2], awSlingY2[2];
+				unsigned char byFlash2, byRollMask, byRollLevel, bySkill;
 			} W;
 #pragma pack(pop)
 			TestInfo Info, Info2;
-			const unsigned int dwAim = 106, dwRamp = 134, dwOffEnd = 138, dwFullW = (unsigned int)sizeof (W);
+			const unsigned int dwAim = 106, dwRamp = 134, dwOffEnd = 138, dwFullW = 138 + 2 + 28 + 36 + 8, dwRollW = (unsigned int)sizeof (W);
 
-			CHECK (dwFullW == 138 + 2 + 28 + 36 + 8 && offsetof (TestWire2, byBumperCount) == dwOffEnd);
+			CHECK (dwFullW == 212 && dwRollW == 212 + 2 + 18 + 16 + 4 && offsetof (TestWire2, byBumperCount) == dwOffEnd && offsetof (TestWire2, byRollCount) == dwFullW);
 			while (A.nBumpers < 14) { if (!PinballGapFindFree (A, 0, &nX, &nY)) break; A.AddBumper (nX, nY); }
 			while (A.nTargets < 10) { if (!PinballGapFindFree (A, 1, &nX, &nY)) break; A.AddTarget (nX, nX + PBGAP_TARGET_LEN, nY); }
 			CHECK (A.nBumpers == 14 && A.nTargets == 10);			/* すき間の狭くならない場所に、バンパー 14・ターゲット 10 まで足せる */
@@ -2317,7 +2326,7 @@ int main()
 				PinballShapeToWire (S, &W);
 				CHECK (W.byBumperCount == S.nBumpers && W.byTargetCount == S.nTargets);
 				R.SetDefault ();
-				PinballShapeFromWire (W, dwFullW, dwAim, dwRamp, dwOffEnd, &R, dwFullW);
+				PinballShapeFromWire (W, dwRollW, dwAim, dwRamp, dwOffEnd, &R, dwFullW, dwFullW);
 				R.Clamp ();
 				CHECK (memcmp (&R, &S, sizeof (S)) == 0);			/* 新しいクライアントは、同じ形を受け取る */
 				if (nBd) {
@@ -2326,7 +2335,7 @@ int main()
 					for (i = S.nTargets; i < PB_SHAPE_TARGETS; i ++) CHECK ((W.dwOff >> (PB_OFF_TARGET0 + i)) & 1u);
 				}
 				R.SetDefault ();									/* 個数を知らない古いサーバーの形（使わない部品まで）：既定の個数のまま */
-				PinballShapeFromWire (W, dwOffEnd, dwAim, dwRamp, dwOffEnd, &R, dwFullW);
+				PinballShapeFromWire (W, dwOffEnd, dwAim, dwRamp, dwOffEnd, &R, dwFullW, dwFullW);
 				R.Clamp ();
 				CHECK (R.nBumpers == PB_BUMPERS && R.nTargets == PB_TARGETS);
 			}
@@ -2588,7 +2597,7 @@ int main()
 			e = J::Err (J::Rep (strBase, "\"v\": { \"x\": 60, \"y\": -420 }", "\"v\": 5"));							CHECK (J::Has (e, "ramps[0].v"));
 			/* 形式違い・版・形 */
 			e = J::Err (J::Rep (strBase, "\"sbo-pinball-board\"", "\"other\""));						CHECK (J::Has (e, "format"));
-			e = J::Err (J::Rep (strBase, "\"version\": 1", "\"version\": 2"));							CHECK (J::Has (e, "新しい形式"));
+			e = J::Err (J::Rep (strBase, "\"version\": 1", "\"version\": 3"));							CHECK (J::Has (e, "新しい形式"));
 			e = J::Err (J::Rep (strBase, "\"version\": 1", "\"version\": 0"));							CHECK (J::Has (e, "version"));
 			e = J::Err (J::Rep (strBase, "\"version\": 1", "\"version\": \"1\""));						CHECK (J::Has (e, "version"));
 			e = J::Err (J::Rep (strBase, "\"shape\": \"standard\"", "\"shape\": \"wide\""));			CHECK (J::Has (e, "shape"));
@@ -2681,7 +2690,7 @@ int main()
 	/* ===== 版 8：フリッパーの反応（上げる 6 ステップ・下ろす 12 ステップ）・コンボの倍率・球ごとのボーナス ===== */
 	{
 		/* フリッパーの動く速さ：上げると PB_FLIP_STEPS/PB_FLIP_UP ステップ（約 50 ms）で上がり切り、下ろすと PB_FLIP_STEPS/PB_FLIP_DOWN ステップ（約 0.1 秒）で休み位置へ。行き過ぎない */
-		CHECK (PB_PHYSICS_VER == 8 && PB_FLIP_UP == 2 && PB_FLIP_DOWN == 1 && PB_FLIP_STEPS == 12);
+		CHECK (PB_PHYSICS_VER == 9 && PB_FLIP_UP == 2 && PB_FLIP_DOWN == 1 && PB_FLIP_STEPS == 12);
 		for (int nSide = 0; nSide < 2; nSide ++) {
 			PinballGame g;
 			int nUp = 0, nDown = 0, nMax = 0;
@@ -2930,6 +2939,525 @@ int main()
 			}
 			CHECK (bOk);
 			CHECK (nBonusEv >= 3);
+		}
+	}
+
+	/* ===================================================================== */
+	/* 版 9：ロールオーバー・スキルショット・スリングショット					  */
+	/* ===================================================================== */
+	{
+		printf ("版 9：ロールオーバー・スキルショット・スリングショットのテストを実行\n");
+		CHECK (PB_PHYSICS_VER == 9 && PB_ROLL_SCORE == 50 && PB_ROLL_MULT_MAX == 3 && PB_SKILL_BONUS == 1000 && PB_SLING_SCORE == 10 && PB_SLING_KICK == PB_BUMPER_KICK && PB_ROLLS_MAX == 3 && PB_SLINGS_MAX == 2);
+		/* 既定は「無し」。足した盤は PinballShapeIsDefault ではない */
+		{
+			PinballShape D, S;
+			D.SetDefault ();
+			CHECK (D.nRolls == 0 && D.nSlings == 0 && PinballShapeIsDefault (D));
+			S = D;
+			CHECK (S.AddRollover (40, 56, 40) == 0 && S.nRolls == 1 && !PinballShapeIsDefault (S));
+			S.AddRollover (73, 89, 40); S.AddRollover (106, 122, 40);
+			CHECK (S.AddRollover (1, 2, 3) == -1 && S.nRolls == 3);
+			CHECK (S.AddSling (23, 158 + PB_YOFS, 46, 178 + PB_YOFS) == 0 && S.AddSling (124, 158 + PB_YOFS, 101, 178 + PB_YOFS) == 1 && S.AddSling (1, 2, 3, 4) == -1);
+			/* 範囲外は丸める（x1 > x2 の入れ替え・y の範囲・スリングは y の上限が深い） */
+			S.aRollX1[0] = 500; S.aRollX2[0] = 0; S.aRollY[0] = 9999; S.aSlingY1[0] = 9999; S.aSlingX1[0] = -5; S.nRolls = 9; S.nSlings = -1;
+			S.Clamp ();
+			CHECK (S.nRolls == 3 && S.nSlings == 0 && S.aRollX1[0] == PB_SH_TX_MIN && S.aRollX2[0] == PB_SH_TX_MAX && S.aRollY[0] == PB_SH_Y_MAX && S.aSlingY1[0] == PB_SH_SY_MAX && S.aSlingX1[0] == PB_SH_TX_MIN);
+			/* 消す：後ろが前へ詰まり、使わない指定のビットも詰まる */
+			S.SetDefault (); S.AddRollover (40, 56, 40); S.AddRollover (73, 89, 41); S.AddRollover (106, 122, 42);
+			S.dwOff = (1u << (PB_OFF_ROLL0 + 1)); S.Clamp ();
+			CHECK (S.dwOff == (1u << (PB_OFF_ROLL0 + 1)));
+			CHECK (S.RemoveRollover (0) == 1 && S.nRolls == 2 && S.aRollY[0] == 41 && S.dwOff == (1u << PB_OFF_ROLL0) && S.RemoveRollover (5) == 0);
+			S.RemoveRollover (0); S.RemoveRollover (0);
+			CHECK (S.nRolls == 0 && S.dwOff == 0 && PinballShapeIsDefault (S));		/* 全部消すと既定に戻る（使わない枠は既定の値にそろう） */
+			S.AddSling (30, 100, 60, 120); S.RemoveSling (0);
+			CHECK (S.nSlings == 0 && PinballShapeIsDefault (S));
+			/* 個数の外のビットは丸めて落ちる */
+			S.dwOff = 0xFFFFFFFFu; S.Clamp ();
+			CHECK ((S.dwOff >> PB_OFF_ROLL0) == 0);
+		}
+		/* 部品を足していない盤は、毎ステップ版 8 と同じ（状態・得点・出来事。新しい欄は 0 のまま） */
+		{
+			PinballGame a, c;
+			PinballShape Z;
+			int bOk = 1, k;
+
+			Z.SetDefault ();
+			s_dwRnd = 91919;
+			a.Start (); c.Start (NULL, &Z);
+			for (k = 0; k < 150000; k ++) {
+				int nEvA, nEvB;
+				if ((Rnd () % 90) == 0) { int h = Rnd () & 1; a.SetFlipper (0, h); c.SetFlipper (0, h); }
+				if ((Rnd () % 90) == 0) { int h = Rnd () & 1; a.SetFlipper (1, h); c.SetFlipper (1, h); }
+				if (a.nPhase == PB_PHASE_READY && (Rnd () % 100) == 0) { int p = (int)(Rnd () % 1100); a.Launch (p); c.Launch (p); }
+				nEvA = a.Step (); nEvB = c.Step ();
+				if (nEvA != nEvB || PbHash (a) != PbHash (c) || a.nFlash != c.nFlash) bOk = 0;
+				if ((nEvA & (PB_EV_ROLL | PB_EV_SKILL | PB_EV_SLING)) || a.nFlash2 || a.nRollMask || a.nRollLevel || a.bSkillOk || a.bSkillGot) bOk = 0;
+				a.nFlash = c.nFlash = 0;
+				if (a.nPhase == PB_PHASE_OVER) { a.Start (); c.Start (NULL, &Z); }
+			}
+			CHECK (bOk);
+		}
+		/* 倍率の式：素点 → コンボ → ×倍率（整数・切り捨て）。固定の点は掛けない */
+		CHECK (PbHitScore (100, 1, 0) == 100 && PbHitScore (100, 1, 1) == 200 && PbHitScore (100, 1, 2) == 300 && PbHitScore (100, 1, 9) == 300);
+		CHECK (PbHitScore (10, 2, 0) == 12 && PbHitScore (10, 2, 1) == 24 && PbHitScore (10, 3, 2) == 45 && PbHitScore (3, 2, 1) == 6);
+
+		/* ロールオーバーの盤（バンパー・ターゲット無し。ランプ・狙い的は遠いので当たらない）。球 1 つを線の下から上へ通す */
+		{
+			PinballShape S;
+			PinballGame g;
+			int nEv, i, r;
+
+			S.SetDefault (); S.nBumpers = 0; S.nTargets = 0;
+			S.AddRollover (40, 56, 40); S.AddRollover (73, 89, 40); S.AddRollover (106, 122, 40);
+			S.Clamp ();
+			g.Start (NULL, &S);
+			CHECK (g.Tbl.RollAll () == 7 && g.Tbl.aRollY[0] == PbY (40));
+			/* 点灯：レーン 0 を下から通す → 点灯・50 点・PB_EV_ROLL・印。得点はコンボ・倍率に関係ない */
+			g.Launch (0); g.bSkillOk = 0;
+			g.nX = PbX (48); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+			nEv = 0;
+			for (i = 0; i < 40 && g.nRollMask == 0; i ++) nEv |= g.Step ();
+			CHECK (g.nRollMask == 1 && g.dwScore == PB_ROLL_SCORE && (nEv & PB_EV_ROLL) && (g.nFlash2 & 1) && g.nCombo == 0 && g.nBallHits == 0 && g.nRollLevel == 0);
+			/* 点灯済みのレーンをもう一度通っても得点は増えない（アーチで戻ってくる前の 30 ステップ） */
+			g.nPhase = PB_PHASE_PLAY; g.nX = PbX (48); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+			for (i = 0; i < 30; i ++) g.Step ();
+			CHECK (g.nRollMask == 1 && g.dwScore == PB_ROLL_SCORE);
+			/* 線の外（x が両端の間にない）を通っても点灯しない */
+			g.nPhase = PB_PHASE_PLAY; g.nX = PbX (65); g.nY = PbY (70); g.nVx = 0; g.nVy = -450; g.nFlash2 = 0;
+			for (i = 0; i < 30; i ++) g.Step ();
+			CHECK (g.nRollMask == 1 && g.nFlash2 == 0);
+			/* 上から下へ通っても点灯する（線を横切ったか） */
+			g.nPhase = PB_PHASE_PLAY; g.nX = PbX (81); g.nY = PbY (30); g.nVx = 0; g.nVy = 100;
+			for (i = 0; i < 40; i ++) g.Step ();
+			CHECK (g.nRollMask == 3 && g.dwScore == 2 * PB_ROLL_SCORE);
+			/* 3 本とも点灯 → 倍率が 1 段上がり、点灯は全消灯。ロールオーバーの得点は倍率に関係なく 50 */
+			g.nPhase = PB_PHASE_PLAY; g.nX = PbX (114); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+			nEv = 0;
+			for (i = 0; i < 40; i ++) nEv |= g.Step ();
+			CHECK (g.nRollLevel == 1 && g.nRollMask == 0 && g.dwScore == 3 * PB_ROLL_SCORE && (nEv & PB_EV_ROLL));
+			/* さらに 2 回全部点灯しても、上限は ×3（段 2） */
+			for (r = 0; r < 2; r ++) {
+				int k;
+				for (k = 0; k < 3; k ++) {
+					g.nPhase = PB_PHASE_PLAY; g.nX = PbX (48 + 33 * k); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+					for (i = 0; i < 40; i ++) g.Step ();
+				}
+			}
+			CHECK (g.nRollLevel == PB_ROLL_MULT_MAX - 1 && g.nRollMask == 0 && g.dwScore == 9 * PB_ROLL_SCORE);
+			/* 使わないレーンは通っても点灯せず、全部点灯の判定からも外れる */
+			g.Start (NULL, &S);
+			g.Tbl.Shape.dwOff = 0;
+		}
+		/* 使わないレーン（off）は判定せず、残りが全部点灯すれば倍率が上がる */
+		{
+			PinballShape S;
+			PinballGame g;
+			int i, k;
+
+			S.SetDefault (); S.nBumpers = 0; S.nTargets = 0;
+			S.AddRollover (40, 56, 40); S.AddRollover (73, 89, 40); S.AddRollover (106, 122, 40);
+			S.dwOff = 1u << (PB_OFF_ROLL0 + 1);
+			S.Clamp ();
+			g.Start (NULL, &S);
+			CHECK (g.Tbl.RollAll () == 5 && g.Tbl.RollOff (1) == 1);
+			g.Launch (0); g.bSkillOk = 0;
+			for (k = 0; k < 3; k ++) {
+				g.nPhase = PB_PHASE_PLAY; g.nX = PbX (48 + 33 * k); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+				for (i = 0; i < 40; i ++) g.Step ();
+			}
+			CHECK (g.nRollLevel == 1 && g.nRollMask == 0 && g.dwScore == 2 * PB_ROLL_SCORE);		/* レーン 1 は点灯せず、0 と 2 で 1 段上がる */
+		}
+		/* 倍率：当てた時の素点にコンボ後の点へ掛ける。固定ボーナス（ターゲット全部・球ごと）には掛けない */
+		{
+			PinballShape S;
+			PinballGame g;
+			PinballConfig Cfg;
+			int i, nEv;
+
+			Cfg.SetDefault ();
+			S.SetDefault (); S.nBumpers = 1; S.nTargets = 0; S.AddRollover (40, 56, 40);
+			S.dwOff = 0;
+			S.Clamp ();
+			for (int nLv = 0; nLv < 3; nLv ++) {
+				g.Start (&Cfg, &S);
+				g.Launch (0); g.bSkillOk = 0;
+				g.nRollLevel = nLv;
+				{
+					const PinballTable &T = g.Tbl;
+					g.nX = T.aBumper[0].x + 2 * PB_FP; g.nY = T.aBumper[0].y - 22 * PB_FP; g.nVx = 0; g.nVy = 200;
+				}
+				nEv = 0;
+				for (i = 0; i < 40 && !(nEv & PB_EV_BUMPER); i ++) nEv |= g.Step ();
+				CHECK ((nEv & PB_EV_BUMPER) && g.dwScore == (unsigned)(PB_SCORE_BUMPER * (1 + nLv)));		/* ×1・×2・×3（1 回目のヒットはコンボ ×1） */
+			}
+			/* ターゲット全部のボーナスは固定（1 つしか無い盤で、倍率 ×2 の時にそのターゲットを倒す＝ターゲット 300×2 ＋ ボーナス 1000） */
+			S.SetDefault (); S.nBumpers = 0; S.nTargets = 1; S.Clamp ();
+			g.Start (&Cfg, &S);
+			g.Launch (0); g.bSkillOk = 0;
+			g.nRollLevel = 1;
+			{
+				int tx = (PbX (S.aTargetX1[0]) + PbX (S.aTargetX2[0])) / 2, ty = PbY (S.aTargetY[0]);
+				g.nX = tx; g.nY = ty - 20 * PB_FP; g.nVx = 0; g.nVy = 200;
+			}
+			nEv = 0;
+			for (i = 0; i < 80 && !(nEv & PB_EV_BONUS); i ++) nEv |= g.Step ();
+			CHECK ((nEv & PB_EV_BONUS) && g.dwScore == (unsigned)(PB_SCORE_TARGET * 2 + PB_SCORE_BONUS));
+			/* 球ごとのボーナスも固定：10 回当てた球が落ちる時、倍率 ×3 でも 10×10＝100 点。落ちると倍率・点灯は戻る */
+			S.SetDefault (); S.nBumpers = 0; S.nTargets = 0; S.AddRollover (40, 56, 40); S.Clamp ();
+			g.Start (&Cfg, &S);
+			g.Launch (0); g.bSkillOk = 0;
+			g.nRollLevel = 2; g.nRollMask = 1; g.nBallHits = 10; g.nSaveSteps = 0;
+			{
+				unsigned int dwBefore = g.dwScore;
+				g.nX = PbX (80); g.nY = g.Tbl.nDrainY + PB_FP; g.nVx = 0; g.nVy = 0;
+				nEv = g.Step ();
+				CHECK ((nEv & PB_EV_DRAIN) && (nEv & PB_EV_BALLBONUS) && g.dwScore - dwBefore == 100 && g.nRollLevel == 0 && g.nRollMask == 0 && g.nBallsLeft == Cfg.nBalls - 1);
+			}
+			/* ボールセーブで同じ球に戻った時は、倍率・点灯は戻らない */
+			g.Start (&Cfg, &S);
+			g.Launch (0); g.bSkillOk = 0;
+			g.nRollLevel = 2; g.nRollMask = 5;
+			CHECK (g.nSaveSteps > 0);
+			g.nX = PbX (80); g.nY = g.Tbl.nDrainY + PB_FP; g.nVx = 0; g.nVy = 0;
+			nEv = g.Step ();
+			CHECK ((nEv & PB_EV_SAVE) && g.nRollLevel == 2 && g.nRollMask == 5 && g.nBallsLeft == Cfg.nBalls);
+		}
+		/* スキルショット：打ち出すたびに光るレーンが決まる（打ち出した回数 ％ 本数。乱数なし） */
+		{
+			PinballShape S;
+			PinballGame g;
+			PinballConfig Cfg;
+			int i, k;
+
+			Cfg.SetDefault (); Cfg.nSaveMs = 0;
+			S.SetDefault (); S.nBumpers = 1; S.nTargets = 0;
+			S.AddRollover (40, 56, 40); S.AddRollover (73, 89, 40); S.AddRollover (106, 122, 40);
+			S.Clamp ();
+			/* 光るレーンの並び：0,1,2,0,... */
+			g.Start (&Cfg, &S);
+			for (k = 0; k < 7; k ++) {
+				CHECK (g.Launch (0));
+				CHECK (g.bSkillOk && g.nSkillLane == k % 3);
+				g.nPhase = PB_PHASE_READY; g.bSkillGot = 0;
+			}
+			/* 光るレーンを最初に通る → 1000 点（＋レーンの 50 点）。1 球 1 回 */
+			g.Start (&Cfg, &S);
+			g.nLaunchNo = 1;
+			g.Launch (0);
+			CHECK (g.nSkillLane == 1 && g.bSkillOk && !g.bSkillGot);
+			{
+				int nEv = 0;
+				g.nX = PbX (81); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+				for (i = 0; i < 40 && g.nRollMask == 0; i ++) nEv |= g.Step ();
+				CHECK ((nEv & PB_EV_SKILL) && (nEv & PB_EV_ROLL) && g.dwScore == PB_SKILL_BONUS + PB_ROLL_SCORE && g.bSkillGot && !g.bSkillOk);
+				/* 2 回目（別のレーン・同じレーン）：ボーナスは出ない（レーンの 50 点だけ） */
+				g.nPhase = PB_PHASE_PLAY; g.nX = PbX (48); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+				for (i = 0; i < 40; i ++) g.Step ();
+				CHECK (g.dwScore == PB_SKILL_BONUS + 2 * PB_ROLL_SCORE);
+			}
+			/* 別のレーンを先に通っても無効にならない（そのあと光るレーンを通れば成立）。1 球 1 回 */
+			g.Start (&Cfg, &S);
+			g.nLaunchNo = 1;
+			g.Launch (0);
+			g.nX = PbX (48); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+			for (i = 0; i < 40 && g.nRollMask == 0; i ++) g.Step ();
+			CHECK (g.dwScore == PB_ROLL_SCORE && g.bSkillOk && !g.bSkillGot);
+			{
+				int nEv = 0;
+				g.nPhase = PB_PHASE_PLAY; g.nX = PbX (81); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+				for (i = 0; i < 40; i ++) nEv |= g.Step ();
+				CHECK ((nEv & PB_EV_SKILL) && g.dwScore == 2 * PB_ROLL_SCORE + PB_SKILL_BONUS && g.bSkillGot && !g.bSkillOk);
+			}
+			/* 別のレーンを先に通ってから、他の部品に当たったら無効（そのあと光るレーンを通ってもボーナスなし） */
+			g.Start (&Cfg, &S);
+			g.nLaunchNo = 1;
+			g.Launch (0);
+			g.nX = PbX (48); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+			for (i = 0; i < 40 && g.nRollMask == 0; i ++) g.Step ();
+			CHECK (g.bSkillOk);
+			g.AddHit (10, PB_EV_BUMPER, 0);
+			CHECK (!g.bSkillOk);
+			{
+				unsigned int dwSc = g.dwScore;
+				g.nPhase = PB_PHASE_PLAY; g.nX = PbX (81); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+				for (i = 0; i < 40; i ++) g.Step ();
+				CHECK (!g.bSkillGot && g.dwScore < dwSc + PB_SKILL_BONUS);
+			}
+			/* 先に他の部品（バンパー）に当たったら無効 */
+			g.Start (&Cfg, &S);
+			g.nLaunchNo = 1;
+			g.Launch (0);
+			{
+				const PinballTable &T = g.Tbl;
+				int nEv = 0;
+				g.nX = T.aBumper[0].x + 2 * PB_FP; g.nY = T.aBumper[0].y - 22 * PB_FP; g.nVx = 0; g.nVy = 200;
+				for (i = 0; i < 40 && !(nEv & PB_EV_BUMPER); i ++) nEv |= g.Step ();
+				CHECK ((nEv & PB_EV_BUMPER) && !g.bSkillOk);
+				g.nPhase = PB_PHASE_PLAY; g.nX = PbX (81); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+				for (i = 0; i < 40; i ++) g.Step ();
+				CHECK (g.dwScore == (unsigned)(PB_SCORE_BUMPER + PB_ROLL_SCORE) && !g.bSkillGot);
+			}
+			/* 壁に当たっただけなら有効のまま */
+			g.Start (&Cfg, &S);
+			g.nLaunchNo = 1;
+			g.Launch (0);
+			g.nX = PbX (81); g.nY = PbY (20); g.nVx = 0; g.nVy = -450;
+			for (i = 0; i < 30; i ++) g.Step ();		/* アーチに当たって戻る */
+			CHECK (g.bSkillOk);
+			/* 新しい球（次の打ち出し）でまた狙える。ボールセーブで戻った同じ球は、決めていれば続けて決めない */
+			g.Start (&Cfg, &S);
+			g.nLaunchNo = 1; g.Launch (0);
+			g.nX = PbX (81); g.nY = PbY (70); g.nVx = 0; g.nVy = -450;
+			for (i = 0; i < 40 && !g.bSkillGot; i ++) g.Step ();
+			CHECK (g.bSkillGot);
+			g.nPhase = PB_PHASE_READY; g.bSaved = 1;
+			g.Launch (0);
+			CHECK (g.bSkillGot && !g.bSkillOk);				/* 同じ球（ボールセーブ）：決めた後は狙えない */
+			g.nPhase = PB_PHASE_READY; g.bSaved = 0;
+			g.Launch (0);
+			CHECK (!g.bSkillGot && g.bSkillOk && g.nSkillLane == 0);		/* 新しい球：打ち出した回数 3 → レーン 0（3 ％ 3） */
+		}
+		/* ロールオーバーが無い盤は、スキルショットは何も起きない */
+		{
+			PinballGame g;
+			g.Start ();
+			g.Launch (500);
+			CHECK (!g.bSkillOk && !g.bSkillGot);
+		}
+		/* スリングショット：当たると面の法線方向に PB_SLING_KICK 以上で弾く・10 点・コンボ・印・PB_EV_SLING */
+		{
+			PinballShape S;
+			PinballGame g;
+			int i, nEv = 0;
+			long long nNx, nNy, nLen;
+
+			S.SetDefault (); S.nBumpers = 0; S.nTargets = 0;
+			S.AddSling (23, 158 + PB_YOFS, 46, 178 + PB_YOFS); S.AddSling (124, 158 + PB_YOFS, 101, 178 + PB_YOFS);
+			S.Clamp ();
+			g.Start (NULL, &S);
+			g.Launch (0);
+			{
+				/* 左のスリングの真ん中の少し右上（面の外側）から、面へゆっくり近づける */
+				const PBSEG &Sg = g.Tbl.aSling[0];
+				long long dx = Sg.x2 - Sg.x1, dy = Sg.y2 - Sg.y1;
+				long long mx = (Sg.x1 + Sg.x2) / 2, my = (Sg.y1 + Sg.y2) / 2;
+
+				nLen = (long long)PbIsqrt ((unsigned long long)(dx * dx + dy * dy));
+				nNx = dy * PB_NORM / nLen; nNy = -dx * PB_NORM / nLen;		/* 面の法線（右上向き） */
+				if (nNy > 0) { nNx = -nNx; nNy = -nNy; }
+				g.nX = (int)(mx + nNx * (PB_BALL_R + PB_SLING_R + 3 * PB_FP) / PB_NORM);
+				g.nY = (int)(my + nNy * (PB_BALL_R + PB_SLING_R + 3 * PB_FP) / PB_NORM);
+				g.nVx = (int)(-nNx * 30 / PB_NORM); g.nVy = (int)(-nNy * 30 / PB_NORM);
+			}
+			g.bRampOk = 1;
+			for (i = 0; i < 40 && !(nEv & PB_EV_SLING); i ++) nEv |= g.Step ();
+			CHECK ((nEv & PB_EV_SLING) && g.dwScore == PB_SLING_SCORE && g.nCombo == 1 && (g.nFlash2 & (1u << PB_FLASH2_SLING0)) && !(g.nFlash2 & (1u << (PB_FLASH2_SLING0 + 1))) && g.nBallHits == 1 && !g.bRampOk);
+			{
+				long long vn = ((long long)g.nVx * nNx + (long long)g.nVy * nNy) / PB_NORM;
+				long long v2 = (long long)g.nVx * g.nVx + (long long)g.nVy * g.nVy;
+				CHECK (vn > 0 && v2 >= (long long)(PB_SLING_KICK - 10) * (PB_SLING_KICK - 10));		/* 面から離れる向きに、決まった速さ以上で弾く */
+				/* 向きは法線と 1 ステップぶんの重力を除いてほぼ同じ（成分の比） */
+				CHECK (vn * 100 > (long long)PbIsqrt ((unsigned long long)v2) * 90);
+			}
+			/* 2 回目（コンボ内）は 10＋10/4＝12 点。右のスリングの印は別のビット */
+			g.nFlash2 = 0;
+			{
+				const PBSEG &Sg = g.Tbl.aSling[1];
+				long long dx = Sg.x2 - Sg.x1, dy = Sg.y2 - Sg.y1;
+				long long mx = (Sg.x1 + Sg.x2) / 2, my = (Sg.y1 + Sg.y2) / 2;
+				long long nL = (long long)PbIsqrt ((unsigned long long)(dx * dx + dy * dy));
+				long long nx = dy * PB_NORM / nL, ny = -dx * PB_NORM / nL;
+				if (ny > 0) { nx = -nx; ny = -ny; }
+				g.nX = (int)(mx + nx * (PB_BALL_R + PB_SLING_R + 3 * PB_FP) / PB_NORM);
+				g.nY = (int)(my + ny * (PB_BALL_R + PB_SLING_R + 3 * PB_FP) / PB_NORM);
+				g.nVx = (int)(-nx * 30 / PB_NORM); g.nVy = (int)(-ny * 30 / PB_NORM);
+			}
+			{
+				unsigned int dw = g.dwScore;
+				nEv = 0;
+				for (i = 0; i < 40 && !(nEv & PB_EV_SLING); i ++) nEv |= g.Step ();
+				CHECK ((nEv & PB_EV_SLING) && g.dwScore - dw == 12 && g.nCombo == 2 && (g.nFlash2 & (1u << (PB_FLASH2_SLING0 + 1))));
+			}
+			/* 倍率 ×2 なら 12×2＝24 */
+			g.nRollLevel = 1;
+			{
+				const PBSEG &Sg = g.Tbl.aSling[0];
+				long long dx = Sg.x2 - Sg.x1, dy = Sg.y2 - Sg.y1;
+				long long mx = (Sg.x1 + Sg.x2) / 2, my = (Sg.y1 + Sg.y2) / 2;
+				long long nL = (long long)PbIsqrt ((unsigned long long)(dx * dx + dy * dy));
+				long long nx = dy * PB_NORM / nL, ny = -dx * PB_NORM / nL;
+				if (ny > 0) { nx = -nx; ny = -ny; }
+				g.nX = (int)(mx + nx * (PB_BALL_R + PB_SLING_R + 3 * PB_FP) / PB_NORM);
+				g.nY = (int)(my + ny * (PB_BALL_R + PB_SLING_R + 3 * PB_FP) / PB_NORM);
+				g.nVx = (int)(-nx * 30 / PB_NORM); g.nVy = (int)(-ny * 30 / PB_NORM);
+			}
+			{
+				unsigned int dw = g.dwScore;
+				nEv = 0;
+				for (i = 0; i < 40 && !(nEv & PB_EV_SLING); i ++) nEv |= g.Step ();
+				CHECK ((nEv & PB_EV_SLING) && g.dwScore - dw == PbHitScore (PB_SLING_SCORE, 3, 1));
+			}
+			/* 使わない指定のスリングは当たらない */
+			S.dwOff = 1u << PB_OFF_SLING0; S.Clamp ();
+			g.Start (NULL, &S);
+			g.Launch (0);
+			{
+				const PBSEG &Sg = g.Tbl.aSling[0];
+				g.nX = (Sg.x1 + Sg.x2) / 2 + 2 * PB_FP; g.nY = (Sg.y1 + Sg.y2) / 2 - 2 * PB_FP; g.nVx = 0; g.nVy = 0;
+				nEv = 0;
+				for (i = 0; i < 4; i ++) nEv |= g.Step ();
+				CHECK (!(nEv & PB_EV_SLING) && g.dwScore == 0);
+			}
+		}
+		/* 通信・保存・盤 JSON・リプレイの列の往復 */
+		{
+			PinballShape S, R;
+			TestInfo Info;
+			std::string strJson, strErr;
+			PinballBoardMeta Meta;
+			std::vector<std::string> aWarn;
+			int i;
+
+			S.SetDefault ();
+			for (i = 0; i < PB_SHAPE_ROLLS; i ++) { int a, b, c; PbDefaultRoll (i, &a, &b, &c); S.AddRollover (a, b, c); }
+			for (i = 0; i < PB_SHAPE_SLINGS; i ++) { int a, b, c, d; PbDefaultSling (i, &a, &b, &c, &d); S.AddSling (a, b, c, d); }
+			S.dwOff = (1u << (PB_OFF_ROLL0 + 2)) | (1u << (PB_OFF_SLING0 + 1));
+			S.Clamp ();
+			CHECK (S.nRolls == 3 && S.nSlings == 2 && S.dwOff == ((1u << (PB_OFF_ROLL0 + 2)) | (1u << (PB_OFF_SLING0 + 1))));
+			/* 保存（INFO） */
+			PinballInfoSetDefault (&Info);
+			CHECK (Info.byRollCount == 0 && Info.bySlingCount == 0);
+			PinballInfoFromShape (&Info, S);
+			CHECK (Info.byRollCount == 3 && Info.bySlingCount == 2 && Info.awRollX1[1] == 73 && Info.awSlingX2[0] == 46);
+			PinballInfoToShape (&Info, &R);
+			CHECK (memcmp (&R, &S, sizeof (S)) == 0);
+			/* 古い保存（版 8：新しい欄が全部 0）は無し */
+			memset (&Info, 0, sizeof (Info));
+			PinballInfoToShape (&Info, &R);
+			CHECK (R.nRolls == 0 && R.nSlings == 0);
+			/* リプレイ */
+			{
+				PinballReplayData E, F;
+				int an[PBR_ROLL_INTS], anOff[PBR_OFF_INTS];
+
+				CHECK (PBR_ROLL_INTS == 3 + 9 + 8);
+				E.Shape = S;
+				E.RollToInts (an); E.OffToInts (anOff);
+				F.OffFromInts (anOff);
+				F.RollFromInts (an);
+				CHECK (memcmp (&F.Shape, &S, sizeof (S)) == 0);
+				memset (an, 0, sizeof (an));
+				F.Shape.SetDefault ();
+				F.RollFromInts (an);
+				CHECK (F.Shape.nRolls == 0 && F.Shape.nSlings == 0);
+			}
+			/* 盤 JSON：書き出し → 読み込みで同じ・版 2。無い盤は版 1 のまま・キーも無い */
+			Meta.strName = "ロール試験";
+			CHECK (PinballBoardToJson (S, Meta, &strJson, &strErr));
+			CHECK (strJson.find ("\"version\": 2") != std::string::npos && strJson.find ("\"rollovers\"") != std::string::npos && strJson.find ("\"slings\"") != std::string::npos);
+			CHECK (PinballBoardFromJson (strJson.data (), strJson.size (), PBJ_NAME_REQUIRED, &R, &Meta, &strErr, &aWarn));
+			CHECK (memcmp (&R, &S, sizeof (S)) == 0);
+			{
+				PinballShape D;
+				D.SetDefault ();
+				CHECK (PinballBoardToJson (D, Meta, &strJson, &strErr));
+				CHECK (strJson.find ("\"version\": 1") != std::string::npos && strJson.find ("rollovers") == std::string::npos && strJson.find ("slings") == std::string::npos);
+				CHECK (PinballBoardFromJson (strJson.data (), strJson.size (), PBJ_NAME_REQUIRED, &R, &Meta, &strErr, &aWarn));
+				CHECK (PinballShapeIsDefault (R));
+			}
+			/* 範囲外・個数外：厳密は誤り、丸めるモードは丸める。型違いは常に誤り */
+			{
+				std::string strBase;
+				CHECK (PinballBoardToJson (S, Meta, &strBase, &strErr));
+				struct J2 {
+					static std::string Rep(const std::string &s, const char *a, const char *b) { std::string r = s; size_t n = r.find (a); if (n != std::string::npos) r.replace (n, strlen (a), b); return r; }
+				};
+				std::string strOver = J2::Rep (strBase, "\"y\": 40 }", "\"y\": 9999 }");
+				CHECK (!PinballBoardFromJson (strOver.data (), strOver.size (), PBJ_NAME_REQUIRED, &R, &Meta, &strErr, &aWarn) && strErr.find ("rollovers[0].y") != std::string::npos);
+				CHECK (PinballBoardFromJson (strOver.data (), strOver.size (), PBJ_NAME_REQUIRED | PBJ_CLAMP, &R, &Meta, &strErr, &aWarn) && R.aRollY[0] == PB_SH_Y_MAX && !aWarn.empty ());
+				std::string strSling = J2::Rep (strBase, "\"y2\": 178", "\"y2\": 450");		/* PB_YOFS=224 の盤では 402。450 は y の上限（PB_SH_SY_MAX）を超える */
+				if (strSling == strBase) strSling = J2::Rep (strBase, "\"y2\": 402", "\"y2\": 450");
+				CHECK (!PinballBoardFromJson (strSling.data (), strSling.size (), PBJ_NAME_REQUIRED, &R, &Meta, &strErr, &aWarn) && strErr.find ("slings[0].y2") != std::string::npos);
+				CHECK (PinballBoardFromJson (strSling.data (), strSling.size (), PBJ_NAME_REQUIRED | PBJ_CLAMP | PBJ_GAP_WARN, &R, &Meta, &strErr, &aWarn) && R.aSlingY2[0] == PB_SH_SY_MAX);
+				std::string strBad = J2::Rep (strBase, "\"rollovers\": [", "\"rollovers\": [ 5,");
+				CHECK (!PinballBoardFromJson (strBad.data (), strBad.size (), PBJ_NAME_REQUIRED, &R, &Meta, &strErr, &aWarn) && strErr.find ("rollovers") != std::string::npos);
+				std::string strMany = J2::Rep (strBase, "\"rollovers\": [", "\"rollovers\": [ { \"x1\": 1, \"x2\": 2, \"y\": 30 },");		/* 4 本 */
+				CHECK (!PinballBoardFromJson (strMany.data (), strMany.size (), PBJ_NAME_REQUIRED | PBJ_CLAMP, &R, &Meta, &strErr, &aWarn) && strErr.find ("rollovers") != std::string::npos);
+			}
+			/* すき間：壁にめり込んだスリングは狭い扱い（サンプルの置き場所は通る）。ロールオーバーは検査しない */
+			{
+				PinballGapResult Rg;
+				PinballShape B = S;
+				B.dwOff = 0; B.Clamp ();
+				PinballGapCheck (B, &Rg);
+				CHECK (Rg.nBad == 0 && !Rg.abSling[0] && !Rg.abSling[1]);
+				B.aSlingX1[0] = PB_SH_TX_MIN; B.aSlingY1[0] = 100 + PB_YOFS; B.aSlingX2[0] = PB_SH_TX_MIN + 4; B.aSlingY2[0] = 110 + PB_YOFS;		/* 左の壁にめり込む */
+				PinballGapCheck (B, &Rg);
+				CHECK (Rg.abSling[0] && Rg.nBad >= 1);
+				B = S; B.dwOff = 0;
+				B.aBumperX[0] = 28; B.aBumperY[0] = B.aSlingY1[0] - 14;		/* バンパーがスリングの近く */
+				PinballGapCheck (B, &Rg);
+				CHECK (Rg.nBad >= 1);
+				B = S; B.dwOff = 1u << PB_OFF_SLING0; B.aSlingX1[0] = PB_SH_TX_MIN;
+				PinballGapCheck (B, &Rg);
+				CHECK (!Rg.abSling[0]);			/* 使わないスリングは検査しない */
+				B = S; B.dwOff = 0;
+				B.aRollX1[0] = PB_SH_TX_MIN; B.aRollX2[0] = PB_SH_TX_MIN + 2; B.aRollY[0] = 40;	/* 壁際のロールオーバーも警告しない */
+				PinballGapCheck (B, &Rg);
+				CHECK (Rg.nBad == 0);
+			}
+		}
+		/* ロールオーバー・スリング入りの盤のランダム遊び：どの球も壊れない・倍率が上限を超えない・得点が単調 */
+		{
+			PinballShape S;
+			PinballGame g;
+			int k, bOk = 1, nRollEv = 0, nSkillEv = 0, nSlingEv = 0, nMaxLv = 0;
+			unsigned int dwPrev = 0;
+
+			S.SetLabSample ();		/* 盤工房のサンプル（レーンは球がよく通る位置） */
+			S.Clamp ();
+			s_dwRnd = 31337;
+			g.Start (NULL, &S);
+			for (k = 0; k < 600000; k ++) {
+				int nEv;
+				if ((Rnd () % 90) == 0) g.SetFlipper (0, Rnd () & 1);
+				if ((Rnd () % 90) == 0) g.SetFlipper (1, Rnd () & 1);
+				if (g.nPhase == PB_PHASE_READY && (Rnd () % 100) == 0) g.Launch ((int)(Rnd () % 1100));
+				nEv = g.Step ();
+				if (nEv & PB_EV_ROLL) nRollEv ++;
+				if (nEv & PB_EV_SKILL) nSkillEv ++;
+				if (nEv & PB_EV_SLING) nSlingEv ++;
+				if (g.nRollLevel > nMaxLv) nMaxLv = g.nRollLevel;
+				if (g.nRollLevel < 0 || g.nRollLevel >= PB_ROLL_MULT_MAX || (g.nRollMask & ~7u) || g.dwScore < dwPrev ||
+					g.nX < -PB_FP * 50 || g.nX > PbX (PB_W) + PB_FP * 50 || g.nY < -PB_FP * 100 || g.nY > g.Tbl.nDrainY + PB_FP * 80) bOk = 0;
+				dwPrev = g.dwScore;
+				g.nFlash = g.nFlash2 = 0;
+				if (g.nPhase == PB_PHASE_OVER) { g.Start (NULL, &S); dwPrev = 0; }
+			}
+			CHECK (bOk);
+			CHECK (nRollEv > 10 && nSlingEv > 50);
+			printf ("ロールオーバー・スリングの盤：ランダム遊び 600000 ステップ：点灯 %d 回・スキルショット %d 回・スリング %d 回・最高の倍率の段 %d\n", nRollEv, nSkillEv, nSlingEv, nMaxLv);
+		}
+		/* 決定性：同じ入力なら、サーバー相当（a）・コピーしたゲーム（b＝先読み相当）が毎ステップ同じ（ロールオーバー・スリング入りの盤） */
+		{
+			PinballShape S;
+			PinballGame a, b;
+			int k, bOk = 1;
+
+			S.SetDefault ();
+			S.nRolls = 3; S.nSlings = 2; S.Clamp ();
+			s_dwRnd = 5150;
+			a.Start (NULL, &S); b.Start (NULL, &S);
+			for (k = 0; k < 200000 && bOk; k ++) {
+				int nEvA, nEvB;
+				if ((Rnd () % 70) == 0) { int bR = Rnd () & 1, bOn = Rnd () & 1; a.SetFlipper (bR, bOn); b.SetFlipper (bR, bOn); }
+				if (a.nPhase == PB_PHASE_READY && (Rnd () % 30) == 0) { int nMs = (int)(Rnd () % 1000); a.Launch (nMs); b.Launch (nMs); }
+				nEvA = a.Step (); nEvB = b.Step ();
+				if (nEvA != nEvB || PbHash (a) != PbHash (b) || a.nFlash2 != b.nFlash2 || memcmp (&a, &b, sizeof (a)) != 0) bOk = 0;
+				a.nFlash = b.nFlash = a.nFlash2 = b.nFlash2 = 0;
+				if (a.nPhase == PB_PHASE_OVER) { a.Start (NULL, &S); b.Start (NULL, &S); }
+			}
+			CHECK (bOk);
 		}
 	}
 

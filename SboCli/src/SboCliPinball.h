@@ -20,7 +20,13 @@ typedef struct _PINBALLDRAW {
 	unsigned int nTargetMask;						/* 倒れたターゲット（本人は先読みの分も含む） */
 	int			nCharge;							/* 溜めている打ち出しの強さ（0〜100 ％。溜めていなければ 0） */
 	int			nBonus;								/* 球ごとのボーナスの「BALL BONUS n」を今出す時の点（0=出さない。サーバーの PINBALLSE_BALLBONUS から約 1.5 秒。観戦は絵の遅れに合わせる） */
+	int			nSkill;								/* スキルショットの「SKILL SHOT +n」を今出す時の点（0=出さない。サーバーの PINBALLSE_SKILL から約 1.5 秒。版 9） */
 	DWORD		dwFlashAge[PB_FLASH_BITS_ALL];		/* 当たってからの経過(ms)（PINBALL_FLASH_MS を超えたら光らない。バンパー・ターゲット・狙い的・ランプの入口の順。足したバンパー・ターゲットの分は後ろ。添字は PbFlashBumper・PbFlashSlot・PB_FLASH_RAMP0） */
+	DWORD		dwFlash2Age[8];						/* ロールオーバー（0〜2）・スリングショット（3〜4）に当たってからの経過(ms)（PB_FLASH2_* の番号。PINBALL_FLASH_MS を超えたら光らない）。版 9 */
+	unsigned int nRollMask;							/* 点いているロールオーバー（ビット i がレーン i。本人は先読みの分も含む）。版 9 */
+	int			nRollLevel;							/* ロールオーバーの倍率の段（0〜2。倍率は 1+段。「×2」の表示に使う）。版 9 */
+	int			nSkillLane;							/* スキルショットで光らせるレーン（-1=無し・もう外れた・決めた）。版 9 */
+	BOOL		bSkillOk;							/* スキルショットがまだ狙える（nSkillLane を点滅させる）。版 9 */
 	int			nInRamp;							/* 球がランプの中にいる（0=いない・1=左のランプ・2=右のランプ。入口を光らせ続ける） */
 	BOOL		bRampBall;							/* ランプの中の球を、入口から出口へ運ぶ途中の位置（nBallX/Y）に描く（bBallShow は FALSE のまま。描画だけで、物理の球の位置は変えない） */
 	int			nRampLift;							/* ランプの中の球の持ち上がり（ドット。入口と出口で 0、途中で最大。球を上へずらして小さく描き、元の位置に影を落とす） */

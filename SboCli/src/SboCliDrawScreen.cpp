@@ -1052,6 +1052,51 @@ static void PbDrawRamps(HDC hDC, const PINBALLDRAW &D, const PinballTable &T, in
 	}
 }
 
+/* ロールオーバー（アーチの下の通り抜けのレーン。盤の絵には描かれていないので、差し替え絵があっても図形で重ねて描く）。
+   点いていない間は暗い黄緑の細い横線、球が通ると明るい黄緑（当たった直後は白）。スキルショットで光るレーンは、まだ狙える間だけ点滅する */
+static void PbDrawRolls(HDC hDC, const PINBALLDRAW &D, const PinballTable &T, int sx, int ty0)
+{
+	int i;
+
+	for (i = 0; i < T.Shape.nRolls; i ++) {
+		BOOL bOn, bHit, bBlink;
+		COLORREF cl;
+		int x1, x2, y;
+
+		if (T.RollOff (i)) {
+			continue;		/* 使わないレーンは描かない */
+		}
+		bOn = (D.nRollMask & (1u << i)) ? TRUE : FALSE;
+		bHit = (D.dwFlash2Age[PB_FLASH2_ROLL0 + i] < PINBALL_FLASH_MS) ? TRUE : FALSE;
+		bBlink = (D.bSkillOk && (D.nSkillLane == i) && !bOn && (((timeGetTime () / 250) & 1) != 0)) ? TRUE : FALSE;
+		cl = bHit ? RGB (255, 255, 255) : (bOn || bBlink) ? RGB (190, 235, 70) : RGB (75, 95, 40);
+		x1 = sx + PbPx (T.aRollX1[i]); x2 = sx + PbPx (T.aRollX2[i]); y = ty0 + PbPx (T.aRollY[i]);
+		PbLine (hDC, x1, y, x2, y, 2, cl);
+		PbFillCircle (hDC, x1, y, 2, cl);
+		PbFillCircle (hDC, x2, y, 2, cl);
+	}
+}
+
+/* スリングショット（フリッパーの上の斜めの壁。球を強く弾く）。太いピンクの線。当たった直後は白く光る */
+static void PbDrawSlings(HDC hDC, const PINBALLDRAW &D, const PinballTable &T, int sx, int ty0)
+{
+	int i;
+
+	for (i = 0; i < T.Shape.nSlings; i ++) {
+		BOOL bHit;
+		COLORREF cl;
+
+		if (T.SlingOff (i)) {
+			continue;		/* 使わないスリングショットは描かない */
+		}
+		bHit = (D.dwFlash2Age[PB_FLASH2_SLING0 + i] < PINBALL_FLASH_MS) ? TRUE : FALSE;
+		cl = bHit ? RGB (255, 255, 255) : RGB (255, 110, 175);
+		PbLine (hDC, sx + PbPx (T.aSling[i].x1), ty0 + PbPx (T.aSling[i].y1), sx + PbPx (T.aSling[i].x2), ty0 + PbPx (T.aSling[i].y2), 5, cl);
+		PbFillCircle (hDC, sx + PbPx (T.aSling[i].x1), ty0 + PbPx (T.aSling[i].y1), 3, cl);
+		PbFillCircle (hDC, sx + PbPx (T.aSling[i].x2), ty0 + PbPx (T.aSling[i].y2), 3, cl);
+	}
+}
+
 /* ランプの中を運ばれる球（入口から出口へ。描画だけの動き）。球は持ち上がった分だけ上へずらして少し小さく描き、元の位置（床の上）に暗い影を落とす。
    pParts があれば差し替え絵の球の絵（大きさはそのまま）、無ければ図形の球 */
 static void PbDrawRampBall(HDC hDC, const PINBALLDRAW &D, int sx, int ty0, CImg32 *pParts)
@@ -1183,6 +1228,8 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 			}
 			PbDrawAims (hDC, D, T, sx, ty0);
 			PbDrawRamps (hDC, D, T, sx, ty0);
+			PbDrawRolls (hDC, D, T, sx, ty0);
+			PbDrawSlings (hDC, D, T, sx, ty0);
 			/* バンパー */
 			for (i = 0; i < T.Shape.nBumpers; i ++) {
 				int cx = sx + PbPx (T.aBumper[i].x), cy = ty0 + PbPx (T.aBumper[i].y);
@@ -1247,6 +1294,8 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 		}
 		PbDrawAims (hDC, D, T, sx, ty0);
 		PbDrawRamps (hDC, D, T, sx, ty0);
+		PbDrawRolls (hDC, D, T, sx, ty0);
+		PbDrawSlings (hDC, D, T, sx, ty0);
 		/* バンパー（丸い反発。当たると光る） */
 		for (i = 0; i < T.Shape.nBumpers; i ++) {
 			int bx = sx + PbPx (T.aBumper[i].x), by = ty0 + PbPx (T.aBumper[i].y), r = PbPx (PB_BUMPER_R);
@@ -1321,6 +1370,11 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 				int bx = px + 14 + i * nBallStep, by = ty + 66;
 				PbFillCircle (hDC, bx, by, 4, (i < (int)St.byBalls) ? RGB (235, 235, 235) : RGB (70, 70, 80));
 			}
+		}
+		if (D.nRollLevel >= 1) {
+			/* ロールオーバーを全部点けて上がった得点の倍率（この球の間だけ。「×2」「×3」）。SCORE の右に出す */
+			wsprintf (szTmp, "×%d", D.nRollLevel + 1);
+			PuzText (hDC, px + 62, ty, szTmp, RGB (190, 235, 70), 16, FALSE);
 		}
 		if (St.byCombo >= 2) {
 			/* 「COMBO 3 ×1.5」：コンボの倍率も出す（倍率は common/Pinball.h の PbComboMulPct。×1.25・×1.5・×1.75・×2） */
@@ -1409,6 +1463,11 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 	if ((D.nBonus > 0) && (!St.byIdle || D.bOver) && !D.bSelect) {
 		wsprintf (szTmp, "BALL BONUS %d", D.nBonus);
 		PuzText (hDC, sx + nW / 2, sy + nH / 2 - 44, szTmp, RGB (255, 235, 120), 16, TRUE);
+	}
+	/* スキルショット：決まった時に約 1.5 秒（BALL BONUS より上の段で、重ならない） */
+	if ((D.nSkill > 0) && !St.byIdle && !D.bOver && !D.bSelect) {
+		wsprintf (szTmp, "SKILL SHOT +%d", D.nSkill);
+		PuzText (hDC, sx + nW / 2, sy + nH / 2 - 68, szTmp, RGB (190, 235, 70), 16, TRUE);
 	}
 	if (D.bOver) {
 		PuzText (hDC, sx + nW / 2, sy + nH / 2 - 8, (LPSTR)"GAME OVER", RGB (255, 120, 110), 16, TRUE);		/* 落ち物と同じ位置 */

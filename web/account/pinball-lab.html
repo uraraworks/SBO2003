@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>ピンボール盤工房｜スクラップブックオンライン</title>
 <!--
-	ピンボール盤工房（/pinball-lab）。ピンボールの盤（バンパー・ターゲット・狙い的・ランプの配置と物理）を作って、その場で試し打ちするページ。
+	ピンボール盤工房（/pinball-lab）。ピンボールの盤（バンパー・ターゲット・狙い的・ランプ・レーン・スリングの配置と物理）を作って、その場で試し打ちするページ。
 	・編集・試し打ち・JSON の書き出しはログイン不要。作りかけはこの端末の localStorage に自動で残す
 	・「提案する」だけ、ゲームにログインした端末（localStorage の sbo_device_token。/kobo と同じ）が要る。提案の API は /api/pinball-lab/*（server/node/sbosvr_pinball_lab.js）
 	・管理者は /pinball-lab?proposal=<提案 id> で、提案された盤を管理ページのログイン（Cookie）で読み込んで試し打ちできる
@@ -228,6 +228,7 @@
 					<span><b id="st-ball">1</b> / <span id="st-balls">3</span> 球目</span>
 					<span>落ちた <b id="st-drains">0</b> 回</span>
 					<span id="st-combo"></span>
+					<span id="st-mul"></span>
 				</div>
 				<div class="boardwrap"><canvas id="board" width="160" height="448" aria-label="ピンボールの盤"></canvas></div>
 				<div class="gauge" id="gauge" hidden><i id="gauge-bar"></i></div>
@@ -238,8 +239,8 @@
 				</div>
 				<p class="keys" id="keys">キー（日本語入力がオンでも効きます）　左フリッパー: Z・X・A・←・左Shift　／　右フリッパー: ／・.・L・C・→・右Shift　／　打ち出し: ↓ か スペースを押して離す（押す長さで強さが変わる）</p>
 				<p class="note" id="edit-help">使い方：「部品パレット」で部品の種類を選び、盤をクリック（タッチ）するとその位置（2 ドット単位）に置けます。置いたあとは「選択」に戻ります（続けて置くなら「続けて置く」か Shift を押しながら）。
-					「選択」では、部品をクリックで選び、ドラッグで動かします。選んだ部品はカーソルキーで 1 ドットずつ動かせ、Delete か「選んだ部品を消す」で消せます。狙い的とランプは 2 つまでです。
-					赤い部品はすき間が狭く、球が詰まるかもしれません。点線は「使わない」バンパー・ターゲットです。</p>
+					「選択」では、部品をクリックで選び、ドラッグで動かします。選んだ部品はカーソルキーで 1 ドットずつ動かせ、Delete か「選んだ部品を消す」で消せます。狙い的・ランプ・スリングは 2 つまで、レーン（ロールオーバー）は 3 本までです。
+					赤い部品はすき間が狭く、球が詰まるかもしれません。点線は「使わない」部品です。レーンは球が通り抜けると点き、全部点くと得点の倍率が上がります（試し打ちで確かめられます）。スリングは球を強く弾く斜めの壁で、置く位置が盤の左右どちらかで向きが決まります。</p>
 				<label class="check" style="margin-top:6px"><input type="checkbox" id="chk-bg" checked><span>ゲームの盤の絵を薄く敷く</span></label>
 			</section>
 		</div>
@@ -252,6 +253,8 @@
 					<button type="button" class="sub" data-tool="target"><canvas class="ico" width="30" height="30"></canvas><span class="nm">ターゲット</span><span class="cnt"></span></button>
 					<button type="button" class="sub" data-tool="aim"><canvas class="ico" width="30" height="30"></canvas><span class="nm">狙い的</span><span class="cnt"></span></button>
 					<button type="button" class="sub" data-tool="ramp"><canvas class="ico" width="30" height="30"></canvas><span class="nm">ランプ</span><span class="cnt"></span></button>
+					<button type="button" class="sub" data-tool="roll"><canvas class="ico" width="30" height="30"></canvas><span class="nm">レーン</span><span class="cnt"></span></button>
+					<button type="button" class="sub" data-tool="sling"><canvas class="ico" width="30" height="30"></canvas><span class="nm">スリング</span><span class="cnt"></span></button>
 				</div>
 				<label class="palette-opt"><input type="checkbox" id="chk-multi"><span>続けて置く（Shift を押しながらでも続けて置けます）</span></label>
 				<p class="note" style="margin:0">種類を選んで盤をクリック（タッチ）すると、その位置（2 ドット単位）に置きます。置いたあとは「選択」に戻ります。Esc でも「選択」に戻れます。</p>

@@ -2493,7 +2493,16 @@ static const DATAFIELD s_aFieldSgPinball[] = {
 	FLDA(SUBGAME_PINBALLINFO, awRampOy,		"ランプの出口のy",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。出口の盤の上端からのドット。20〜388。既定 [250,250]。狙い的（既定 y=224）の少し下"),
 	FLDA(SUBGAME_PINBALLINFO, asRampVx,		"ランプの出口の横の速さ",	FT_S16ARR, short, 0, "2 個（必ず全部指定。省くと 0）。出口から出る球の横の速さ（1/120 秒あたりの 1/256 ドット。右向きが正）。-900〜900 に丸める。既定 [60,-60]（わずかに盤の真ん中向き）"),
 	FLDA(SUBGAME_PINBALLINFO, asRampVy,		"ランプの出口の縦の速さ",	FT_S16ARR, short, 0, "2 個（必ず全部指定。省くと 0＝出口で落ちる）。出口から出る球の縦の速さ（負が上向き）。-900〜900 に丸める。既定 [-420,-420]（約 69 ドット上がる。真上の狙い的に当たる）"),
-	FLD (SUBGAME_PINBALLINFO, dwPartsOff,	"使わない部品",			FT_U32, 0, "使わない部品のビットマスク（0〜524287。省くと既定の 0＝全部使う。使わない部品は判定せず、盤にも描かない）。bit 0〜8=バンパー 0〜8（8=フリッパーの上の真ん中）・bit 9〜14=ターゲット 0〜5・bit 15〜16=狙い的 0〜1・bit 17〜18=ランプ 0〜1（1 を立てた部品が使わない）。19 ビット目以降は断られる。盤が低い設定（PB_H）で存在しない部品のビットは無視する。ターゲット全部のボーナスは、使わないターゲットを除いた全部で判定する（使うターゲットが 0 個ならボーナスなし）。「シンプルな台」（バンパー 8・狙い的 2 つ・ランプ 2 つを使わない）は (1<<8)|(3<<15)|(3<<17)＝491776。物理の版は変わらない（0 なら今までと完全に同じ）。保存の版 7"),
+	FLD (SUBGAME_PINBALLINFO, byRollCount,	"ロールオーバーの本数",	FT_U8, 0, "0〜3（既定 0＝無し。版 9 の足せる部品）。ロールオーバー＝アーチの下に置く通り抜けの横線。球が線を通り抜けると点灯して 50 点（固定）。使う全部のレーンが点灯すると得点の倍率が 1 段上がり（×1→×2→×3）点灯は消える（その球の間だけ。落ちると ×1 に戻る。ボールセーブでは戻らない）。倍率は当てた時の得点（コンボ後）に掛かる（固定ボーナスには掛からない）。1 本以上あると、打ち出すたびに 1 本が「光るレーン」になり、最初にそのレーンを通り抜けて、それまでに他の部品に当たっていなければスキルショット 1000 点（1 球 1 回）。配列 awRollX1・awRollX2・awRollY は 3 個とも指定し、先頭から本数ぶんだけ使う。部品の無い盤（0 本）は今までと同じ。盤工房・盤 JSON の rollovers と同じ"),
+	FLD (SUBGAME_PINBALLINFO, bySlingCount,	"スリングショットの数",	FT_U8, 0, "0〜2（既定 0＝無し。版 9 の足せる部品）。スリングショット＝フリッパーの上の斜めの壁（線分）。面に球が当たると、面の法線方向に 640 以上の速さで弾き（バンパーと同じ処理）、10 点・コンボに数える。配列 awSlingX1・awSlingY1・awSlingX2・awSlingY2 は 2 個とも指定し、先頭から数ぶんだけ使う。盤 JSON の slings と同じ"),
+	FLDA(SUBGAME_PINBALLINFO, awRollX1,		"ロールオーバーの左端x",	FT_U16ARR, WORD, 0, "3 個（必ず全部指定。使うのは byRollCount 本）。通り抜けの横線の左端の x。8〜139。既定 [40,73,106]（アーチの下 y=40 に並ぶ 3 本）"),
+	FLDA(SUBGAME_PINBALLINFO, awRollX2,		"ロールオーバーの右端x",	FT_U16ARR, WORD, 0, "3 個（必ず全部指定）。右端の x。8〜139。左端より小さければ入れ替わる。既定 [56,89,122]"),
+	FLDA(SUBGAME_PINBALLINFO, awRollY,		"ロールオーバーのy",	FT_U16ARR, WORD, 0, "3 個（必ず全部指定）。盤の上端からのドット。20〜388。既定 [40,40,40]。球の通り道を塞がない（すき間の検査の対象外）"),
+	FLDA(SUBGAME_PINBALLINFO, awSlingX1,	"スリングの一端x",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定。使うのは bySlingCount 個）。斜めの壁の一端の x。8〜139。既定 [23,124]（左・右）"),
+	FLDA(SUBGAME_PINBALLINFO, awSlingY1,	"スリングの一端y",		FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。盤の上端からのドット。20〜416（フリッパーの上の斜め壁の近くまで）。既定 [382,382]"),
+	FLDA(SUBGAME_PINBALLINFO, awSlingX2,	"スリングのもう一端x",	FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。もう一端の x。8〜139。既定 [46,101]"),
+	FLDA(SUBGAME_PINBALLINFO, awSlingY2,	"スリングのもう一端y",	FT_U16ARR, WORD, 0, "2 個（必ず全部指定）。もう一端の y。20〜416。既定 [402,402]。壁・ほかの的・バンパーとの狭いすき間は断られる（球が詰まらない広さが要る）"),
+	FLD (SUBGAME_PINBALLINFO, dwPartsOff,	"使わない部品",			FT_U32, 0, "使わない部品のビットマスク（0〜16777215。省くと既定の 0＝全部使う。使わない部品は判定せず、盤にも描かない）。bit 0〜8=バンパー 0〜8（8=フリッパーの上の真ん中）・bit 9〜14=ターゲット 0〜5・bit 15〜16=狙い的 0〜1・bit 17〜18=ランプ 0〜1・bit 19〜21=ロールオーバー 0〜2・bit 22〜23=スリングショット 0〜1（1 を立てた部品が使わない。ロールオーバー・スリングはその番号の部品がある時だけ有効）。24 ビット目以降は断られる。盤が低い設定（PB_H）で存在しない部品のビットは無視する。ターゲット全部のボーナスは、使わないターゲットを除いた全部で判定する（使うターゲットが 0 個ならボーナスなし）。「シンプルな台」（バンパー 8・狙い的 2 つ・ランプ 2 つを使わない）は (1<<8)|(3<<15)|(3<<17)＝491776。物理の版は変わらない（0 なら今までと完全に同じ）。保存の版 7"),
 	FLD (SUBGAME_PINBALLINFO, byBoardCount,	"選べる盤の件数",		FT_U8, 0, "0〜8。0=今まで通り（メニューなし・この台自身の形・絵で始まる）。1=その盤の形・絵で始まる（メニューなし）。2 以上=座る時（コインを使う時・無料なら S キー）に盤のメニューが出て、選んだ盤の形・物理・絵でその 1 ゲームを始める（球数・得点・コイン・盤の位置などはこの台のまま）。メニューは「はい・いいえ」を順に聞く形（いいえで次の盤。最後でいいえなら座らない）。件数ぶんの awBoardInfo と szBoardName1〜8 を指定する"),
 	FLDA(SUBGAME_PINBALLINFO, awBoardInfo,	"盤の設定のサブゲーム情報の番号",	FT_U16ARR, WORD, 0, "8 個（必ず全部指定。使わない欄は 0）。盤の形・物理・絵が入っている subGame の番号（byType 6 のもの。この台自身の番号も可）。byBoardCount 件ぶんは、ピンボールの subGame の番号であること。同じ盤を選んだ 2 人（ペアの台）だけが乱入・対戦できる"),
 	{ "szBoardName1", "盤1の名前", FT_STR, offsetof(SUBGAME_PINBALLINFO, aszBoardName) + 0 * PINBALLINFO_BOARDNAME, PINBALLINFO_BOARDNAME, 0, "メニューに出す名前。全角 8 文字ほど（UTF-8 で最大 31 バイト）。空なら「盤1」" },
@@ -2846,7 +2855,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 				if (t > SUBGAMEID_BOMB) out += ",";
 				std::string strFields = FieldSchemaJson(paField, nCount);
 				if (t == SUBGAMEID_PINBALL) {
-					strFields.insert(strFields.size() - 1, ",{\"name\":\"boardJson\",\"label\":\"盤の JSON（書くだけ）\",\"type\":\"string\",\"multiline\":true,\"note\":\"盤の配置と物理を盤 JSON（形式は docs/pinball-board-json.md。{\\\"format\\\":\\\"sbo-pinball-board\\\",\\\"version\\\":1,...}）の文字列で丸ごと指定する（書くだけ。読む時は /api/data/pinball/board）。物理・バンパー・ターゲット・狙い的・ランプ・使わない部品（dwPartsOff）を決め、JSON で省いた項目は既定値（今のままではない）。同じ項目（wGravity〜wVMax・dwPartsOff・awBumperX など）と同時には指定できない。球数・得点・盤の位置・絵などは含まれず、別の項目で指定するか今のまま。名前・作者・説明は検査だけで保存しない。範囲外・個数超過・形式違い・すき間・重なりは断る\"}");
+					strFields.insert(strFields.size() - 1, ",{\"name\":\"boardJson\",\"label\":\"盤の JSON（書くだけ）\",\"type\":\"string\",\"multiline\":true,\"note\":\"盤の配置と物理を盤 JSON（形式は docs/pinball-board-json.md。{\\\"format\\\":\\\"sbo-pinball-board\\\",\\\"version\\\":1,...}）の文字列で丸ごと指定する（書くだけ。読む時は /api/data/pinball/board）。物理・バンパー・ターゲット・狙い的・ランプ・ロールオーバー（rollovers）・スリングショット（slings）・使わない部品（dwPartsOff）を決め、JSON で省いた項目は既定値（今のままではない。ロールオーバー・スリングショットは無し）。同じ項目（wGravity〜wVMax・dwPartsOff・awBumperX・byRollCount・awSlingX1 など）と同時には指定できない。球数・得点・盤の位置・絵などは含まれず、別の項目で指定するか今のまま。名前・作者・説明は検査だけで保存しない。範囲外・個数超過・形式違い・すき間・重なりは断る\"}");
 				}
 				out += "\"" + JsonNum(t) + "\":" + strFields;
 			}
@@ -5273,7 +5282,7 @@ static bool CheckMazeDetail(const SUBGAME_MAZEINFO *p, std::string &strErr)
 /* ピンボールの detail にバンパー・ターゲットの配置の配列（個数を決める）が入っているか */
 static bool PinballPartsGiven(const JVal &chg)
 {
-	static const char *s_apsz[] = { "awBumperX", "awBumperY", "awTargetX1", "awTargetX2", "awTargetY", NULL };
+	static const char *s_apsz[] = { "awBumperX", "awBumperY", "awTargetX1", "awTargetX2", "awTargetY", "bySlingCount", "awSlingX1", "awSlingY1", "awSlingX2", "awSlingY2", NULL };
 
 	for (int i = 0; s_apsz[i]; i ++) {
 		if (chg.Get(s_apsz[i])) {
@@ -5368,7 +5377,7 @@ static bool ApplyPinballParts(BYTE *pBase, const JVal &chg, std::string &strErr)
 }
 
 /* ピンボールの detail.boardJson（盤 JSON の文字列。形式は docs/pinball-board-json.md）を、作業用のサブゲーム情報の盤の形に展開する。
-   物理・バンパー・ターゲット・狙い的・ランプ・使わない部品（dwPartsOff）は盤 JSON が丸ごと決める（JSON で省いた項目は既定値。「省くと今のまま」ではない）ので、
+   物理・バンパー・ターゲット・狙い的・ランプ・ロールオーバー・スリングショット・使わない部品（dwPartsOff）は盤 JSON が丸ごと決める（JSON で省いた項目は既定値。「省くと今のまま」ではない）ので、
    同じ項目を detail に別に書いたら断る。球数・得点などの運用の項目・絵（byArt）は盤 JSON に無いので、ほかの detail の項目か今のまま。
    名前・作者・説明はサブゲーム情報に欄が無いので読んで検査するだけ（捨てる）。厳密に検査する（範囲外・個数・型・すき間・重なりを断る） */
 static bool ApplyPinballBoardJson(BYTE *pBase, const JVal &chg, std::string &strErr)
@@ -5376,7 +5385,8 @@ static bool ApplyPinballBoardJson(BYTE *pBase, const JVal &chg, std::string &str
 	static const char *s_apszShapeKeys[] = {
 		"wGravity", "wEWall", "wEArch", "wETarget", "wEBumper", "wEFlipper", "wBumperKick", "wFlipPower", "wLaunchPct", "wVMax", "dwPartsOff",
 		"awBumperX", "awBumperY", "awTargetX1", "awTargetX2", "awTargetY", "awAimX1", "awAimX2", "awAimY",
-		"awRampX1", "awRampX2", "awRampY", "awRampOx", "awRampOy", "asRampVx", "asRampVy", NULL };
+		"awRampX1", "awRampX2", "awRampY", "awRampOx", "awRampOy", "asRampVx", "asRampVy",
+		"byRollCount", "bySlingCount", "awRollX1", "awRollX2", "awRollY", "awSlingX1", "awSlingY1", "awSlingX2", "awSlingY2", NULL };
 	const JVal *p = chg.Get("boardJson");
 	PinballShape S;
 	PinballBoardMeta M;
@@ -5435,6 +5445,11 @@ static bool CheckPinballGap(const SUBGAME_PINBALLINFO *p, std::string &strErr)
 			strList += (strList.empty() ? "" : "、") + std::string("ランプ ") + JsonNum(i) + " の出口";
 		}
 	}
+	for (int i = 0; i < S.nSlings; i ++) {
+		if (R.abSling[i]) {
+			strList += (strList.empty() ? "" : "、") + std::string("スリングショット ") + JsonNum(i) + "（awSlingX1・awSlingY1・awSlingX2・awSlingY2 の " + JsonNum(i) + " 番目）";
+		}
+	}
 	strErr = "配置のすき間が狭い・部品や壁と重なっている所があります: " + strList + "。バンパーどうし・バンパーと的・バンパーと壁・的と壁の間は、球が詰まらない広さ（球の直径＋1 ドットより広い）か、的は壁に接している必要があります。位置を離してください";
 	return false;
 }
@@ -5483,9 +5498,17 @@ static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, int nSelf, std::str
 		strErr = "ターゲットの個数（awTargetX1・awTargetX2・awTargetY の長さ）は 0〜" + JsonNum(PB_TARGETS_MAX) + " 個にしてください";
 		return false;
 	}
-	/* 使わない部品のビット：19 ビット（PB_OFF_BITS）の範囲の外は断る（この盤に存在しない部品のビットは無視するだけ） */
+	if (p->byRollCount > PB_ROLLS_MAX) {
+		strErr = "detail.byRollCount（ロールオーバーの本数）は 0〜" + JsonNum(PB_ROLLS_MAX) + " にしてください";
+		return false;
+	}
+	if (p->bySlingCount > PB_SLINGS_MAX) {
+		strErr = "detail.bySlingCount（スリングショットの数）は 0〜" + JsonNum(PB_SLINGS_MAX) + " にしてください";
+		return false;
+	}
+	/* 使わない部品のビット：24 ビット（PB_OFF_BITS）の範囲の外は断る（この盤に存在しない部品のビットは無視するだけ） */
 	if (p->dwPartsOff >> PB_OFF_BITS) {
-		strErr = "detail.dwPartsOff は 0〜" + JsonNum((1LL << PB_OFF_BITS) - 1) + " にしてください（bit 0〜8=バンパー・bit 9〜14=ターゲット・bit 15〜16=狙い的・bit 17〜18=ランプ）";
+		strErr = "detail.dwPartsOff は 0〜" + JsonNum((1LL << PB_OFF_BITS) - 1) + " にしてください（bit 0〜8=バンパー・bit 9〜14=ターゲット・bit 15〜16=狙い的・bit 17〜18=ランプ・bit 19〜21=ロールオーバー・bit 22〜23=スリングショット）";
 		return false;
 	}
 	/* 盤の形（物理・配置）。範囲に丸めた値と違えば範囲外 */
@@ -5525,6 +5548,20 @@ static bool CheckPinballDetail(const SUBGAME_PINBALLINFO *p, int nSelf, std::str
 			if ((int)p->awAimX1[i] < PB_SH_TX_MIN || (int)p->awAimX1[i] > PB_SH_TX_MAX || (int)p->awAimX2[i] < PB_SH_TX_MIN || (int)p->awAimX2[i] > PB_SH_TX_MAX ||
 				(int)p->awAimY[i] < PB_SH_Y_MIN || (int)p->awAimY[i] > PB_SH_Y_MAX) {
 				strErr = "狙い的 " + JsonNum(i) + " の位置（awAimX1・awAimX2・awAimY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_TX_MIN) + "〜" + JsonNum(PB_SH_TX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください（2 個とも指定）";
+				return false;
+			}
+		}
+		for (int i = 0; i < Cl.nRolls; i ++) {
+			if ((int)p->awRollX1[i] < PB_SH_TX_MIN || (int)p->awRollX1[i] > PB_SH_TX_MAX || (int)p->awRollX2[i] < PB_SH_TX_MIN || (int)p->awRollX2[i] > PB_SH_TX_MAX ||
+				(int)p->awRollY[i] < PB_SH_Y_MIN || (int)p->awRollY[i] > PB_SH_Y_MAX) {
+				strErr = "ロールオーバー " + JsonNum(i) + " の位置（awRollX1・awRollX2・awRollY の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_TX_MIN) + "〜" + JsonNum(PB_SH_TX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_Y_MAX) + " にしてください（3 個とも指定）";
+				return false;
+			}
+		}
+		for (int i = 0; i < Cl.nSlings; i ++) {
+			if ((int)p->awSlingX1[i] < PB_SH_TX_MIN || (int)p->awSlingX1[i] > PB_SH_TX_MAX || (int)p->awSlingX2[i] < PB_SH_TX_MIN || (int)p->awSlingX2[i] > PB_SH_TX_MAX ||
+				(int)p->awSlingY1[i] < PB_SH_Y_MIN || (int)p->awSlingY1[i] > PB_SH_SY_MAX || (int)p->awSlingY2[i] < PB_SH_Y_MIN || (int)p->awSlingY2[i] > PB_SH_SY_MAX) {
+				strErr = "スリングショット " + JsonNum(i) + " の位置（awSlingX1・awSlingY1・awSlingX2・awSlingY2 の " + JsonNum(i) + " 番目）は x が " + JsonNum(PB_SH_TX_MIN) + "〜" + JsonNum(PB_SH_TX_MAX) + "、y が " + JsonNum(PB_SH_Y_MIN) + "〜" + JsonNum(PB_SH_SY_MAX) + " にしてください（2 個とも指定）";
 				return false;
 			}
 		}

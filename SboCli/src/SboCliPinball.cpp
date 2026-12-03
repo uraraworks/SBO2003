@@ -32,6 +32,7 @@
 #define PINBALL_CAM_MS			(90)		/* 窓がボールに寄る速さ（残りの差が半分以下になるのに約この時間×0.7。小さいほど速い） */
 #define PINBALL_SNAP_PX			(24)		/* 作り直しでこれ以上ずれたら、寄せずに飛ばす */
 #define PINBALL_SE_GAP_MS		(60)		/* 同じ種類の効果音をこれ以内に重ねて鳴らさない */
+#define PINBALL_SKILL_MS		(1500)		/* 「SKILL SHOT +n」を出す時間(ms)（PINBALL_BONUS_MS と同じ）*/
 #define PINBALL_BONUS_MS		(1500)		/* 「BALL BONUS n」を出す時間(ms)。サーバーが知らせた（PINBALLSE_BALLBONUS）時から。観戦は絵の遅れ PINBALL_INTERP_MS ぶん遅らせて出し始める */
 
 /* 効果音の割り当て（PINBALLSE_* → 既存の効果音 SOUND_*。新しい音源は作らず、ゲーム内の既存の SE を使う。差し替えはこの表だけ）。
@@ -46,6 +47,9 @@ static const DWORD s_adwSeSound[PINBALLSE_MAX] = {
 	SOUND_SWING32,		/* PINBALLSE_FLIPPER：フリッパー（swing32：短い素振り） */
 	SOUND_ATACKMISS,	/* PINBALLSE_DRAIN：球が落ちた（fm004：ミス） */
 	SOUND_PUSH40,		/* PINBALLSE_LAUNCH：打ち出し（push40：押し出す音） */
+	0,					/* PINBALLSE_BALLBONUS：音は鳴らさない（画面の「BALL BONUS n」だけ。RecvDataProcPINBALLSE が先に処理する） */
+	SOUND_HIT67,		/* PINBALLSE_SLING：スリングショット（hit67：打撃音。バンパーの hit68 とは別の音） */
+	0,					/* PINBALLSE_SKILL：音は鳴らさない（画面の「SKILL SHOT +n」だけ。RecvDataProcPINBALLSE が先に処理する） */
 };
 static DWORD s_adwSeLast[PINBALLSE_MAX];	/* 種類ごとに最後に鳴らした時刻 */
 
@@ -65,6 +69,8 @@ typedef struct _PBSAMPLE {
 	BYTE		byRampLeft;					/* byRamp の時、その標本の時点の残りステップ数（1〜PB_RAMP_STEPS） */
 } PBSAMPLE;
 
+#define PBVIEW_FLASH2		(8)			/* PBVIEW::dwFlash2Time の数（PB_FLASH2_* は 5 ビットまで） */
+
 typedef struct _PBVIEW {
 	BOOL					bUse;
 	CMDPARA_PINBALLSTATE	St;				/* 最後に届いた状態 */
@@ -80,8 +86,12 @@ typedef struct _PBVIEW {
 	int						nArt;			/* 絵のセット番号（0〜PBI_ART_MAX） */
 	DWORD					dwOverTime;		/* 本人のゲームオーバーを受けた時刻（0=なし） */
 	int						nBonus;			/* 直近の球ごとのボーナス点（PINBALLSE_BALLBONUS の wValue） */
+	int						nSkill;			/* 直近のスキルショットの点（PINBALLSE_SKILL の wValue） */
+	DWORD					dwSkillTime;	/* 「SKILL SHOT」を出し始める時刻（0=なし。観戦は受けた時刻＋PINBALL_INTERP_MS） */
 	DWORD					dwBonusTime;	/* 「BALL BONUS」を出し始める時刻（0=なし。観戦は受けた時刻＋PINBALL_INTERP_MS） */
 	DWORD					dwFlashTime[PB_FLASH_BITS_ALL];	/* 当たった印を受けた時刻（バンパー・ターゲット・狙い的・ランプの入口の順。足した部品の分は後ろ） */
+	DWORD					dwFlash2Time[PBVIEW_FLASH2];	/* ロールオーバー（0〜2）・スリングショット（3〜4）の当たった印を受けた時刻（PB_FLASH2_*。盤の形の末尾 byFlash2 から） */
+	BYTE					byRollMask, byRollLevel, bySkill;	/* 盤の形の末尾に付いてきたロールオーバーの点灯・倍率の段・スキルショットの状態（付いていなければ 0） */
 	DWORD					dwFlashEx, dwTargetsEx;	/* 盤の形の末尾に付いてきた、足した部品の当たった印（PB_FLASH_BITS ビット目以降）・倒れた印（8 ビット目以降）。付いていなければ 0 */
 	/* 本人の先読み */
 	PinballGame				Sim;			/* 先読みの状態 */
@@ -141,7 +151,7 @@ static BOOL Predictable(const PBVIEW *pView)
 }
 
 /* サーバーの状態から先読み用のゲームを作る */
-static void SimFromState(PinballGame *pG, const CMDPARA_PINBALLSTATE &St, const PinballShape &Shape, DWORD dwTargetsEx)
+static void SimFromState(PinballGame *pG, const CMDPARA_PINBALLSTATE &St, const PinballShape &Shape, DWORD dwTargetsEx, BYTE byRollMask, BYTE byRollLevel, BYTE bySkill)
 {
 	PinballConfig Cfg;
 
@@ -178,6 +188,12 @@ static void SimFromState(PinballGame *pG, const CMDPARA_PINBALLSTATE &St, const 
 	pG->nSeed = St.dwSeed;
 	pG->nLaunchNo = St.byLaunchNo;
 	pG->nBallNo = St.byBallNo;
+	/* ロールオーバー・スキルショット（版 9。盤の形の末尾。付いていなければ全部 0＝無し） */
+	pG->nRollMask = byRollMask;
+	pG->nRollLevel = (byRollLevel < PB_ROLL_MULT_MAX) ? byRollLevel : (PB_ROLL_MULT_MAX - 1);
+	pG->nSkillLane = (int)(bySkill & 7) - 1;
+	pG->bSkillOk = (bySkill & 8) ? 1 : 0;
+	pG->bSkillGot = (bySkill & 16) ? 1 : 0;
 	pG->bPredict = 1;		/* 穴に落ちたら球を減らさず、サーバーの返事を待つ */
 }
 
@@ -242,7 +258,7 @@ static void Rebase(PBVIEW *pView, DWORD dwNow)
 		nOldY = pView->Sim.nY + pView->nOffY;
 		bOldPlay = TRUE;
 	}
-	SimFromState (&T, pView->St, pView->Shape, pView->dwTargetsEx);
+	SimFromState (&T, pView->St, pView->Shape, pView->dwTargetsEx, pView->byRollMask, pView->byRollLevel, pView->bySkill);
 	/* 状態は片道ぶん古い。その時刻から今まで、未処理のキーを時刻どおりにかけながら進める */
 	dwVt = dwNow - (DWORD)pView->nLatMs;
 	for (i = 0; i < pView->nPred; i ++) {
@@ -284,6 +300,7 @@ static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
 	S.SetDefault ();
 	pView->dwFlashEx = 0;
 	pView->dwTargetsEx = 0;
+	pView->byRollMask = pView->byRollLevel = pView->bySkill = 0;
 	if (dwDataSize >= sizeof (CMDPARA_PINBALLSTATE) + PINBALLSHAPE_BASE_SIZE) {		/* リプレイの情報が末尾に付く時は、その分を引いた大きさで渡される */
 		CMDPARA_PINBALLSHAPE Sh;
 		DWORD dwShapeSize = dwDataSize - (DWORD)sizeof (CMDPARA_PINBALLSTATE);
@@ -291,11 +308,24 @@ static void ViewSetShape(PBVIEW *pView, PBYTE pData, DWORD dwDataSize)
 		ZeroMemory (&Sh, sizeof (Sh));
 		memcpy (&Sh, pData + sizeof (CMDPARA_PINBALLSTATE), (dwShapeSize < sizeof (Sh)) ? dwShapeSize : sizeof (Sh));
 		if (Sh.byVersion == PINBALLSHAPE_VERSION) {
-			PinballShapeFromWire (Sh, dwShapeSize, PINBALLSHAPE_AIM_SIZE, PINBALLSHAPE_RAMP_SIZE, PINBALLSHAPE_OFF_SIZE, &S, (DWORD)sizeof (CMDPARA_PINBALLSHAPE));
+			PinballShapeFromWire (Sh, dwShapeSize, PINBALLSHAPE_AIM_SIZE, PINBALLSHAPE_RAMP_SIZE, PINBALLSHAPE_OFF_SIZE, &S, PINBALLSHAPE_ROLL_SIZE, (DWORD)sizeof (CMDPARA_PINBALLSHAPE));
 			nArt = PbiClampInt (Sh.byArt, 0, PBI_ART_MAX);
-			if (dwShapeSize >= sizeof (CMDPARA_PINBALLSHAPE)) {		/* 個数を知らない古いサーバーの形には、足した部品の印は付いていない */
+			if (dwShapeSize >= PINBALLSHAPE_ROLL_SIZE) {		/* 個数を知らない古いサーバーの形には、足した部品の印は付いていない */
 				pView->dwFlashEx = Sh.dwFlashEx;
 				pView->dwTargetsEx = Sh.dwTargetsEx;
+			}
+			if (dwShapeSize >= sizeof (CMDPARA_PINBALLSHAPE)) {		/* ロールオーバー・スリングショットを知らないサーバーの形には付いていない（版 9） */
+				DWORD dwNow = timeGetTime ();
+				int b;
+
+				pView->byRollMask = Sh.byRollMask;
+				pView->byRollLevel = Sh.byRollLevel;
+				pView->bySkill = Sh.bySkill;
+				for (b = 0; b < PBVIEW_FLASH2; b ++) {
+					if (Sh.byFlash2 & (1 << b)) {
+						pView->dwFlash2Time[b] = dwNow ? dwNow : 1;
+					}
+				}
 			}
 		}
 	}
@@ -344,6 +374,17 @@ void RecvDataProcPINBALLSE(PBYTE pData, DWORD dwDataSize)
 			DWORD dwStart = timeGetTime () + (Predictable (pView) ? 0 : PINBALL_INTERP_MS);
 			pView->nBonus = wValue;
 			pView->dwBonusTime = dwStart ? dwStart : 1;
+			g_bDraw = TRUE;
+		}
+		return;
+	}
+	if (pPara->bySe == PINBALLSE_SKILL) {
+		/* スキルショット：音は鳴らさず、画面の「SKILL SHOT +n」を約 1.5 秒出す（BALL BONUS と同じ。観戦は絵の遅れに合わせる） */
+		WORD wValue = (dwDataSize >= sizeof (CMDPARA_PINBALLSE)) ? pPara->wValue : 0;
+		if (wValue > 0) {
+			DWORD dwStart = timeGetTime () + (Predictable (pView) ? 0 : PINBALL_INTERP_MS);
+			pView->nSkill = wValue;
+			pView->dwSkillTime = dwStart ? dwStart : 1;
 			g_bDraw = TRUE;
 		}
 		return;
@@ -939,10 +980,32 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 			pOut->bOver = FALSE;
 		}
 	}
+	for (i = 0; i < PBVIEW_FLASH2; i ++) {
+		pOut->dwFlash2Age[i] = pView->dwFlash2Time[i] ? (DWORD)(dwNow - pView->dwFlash2Time[i]) : 0xFFFFFFFF;
+		if (pOut->dwFlash2Age[i] < PINBALL_FLASH_MS) {
+			g_bDraw = TRUE;
+		}
+	}
+	pOut->nRollMask = pView->byRollMask;
+	pOut->nRollLevel = (pView->byRollLevel < PB_ROLL_MULT_MAX) ? pView->byRollLevel : (PB_ROLL_MULT_MAX - 1);
+	pOut->nSkillLane = (int)(pView->bySkill & 7) - 1;
+	pOut->bSkillOk = (pView->bySkill & 8) ? TRUE : FALSE;
 	for (i = 0; i < PB_FLASH_BITS_ALL; i ++) {
 		pOut->dwFlashAge[i] = pView->dwFlashTime[i] ? (DWORD)(dwNow - pView->dwFlashTime[i]) : 0xFFFFFFFF;
 		if (pOut->dwFlashAge[i] < PINBALL_FLASH_MS) {
 			g_bDraw = TRUE;
+		}
+	}
+	/* スキルショット（出し始める時刻から PINBALL_SKILL_MS の間だけ nSkill に入れる） */
+	if (pView->dwSkillTime != 0) {
+		int nAge = (int)(dwNow - pView->dwSkillTime);
+		if (nAge < PINBALL_SKILL_MS) {
+			g_bDraw = TRUE;
+			if (nAge >= 0) {
+				pOut->nSkill = pView->nSkill;
+			}
+		} else {
+			pView->dwSkillTime = 0;
 		}
 	}
 	/* 球ごとのボーナス（出し始める時刻から PINBALL_BONUS_MS の間だけ nBonus に入れる。出し始める前は 0 のまま、描き続ける） */
@@ -981,6 +1044,10 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 		pOut->nAngL = pView->Sim.nAngL;
 		pOut->nAngR = pView->Sim.nAngR;
 		pOut->nTargetMask = pView->Sim.nTargetMask;
+		pOut->nRollMask = pView->Sim.nRollMask;		/* ロールオーバー・倍率・スキルショットも先読みの分（本人の絵はすぐ変わる） */
+		pOut->nRollLevel = pView->Sim.nRollLevel;
+		pOut->nSkillLane = pView->Sim.bSkillOk ? pView->Sim.nSkillLane : -1;
+		pOut->bSkillOk = pView->Sim.bSkillOk ? TRUE : FALSE;
 		pOut->nCharge = pView->bCharging ? PinballGame::ChargePercent ((int)(dwNow - pView->dwChargeStart)) : 0;
 		g_bDraw = TRUE;		/* 先読みの動きを描き続ける */
 	} else {
@@ -990,6 +1057,18 @@ BOOL GetPinballView(int nIdx, PPINBALLDRAW pOut)
 		bReady = (pView->St.byPhase == PB_PHASE_READY);
 		bRamp = (pView->St.byHeld & PB_HELD_RAMP) ? TRUE : FALSE;
 		if (bRamp) pOut->nInRamp = (pView->St.byHeld & PB_HELD_RAMP_R) ? 2 : 1;
+	}
+	if (bReady) {
+		/* 打ち出す前は、次の球で光らせるレーンを出す（打ち出した回数から決まる。サーバー・先読みと同じ PbSkillLane） */
+		BOOL bSim = Predictable (pView) && pView->bSim;
+		int nLane = PbSkillLane (pView->Tbl, bSim ? pView->Sim.nLaunchNo : (int)pView->St.byLaunchNo);
+		BOOL bGot = bSim ? (pView->Sim.bSkillGot ? TRUE : FALSE) : ((pView->bySkill & 16) ? TRUE : FALSE);
+
+		pOut->nSkillLane = (nLane >= 0 && !bGot) ? nLane : -1;
+		pOut->bSkillOk = (pOut->nSkillLane >= 0) ? TRUE : FALSE;
+	}
+	if (pOut->bSkillOk && (pOut->nSkillLane >= 0) && !pView->St.byIdle) {
+		g_bDraw = TRUE;		/* 光るレーンの点滅 */
 	}
 	SpringUpdate (pView, pOut, dwNow, bReady);
 	CamUpdate (pView, pOut, dwNow, (pOut->bBallShow || bRamp) && bPlay);		/* ランプの中（球を描かない間）も窓は球の位置のまま */

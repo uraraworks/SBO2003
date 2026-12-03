@@ -87,6 +87,7 @@ int main(int argc, char **argv)
 		for (i = 0; i < PB_SHAPE_TARGETS_MAX; i ++) printf ("%d", R.abTarget[i] ? 1 : 0);
 		for (i = 0; i < PB_SHAPE_AIMS; i ++) printf ("%d", R.abAim[i] ? 1 : 0);
 		for (i = 0; i < PB_SHAPE_RAMPS; i ++) printf ("%d", R.abRampOut[i] ? 1 : 0);
+		for (i = 0; i < PB_SHAPE_SLINGS; i ++) printf ("%d", R.abSling[i] ? 1 : 0);
 		printf ("\n");
 		return 0;
 	}
@@ -95,9 +96,11 @@ int main(int argc, char **argv)
 		std::vector<int> aIn;
 		FILE *fp;
 		int n, nPrevDown = 0, nCharge = 0, nDrains = 0, nSaves = 0, nEvAcc = 0, nBonusNo = 0, i;
-		unsigned int dwFlashAcc = 0;
+		unsigned int dwFlashAcc = 0, dwFlash2Acc = 0;
 
-		if (strcmp (argv[2], "-") != 0) {
+		if (strcmp (argv[2], "-") == 0) {
+			S.SetLabSample ();		/* pbl_default と同じ（ロールオーバー・スリングつきのサンプルの盤） */
+		} else {
 			if (!ReadFile (argv[2], &strJson)) return 2;
 			if (!Parse (strJson, PBJ_CLAMP | PBJ_GAP_WARN, &S, &M, &strMsg)) {
 				printf ("ERR\n%s\n", strMsg.c_str ());
@@ -129,15 +132,19 @@ int main(int argc, char **argv)
 			nPrevDown = bDown;
 			nEv = g.Step ();
 			dwFlashAcc |= g.nFlash; g.nFlash = 0;
+			dwFlash2Acc |= g.nFlash2; g.nFlash2 = 0;
 			nEvAcc |= nEv;
 			if (nEv & PB_EV_DRAIN) nDrains ++;
 			if (nEv & PB_EV_SAVE) nSaves ++;
 			if (nEv & PB_EV_BALLBONUS) nBonusNo ++;
 			if ((i % 10) == 9 || i == (int)aIn.size () - 1) {
-				printf ("%d phase=%d x=%d y=%d vx=%d vy=%d angL=%d angR=%d mask=%u flash=%u ev=%d score=%u left=%d combo=%d ramp=%d drains=%d saves=%d comboPct=%d hits=%d bonus=%d bonusNo=%d\n",
+				printf ("%d phase=%d x=%d y=%d vx=%d vy=%d angL=%d angR=%d mask=%u flash=%u ev=%d score=%u left=%d combo=%d ramp=%d drains=%d saves=%d comboPct=%d hits=%d bonus=%d bonusNo=%d flash2=%u roll=%u lvl=%d skill=%d skillOk=%d\n",
 					(int)g.dwStep, g.nPhase, g.nX, g.nY, g.nVx, g.nVy, g.nAngL, g.nAngR, g.nTargetMask, dwFlashAcc, nEvAcc, g.dwScore, g.nBallsLeft, g.nCombo, g.nRamp, nDrains, nSaves,
-					PbComboMulPct (g.nCombo), g.nBallHits, g.nLastBonus, nBonusNo);
-				dwFlashAcc = 0; nEvAcc = 0;
+					PbComboMulPct (g.nCombo), g.nBallHits, g.nLastBonus, nBonusNo,
+					dwFlash2Acc, g.nRollMask, g.nRollLevel,
+					(g.nPhase == PB_PHASE_PLAY) ? (g.bSkillOk ? g.nSkillLane : -1) : (g.nPhase == PB_PHASE_READY) ? g.SkillLaneNext () : -1,
+					(g.nPhase == PB_PHASE_PLAY) ? g.bSkillOk : (g.nPhase == PB_PHASE_READY && g.SkillLaneNext () >= 0 && !g.bSkillGot) ? 1 : 0);
+				dwFlashAcc = 0; dwFlash2Acc = 0; nEvAcc = 0;
 			}
 		}
 		return 0;

@@ -2646,6 +2646,15 @@ static const PINBALLFIELD s_aPinballField[] = {
 	PBFIELD (awTargetX1Ex),
 	PBFIELD (awTargetX2Ex),
 	PBFIELD (awTargetYEx),
+	PBFIELD (byRollCount),		/* ロールオーバー・スリングショット（版 9） */
+	PBFIELD (bySlingCount),
+	PBFIELD (awRollX1),
+	PBFIELD (awRollX2),
+	PBFIELD (awRollY),
+	PBFIELD (awSlingX1),
+	PBFIELD (awSlingY1),
+	PBFIELD (awSlingX2),
+	PBFIELD (awSlingY2),
 	PBFIELD (byBoardCount),		/* 選べる盤（版 4） */
 	PBFIELD (awBoardInfo),
 	PBFIELD (aszBoardName),

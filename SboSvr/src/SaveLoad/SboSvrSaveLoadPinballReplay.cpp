@@ -308,6 +308,7 @@ typedef struct _PINBALLREPFILE {
 	DWORD		adwRamp[PBR_RAMP_INTS];									/* ランプの配置（物理の版 5 から。古いファイルには列が無く 0。出口の速さは負もあるので DWORD に入れた int のビットのまま） */
 	DWORD		adwOff[PBR_OFF_INTS];									/* 使わない部品のビット（古いファイルには列が無く 0＝全部使う） */
 	DWORD		adwParts[PBR_PARTS_INTS];								/* 部品の個数と足した部品（古いファイルには列が無く 0＝既定の個数。個数は +1 して入れてある） */
+	DWORD		adwRoll[PBR_ROLL_INTS];									/* ロールオーバー・スリングショット（物理の版 9 から。古いファイルには列が無く 0＝無し。個数は +1 して入れてある） */
 	DWORD		dwKeyCount;												/* 入力の数 */
 	BYTE		abyKey[PBR_KEY_MAX * PBREPFILE_KEYBYTES];				/* 入力の記録 */
 } PINBALLREPFILE;
@@ -327,6 +328,7 @@ static const COLINFO s_aPinballRepCol[] = {
 	COLS(PINBALLREPFILE, adwRamp,		COL_U32ARR, PBR_RAMP_INTS),
 	COLS(PINBALLREPFILE, adwOff,		COL_U32ARR, PBR_OFF_INTS),
 	COLS(PINBALLREPFILE, adwParts,	COL_U32ARR, PBR_PARTS_INTS),
+	COLS(PINBALLREPFILE, adwRoll,	COL_U32ARR, PBR_ROLL_INTS),
 	COL (PINBALLREPFILE, dwKeyCount,	COL_U32),
 	COLS(PINBALLREPFILE, abyKey,		COL_U8ARR, PBR_KEY_MAX * PBREPFILE_KEYBYTES),
 };
@@ -396,6 +398,14 @@ BOOL SavePinballReplay(void)
 		D.PartsToInts (anParts);
 		for (j = 0; j < PBR_PARTS_INTS; j ++) {
 			p->adwParts[j] = (DWORD)anParts[j];
+		}
+		{
+			int anRoll[PBR_ROLL_INTS];
+
+			D.RollToInts (anRoll);
+			for (j = 0; j < PBR_ROLL_INTS; j ++) {
+				p->adwRoll[j] = (DWORD)anRoll[j];
+			}
 		}
 		p->dwKeyCount = (DWORD)D.aKey.size ();
 		if (p->dwKeyCount > PBR_KEY_MAX) {
@@ -476,6 +486,14 @@ BOOL LoadPinballReplay(void)
 			anParts[j] = (int)p->adwParts[j];
 		}
 		D.PartsFromInts (anParts);		/* 個数・足した部品（使わない部品のビットは、この個数で丸め直す） */
+		{
+			int anRoll[PBR_ROLL_INTS];
+
+			for (j = 0; j < PBR_ROLL_INTS; j ++) {
+				anRoll[j] = (int)p->adwRoll[j];
+			}
+			D.RollFromInts (anRoll);		/* ロールオーバー・スリングショット（版 9。古いファイルは全部 0＝無し） */
+		}
 		for (j = 0; j < (int)dwKeys; j ++) {
 			const BYTE *pb = &p->abyKey[j * PBREPFILE_KEYBYTES];
 			PinballReplayKey k;

@@ -133,6 +133,7 @@ async function main() {
 	empty.bumpers = []; empty.targets = [];
 	empty.aims.forEach(function (p) { p.off = true; });
 	empty.ramps.forEach(function (p) { p.off = true; });
+	delete empty.rollovers; delete empty.slings; empty.version = 1;		/* 版 9：サンプルの盤はロールオーバー・スリングつき。部品ゼロにするにはそれも外す（0 個のキーは書かない） */
 	ok(api.check(JSON.stringify(empty), C0.JSON_CLAMP | C0.JSON_GAP_WARN).ok, '空の盤は wasm が読める（丸め読み）');
 	ok(api.check(JSON.stringify(empty), C0.JSON_NAME_REQUIRED).ok, '空の盤は wasm の厳密な検査も通る（部品ゼロを許す）');
 	r = await c.p(A, 'propose', { board: empty, agree: true });
@@ -141,6 +142,20 @@ async function main() {
 	var one = JSON.parse(JSON.stringify(empty));
 	one.bumpers = [{ x: 80, y: 200 }];
 	ok(api.check(JSON.stringify(one), C0.JSON_NAME_REQUIRED).ok, 'バンパー 1 個だけの盤は厳密な検査を通る');
+	/* 版 9：ロールオーバー・スリングショットだけの盤は「部品ゼロ」ではない。範囲外・個数超過・すき間は厳密な検査で断る */
+	var onlyNew = JSON.parse(JSON.stringify(empty));
+	onlyNew.version = 2;
+	onlyNew.rollovers = [{ x1: 40, x2: 56, y: 40 }];
+	onlyNew.slings = [{ x1: 23, y1: 158, x2: 46, y2: 178 }];
+	ok(api.check(JSON.stringify(onlyNew), C0.JSON_NAME_REQUIRED).ok, 'レーン・スリングだけの盤は厳密な検査を通る');
+	bad = JSON.parse(JSON.stringify(onlyNew));
+	bad.slings[0].x1 = 999;
+	r = await c.p(A, 'propose', { board: bad, agree: true });
+	eq(r.error, 'bad_board', 'スリングの範囲外は bad_board');
+	ok(/slings|スリング|x1/.test(r.message || ''), 'スリングの理由: ' + r.message);
+	bad = JSON.parse(JSON.stringify(onlyNew));
+	bad.rollovers = [1, 2, 3, 4].map(function (k) { return { x1: 10 * k, x2: 10 * k + 8, y: 40 }; });
+	eq((await c.p(A, 'propose', { board: bad, agree: true })).error, 'bad_board', 'レーン 4 本は bad_board');
 	eq((await c.p(A, 'propose', { board: board(0), name: 'あ'.repeat(11), agree: true })).error, 'long', '名前が 31 バイトを超えると long');
 	eq((await c.p(A, 'propose', { board: board(0), note: 'あ'.repeat(70), agree: true })).error, 'long', 'ひとこと 200 バイト超は long');
 	eq((await c.p(A, 'propose', { board: Object.assign(board(0), { format: 'x' }), agree: true })).error, 'bad_board', '形式違いは bad_board');
@@ -258,6 +273,7 @@ async function main() {
 	eq(sg.records[3].byType, 6, '足したのは byType 6');
 	eq(JSON.parse(sg.records[3].detail.boardJson).format, 'sbo-pinball-board', 'detail.boardJson に盤 JSON');
 	eq(JSON.parse(sg.records[3].detail.boardJson).name, 'はじめての盤', '名前は管理者が直した名前');
+	eq([JSON.parse(sg.records[3].detail.boardJson).rollovers.length, JSON.parse(sg.records[3].detail.boardJson).slings.length], [3, 2], '版 9：採用した盤の boardJson にレーン 3・スリング 2（byType 6 のサブゲームへ入る）');
 	eq([sg.records[0].detail.byBoardCount, sg.records[0].detail.awBoardInfo.slice(0, 3), sg.records[0].detail.szBoardName2],
 		[2, [0, 3, 0], 'はじめての盤'], '0 件だった台は、台自身（もとの盤）の次に足される');
 	eq(sg.history.length, 2, '履歴は盤の追加と台の変更の 2 件（どちらも元に戻せる）');

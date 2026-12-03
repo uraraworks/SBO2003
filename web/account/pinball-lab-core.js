@@ -26,11 +26,15 @@
 		'targetMask', 'flash', 'score', 'ballsLeft', 'ballNo', 'ballsTotal', 'drains', 'saves',
 		'combo', 'ramp', 'rampNo', 'step', 'events', 'chargePct', 'launches',
 		'tipLx', 'tipLy', 'tipRx', 'tipRy', 'saveSteps',
-		'comboPct', 'ballHits', 'bonus', 'bonusNo'];		/* 版 8：コンボの倍率（100＝×1.0）・この球のヒット数・直近の球ごとのボーナス点・ボーナスが入った通し番号 */
+		'comboPct', 'ballHits', 'bonus', 'bonusNo',		/* 版 8：コンボの倍率（100＝×1.0）・この球のヒット数・直近の球ごとのボーナス点・ボーナスが入った通し番号 */
+		'flash2', 'rollMask', 'rollLevel', 'skillLane', 'skillOk', 'rollMul'];		/* 版 9：ロールオーバー・スリングの当たった印（読むと 0。bit0〜2=レーン・bit3〜4=スリング）・点灯したレーン・倍率の段・光るレーン（-1=無し）・スキルショットが狙えるか・倍率（1〜3） */
+	/* pbl_const の 52〜（版 9 で足した定数） */
+	var CONST2_NAMES = ['ROLLS_MAX', 'SLINGS_MAX', 'SY_MAX', 'SLING_R', 'ROLL_SCORE', 'ROLL_MULT_MAX', 'SKILL_BONUS', 'SLING_KICK', 'SLING_SCORE',
+		'OFF_ROLL0', 'OFF_SLING0', 'FLASH2_SLING0'];
 	/* ゲームの状態（PB_PHASE_*）と出来事のビット（PB_EV_*） */
 	var PHASE = { READY: 0, PLAY: 1, WAIT: 2, OVER: 3 };
 	var EV = { BUMPER: 0x001, TARGET: 0x002, BONUS: 0x004, DRAIN: 0x008, SAVE: 0x010, NEXT: 0x020, OVER: 0x040,
-		LAUNCH: 0x080, FLIPHIT: 0x100, WALL: 0x200, STALL: 0x400, RAMP: 0x800, BALLBONUS: 0x1000 };
+		LAUNCH: 0x080, FLIPHIT: 0x100, WALL: 0x200, STALL: 0x400, RAMP: 0x800, BALLBONUS: 0x1000, ROLL: 0x2000, SKILL: 0x4000, SLING: 0x8000 };
 	/* pbl_step の入力のビット */
 	var KEY = { LEFT: 1, RIGHT: 2, DOWN: 4 };
 
@@ -79,6 +83,7 @@
 
 		var C = {};
 		CONST_NAMES.forEach(function (name, i) { C[name] = x.pbl_const(i); });
+		CONST2_NAMES.forEach(function (name, i) { C[name] = x.pbl_const(52 + i); });
 		C.physics = PHYS_KEYS.map(function (key, i) {
 			return { key: key, min: x.pbl_const(32 + 2 * i), max: x.pbl_const(33 + 2 * i) };
 		});
@@ -102,16 +107,17 @@
 			/* すき間の検査。狭い部品は 1。配列の番号は JSON の並びと同じ */
 			gap: function () {
 				var bad = x.pbl_gap();
-				var a = new Uint8Array(mem(), x.pbl_out_buf(), 32);
+				var a = new Uint8Array(mem(), x.pbl_out_buf(), 34);
 				return {
 					bad: bad,
 					bumper: Array.prototype.slice.call(a, 0, 16),
 					target: Array.prototype.slice.call(a, 16, 28),
 					aim: Array.prototype.slice.call(a, 28, 30),
-					rampOut: Array.prototype.slice.call(a, 30, 32)
+					rampOut: Array.prototype.slice.call(a, 30, 32),
+					sling: Array.prototype.slice.call(a, 32, 34)
 				};
 			},
-			/* 当たった印・倒れた印のビット（kind 0=バンパー 1=ターゲット 2=狙い的 3=ランプ入口） */
+			/* 当たった印・倒れた印のビット（kind 0=バンパー 1=ターゲット 2=狙い的 3=ランプ入口。4=ロールオーバー・5=スリングは state().flash2 のビット） */
 			flashBit: function (kind, i) { return x.pbl_flash_bit(kind, i); },
 			maskBit: function (kind, i) { return x.pbl_mask_bit(kind, i); },
 			/* 試し打ち：今の盤で始める */

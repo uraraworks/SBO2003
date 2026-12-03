@@ -35,6 +35,7 @@ static bool				s_bInit = false;
 static int				s_nPrevDown = 0;		/* 前のステップで ↓（打ち出し）を押していたか */
 static int				s_nChargeSteps = 0;		/* ↓を押している間のステップ数 */
 static unsigned int		s_dwFlashAcc = 0;		/* 当たった印（読んだら 0 に戻す） */
+static unsigned int		s_dwFlash2Acc = 0;		/* ロールオーバー・スリングショットの当たった印（PB_FLASH2_*。読んだら 0 に戻す。版 9） */
 static int				s_nEvAcc = 0;			/* 起きた出来事の OR（読んだら 0 に戻す） */
 static int				s_nDrains = 0;			/* 穴に落ちた回数（ボールセーブで戻った分も数える） */
 static int				s_nSaves = 0;			/* ボールセーブで同じ球に戻った回数 */
@@ -48,6 +49,7 @@ enum {
 	PBL_S_COMBO, PBL_S_RAMP, PBL_S_RAMP_NO, PBL_S_STEP, PBL_S_EVENTS, PBL_S_CHARGE_PCT, PBL_S_LAUNCHES,
 	PBL_S_TIP_LX, PBL_S_TIP_LY, PBL_S_TIP_RX, PBL_S_TIP_RY, PBL_S_SAVE_STEPS,
 	PBL_S_COMBO_PCT, PBL_S_BALL_HITS, PBL_S_BONUS, PBL_S_BONUS_NO,		/* 版 8：コンボの倍率（100＝×1.0）・この球のヒット数・直近の球ごとのボーナス点・ボーナスが入った通し番号 */
+	PBL_S_FLASH2, PBL_S_ROLL_MASK, PBL_S_ROLL_LEVEL, PBL_S_SKILL_LANE, PBL_S_SKILL_OK, PBL_S_ROLL_MUL,		/* 版 9：ロールオーバー・スリングの当たった印（読むと 0）・点灯したレーンのビット・倍率の段（0〜2）・光るレーン（-1=無し。打ち出す前は次の球の分）・スキルショットがまだ狙えるか・倍率（1〜3） */
 	PBL_S_COUNT
 };
 static int				s_aState[PBL_S_COUNT];
@@ -125,6 +127,11 @@ int pbl_physics_ver(void) { return PB_PHYSICS_VER; }
 /* 定数（添字は docs/pinball-lab.md。物理 10 項目の範囲は 32〜51 に「最小・最大」の順） */
 int pbl_const(int i)
 {
+	/* 52〜：版 9 で足した定数（ロールオーバー・スリングショット）。0〜31 の並びを変えないため、物理の範囲（32〜51）の後ろに並べる */
+	static const int s_aConst2[12] = {
+		PB_ROLLS_MAX, PB_SLINGS_MAX, PB_SH_SY_MAX, PB_SLING_R, PB_ROLL_SCORE, PB_ROLL_MULT_MAX, PB_SKILL_BONUS, PB_SLING_KICK, PB_SLING_SCORE,
+		PB_OFF_ROLL0, PB_OFF_SLING0, PB_FLASH2_SLING0
+	};
 	static const int s_aConst[32] = {
 		PB_W, PB_H, PB_FP, PB_BALL_R, PB_BUMPER_R, PB_FLIP_R, PB_TARGET_R, PB_SH_BX_MIN, PB_SH_BX_MAX, PB_SH_TX_MIN,
 		PB_SH_TX_MAX, PB_SH_Y_MIN, PB_SH_Y_MAX, PB_BUMPERS_MAX, PB_TARGETS_MAX, PB_SH_RAMPV_MAX, PB_SHAPE_BUMPERS, PB_SHAPE_TARGETS,
@@ -132,6 +139,7 @@ int pbl_const(int i)
 		PBJ_CLAMP, PBJ_GAP_WARN, PBJ_NAME_REQUIRED, PB_BALLS, PB_PHYSICS_VER, PB_FLIP_LEN
 	};
 	if (i >= 32 && i < 52) return s_aPhysRange[i - 32];
+	if (i >= 52 && i < 64) return s_aConst2[i - 52];
 	return (i >= 0 && i < 32) ? s_aConst[i] : 0;
 }
 
@@ -142,7 +150,7 @@ int pbl_const(int i)
 void pbl_default(void)
 {
 	Init ();
-	s_Shape.SetDefault ();
+	s_Shape.SetLabSample ();
 	s_Meta = PinballBoardMeta ();
 }
 
@@ -183,8 +191,8 @@ int pbl_to_json(void)
 	return 1;
 }
 
-/* すき間の検査（今の盤）。出力欄に 32 バイト：バンパー 16・ターゲット 12・狙い的 2・ランプの出口 2（1=狭い・赤く描く。配列の番号は JSON の並びと同じ）。
-   戻り値は狭い部品の数。出力欄の長さ（pbl_msg_len）は 32 */
+/* すき間の検査（今の盤）。出力欄に 34 バイト：バンパー 16・ターゲット 12・狙い的 2・ランプの出口 2・スリングショット 2（1=狭い・赤く描く。配列の番号は JSON の並びと同じ。ロールオーバーは検査しない）。
+   戻り値は狭い部品の数。出力欄の長さ（pbl_msg_len）は 34（版 9 まで 32） */
 int pbl_gap(void)
 {
 	PinballGapResult R;
@@ -199,15 +207,19 @@ int pbl_gap(void)
 	for (i = 0; i < PB_SHAPE_TARGETS_MAX; i ++) s_aOut[k ++] = (char)(R.abTarget[i] ? 1 : 0);
 	for (i = 0; i < PB_SHAPE_AIMS; i ++) s_aOut[k ++] = (char)(R.abAim[i] ? 1 : 0);
 	for (i = 0; i < PB_SHAPE_RAMPS; i ++) s_aOut[k ++] = (char)(R.abRampOut[i] ? 1 : 0);
+	for (i = 0; i < PB_SHAPE_SLINGS; i ++) s_aOut[k ++] = (char)(R.abSling[i] ? 1 : 0);
 	s_aOut[k] = 0;
 	s_nMsgLen = k;
 	return R.nBad;
 }
 
-/* 当たった印（nFlash）のビット番号（nKind 0=バンパー 1=ターゲット 2=狙い的 3=ランプの入口）。バンパー・ターゲットの i は JSON の並びの番号 */
+/* 当たった印（nFlash）のビット番号（nKind 0=バンパー 1=ターゲット 2=狙い的 3=ランプの入口）。バンパー・ターゲットの i は JSON の並びの番号。
+   nKind 4=ロールオーバー・5=スリングショットは、別の欄（PBL_S_FLASH2）のビット番号（PB_FLASH2_*） */
 int pbl_flash_bit(int nKind, int i)
 {
 	switch (nKind) {
+	case 4:	return PB_FLASH2_ROLL0 + i;
+	case 5:	return PB_FLASH2_SLING0 + i;
 	case 0:	return PbFlashBumper (PbBumperSlot (i));
 	case 1:	return PbFlashTarget (i);
 	case 2:	return PB_BUMPERS + PB_TARGETS + i;
@@ -233,7 +245,7 @@ void pbl_start(void)
 	S.Clamp ();
 	S.NormalizeUnused ();
 	s_Game.Start (NULL, &S);
-	s_nPrevDown = 0; s_nChargeSteps = 0; s_dwFlashAcc = 0; s_nEvAcc = 0;
+	s_nPrevDown = 0; s_nChargeSteps = 0; s_dwFlashAcc = 0; s_dwFlash2Acc = 0; s_nEvAcc = 0;
 	s_nDrains = 0; s_nSaves = 0; s_nLaunches = 0; s_nBonusNo = 0;
 }
 
@@ -260,6 +272,8 @@ int pbl_step(int nInput)
 	nEv = s_Game.Step ();
 	s_dwFlashAcc |= s_Game.nFlash;
 	s_Game.nFlash = 0;
+	s_dwFlash2Acc |= s_Game.nFlash2;
+	s_Game.nFlash2 = 0;
 	s_nEvAcc |= nEv;
 	if (nEv & PB_EV_DRAIN) s_nDrains ++;
 	if (nEv & PB_EV_SAVE) s_nSaves ++;
@@ -307,7 +321,14 @@ const int *pbl_state(void)
 	s_aState[PBL_S_BALL_HITS] = g.nBallHits;
 	s_aState[PBL_S_BONUS] = g.nLastBonus;
 	s_aState[PBL_S_BONUS_NO] = s_nBonusNo;
+	s_aState[PBL_S_FLASH2] = (int)s_dwFlash2Acc;
+	s_aState[PBL_S_ROLL_MASK] = (int)g.nRollMask;
+	s_aState[PBL_S_ROLL_LEVEL] = g.nRollLevel;
+	s_aState[PBL_S_SKILL_LANE] = (g.nPhase == PB_PHASE_PLAY) ? (g.bSkillOk ? g.nSkillLane : -1) : (g.nPhase == PB_PHASE_READY) ? g.SkillLaneNext () : -1;
+	s_aState[PBL_S_SKILL_OK] = (g.nPhase == PB_PHASE_PLAY) ? g.bSkillOk : (g.nPhase == PB_PHASE_READY && g.SkillLaneNext () >= 0 && !g.bSkillGot) ? 1 : 0;
+	s_aState[PBL_S_ROLL_MUL] = PbRollLevelMul (g.nRollLevel);
 	s_dwFlashAcc = 0;
+	s_dwFlash2Acc = 0;
 	s_nEvAcc = 0;
 	return s_aState;
 }

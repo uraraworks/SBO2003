@@ -21,7 +21,7 @@
 	var metaErr = '';					/* 名前などだけが使えない時の理由 */
 	var extraMsgs = [];					/* JSON を読み込んだ時に丸めた所（次の編集まで出す） */
 	var RAMP_STEPS = 40;				/* ランプの中にいるステップ数（common/Pinball.h の PB_RAMP_STEPS。球を運ぶ絵の進み具合に使う） */
-	var gap = { bad: 0, bumper: [], target: [], aim: [], rampOut: [] };
+	var gap = { bad: 0, bumper: [], target: [], aim: [], rampOut: [], sling: [] };
 	var sel = null;						/* { kind: 'bumper'|'target'|'aim'|'ramp', i } */
 	var tool = 'select';				/* パレットで選んでいる道具：'select'（部品を選んで動かす）か置く部品の種類 */
 	var sampleModel = null;				/* サンプル（wasm の既定の盤）。「サンプルを読み込む」と物理の既定値に使う */
@@ -31,6 +31,7 @@
 	var dirty = true;
 	var litUntil = {};					/* 当たった印のビット → 光らせる期限（ミリ秒） */
 	var BONUS_MS = 1500;				/* 「BALL BONUS」を出す時間（クライアントと同じ約 1.5 秒） */
+	var skillUntil = 0;					/* 「SKILL SHOT」を出す期限（ミリ秒） */
 	var bonusNo = 0, bonusUntil = 0, bonusVal = 0;		/* 球ごとのボーナス：見た通し番号・表示の期限・点 */
 	var keys = { left: false, right: false, down: false };
 	var padFlags = { left: false, right: false, down: false };
@@ -51,7 +52,7 @@
 		eFlipper: 'フリッパーの反発', bumperKick: 'バンパーの弾き（速さの下限）', flipPower: 'フリッパーの強さ（％）',
 		launchPct: '打ち出しの強さ（％）', vMax: '球の速さの上限'
 	};
-	var KIND_NAME = { bumper: 'バンパー', target: 'ターゲット', aim: '狙い的', ramp: 'ランプ' };
+	var KIND_NAME = { bumper: 'バンパー', target: 'ターゲット', aim: '狙い的', ramp: 'ランプ', roll: 'レーン', sling: 'スリング' };
 	var EMPTY_MSG = '部品を 1 つ以上置いてください';
 	var PLACE_W = 16;					/* 置く時のターゲット・狙い的の標準の幅 */
 
@@ -68,7 +69,25 @@
 		return Math.sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy));
 	}
 	function clone(o) { return JSON.parse(JSON.stringify(o)); }
-	function listOf(kind) { return kind === 'bumper' ? model.bumpers : kind === 'target' ? model.targets : kind === 'aim' ? model.aims : model.ramps; }
+	function listOf(kind) {
+		return kind === 'bumper' ? model.bumpers : kind === 'target' ? model.targets : kind === 'aim' ? model.aims :
+			kind === 'roll' ? model.rollovers : kind === 'sling' ? model.slings : model.ramps;
+	}
+	/* 盤 JSON（wasm の toJson・保存した作りかけ）はレーン・スリングが 0 個だと rollovers / slings を持たない。編集中のモデルは常に配列を持たせる */
+	function norm(m) {
+		if (!Array.isArray(m.rollovers)) m.rollovers = [];
+		if (!Array.isArray(m.slings)) m.slings = [];
+		return m;
+	}
+	/* wasm・サーバーへ渡す形：0 個の rollovers / slings は書かない（空の配列は断られる）。あれば版 2 */
+	function outBoard(m) {
+		var o = clone(m), has = false;
+		['rollovers', 'slings'].forEach(function (k) {
+			if (Array.isArray(o[k]) && o[k].length) has = true; else delete o[k];
+		});
+		o.version = has ? 2 : 1;
+		return o;
+	}
 	function partOf(s) { return s ? listOf(s.kind)[s.i] : null; }
 	/* 狙い的・ランプは個数が 2 個固定（盤 JSON の規則）。「使わない」(off) は「置いていない」として扱い、盤に出さない */
 	function isFixedKind(kind) { return kind === 'aim' || kind === 'ramp'; }
@@ -78,7 +97,7 @@
 		return isFixedKind(kind) ? l.filter(function (p) { return !p.off; }).length : l.length;
 	}
 	function totalParts(m) {		/* 使う部品の数（0 だと提案できない） */
-		return [m.bumpers, m.targets, m.aims, m.ramps].reduce(function (n, l) {
+		return [m.bumpers, m.targets, m.aims, m.ramps, m.rollovers, m.slings].reduce(function (n, l) {
 			return n + (l || []).filter(function (p) { return !p.off; }).length;
 		}, 0);
 	}
@@ -88,6 +107,8 @@
 		m.name = ''; m.author = ''; m.description = '';
 		m.bumpers = [];
 		m.targets = [];
+		m.rollovers = [];
+		m.slings = [];
 		m.aims.forEach(function (p) { p.off = true; });
 		m.ramps.forEach(function (p) { p.off = true; });
 		return m;
@@ -100,12 +121,12 @@
 	/* 盤を wasm へ反映する（範囲に丸める・すき間・提案できる形かは wasm の答え）	*/
 	/* ------------------------------------------------------------------ */
 	function sync(keepExtra) {
-		var json = JSON.stringify(model);
+		var json = JSON.stringify(outBoard(model));
 		var flags = C.JSON_CLAMP | C.JSON_GAP_WARN;
 		var r = api.load(json, flags);
 		metaErr = '';
 		if (!r.ok) {		/* 名前などが使えない時（制御文字・長すぎ）は、それだけ外して盤を反映する */
-			var m2 = clone(model);
+			var m2 = outBoard(model);
 			m2.name = ''; m2.author = ''; m2.description = '';
 			var r2 = api.load(JSON.stringify(m2), flags);
 			if (r2.ok) { metaErr = r.text; r = r2; }
@@ -204,9 +225,9 @@
 		if (!raw) return '';
 		try {
 			var d = JSON.parse(raw);
-			var r = api.load(JSON.stringify(d.board), C.JSON_CLAMP | C.JSON_GAP_WARN);
+			var r = api.load(JSON.stringify(outBoard(d.board)), C.JSON_CLAMP | C.JSON_GAP_WARN);
 			if (!r.ok) return '前回の作りかけを読めなかったので、空の盤から始めます（' + r.text + '）';
-			model = JSON.parse(api.toJson().text);
+			model = norm(JSON.parse(api.toJson().text));
 			var t = new Date(d.at);
 			return '前回の続きから開きました（' + (t.getMonth() + 1) + '/' + t.getDate() + ' ' + t.getHours() + ':' + ('0' + t.getMinutes()).slice(-2) + ' に保存）';
 		} catch (e) {
@@ -228,10 +249,10 @@
 			else for (i = 0; i < list.length; i++) if (list[i].off) { slot = i; break; }
 			if (slot < 0) { say(KIND_NAME[kind] + 'は 2 個までです（置いたものを消すと、また置けます）'); return false; }
 		} else {
-			var max = kind === 'bumper' ? C.BUMPERS_MAX : C.TARGETS_MAX;
+			var max = kind === 'bumper' ? C.BUMPERS_MAX : kind === 'roll' ? C.ROLLS_MAX : kind === 'sling' ? C.SLINGS_MAX : C.TARGETS_MAX;
 			if (list.length >= max) { say(KIND_NAME[kind] + 'は ' + max + ' 個までです'); return false; }
 		}
-		var part, cx = snap2(x), cy = clamp(snap2(y), C.Y_MIN, C.Y_MAX);
+		var part, cx = snap2(x), cy = clamp(snap2(y), C.Y_MIN, kind === 'sling' ? C.SY_MAX : C.Y_MAX);
 		if (cy !== snap2(y)) ranged = true;
 		if (kind === 'bumper') {
 			var bx = clamp(cx, C.BX_MIN, C.BX_MAX);
@@ -248,6 +269,12 @@
 				out: { x: clamp(t.out.x + dx, C.BX_MIN, C.BX_MAX), y: clamp(t.out.y + dy, C.Y_MIN, C.Y_MAX) },
 				v: { x: t.v.x, y: t.v.y }
 			};
+		} else if (kind === 'sling') {
+			/* 斜めの壁。置く位置が盤の左半分なら「＼」（左のスリング）、右半分なら「／」（右のスリング）。大きさは 24×20（サンプルと同じ） */
+			var sdir = x < 80 ? 1 : -1, sx = clamp(cx - sdir * 12, C.TX_MIN + (sdir > 0 ? 0 : 24), C.TX_MAX - (sdir > 0 ? 24 : 0));
+			var sy = clamp(cy - 10, C.Y_MIN, C.SY_MAX - 20);
+			if (sx !== cx - sdir * 12 || sy !== cy - 10) ranged = true;
+			part = { x1: sx, y1: sy, x2: sx + sdir * 24, y2: sy + 20 };
 		} else {
 			var lx0 = snap2(cx - PLACE_W / 2), lx = clamp(lx0, C.TX_MIN, C.TX_MAX - PLACE_W);
 			if (lx !== lx0) ranged = true;
@@ -330,6 +357,8 @@
 			partLine(model.aims[i], '#4cc3ff', 'aim', i, trial && ((mask >>> api.maskBit(2, i)) & 1), lit(api.flashBit(2, i), now));
 		}
 		for (i = 0; i < model.ramps.length; i++) if (!model.ramps[i].off) rampDraw(model.ramps[i], i, lit(api.flashBit(3, i), now));
+		for (i = 0; i < model.rollovers.length; i++) rollDraw(model.rollovers[i], i, st, now);
+		for (i = 0; i < model.slings.length; i++) slingDraw(model.slings[i], i, now);
 		for (i = 0; i < model.bumpers.length; i++) {
 			var b = model.bumpers[i], isSel = !trial && sel && sel.kind === 'bumper' && sel.i === i, bad = gap.bumper[i];
 			var r = C.BUMPER_R / FP;
@@ -356,6 +385,14 @@
 			}
 			ctx.fillStyle = '#fff';
 			ctx.beginPath(); ctx.arc(bx, by, br, 0, 2 * Math.PI); ctx.fill();
+			if (st.rollMul > 1) {		/* ロールオーバーを全部点けて上がった得点の倍率（この球の間だけ） */
+				ctx.textAlign = 'right'; ctx.font = 'bold 14px sans-serif';
+				ctx.fillStyle = '#b6e04a'; ctx.fillText('\u00d7' + st.rollMul, 152, 34);
+			}
+			if (now < skillUntil) {
+				ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(20, 100, 120, 26);
+				ctx.textAlign = 'center'; ctx.fillStyle = '#b6e04a'; ctx.font = 'bold 12px sans-serif'; ctx.fillText('SKILL SHOT +' + C.SKILL_BONUS, 80, 117);
+			}
 			if (now < bonusUntil) {
 				/* 球が落ちた直後の球ごとのボーナス（クライアントの「BALL BONUS」と同じ文字を、盤の中央付近に約 1.5 秒） */
 				ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(20, 150, 120, 36);
@@ -384,6 +421,37 @@
 		ctx.beginPath(); ctx.moveTo(p.x1, p.y); ctx.lineTo(p.x2, p.y); ctx.stroke();
 		ctx.restore();
 		if (isSel) handles(p.x1, p.x2, p.y);
+	}
+	/* ロールオーバー：細い横線。点いていない間はうすく、点いたら明るく。スキルショットの光るレーンは点滅する */
+	function rollDraw(p, i, st, now) {
+		var isSel = !trial && sel && sel.kind === 'roll' && sel.i === i;
+		var on = trial && ((st.rollMask >>> i) & 1), skill = trial && st.skillOk && st.skillLane === i && !on;
+		var hit = lit(32 + api.flashBit(4, i), now);
+		ctx.save();
+		ctx.lineCap = 'round';
+		ctx.lineWidth = 2;
+		if (p.off) { ctx.globalAlpha = 0.7; ctx.setLineDash([2, 2]); ctx.lineWidth = 1.5; }
+		else if (!on && !hit) ctx.globalAlpha = (skill && (Math.floor(now / 250) % 2)) ? 1 : 0.45;
+		ctx.strokeStyle = hit ? '#fff' : '#b6e04a';
+		ctx.beginPath(); ctx.moveTo(p.x1, p.y); ctx.lineTo(p.x2, p.y); ctx.stroke();
+		ctx.restore();
+		if (isSel) handles(p.x1, p.x2, p.y);
+	}
+	/* スリングショット：太い斜めの線。球が当たると光る。すき間が狭いと赤 */
+	function slingDraw(p, i, now) {
+		var isSel = !trial && sel && sel.kind === 'sling' && sel.i === i, bad = gap.sling[i];
+		ctx.save();
+		ctx.lineCap = 'round';
+		ctx.lineWidth = 2 * C.SLING_R / FP;
+		if (p.off) { ctx.globalAlpha = 0.7; ctx.setLineDash([2, 2]); ctx.lineWidth = 1.5; }
+		ctx.strokeStyle = bad ? '#ff3030' : lit(32 + api.flashBit(5, i), now) ? '#fff' : '#ff6fae';
+		ctx.beginPath(); ctx.moveTo(p.x1, p.y1); ctx.lineTo(p.x2, p.y2); ctx.stroke();
+		ctx.restore();
+		if (isSel) {
+			ctx.fillStyle = '#fff';
+			ctx.fillRect(p.x1 - 2.5, p.y1 - 2.5, 5, 5);
+			ctx.fillRect(p.x2 - 2.5, p.y2 - 2.5, 5, 5);
+		}
 	}
 	function handles(x1, x2, y) {
 		ctx.fillStyle = '#fff';
@@ -428,7 +496,16 @@
 			p = model.bumpers[i];
 			if (Math.hypot(x - p.x, y - p.y) <= C.BUMPER_R / FP + (touch ? 3 : 1)) return { kind: 'bumper', i: i, mode: 'move' };
 		}
-		var lines = [['ramp', model.ramps], ['aim', model.aims], ['target', model.targets]], k;
+		for (i = model.slings.length - 1; i >= 0; i--) {
+			p = model.slings[i];
+			if (segDist(x, y, p.x1, p.y1, p.x2, p.y2) <= tol + 1) {
+				var smode = 'move';
+				if (Math.hypot(x - p.x1, y - p.y1) <= tol) smode = 'end1';
+				else if (Math.hypot(x - p.x2, y - p.y2) <= tol) smode = 'end2';
+				return { kind: 'sling', i: i, mode: smode };
+			}
+		}
+		var lines = [['roll', model.rollovers], ['ramp', model.ramps], ['aim', model.aims], ['target', model.targets]], k;
 		for (k = 0; k < lines.length; k++) {
 			for (i = lines[k][1].length - 1; i >= 0; i--) {
 				p = lines[k][1][i];
@@ -469,7 +546,17 @@
 		e.preventDefault();
 		var pos = toDesign(e), dx = pos.x - drag.sx, dy = pos.y - drag.sy, p = partOf(sel), s = drag.start;
 		if (!p) return;
-		if (drag.mode === 'move') {
+		if (sel.kind === 'sling') {
+			if (drag.mode === 'move') {
+				var slx = Math.min(s.x1, s.x2), shx = Math.max(s.x1, s.x2), sly = Math.min(s.y1, s.y2), shy = Math.max(s.y1, s.y2);
+				var sdx = clamp(snap2(slx + dx) - slx, C.TX_MIN - slx, C.TX_MAX - shx), sdy = clamp(snap2(sly + dy) - sly, C.Y_MIN - sly, C.SY_MAX - shy);
+				p.x1 = s.x1 + sdx; p.x2 = s.x2 + sdx; p.y1 = s.y1 + sdy; p.y2 = s.y2 + sdy;
+			} else {
+				var ep = drag.mode === 'end1' ? '1' : '2';
+				p['x' + ep] = clamp(snap2(s['x' + ep] + dx), C.TX_MIN, C.TX_MAX);
+				p['y' + ep] = clamp(snap2(s['y' + ep] + dy), C.Y_MIN, C.SY_MAX);
+			}
+		} else if (drag.mode === 'move') {
 			if (sel.kind === 'bumper') {
 				p.x = clamp(snap2(s.x + dx), C.BX_MIN, C.BX_MAX);
 				p.y = clamp(snap2(s.y + dy), C.Y_MIN, C.Y_MAX);
@@ -572,6 +659,9 @@
 		}
 		if (kind === 'bumper') {
 			fld('x', C.BX_MIN, C.BX_MAX, ['x']); fld('y', C.Y_MIN, C.Y_MAX, ['y']);
+		} else if (kind === 'sling') {
+			fld('x1', C.TX_MIN, C.TX_MAX, ['x1']); fld('y1', C.Y_MIN, C.SY_MAX, ['y1']);
+			fld('x2', C.TX_MIN, C.TX_MAX, ['x2']); fld('y2', C.Y_MIN, C.SY_MAX, ['y2']);
 		} else {
 			fld('x1', C.TX_MIN, C.TX_MAX, ['x1']); fld('x2', C.TX_MIN, C.TX_MAX, ['x2']); fld('y', C.Y_MIN, C.Y_MAX, ['y']);
 			if (kind === 'ramp') {
@@ -669,7 +759,7 @@
 		Array.prototype.forEach.call($('palette').querySelectorAll('button'), function (b) {
 			var t = b.dataset.tool, on = t === tool;
 			if (t !== 'select') {
-				var max = t === 'bumper' ? C.BUMPERS_MAX : t === 'target' ? C.TARGETS_MAX : 2;
+				var max = t === 'bumper' ? C.BUMPERS_MAX : t === 'target' ? C.TARGETS_MAX : t === 'roll' ? C.ROLLS_MAX : 2;
 				b.querySelector('.cnt').textContent = placedCount(t) + '/' + max;
 			}
 			b.disabled = trial && t !== 'select';
@@ -689,6 +779,12 @@
 			} else if (t === 'target' || t === 'aim') {
 				g.lineWidth = 4; g.strokeStyle = t === 'target' ? '#f0b84a' : '#4cc3ff';
 				g.beginPath(); g.moveTo(6, 15); g.lineTo(24, 15); g.stroke();
+			} else if (t === 'roll') {
+				g.lineWidth = 2; g.strokeStyle = '#b6e04a';
+				g.beginPath(); g.moveTo(5, 10); g.lineTo(25, 10); g.moveTo(5, 15); g.lineTo(25, 15); g.moveTo(5, 20); g.lineTo(25, 20); g.stroke();
+			} else if (t === 'sling') {
+				g.lineWidth = 6; g.strokeStyle = '#ff6fae';
+				g.beginPath(); g.moveTo(8, 7); g.lineTo(22, 23); g.stroke();
 			} else if (t === 'ramp') {
 				g.lineWidth = 4; g.strokeStyle = '#6fdc8c';
 				g.beginPath(); g.moveTo(5, 25); g.lineTo(18, 25); g.stroke();
@@ -745,7 +841,7 @@
 		var before = JSON.stringify(model);
 		var t = api.toJson();
 		pushUndo(before);
-		model = JSON.parse(t.text);
+		model = norm(JSON.parse(t.text));
 		sel = null;
 		extraMsgs = r.warnings.filter(function (w) { return w.indexOf('配置のすき間') !== 0; }).map(function (w) { return '読み込み時に丸めた所: ' + w; });
 		sync(true);
@@ -786,7 +882,7 @@
 		api.start();
 		lastState = api.state();
 		litUntil = {};
-		bonusNo = lastState.bonusNo; bonusUntil = 0;
+		bonusNo = lastState.bonusNo; bonusUntil = 0; skillUntil = 0;
 		lastTs = 0; acc = 0; prevDown = false;
 		keys.left = keys.right = keys.down = false;
 		padFlags.left = padFlags.right = padFlags.down = false;
@@ -806,13 +902,14 @@
 	function updateStats(force) {
 		var st = lastState;
 		if (!st) return;
-		var key = [st.score >>> 0, st.ballNo, st.ballsTotal, st.drains, st.combo, st.comboPct, st.phase].join(',');
+		var key = [st.score >>> 0, st.ballNo, st.ballsTotal, st.drains, st.combo, st.comboPct, st.phase, st.rollMul].join(',');
 		if (key === lastStat && !force) return;
 		lastStat = key;
 		$('st-score').textContent = st.score >>> 0;
 		$('st-ball').textContent = st.ballNo;
 		$('st-balls').textContent = st.ballsTotal;
 		$('st-drains').textContent = st.drains;
+		$('st-mul').textContent = st.rollMul > 1 ? 'レーン倍率 \u00d7' + st.rollMul : '';
 		$('st-combo').textContent = st.combo > 1 ? st.combo + ' コンボ ×' + (st.comboPct / 100) : '';		/* 倍率は ×1.25・×1.5・…（コンボ 5 以上で ×2。common/Pinball.h の PbComboMulPct） */
 	}
 	function inputMask() {
@@ -828,7 +925,7 @@
 			if (lastState && lastState.phase === Core.PHASE.OVER && prevDown && !down) {		/* 終了後は、打ち出しを離すともう一度 */
 				api.start();
 				litUntil = {};
-				bonusNo = 0; bonusUntil = 0;
+				bonusNo = 0; bonusUntil = 0; skillUntil = 0;
 				acc = 0;
 			}
 			prevDown = down;
@@ -846,6 +943,11 @@
 			for (var b = 0; b < 32 && fl; b++) {
 				if ((fl >>> b) & 1) litUntil[b] = ts + 200;
 			}
+			var fl2 = lastState.flash2 >>> 0;
+			for (var b2 = 0; b2 < 8 && fl2; b2++) {
+				if ((fl2 >>> b2) & 1) litUntil[32 + b2] = ts + 200;
+			}
+			if (lastState.events & Core.EV.SKILL) skillUntil = ts + BONUS_MS;
 			updateStats(false);
 			$('gauge-bar').style.width = (lastState.phase === Core.PHASE.READY ? lastState.chargePct : 0) + '%';
 			dirty = true;
@@ -886,6 +988,10 @@
 			if (!p) return;
 			if (s.kind === 'bumper') {
 				p.x = clamp(p.x + dx, C.BX_MIN, C.BX_MAX); p.y = clamp(p.y + dy, C.Y_MIN, C.Y_MAX);
+			} else if (s.kind === 'sling') {
+				var kx = clamp(dx, C.TX_MIN - Math.min(p.x1, p.x2), C.TX_MAX - Math.max(p.x1, p.x2));
+				var ky = clamp(dy, C.Y_MIN - Math.min(p.y1, p.y2), C.SY_MAX - Math.max(p.y1, p.y2));
+				p.x1 += kx; p.x2 += kx; p.y1 += ky; p.y2 += ky;
 			} else {
 				var lo = Math.min(p.x1, p.x2), hi = Math.max(p.x1, p.x2);
 				var ndx = clamp(dx, C.TX_MIN - lo, C.TX_MAX - hi);
@@ -987,7 +1093,7 @@
 		updatePropose();
 		prSay('送っています...');
 		post('/api/pinball-lab/propose', {
-			token: token, board: model, name: model.name || '', note: model.description || '',
+			token: token, board: outBoard(model), name: model.name || '', note: model.description || '',
 			anonymous: $('pr-anon1').checked, agree: true
 		}).then(function (d) {
 			if (d.ok) {
@@ -1064,7 +1170,7 @@
 		var r = api.load(text || '', C.JSON_CLAMP | C.JSON_GAP_WARN);
 		if (!r.ok) { say('読み込めません: ' + r.text); return false; }
 		var before = JSON.stringify(model);
-		model = JSON.parse(api.toJson().text);
+		model = norm(JSON.parse(api.toJson().text));
 		pushUndo(before);
 		sel = null;
 		extraMsgs = [];
@@ -1134,7 +1240,7 @@
 		}).then(function (a) {
 			api = a; C = a.C; FP = C.FP;
 			api.setDefault();
-			sampleModel = JSON.parse(api.toJson().text);
+			sampleModel = norm(JSON.parse(api.toJson().text));
 			model = emptyModel();		/* 作りかけが無ければ、部品が 1 つも無い空の盤から始める */
 			var note = restore();
 			$('loading').hidden = true;

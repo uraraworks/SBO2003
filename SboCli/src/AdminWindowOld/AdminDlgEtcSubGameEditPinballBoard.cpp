@@ -89,8 +89,10 @@ enum {
 	PBB_KIND_AIM,				/* 狙い的（横線） */
 	PBB_KIND_RAMPIN,			/* ランプの入口（横線） */
 	PBB_KIND_RAMPOUT,			/* ランプの出口（印） */
+	PBB_KIND_ROLL,				/* ロールオーバー（横線。版 9） */
+	PBB_KIND_SLING,				/* スリングショット（斜めの線分。版 9） */
 };
-#define PBB_PARTS_MAX		(PB_SHAPE_BUMPERS_MAX + PB_SHAPE_TARGETS_MAX + PB_SHAPE_AIMS + PB_SHAPE_RAMPS * 2)	/* 部品の数の上限（バンパー 16・ターゲット 12 のとき 34）。今の部品の数は s_nParts */
+#define PBB_PARTS_MAX		(PB_SHAPE_BUMPERS_MAX + PB_SHAPE_TARGETS_MAX + PB_SHAPE_AIMS + PB_SHAPE_RAMPS * 2 + PB_SHAPE_ROLLS + PB_SHAPE_SLINGS)	/* 部品の数の上限（バンパー 16・ターゲット 12・レーン 3・スリング 2 のとき 39）。今の部品の数は s_nParts */
 
 enum {
 	PBB_DRAG_NONE = 0,
@@ -142,13 +144,14 @@ static int s_nDrag = PBB_DRAG_NONE;								/* ドラッグ中の動き */
 static BOOL s_bDash = FALSE;									/* 点を打つ時に 1 つおき（2 点ずつ）に飛ばして点線にする（使わない部品用） */
 static int s_nDashCnt = 0;										/* 点線の何点目か */
 static int s_nDragBx = 0, s_nDragBy = 0;						/* ドラッグを始めた盤の座標 */
-static int s_nOrgX1 = 0, s_nOrgX2 = 0, s_nOrgY = 0;				/* ドラッグを始めた時の部品の座標 */
+static int s_nOrgX1 = 0, s_nOrgX2 = 0, s_nOrgY = 0, s_nOrgY2 = 0;	/* ドラッグを始めた時の部品の座標（Y2 はスリングショットの 2 点目の y） */
 static BOOL s_bShift = FALSE, s_bCtrl = FALSE;					/* Shift・Ctrl を押している(キーの通知から覚える) */
 static LPBYTE s_pBits = NULL;									/* 描いている DIB のビット(下から上の 32bit) */
 static int s_nBitsW = 0, s_nBitsH = 0;							/* 描いている DIB の大きさ */
 static BOOL s_bTrial = FALSE;									/* 試し打ち中 */
 static PinballGame s_Game;										/* 試し打ちのゲーム（編集中の形で手元だけで進める） */
 static DWORD s_dwTrialLast = 0;									/* 前のタイマーの時刻 */
+static DWORD s_adwFlash2End[8];									/* ロールオーバー（0〜2）・スリングショット（3〜4）の当たった印（nFlash2 のビット）ごとの、光らせ終わる時刻 */
 static DWORD s_adwFlashEnd[32];									/* 当たった印（nFlash のビット）ごとの、光らせ終わる時刻(0=光っていない) */
 static DWORD s_dwDrawNow = 0;									/* 描画の時刻（光らせの判定用） */
 static int s_nTrialBall = 0;									/* 何球目（打ち出した回数） */
@@ -160,28 +163,22 @@ static BOOL s_bCharge = FALSE;									/* ↓を打ち出し位置で押し始�
 static DWORD s_dwCharge = 0;									/* ↓を押し始めた時刻 */
 static const int s_anTrialLock[] = {							/* 試し打ち中は使えない編集の部品 */
 	IDC_PBB_LIST, IDC_PBB_X1, IDC_PBB_X2, IDC_PBB_Y, IDC_PBB_APPLY, IDC_PBB_USE,
-	IDC_PBB_ADDBUMPER, IDC_PBB_ADDTARGET, IDC_PBB_REMOVE, IDC_PBB_DEFAULT,
+	IDC_PBB_ADDBUMPER, IDC_PBB_ADDTARGET, IDC_PBB_ADDROLL, IDC_PBB_ADDSLING, IDC_PBB_Y2, IDC_PBB_REMOVE, IDC_PBB_DEFAULT,
 	IDC_PBB_JSONOUT, IDC_PBB_JSONIN,
 };
 static HWND s_hWndJson = NULL;									/* 盤 JSON の小窓 */
 static int s_nJsonMode = 0;										/* 小窓の使い方（0=書き出し 1=読み込み） */
 static PinballBoardMeta s_Meta;									/* 盤の名前・作者・説明（この画面に欄が無いので、開いている間だけ覚える） */
 static const char s_szHelp[] =
-	"クリックで選び、ドラッグで動かす\n"
-	"刻みは 2 ドット（Ctrl で 1 ドット）\n"
-	"カーソルキーで 1 ドット（Shift で 8）\n"
-	"横線は選ぶと両端をつかめる（Ctrl+←→ で右端）\n"
-	"赤い部品は、すき間が狭いです\n"
-	"点線の灰色は「使わない」部品です\n"
-	"バンパー最大 16・ターゲット最大 12 まで足せます";
+	"クリックで選び、ドラッグで動かす（刻み 2・Ctrl で 1）\n"
+	"矢印キーで 1 ドット（Shift で 8）。横線・スリングは端をつかめる\n"
+	"赤＝すき間が狭い／灰色の点線＝使わない\n"
+	"最大：バンパー 16・ターゲット 12・レーン 3・スリング 2";
 static const char s_szTrialHelp[] =
 	"試し打ち中（部品は動かせません）\n"
-	"X・← ＝ 左フリッパー\n"
-	"→ ＝ 右フリッパー\n"
-	"↓ を押して離す ＝ 打ち出し（長く押すほど強い）\n"
+	"X・←＝左　→＝右　↓を押して離す＝打ち出し\n"
 	"盤をクリックしてからキーを押してください\n"
-	"物理の欄は「範囲に丸める」で次の球から反映\n"
-	"点線の灰色は、使わない部品・倒れたターゲット";
+	"物理は「範囲に丸める」で次の球から反映";
 
 /* ========================================================================= */
 /* 関数プロトタイプ宣言														 */
@@ -207,7 +204,13 @@ static void DrawCircle(int cx, int cy, int r, COLORREF cl, int nTop);			/* 円�
 static void FillCircle(int cx, int cy, int r, COLORREF cl, int nAlpha);			/* 円の塗りつぶし(混ぜる) */
 static int *PartX1(int nPart);													/* 部品の x（横線は左端）へのポインタ */
 static int *PartX2(int nPart);													/* 横線の右端（横線でなければ NULL） */
-static int *PartY(int nPart);													/* 部品の y */
+static int *PartY(int nPart);													/* 部品の y（スリングショットは 1 点目の y） */
+static int *PartY2(int nPart);													/* スリングショットの 2 点目の y（スリングショットでなければ NULL） */
+static void PartRangeY(int nPart, int *pnMin, int *pnMax);						/* y の範囲 */
+static void MoveSling(int nPart, int nMode, int dx, int dy);					/* スリングショットを動かす（nMode は PBB_DRAG_*。ドラッグを始めた座標 s_nOrg* から） */
+static int SegDistSq(int px, int py, int x1, int y1, int x2, int y2);			/* 点と線分の距離の 2 乗 */
+static void AddPartRoll(void);													/* ロールオーバーを足す */
+static void AddPartSling(void);													/* スリングショットを足す */
 static void PartRangeX(int nPart, int *pnMin, int *pnMax);						/* x の範囲 */
 static void PartName(int nPart, char *pszOut);									/* 部品の名前 */
 static COLORREF PartColor(int nPart);											/* 部品の色 */
@@ -501,6 +504,7 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 	case IDC_PBB_X1:
 	case IDC_PBB_X2:
 	case IDC_PBB_Y:
+	case IDC_PBB_Y2:
 		if (nCodeNotify == EN_CHANGE && !s_bLoading) {
 			ApplyEdits ();
 		}
@@ -534,6 +538,18 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 	case IDC_PBB_ADDTARGET:
 		if (nCodeNotify == BN_CLICKED) {
 			AddPartTarget ();
+		}
+		break;
+
+	case IDC_PBB_ADDROLL:
+		if (nCodeNotify == BN_CLICKED) {
+			AddPartRoll ();
+		}
+		break;
+
+	case IDC_PBB_ADDSLING:
+		if (nCodeNotify == BN_CLICKED) {
+			AddPartSling ();
 		}
 		break;
 
@@ -704,6 +720,7 @@ static void OnBoardMouse(UINT msg, WPARAM wParam, LPARAM lParam)
 		s_nOrgX1 = *pX1;
 		s_nOrgX2 = pX2 ? *pX2 : *pX1;
 		s_nOrgY = *pY;
+		s_nOrgY2 = PartY2 (nHit) ? *PartY2 (nHit) : *pY;
 		s_nDragBx = bx;
 		s_nDragBy = by;
 		s_nDrag = nHandle ? ((nHandle == 1) ? PBB_DRAG_END1 : PBB_DRAG_END2) : PBB_DRAG_WHOLE;
@@ -720,7 +737,9 @@ static void OnBoardMouse(UINT msg, WPARAM wParam, LPARAM lParam)
 		nStep = s_bCtrl ? 1 : PBB_DRAG_STEP;
 		dx = Quantize (bx - s_nDragBx, nStep);
 		dy = Quantize (by - s_nDragBy, nStep);
-		if (s_nDrag == PBB_DRAG_WHOLE) {
+		if (PartY2 (s_nSel)) {
+			MoveSling (s_nSel, s_nDrag, dx, dy);
+		} else if (s_nDrag == PBB_DRAG_WHOLE) {
 			MoveWhole (s_nSel, s_nOrgX1, s_nOrgX2, s_nOrgY, dx, dy);
 		} else {
 			MoveEnd (s_nSel, (s_nDrag == PBB_DRAG_END1) ? 1 : 2, s_nOrgX1, s_nOrgX2, dx);
@@ -779,7 +798,11 @@ static void OnBoardKey(UINT msg, WPARAM wParam)
 	pX1 = PartX1 (s_nSel);
 	pX2 = PartX2 (s_nSel);
 	pY = PartY (s_nSel);
-	if (bCtrl && pX2) {
+	if (PartY2 (s_nSel)) {
+		/* スリングショット：矢印で全体、Ctrl+矢印で 2 点目だけ動かす */
+		s_nOrgX1 = *pX1; s_nOrgX2 = *pX2; s_nOrgY = *pY; s_nOrgY2 = *PartY2 (s_nSel);
+		MoveSling (s_nSel, bCtrl ? PBB_DRAG_END2 : PBB_DRAG_WHOLE, dx, dy);
+	} else if (bCtrl && pX2) {
 		/* Ctrl+←→：横線の右端だけ動かして長さを変える */
 		if (dx) {
 			MoveEnd (s_nSel, 2, *pX1, *pX2, dx);
@@ -901,6 +924,7 @@ static void DrawPart(int nPart, BOOL bSel)
 	case PBB_KIND_TARGET:	nBad = s_Gap.abTarget[nNo];		break;
 	case PBB_KIND_AIM:		nBad = s_Gap.abAim[nNo];		break;
 	case PBB_KIND_RAMPOUT:	nBad = s_Gap.abRampOut[nNo];	break;
+	case PBB_KIND_SLING:	nBad = s_Gap.abSling[nNo];		break;
 	}
 	cl = bSel ? RGB (255, 236, 60) : nBad ? RGB (255, 56, 56) : PartColor (nPart);
 	if (bOff) {
@@ -933,6 +957,50 @@ static void DrawPart(int nPart, BOOL bSel)
 		DrawLine (x1, y - 2, x1, y + 2, cl);
 		break;
 
+	case PBB_KIND_ROLL:
+		{
+			/* ロールオーバー：細い横線。試し打ちでは、点いたレーンは明るく・点いていないレーンは暗く。光るレーン（スキルショット）は点滅 */
+			BOOL bOn = (s_bTrial && ((s_Game.nRollMask >> nNo) & 1u)) ? TRUE : FALSE;
+			BOOL bBlink = (s_bTrial && s_Game.bSkillOk && s_Game.nSkillLane == nNo && !bOn && (((s_dwDrawNow / 250) & 1) != 0)) ? TRUE : FALSE;
+
+			if (s_bTrial && !bFlash && !bOff) {
+				cl = (bOn || bBlink) ? RGB (190, 235, 70) : RGB (80, 100, 45);
+			}
+			if (bSel && nBad) {
+				DrawRect (x1 - 4, y - 4, x2 + 4, y + 4, RGB (255, 56, 56));
+			}
+			DrawLine (x1, y, x2, y, cl);
+			DrawLine (x1, y + 1, x2, y + 1, cl);
+			DrawLine (x1, y - 3, x1, y + 4, cl);
+			DrawLine (x2, y - 3, x2, y + 4, cl);
+			if (bSel) {
+				DrawRect (x1 - 3, y - 3, x1 + 3, y + 3, cl);
+				DrawRect (x2 - 3, y - 3, x2 + 3, y + 3, cl);
+			}
+		}
+		break;
+
+	case PBB_KIND_SLING:
+		{
+			/* スリングショット：太い斜めの線。端の丸（つかむ目印）。試し打ちで当たると明るく */
+			int y2 = *PartY2 (nPart) - s_nScroll;
+
+			if (bSel && nBad) {
+				DrawRect ((x1 < x2 ? x1 : x2) - 4, (y < y2 ? y : y2) - 4, (x1 < x2 ? x2 : x1) + 4, (y < y2 ? y2 : y) + 4, RGB (255, 56, 56));
+			}
+			DrawLine (x1, y, x2, y2, cl);
+			DrawLine (x1 + 1, y, x2 + 1, y2, cl);
+			DrawLine (x1, y + 1, x2, y2 + 1, cl);
+			DrawLine (x1 - 1, y, x2 - 1, y2, cl);
+			FillCircle (x1, y, 2, cl, 255);
+			FillCircle (x2, y2, 2, cl, 255);
+			if (bSel) {
+				DrawRect (x1 - 3, y - 3, x1 + 3, y + 3, cl);
+				DrawRect (x2 - 3, y2 - 3, x2 + 3, y2 + 3, cl);
+			}
+		}
+		break;
+
 	case PBB_KIND_TARGET:
 	case PBB_KIND_AIM:
 		if (bSel && nBad) {
@@ -952,7 +1020,8 @@ static void DrawPart(int nPart, BOOL bSel)
 	case PBB_KIND_RAMPIN:
 		{
 			/* 入口から出口へ薄い線（どこへ出るかの目安） */
-			int ox = *PartX1 (s_nParts - PB_SHAPE_RAMPS + nNo) + PBB_MARGIN, oy = *PartY (s_nParts - PB_SHAPE_RAMPS + nNo) - s_nScroll;
+			int nOut = FindPart (PBB_KIND_RAMPOUT, nNo);
+			int ox = *PartX1 (nOut) + PBB_MARGIN, oy = *PartY (nOut) - s_nScroll;
 			if (!bOff) {
 				DrawLine ((x1 + x2) / 2, y, ox, oy, bSel ? RGB (150, 140, 40) : RGB (80, 40, 90));
 			}
@@ -1118,6 +1187,8 @@ static int *PartX1(int nPart)
 	case PBB_KIND_TARGET:	return &s_Shape.aTargetX1[nNo];
 	case PBB_KIND_AIM:		return &s_Shape.aAimX1[nNo];
 	case PBB_KIND_RAMPIN:	return &s_Shape.aRampX1[nNo];
+	case PBB_KIND_ROLL:		return &s_Shape.aRollX1[nNo];
+	case PBB_KIND_SLING:	return &s_Shape.aSlingX1[nNo];
 	}
 	return &s_Shape.aRampOx[nNo];
 }
@@ -1130,6 +1201,8 @@ static int *PartX2(int nPart)
 	case PBB_KIND_TARGET:	return &s_Shape.aTargetX2[nNo];
 	case PBB_KIND_AIM:		return &s_Shape.aAimX2[nNo];
 	case PBB_KIND_RAMPIN:	return &s_Shape.aRampX2[nNo];
+	case PBB_KIND_ROLL:		return &s_Shape.aRollX2[nNo];
+	case PBB_KIND_SLING:	return &s_Shape.aSlingX2[nNo];		/* スリングショットの 2 点目の x（1 点目より小さいこともある＝横線の「左端＜右端」は成り立たない） */
 	}
 	return NULL;
 }
@@ -1143,8 +1216,61 @@ static int *PartY(int nPart)
 	case PBB_KIND_TARGET:	return &s_Shape.aTargetY[nNo];
 	case PBB_KIND_AIM:		return &s_Shape.aAimY[nNo];
 	case PBB_KIND_RAMPIN:	return &s_Shape.aRampY[nNo];
+	case PBB_KIND_ROLL:		return &s_Shape.aRollY[nNo];
+	case PBB_KIND_SLING:	return &s_Shape.aSlingY1[nNo];
 	}
 	return &s_Shape.aRampOy[nNo];
+}
+
+static int *PartY2(int nPart)
+{
+	return (s_aPart[nPart].nKind == PBB_KIND_SLING) ? &s_Shape.aSlingY2[s_aPart[nPart].nNo] : NULL;
+}
+
+/* y の範囲（スリングショットだけ、フリッパーの上の PB_SH_SY_MAX まで） */
+static void PartRangeY(int nPart, int *pnMin, int *pnMax)
+{
+	*pnMin = PB_SH_Y_MIN;
+	*pnMax = (s_aPart[nPart].nKind == PBB_KIND_SLING) ? PB_SH_SY_MAX : PB_SH_Y_MAX;
+}
+
+/* 点と線分の距離の 2 乗（整数） */
+static int SegDistSq(int px, int py, int x1, int y1, int x2, int y2)
+{
+	int dx = x2 - x1, dy = y2 - y1, nL2 = dx * dx + dy * dy, t = 0, qx, qy;
+
+	if (nL2 > 0) {
+		t = ((px - x1) * dx + (py - y1) * dy) * 256 / nL2;
+		t = PbClampI (t, 0, 256);
+	}
+	qx = x1 + dx * t / 256;
+	qy = y1 + dy * t / 256;
+	return (px - qx) * (px - qx) + (py - qy) * (py - qy);
+}
+
+/* スリングショットを動かす（nMode PBB_DRAG_WHOLE=全体 END1=1 点目 END2=2 点目。ドラッグを始めた時の座標は s_nOrg*。範囲に収める） */
+static void MoveSling(int nPart, int nMode, int dx, int dy)
+{
+	int *pX1 = PartX1 (nPart), *pX2 = PartX2 (nPart), *pY1 = PartY (nPart), *pY2 = PartY2 (nPart);
+	int nLoX = (s_nOrgX1 < s_nOrgX2) ? s_nOrgX1 : s_nOrgX2, nHiX = (s_nOrgX1 < s_nOrgX2) ? s_nOrgX2 : s_nOrgX1;
+	int nLoY = (s_nOrgY < s_nOrgY2) ? s_nOrgY : s_nOrgY2, nHiY = (s_nOrgY < s_nOrgY2) ? s_nOrgY2 : s_nOrgY;
+
+	if (pY2 == NULL) {
+		return;
+	}
+	*pX1 = s_nOrgX1; *pX2 = s_nOrgX2; *pY1 = s_nOrgY; *pY2 = s_nOrgY2;
+	if (nMode == PBB_DRAG_END1) {
+		*pX1 = PbClampI (s_nOrgX1 + dx, PB_SH_TX_MIN, PB_SH_TX_MAX);
+		*pY1 = PbClampI (s_nOrgY + dy, PB_SH_Y_MIN, PB_SH_SY_MAX);
+	} else if (nMode == PBB_DRAG_END2) {
+		*pX2 = PbClampI (s_nOrgX2 + dx, PB_SH_TX_MIN, PB_SH_TX_MAX);
+		*pY2 = PbClampI (s_nOrgY2 + dy, PB_SH_Y_MIN, PB_SH_SY_MAX);
+	} else {
+		dx = PbClampI (dx, PB_SH_TX_MIN - nLoX, PB_SH_TX_MAX - nHiX);
+		dy = PbClampI (dy, PB_SH_Y_MIN - nLoY, PB_SH_SY_MAX - nHiY);
+		*pX1 = s_nOrgX1 + dx; *pX2 = s_nOrgX2 + dx;
+		*pY1 = s_nOrgY + dy; *pY2 = s_nOrgY2 + dy;
+	}
 }
 
 /* x の範囲（バンパー・出口は円・点が壁をはみ出さない範囲、横線は線の太さが壁をはみ出さない範囲）。y は PB_SH_Y_MIN〜PB_SH_Y_MAX 共通 */
@@ -1169,6 +1295,8 @@ static void PartName(int nPart, char *pszOut)
 	case PBB_KIND_TARGET:	wsprintf (pszOut, "ターゲット %d", nNo + 1);		break;
 	case PBB_KIND_AIM:		wsprintf (pszOut, "狙い的 %s", pszSide);			break;
 	case PBB_KIND_RAMPIN:	wsprintf (pszOut, "ランプ%sの入口", pszSide);		break;
+	case PBB_KIND_ROLL:		wsprintf (pszOut, "レーン %d", nNo + 1);			break;
+	case PBB_KIND_SLING:	wsprintf (pszOut, "スリング %d", nNo + 1);			break;
 	default:				wsprintf (pszOut, "ランプ%sの出口", pszSide);		break;
 	}
 }
@@ -1180,6 +1308,8 @@ static COLORREF PartColor(int nPart)
 	case PBB_KIND_TARGET:	return RGB (90, 220, 110);		/* 緑 */
 	case PBB_KIND_AIM:		return RGB (70, 200, 240);		/* 水色 */
 	case PBB_KIND_RAMPIN:	return RGB (230, 100, 230);		/* ピンク */
+	case PBB_KIND_ROLL:		return RGB (182, 224, 74);		/* 黄緑 */
+	case PBB_KIND_SLING:	return RGB (255, 120, 150);		/* 赤みのピンク */
 	}
 	return RGB (255, 170, 250);							/* 薄いピンク（出口） */
 }
@@ -1193,6 +1323,8 @@ static int PartOffBit(int nPart)
 	case PBB_KIND_BUMPER:	return (nNo < PB_SHAPE_BUMPERS) ? PB_OFF_BUMPER0 + nNo : -1;		/* 足した分（枠 9 以降）は「使わない」の指定が無い（要らなければ消す） */
 	case PBB_KIND_TARGET:	return (nNo < PB_SHAPE_TARGETS) ? PB_OFF_TARGET0 + nNo : -1;
 	case PBB_KIND_AIM:		return PB_OFF_AIM0 + nNo;
+	case PBB_KIND_ROLL:		return PB_OFF_ROLL0 + nNo;
+	case PBB_KIND_SLING:	return PB_OFF_SLING0 + nNo;
 	}
 	return PB_OFF_RAMP0 + nNo;
 }
@@ -1242,6 +1374,8 @@ static void BuildParts(void)
 	for (i = 0; i < PB_SHAPE_AIMS; i ++)	{ s_aPart[n].nKind = PBB_KIND_AIM;		s_aPart[n].nNo = i; n ++; }
 	for (i = 0; i < PB_SHAPE_RAMPS; i ++)	{ s_aPart[n].nKind = PBB_KIND_RAMPIN;	s_aPart[n].nNo = i; n ++; }
 	for (i = 0; i < PB_SHAPE_RAMPS; i ++)	{ s_aPart[n].nKind = PBB_KIND_RAMPOUT;	s_aPart[n].nNo = i; n ++; }
+	for (i = 0; i < s_Shape.nRolls; i ++)	{ s_aPart[n].nKind = PBB_KIND_ROLL;		s_aPart[n].nNo = i; n ++; }	/* ロールオーバー・スリングショット（版 9。個数ぶん） */
+	for (i = 0; i < s_Shape.nSlings; i ++)	{ s_aPart[n].nKind = PBB_KIND_SLING;	s_aPart[n].nNo = i; n ++; }
 	s_nParts = n;
 }
 
@@ -1273,9 +1407,12 @@ static void UpdateButtons(void)
 	if (s_bTrial) {			/* 試し打ち中は編集のボタンを使えなくする */
 		return;
 	}
-	bRemove = (s_nSel >= 0 && (s_aPart[s_nSel].nKind == PBB_KIND_BUMPER || s_aPart[s_nSel].nKind == PBB_KIND_TARGET)) ? TRUE : FALSE;
+	bRemove = (s_nSel >= 0 && (s_aPart[s_nSel].nKind == PBB_KIND_BUMPER || s_aPart[s_nSel].nKind == PBB_KIND_TARGET ||
+			s_aPart[s_nSel].nKind == PBB_KIND_ROLL || s_aPart[s_nSel].nKind == PBB_KIND_SLING)) ? TRUE : FALSE;
 	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_ADDBUMPER), (s_Shape.nBumpers < PB_BUMPERS_MAX) ? TRUE : FALSE);
 	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_ADDTARGET), (s_Shape.nTargets < PB_TARGETS_MAX) ? TRUE : FALSE);
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_ADDROLL), (s_Shape.nRolls < PB_ROLLS_MAX) ? TRUE : FALSE);
+	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_ADDSLING), (s_Shape.nSlings < PB_SLINGS_MAX) ? TRUE : FALSE);
 	EnableWindow (GetDlgItem (s_hWndDlg, IDC_PBB_REMOVE), bRemove);
 }
 
@@ -1327,6 +1464,47 @@ static void AddPartTarget(void)
 }
 
 /* ========================================================================= */
+/* 関数名：AddPartRoll・AddPartSling										 */
+/* 内容：ロールオーバー・スリングショットを 1 つ足す（次の枠の既定の位置。重なれば赤く出る）	 */
+/* 日付：2026/12/03															 */
+/* ========================================================================= */
+static void AddPartRoll(void)
+{
+	int nX1, nX2, nY, nNo;
+
+	if (s_Shape.nRolls >= PB_ROLLS_MAX) {
+		return;
+	}
+	PbDefaultRoll (s_Shape.nRolls, &nX1, &nX2, &nY);
+	nNo = s_Shape.AddRollover (nX1, nX2, nY);
+	if (nNo < 0) {
+		return;
+	}
+	BuildParts ();
+	s_nSel = FindPart (PBB_KIND_ROLL, nNo);
+	RefreshList ();
+	SelectPart (s_nSel, TRUE);
+}
+
+static void AddPartSling(void)
+{
+	int nX1, nY1, nX2, nY2, nNo;
+
+	if (s_Shape.nSlings >= PB_SLINGS_MAX) {
+		return;
+	}
+	PbDefaultSling (s_Shape.nSlings, &nX1, &nY1, &nX2, &nY2);
+	nNo = s_Shape.AddSling (nX1, nY1, nX2, nY2);
+	if (nNo < 0) {
+		return;
+	}
+	BuildParts ();
+	s_nSel = FindPart (PBB_KIND_SLING, nNo);
+	RefreshList ();
+	SelectPart (s_nSel, TRUE);
+}
+
+/* ========================================================================= */
 /* 関数名：RemovePart														 */
 /* 内容：選んでいるバンパー・ターゲットを消す（後ろの番号は前へ詰まり、「使わない」の指定も一緒に詰まる。選択は外れる）	 */
 /* 日付：2026/12/01															 */
@@ -1344,6 +1522,10 @@ static void RemovePart(void)
 		bOk = s_Shape.RemoveBumper (nNo);
 	} else if (nKind == PBB_KIND_TARGET) {
 		bOk = s_Shape.RemoveTarget (nNo);
+	} else if (nKind == PBB_KIND_ROLL) {
+		bOk = s_Shape.RemoveRollover (nNo);
+	} else if (nKind == PBB_KIND_SLING) {
+		bOk = s_Shape.RemoveSling (nNo);
 	}
 	if (!bOk) {
 		return;
@@ -1380,6 +1562,13 @@ static int HitPart(int bx, int by)
 			if (bx < x1 - 5 || bx > x1 + 5 || by < y - 5 || by > y + 5) continue;
 			nScore = 0;
 			break;
+		case PBB_KIND_SLING:
+			{
+				int x2s = *pX2, y2s = *PartY2 (i), nLen = (x2s > x1 ? x2s - x1 : x1 - x2s) + (y2s > y ? y2s - y : y - y2s);
+				if (SegDistSq (bx, by, x1, y, x2s, y2s) > 4 * 4) continue;
+				nScore = 1000 + nLen;
+			}
+			break;
 		default:
 			if (bx < x1 - 3 || bx > *pX2 + 3 || by < y - 3 || by > y + 3) continue;
 			nScore = 1000 + (*pX2 - x1);
@@ -1405,6 +1594,16 @@ static int HitHandle(int nPart, int bx, int by)
 
 	if (pX2 == NULL) {
 		return 0;
+	}
+	if (PartY2 (nPart)) {		/* スリングショット：どちらかの点の近く（斜めなので y も見る） */
+		int y2 = *PartY2 (nPart);
+
+		d1 = (bx - *PartX1 (nPart)) * (bx - *PartX1 (nPart)) + (by - *PartY (nPart)) * (by - *PartY (nPart));
+		d2 = (bx - *pX2) * (bx - *pX2) + (by - y2) * (by - y2);
+		if (d1 > 5 * 5 && d2 > 5 * 5) {
+			return 0;
+		}
+		return (d1 <= d2) ? 1 : 2;
 	}
 	x1 = *PartX1 (nPart);
 	x2 = *pX2;
@@ -1436,7 +1635,8 @@ static void MoveWhole(int nPart, int nOrgX1, int nOrgX2, int nOrgY, int dx, int 
 	if (pX2) {
 		*pX2 = nOrgX2 + dx;
 	}
-	*pY = PbClampI (nOrgY + dy, PB_SH_Y_MIN, PB_SH_Y_MAX);
+	PartRangeY (nPart, &nMin, &nMax);
+	*pY = PbClampI (nOrgY + dy, nMin, nMax);
 }
 
 /* ========================================================================= */
@@ -1537,7 +1737,9 @@ static void RenewTexts(void)
 			strcat (szName, "（使わない）");
 		}
 		pX2 = PartX2 (s_nSel);
-		if (pX2) {
+		if (PartY2 (s_nSel)) {
+			wsprintf (szTmp, "選んでいる部品：%s　(%d,%d)〜(%d,%d)", szName, *PartX1 (s_nSel), *PartY (s_nSel), *pX2, *PartY2 (s_nSel));
+		} else if (pX2) {
 			wsprintf (szTmp, "選んでいる部品：%s　X=%d〜%d（長さ%d）　Y=%d", szName, *PartX1 (s_nSel), *pX2, *pX2 - *PartX1 (s_nSel), *PartY (s_nSel));
 		} else {
 			wsprintf (szTmp, "選んでいる部品：%s　X=%d　Y=%d", szName, *PartX1 (s_nSel), *PartY (s_nSel));
@@ -1571,11 +1773,18 @@ static void LoadEdits(void)
 			SetDlgItemText (s_hWndDlg, IDC_PBB_X2, "");
 		}
 		SetNum (IDC_PBB_Y, *PartY (s_nSel));
+		SetDlgItemText (s_hWndDlg, IDC_PBB_LBLY, PartY2 (s_nSel) ? "Y1：" : "Y：");
+		if (PartY2 (s_nSel)) {
+			SetNum (IDC_PBB_Y2, *PartY2 (s_nSel));
+		} else {
+			SetDlgItemText (s_hWndDlg, IDC_PBB_Y2, "");
+		}
 	} else {
 		SetDlgItemText (s_hWndDlg, IDC_PBB_NAME, "（部品を選んでください）");
 		SetDlgItemText (s_hWndDlg, IDC_PBB_X1, "");
 		SetDlgItemText (s_hWndDlg, IDC_PBB_X2, "");
 		SetDlgItemText (s_hWndDlg, IDC_PBB_Y, "");
+		SetDlgItemText (s_hWndDlg, IDC_PBB_Y2, "");
 	}
 	s_bLoading = FALSE;
 
@@ -1588,6 +1797,9 @@ static void LoadEdits(void)
 	nID = (bSel && bLine) ? SW_SHOW : SW_HIDE;
 	ShowWindow (GetDlgItem (s_hWndDlg, IDC_PBB_X2), nID);
 	ShowWindow (GetDlgItem (s_hWndDlg, IDC_PBB_LBLX2), nID);
+	nID = (bSel && PartY2 (s_nSel)) ? SW_SHOW : SW_HIDE;		/* Y2 はスリングショットだけ */
+	ShowWindow (GetDlgItem (s_hWndDlg, IDC_PBB_Y2), nID);
+	ShowWindow (GetDlgItem (s_hWndDlg, IDC_PBB_LBLY2), nID);
 }
 
 /* ========================================================================= */
@@ -1598,14 +1810,24 @@ static void LoadEdits(void)
 /* ========================================================================= */
 static void ApplyEdits(void)
 {
-	int nX1, nX2, nY, nMin, nMax;
+	int nX1, nX2, nY, nMin, nMax, nYMin, nYMax;
 	int *pX2;
 
 	if (s_nSel < 0) {
 		return;
 	}
 	PartRangeX (s_nSel, &nMin, &nMax);
+	PartRangeY (s_nSel, &nYMin, &nYMax);
 	pX2 = PartX2 (s_nSel);
+	if (PartY2 (s_nSel)) {
+		/* スリングショット：4 つの値は互いに独立（x1 と x2 の大小は問わない） */
+		if (GetNum (IDC_PBB_X1, &nX1)) *PartX1 (s_nSel) = PbClampI (nX1, nMin, nMax);
+		if (GetNum (IDC_PBB_X2, &nX2)) *pX2 = PbClampI (nX2, nMin, nMax);
+		if (GetNum (IDC_PBB_Y, &nY)) *PartY (s_nSel) = PbClampI (nY, nYMin, nYMax);
+		if (GetNum (IDC_PBB_Y2, &nY)) *PartY2 (s_nSel) = PbClampI (nY, nYMin, nYMax);
+		Renew (FALSE);
+		return;
+	}
 	if (GetNum (IDC_PBB_X1, &nX1)) {
 		nX1 = PbClampI (nX1, nMin, nMax);
 		if (pX2 == NULL) {
@@ -1714,6 +1936,19 @@ static void SetDefaultShape(void)
 	}
 	s_Shape.nBumpers = D.nBumpers;		/* 個数も既定（バンパー 9・ターゲット 6）に戻す */
 	s_Shape.nTargets = D.nTargets;
+	s_Shape.nRolls = D.nRolls;			/* ロールオーバー・スリングショットも無し（既定）に戻す */
+	s_Shape.nSlings = D.nSlings;
+	for (i = 0; i < PB_SHAPE_ROLLS; i ++) {
+		s_Shape.aRollX1[i] = D.aRollX1[i];
+		s_Shape.aRollX2[i] = D.aRollX2[i];
+		s_Shape.aRollY[i] = D.aRollY[i];
+	}
+	for (i = 0; i < PB_SHAPE_SLINGS; i ++) {
+		s_Shape.aSlingX1[i] = D.aSlingX1[i];
+		s_Shape.aSlingY1[i] = D.aSlingY1[i];
+		s_Shape.aSlingX2[i] = D.aSlingX2[i];
+		s_Shape.aSlingY2[i] = D.aSlingY2[i];
+	}
 	for (i = 0; i < PB_SHAPE_BUMPERS_MAX; i ++) {
 		s_Shape.aBumperX[i] = D.aBumperX[i];
 		s_Shape.aBumperY[i] = D.aBumperY[i];
@@ -1781,6 +2016,19 @@ static void WriteBack(PSUBGAME_PINBALLINFOSAVE pInfo)
 		pInfo->awRampY[i] = (WORD)s_Shape.aRampY[i];
 		pInfo->awRampOx[i] = (WORD)s_Shape.aRampOx[i];
 		pInfo->awRampOy[i] = (WORD)s_Shape.aRampOy[i];
+	}
+	pInfo->byRollCount = (BYTE)s_Shape.nRolls;
+	pInfo->bySlingCount = (BYTE)s_Shape.nSlings;
+	for (i = 0; i < PB_SHAPE_ROLLS; i ++) {
+		pInfo->awRollX1[i] = (WORD)s_Shape.aRollX1[i];
+		pInfo->awRollX2[i] = (WORD)s_Shape.aRollX2[i];
+		pInfo->awRollY[i] = (WORD)s_Shape.aRollY[i];
+	}
+	for (i = 0; i < PB_SHAPE_SLINGS; i ++) {
+		pInfo->awSlingX1[i] = (WORD)s_Shape.aSlingX1[i];
+		pInfo->awSlingY1[i] = (WORD)s_Shape.aSlingY1[i];
+		pInfo->awSlingX2[i] = (WORD)s_Shape.aSlingX2[i];
+		pInfo->awSlingY2[i] = (WORD)s_Shape.aSlingY2[i];
 	}
 	pInfo->dwPartsOff = s_Shape.dwOff;		/* 使わない部品（Clamp 済み＝この盤に無い部品のビットは落ちている） */
 	pInfo->wGravity		= (WORD)s_Shape.nGravity;	pInfo->wEWall		= (WORD)s_Shape.nEWall;		pInfo->wEArch		= (WORD)s_Shape.nEArch;
@@ -1953,6 +2201,7 @@ static void TrialRestart(void)
 	s_Game.Start (&Cfg, &s_Shape);
 	TrialReleaseKeys ();
 	ZeroMemory (s_adwFlashEnd, sizeof (s_adwFlashEnd));
+	ZeroMemory (s_adwFlash2End, sizeof (s_adwFlash2End));
 	s_nTrialBall = 0;
 	s_nTrialDrops = 0;
 	s_bTrialRebuild = FALSE;
@@ -1994,6 +2243,14 @@ static void TrialTick(void)
 		}
 		s_Game.nFlash = 0;
 	}
+	if (s_Game.nFlash2) {		/* ロールオーバー・スリングショットの印 */
+		for (i = 0; i < 8; i ++) {
+			if (s_Game.nFlash2 & (1u << i)) {
+				s_adwFlash2End[i] = dwNow + PBB_TRIAL_FLASH_MS;
+			}
+		}
+		s_Game.nFlash2 = 0;
+	}
 	if ((nEv & PB_EV_DRAIN) && !(nEv & PB_EV_SAVE)) {
 		s_nTrialDrops ++;
 	}
@@ -2006,6 +2263,8 @@ static void TrialTick(void)
 	if (s_bTrialRebuild && s_Game.nPhase == PB_PHASE_READY) {
 		s_Game.Tbl = PinballTable (&s_Shape);
 		s_Game.nTargetMask = 0;
+		s_Game.nRollMask = 0;
+		s_Game.nRollLevel = 0;
 		s_Game.SetReady ();
 		s_bTrialRebuild = FALSE;
 	}
@@ -2096,8 +2355,8 @@ static void TrialStatus(void)
 		wsprintf (szTmp, "試し打ち　得点 %d　%d 球目　落ちた %d 回　待機中（溜め %d%%）",
 				(int)s_Game.dwScore, s_nTrialBall, s_nTrialDrops, nCharge);
 	} else {
-		wsprintf (szTmp, "試し打ち　得点 %d　%d 球目　落ちた %d 回　コンボ %d",
-				(int)s_Game.dwScore, s_nTrialBall, s_nTrialDrops, s_Game.nCombo);
+		wsprintf (szTmp, "試し打ち　得点 %d　%d 球目　落ちた %d 回　コンボ %d　レーン倍率 ×%d",
+				(int)s_Game.dwScore, s_nTrialBall, s_nTrialDrops, s_Game.nCombo, PbRollLevelMul (s_Game.nRollLevel));
 	}
 	if (strcmp (szTmp, s_szTrialLast) != 0) {
 		strcpy (s_szTrialLast, szTmp);
@@ -2162,7 +2421,13 @@ static int PartFlashBit(int nPart)
 
 static BOOL PartFlashing(int nPart)
 {
-	int nBit = PartFlashBit (nPart);
+	int nBit, nNo = s_aPart[nPart].nNo;
+
+	if (s_aPart[nPart].nKind == PBB_KIND_ROLL || s_aPart[nPart].nKind == PBB_KIND_SLING) {		/* 別の欄（nFlash2）の印 */
+		nBit = ((s_aPart[nPart].nKind == PBB_KIND_ROLL) ? PB_FLASH2_ROLL0 : PB_FLASH2_SLING0) + nNo;
+		return (nBit >= 0 && nBit < 8 && s_adwFlash2End[nBit] != 0 && (int)(s_adwFlash2End[nBit] - s_dwDrawNow) > 0) ? TRUE : FALSE;
+	}
+	nBit = PartFlashBit (nPart);
 
 	if (nBit < 0 || nBit >= 32 || s_adwFlashEnd[nBit] == 0) {
 		return FALSE;
