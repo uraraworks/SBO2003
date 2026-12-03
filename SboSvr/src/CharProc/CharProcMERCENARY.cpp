@@ -609,6 +609,10 @@ DWORD CCharProcMERCENARY::FindEnemy(PCHARINFO pOwner)
 		if (!IsSameSpace (m_pChar, pCharTmp)) {
 			continue;
 		}
+		/* 持ち主が BOT の傭兵は、ボスを相手にしない */
+		if (BotCannotHitBoss (m_pChar, pCharTmp)) {
+			continue;
+		}
 		if ((pCharTmp->wHP == 0) || (pCharTmp->byCharState == CHARSTATE_DEAD)) {
 			continue;
 		}

@@ -1495,6 +1495,11 @@ BOOL MagicProcUse_HPDOWN(PMAGICINFO pInfo, PCHARINFO pChar, PCHARINFO pCharTarge
 
 	bRet = FALSE;
 
+	/* BOT宣言したキャラ（と BOT の傭兵）からボスへは当たらない（ダメージ0・報酬記録なし・狙いも変えない） */
+	if (BotCannotHitBoss (pChar, pCharTarget)) {
+		goto Exit;
+	}
+
 	if (pChar->pID == pCharTarget->pID) {
 		/* 自分にHP減少効果は不可とする */
 		goto Exit;
@@ -1913,6 +1918,11 @@ BOOL MagicProcUse_HPDOWNAT(PMAGICINFO pInfo, PCHARINFO pChar, PCHARINFO pCharTar
 
 	bRet = FALSE;
 
+	/* BOT宣言したキャラ（と BOT の傭兵）からボスへは当たらない（ダメージ0・報酬記録なし・狙いも変えない） */
+	if (BotCannotHitBoss (pChar, pCharTarget)) {
+		goto Exit;
+	}
+
 	if (pChar->pID == pCharTarget->pID) {
 		/* 自分にHP減少効果は不可とする */
 		goto Exit;
@@ -2153,6 +2163,11 @@ BOOL MagicProcUse_HPDOWNRATE(PMAGICINFO pInfo, PCHARINFO pChar, PCHARINFO pCharT
 
 	bRet = FALSE;
 
+	/* BOT宣言したキャラ（と BOT の傭兵）からボスへは当たらない（ダメージ0・報酬記録なし・狙いも変えない） */
+	if (BotCannotHitBoss (pChar, pCharTarget)) {
+		goto Exit;
+	}
+
 	if (pChar->pID == pCharTarget->pID) {
 		/* 自分にHP減少効果は不可とする */
 		goto Exit;
@@ -2345,6 +2360,9 @@ static BOOL MagicProcUseStatusCheck(PMAGICINFO pInfo, PCHARINFO pChar, PCHARINFO
 /* ========================================================================= */
 BOOL MagicProcUse_POISON(PMAGICINFO pInfo, PCHARINFO pChar, PCHARINFO pCharTarget)
 {
+	if (BotCannotHitBoss (pChar, pCharTarget)) {
+		return FALSE;
+	}
 	if (MagicProcUseStatusCheck (pInfo, pChar, pCharTarget, (int)pInfo->wData3) == FALSE) {
 		return FALSE;
 	}
@@ -2369,6 +2387,9 @@ BOOL MagicProcUse_POISON(PMAGICINFO pInfo, PCHARINFO pChar, PCHARINFO pCharTarge
 /* ========================================================================= */
 BOOL MagicProcUse_SLEEP(PMAGICINFO pInfo, PCHARINFO pChar, PCHARINFO pCharTarget)
 {
+	if (BotCannotHitBoss (pChar, pCharTarget)) {
+		return FALSE;
+	}
 	if (MagicProcUseStatusCheck (pInfo, pChar, pCharTarget, (int)pInfo->wData2) == FALSE) {
 		return FALSE;
 	}

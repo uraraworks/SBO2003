@@ -1702,6 +1702,7 @@ static const DATAFIELD s_aFieldChar[] = {
 	FLD (CHARINFO, byPutCount,			"最大発生数",			FT_U8, 0, "NPC発生（発生元）の時"),
 	FLD (CHARINFO, byPutOnce,			"補充しない",			FT_U8, 0, "NPC発生（発生元）の時。1 にすると、最大発生数まで出したらそれ以上は出さない（倒されても出し直さない。数えるのはダンジョンの空間ごと。ダンジョンを作り直すと数が戻る）。0=今までどおり倒されたら出し直す"),
 	FLD (CHARINFO, byPutWave,			"防衛のウェーブ番号",			FT_U8, 0, "NPC発生（発生元）の時。拠点防衛の組の空間（サブゲーム byClearMode=2）で、そのウェーブの時だけ出す（0=ふつう。防衛の空間では 0 の発生元は出さない）。最大発生数の数を、発生周期（秒。0 なら 1 秒）おきに 1 体ずつ出し切る"),
+	FLD (CHARINFO, byBossMode,			"ボス扱い",				FT_U8, 0, "NPC発生（発生元）の時。0=自動（最大発生数が 1 かつ発生周期が 300 以上ならボス）、1=必ずボス、2=ボスにしない。ボスと BOT宣言したキャラは互いに見えず、BOT はボスを攻撃できず、ボスも BOT を狙わない"),
 	FLD (CHARINFO, wTimePutInterval,	"発生周期",				FT_U16, 0, NULL),
 	FLD (CHARINFO, byAreaX,				"移動範囲(横)",			FT_U8, 0, NULL),
 	FLD (CHARINFO, byAreaY,				"移動範囲(縦)",			FT_U8, 0, NULL),
@@ -3619,6 +3620,7 @@ static bool CharApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::str
 	pDst->byPutCount		= w.byPutCount;
 	pDst->byPutOnce			= w.byPutOnce;
 	pDst->byPutWave			= w.byPutWave;
+	pDst->byBossMode		= (w.byBossMode <= 2) ? w.byBossMode : 0;
 	pDst->wTimePutInterval	= w.wTimePutInterval;
 	pDst->byAreaX			= w.byAreaX;
 	pDst->byAreaY			= w.byAreaY;

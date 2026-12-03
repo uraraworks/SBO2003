@@ -1608,6 +1608,11 @@ static BOOL ItemUse_HPDOWN(PCHARINFO pChar, PCHARINFO pCharTarget, PITEMINFO pIt
 	if (pCharTarget->byCharState == CHARSTATE_DEAD) {
 		goto Exit;
 	}
+	/* BOT宣言したキャラ（と BOT の傭兵）からボスへは当たらない（ダメージ0・報酬記録なし・狙いも変えない） */
+	if (BotCannotHitBoss (pChar, pCharTarget)) {
+		strcpy (pszMsg, "使えない相手です。@2");
+		goto Exit;
+	}
 
 	switch (pCharTarget->byNpcType) {
 	case NPCTYPE_BATTLE1:

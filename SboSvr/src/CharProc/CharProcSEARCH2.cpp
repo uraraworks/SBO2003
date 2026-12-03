@@ -321,7 +321,7 @@ DWORD CCharProcSEARCH2::Search(
 		if (bPCCheck) {
 			dwResult = CheckCharBlockPC (m_pChar->dwMapID, x, y, m_pChar->dwSpaceID);
 			/* 隠れている人は、半分の範囲より外なら見つからない */
-			if ((dwResult != -1) && IsHideOutOfSight (m_pChar, g_aCharInfo[dwResult])) {
+			if ((dwResult != -1) && (IsHideOutOfSight (m_pChar, g_aCharInfo[dwResult]) || BossIgnores (m_pChar, g_aCharInfo[dwResult]))) {
 				dwResult = (DWORD)-1;
 			}
 			if (dwResult != -1) {

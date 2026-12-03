@@ -8700,6 +8700,83 @@ BOOL BotDeclare(PCHARINFO pChar)
 }
 
 /* ========================================================================= */
+/* 関数名：IsBossNpc														 */
+/* 内容：NPC発生で湧いたボスか（発生元の byBossMode 1=必ずボス 2=ボスにしない、 */
+/*		 0=自動は「最大発生数 1 かつ発生周期 300 以上」）。発生元・人・発生の子でないNPCは FALSE */
+/* ========================================================================= */
+BOOL IsBossNpc(PCHARINFO pChar)
+{
+	PCHARINFO pParent;
+
+	if ((pChar == NULL) || (pChar->dwParentTblID == (DWORD)-1) || (pChar->dwParentTblID >= (DWORD)g_aCharInfo.GetSize ())) {
+		return FALSE;
+	}
+	pParent = g_aCharInfo[pChar->dwParentTblID];
+	if ((pParent == NULL) || (pParent == pChar) || (pParent->byNpcType != NPCTYPE_PUT)) {
+		return FALSE;
+	}
+	if (pParent->byBossMode == 1) {
+		return TRUE;
+	}
+	if (pParent->byBossMode == 2) {
+		return FALSE;
+	}
+	return (pParent->byPutCount == 1) && (pParent->wTimePutInterval >= 300);
+}
+
+/* ========================================================================= */
+/* 関数名：IsBotSide														 */
+/* 内容：BOT宣言をしたキャラか、持ち主（雇い主）が BOT の傭兵か				 */
+/* ========================================================================= */
+BOOL IsBotSide(PCHARINFO pChar)
+{
+	PCHARINFO pOwner;
+
+	if (pChar == NULL) {
+		return FALSE;
+	}
+	if (pChar->byBot) {
+		return TRUE;
+	}
+	if (pChar->byNpcType == NPCTYPE_INIT) {
+		return FALSE;
+	}
+	pOwner = GetMercenaryOwner (pChar);
+	return (pOwner != NULL) && (pOwner->byBot != 0);
+}
+
+/* ========================================================================= */
+/* 関数名：BossIgnores														 */
+/* 内容：ボスが BOT側（BOT宣言したキャラ・持ち主が BOT の傭兵）を狙い対象にしないか */
+/* ========================================================================= */
+BOOL BossIgnores(PCHARINFO pNpc, PCHARINFO pTarget)
+{
+	return IsBossNpc (pNpc) && IsBotSide (pTarget);
+}
+
+/* ========================================================================= */
+/* 関数名：BotBossPair														 */
+/* 内容：片方がボスで、もう片方が BOT側か（IsInteractable から呼ぶ。どちらの順でも）	 */
+/* ========================================================================= */
+BOOL BotBossPair(PCHARINFO pA, PCHARINFO pB)
+{
+	if ((pA == NULL) || (pB == NULL)) {
+		return FALSE;
+	}
+	return (IsBossNpc (pA) && IsBotSide (pB)) || (IsBossNpc (pB) && IsBotSide (pA));
+}
+
+/* ========================================================================= */
+/* 関数名：BotCannotHitBoss													 */
+/* 内容：BOT宣言をしたキャラからボスへの攻撃・特技・道具は無効か（TRUE=弾く）	 */
+/*		 弾いたらダメージ・報酬の記録・ボスの狙いの変更をしないこと			 */
+/* ========================================================================= */
+BOOL BotCannotHitBoss(PCHARINFO pChar, PCHARINFO pTarget)
+{
+	return IsBotSide (pChar) && IsBossNpc (pTarget);
+}
+
+/* ========================================================================= */
 /* 関数名：BotOnlineEnter / BotOnlineLeave									 */
 /* 内容：ゲームに入った・出た時のオンライン人数（BOT は g_dwBotOnline、それ以外は g_dwOnline） */
 /* ========================================================================= */
@@ -11209,6 +11286,11 @@ void RecvDataProcTARGETCHG(PBYTE pData, DWORD dwDataSize)
 		return;
 	}
 	if (!IsNearRecvChar (pChar, 2)) {
+		return;
+	}
+
+	/* ボスは BOT側には狙いを変えない */
+	if (BossIgnores (pChar, pCharTarget)) {
 		return;
 	}
 

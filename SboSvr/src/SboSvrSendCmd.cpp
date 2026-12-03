@@ -1093,7 +1093,7 @@ void SendCmdCHGDIRECTION(DWORD pIDSend, int nNo)
 	pSendData->dwTblID = g_aCharInfo[nNo]->dwTblID;
 	pSendData->byData = g_aCharInfo[nNo]->byDirection;
 
-	if (pIDSend == URARASOCK_SENDALL) {
+	if ((pIDSend == URARASOCK_SENDALL) && !IsBossNpc (g_aCharInfo[nNo])) {		/* ボスの向き変更は全員に送らず、画面内（BOT を除く）だけ */
 		svrSock.SendTo (pIDSend, (LPBYTE)pSendData, sizeof (CMDPARA_DATA1), SENDTIMEOUT);
 
 	} else {
@@ -1147,6 +1147,12 @@ void SendCmdCHARPOS(DWORD pIDSend, int nNo, BYTE byFlg, BYTE byInside)
 				return;
 			}
 		}
+	}
+
+	/* ボスの座標は BOT宣言したキャラへ送らない（全員・マップ全体への送信は、範囲送信（IsCharVisibleTo で BOT を除く）に替える） */
+	if (IsBossNpc (g_aCharInfo[nNo]) && (byInside != 3) && (byInside != 4) && ((pIDSend == URARASOCK_SENDALL) || (byInside == 2))) {
+		pIDSend = 0;
+		byInside = 1;
 	}
 
 	if (byInside == 3) {
