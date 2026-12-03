@@ -3599,6 +3599,12 @@ land api land events preview=1 write=1 fit=1
 land api refused=7/7 events unchanged=1
 land api omit events ok=1 max=3 events=1
 land api back to normal refused=1 rule=2
+== AZ2. BossBotHide ==
+boss judge auto=1 short=0 many=0 force=1 never=0 player=0 parent=0
+boss normal hit_guard=0 visible=1 interact=1 ignores=0
+boss bot hit_guard=1 visible=0 visiblePID=0 interact=0 ignores=1 hp_same=1 target_same=1
+boss bot not_boss hit_guard=0 visible=1
+boss botside bot=1 boss=0
 == AY3. Land sugoroku CPU ==
 cpu non-land refused players=0 wanted=0 msg=1
 cpu bad mode refused players=0 wanted=0
