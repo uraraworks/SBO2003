@@ -569,6 +569,65 @@ BOOL ReadRule(const JVal &v, const std::vector<std::string> &aRole, SOCCERRULE &
 	return TRUE;
 }
 
+/* 検査の理由（" の書き間違い：brain:3: …" など）から、行番号と理由を取り出す（行が無ければ nLine=0・理由は文全体） */
+void SoccerBrainParseError(const std::string &strWhy, SboScript::Error &Err)
+{
+	size_t nPos = strWhy.find ("brain:");
+
+	Err.nLine = 0;
+	Err.nCol = 0;
+	Err.strReason = strWhy;
+	if (nPos != std::string::npos) {
+		size_t k = nPos + 6;
+		int nLine = 0;
+
+		while ((k < strWhy.size ()) && (strWhy[k] >= '0') && (strWhy[k] <= '9') && (nLine < 100000)) {
+			nLine = nLine * 10 + (strWhy[k] - '0');
+			k ++;
+		}
+		if ((k > nPos + 6) && (k < strWhy.size ()) && (strWhy[k] == ':')) {
+			Err.nLine = nLine;
+			Err.strReason = strWhy.substr (k + 1);
+			while (!Err.strReason.empty () && (Err.strReason[0] == ' ')) {
+				Err.strReason.erase (0, 1);
+			}
+			return;
+		}
+	}
+	while (!Err.strReason.empty () && (Err.strReason[0] == ' ')) {
+		Err.strReason.erase (0, 1);
+	}
+	if (Err.strReason.compare (0, strlen ("の書き間違い："), "の書き間違い：") == 0) {		/* 行が無い時の「の書き間違い：」は理由に含めない（画面の理由の欄が読みやすいように） */
+		Err.strReason.erase (0, strlen ("の書き間違い："));
+	}
+}
+
+/* 頭脳スクリプトの保存前の検査（長さ・制御文字・構文・最上位の実行・decide 関数）。だめなら FALSE で strWhy に「は …」「に …」「の書き間違い：…」の続きの文
+   （ReadTactic が ".brainScript" の後ろへ付ける。管理者の頭脳エディタの「検査」APIも同じ関数を通す＝保存と同じ検査） */
+BOOL SoccerBrainTextCheck(const std::string &strScript, std::string &strWhy)
+{
+	size_t i;
+	std::string strLua;
+
+	if (strScript.size () > (size_t)SOCCERBRAIN_SCRIPT_MAX) {
+		strWhy = " は " + Num (SOCCERBRAIN_SCRIPT_MAX) + " バイト以内にしてください（" + Num ((int)strScript.size ()) + " バイトありました）";
+		return FALSE;
+	}
+	for (i = 0; i < strScript.size (); i ++) {
+		unsigned char c = (unsigned char)strScript[i];
+
+		if ((c < 0x20) && (c != '\n') && (c != '\r') && (c != '\t')) {
+			strWhy = " に制御文字は使えません（改行・タブは使えます）";
+			return FALSE;
+		}
+	}
+	if (!SoccerBrainCheck (strScript, strLua)) {
+		strWhy = " の書き間違い：" + strLua;
+		return FALSE;
+	}
+	return TRUE;
+}
+
 BOOL ReadTactic(const JVal &v, SOCCERTACTIC &T, const std::string &strPath, std::string &strErr)
 {
 	static const char *const apszKey[] = { "id", "name", "desc", "roles", "params", "rules", "brainScript", NULL };
@@ -669,23 +728,11 @@ BOOL ReadTactic(const JVal &v, SOCCERTACTIC &T, const std::string &strPath, std:
 			strErr = strPath + ".brainScript は文字列（Lua のスクリプト）で指定してください";
 			return FALSE;
 		}
-		if (p->s.size () > (size_t)SOCCERBRAIN_SCRIPT_MAX) {
-			strErr = strPath + ".brainScript は " + Num (SOCCERBRAIN_SCRIPT_MAX) + " バイト以内にしてください（" + Num ((int)p->s.size ()) + " バイトありました）";
-			return FALSE;
-		}
-		for (i = 0; i < p->s.size (); i ++) {
-			unsigned char c = (unsigned char)p->s[i];
-
-			if ((c < 0x20) && (c != '\n') && (c != '\r') && (c != '\t')) {
-				strErr = strPath + ".brainScript に制御文字は使えません（改行・タブは使えます）";
-				return FALSE;
-			}
-		}
 		if (!p->s.empty ()) {
 			std::string strWhy;
 
-			if (!SoccerBrainCheck (p->s, strWhy)) {
-				strErr = strPath + ".brainScript の書き間違い：" + strWhy;
+			if (!SoccerBrainTextCheck (p->s, strWhy)) {
+				strErr = strPath + ".brainScript" + strWhy;
 				return FALSE;
 			}
 			T.strBrain = p->s;
@@ -1986,6 +2033,34 @@ BOOL SoccerSheetIsOthersPrivate(const char *pszName, const char *pszAcc)
 	return FALSE;
 }
 
+/* 頭脳スクリプトの保存前の検査（保存しない。管理者の頭脳エディタ用。docs/soccer-brain.md「段階 2」）。
+   {"ok":true,"bytes":N,"limit":16384} か {"ok":false,"error":"…","line":N,"reason":"…"}。line は Lua のメッセージの "brain:行番号:" から（無ければ 0）。
+   中身の検査は作戦の保存（ReadTactic）と同じ関数（SoccerBrainTextCheck）なので、ここで通れば保存も通る */
+std::string SoccerBrainCheckJson(const char *pszScript)
+{
+	JVal o = MakeObj ();
+	std::string strScript = pszScript ? pszScript : "", strWhy, str;
+
+	Add (o, "limit", MakeNum (SOCCERBRAIN_SCRIPT_MAX));
+	Add (o, "bytes", MakeNum ((int)strScript.size ()));
+	if (strScript.empty ()) {
+		strWhy = " が空です";
+	}
+	if (!strScript.empty () && SoccerBrainTextCheck (strScript, strWhy)) {
+		Add (o, "ok", MakeBool (true));
+	} else {
+		SboScript::Error Err;
+
+		SoccerBrainParseError (strWhy, Err);
+		Add (o, "ok", MakeBool (false));
+		Add (o, "error", MakeStr ("brainScript" + strWhy));
+		Add (o, "line", MakeNum (Err.nLine));
+		Add (o, "reason", MakeStr (Err.strReason));
+	}
+	DungeonGen::WriteJson (o, str);
+	return str;
+}
+
 /* ------------------------------------------------------------------------- */
 /* 試せるページ（シミュレーション）の入口										 */
 /* ------------------------------------------------------------------------- */
@@ -2076,11 +2151,54 @@ BOOL SimReadSide(const JVal *pSide, const char *pszSide, SoccerSimSide &Out, std
 			strName = "無題";
 		}
 		if (!ReadSheetTactic (*pTactic, strName, NULL, T, strNormal, strWhy, true)) {
-			strOut = SimErrJson(std::string (pszWord) + "チームの作戦表が使えません：" + strWhy, pszSide, NULL);
+			SboScript::Error Err;
+
+			SoccerBrainParseError (strWhy, Err);				/* brainScript の書き間違いなら、行番号つきで返す（管理者の頭脳エディタが行を示す） */
+			strOut = SimErrJson(std::string (pszWord) + "チームの作戦表が使えません：" + strWhy, pszSide, (strWhy.find ("brainScript") != std::string::npos && Err.nLine > 0) ? &Err : NULL);
 			return FALSE;
 		}
 		Out.nKind = 1;
 		Out.Tactic = T;
+		Out.strLabel = strName;
+		return TRUE;
+	}
+	if (strKind == "brain") {
+		/* 頭脳スクリプト（Lua）だけを渡して試す：{kind:"brain", script, name?, fallback?}。fallback は退避（頭脳が失敗した時）と整列の持ち場・役割に使う
+		   基本の作戦の番号（既定 1）。保存と同じ検査を通す。管理者の頭脳エディタ用（Node 側で管理者だけに開く） */
+		const JVal *pFb = pSide->Get ("fallback");
+		const SOCCERTACTIC *pBase;
+		SboScript::Error Err;
+
+		if ((pScript == NULL) || (pScript->t != JVal::STR)) {
+			strOut = SimErrJson(std::string (pszWord) + "チームの script（Lua のスクリプト）は文字列で指定してください", pszSide, NULL);
+			return FALSE;
+		}
+		if (pFb && (pFb->t != JVal::NUM)) {
+			strOut = SimErrJson(std::string (pszWord) + "チームの fallback（退避に使う基本の作戦の番号）は数で指定してください", pszSide, NULL);
+			return FALSE;
+		}
+		if (strName.empty ()) {
+			strName = "頭脳";
+		}
+		if (pScript->s.empty ()) {
+			strOut = SimErrJson(std::string (pszWord) + "チームの script が空です", pszSide, NULL);
+			return FALSE;
+		}
+		if (!SoccerBrainTextCheck (pScript->s, strWhy)) {
+			SoccerBrainParseError (strWhy, Err);
+			strOut = SimErrJson(std::string (pszWord) + "チームの頭脳スクリプトが使えません：" + strWhy, pszSide, &Err);
+			return FALSE;
+		}
+		pBase = SoccerTacticGet (pFb ? (int)pFb->n : 1);
+		if (pBase == NULL) {
+			strOut = SimErrJson(std::string (pszWord) + "チームの退避に使う基本の作戦（fallback）がありません", pszSide, NULL);
+			return FALSE;
+		}
+		Out.nKind = 1;
+		Out.Tactic = *pBase;
+		Out.Tactic.nID = 0;
+		Out.Tactic.strName = strName;
+		Out.Tactic.strBrain = pScript->s;
 		Out.strLabel = strName;
 		return TRUE;
 	}
@@ -2111,7 +2229,7 @@ BOOL SimReadSide(const JVal *pSide, const char *pszSide, SoccerSimSide &Out, std
 		Out.strLabel = strNameOut;
 		return TRUE;
 	}
-	strOut = SimErrJson(std::string (pszWord) + "チームの kind は base・tactic・script のどれかで指定してください", pszSide, NULL);
+	strOut = SimErrJson(std::string (pszWord) + "チームの kind は base・tactic・script・brain のどれかで指定してください", pszSide, NULL);
 	return FALSE;
 }
 
@@ -2171,6 +2289,29 @@ std::string SoccerSimBaseListJson(void)
 	}
 	DungeonGen::WriteJson (a, str);
 	return str;
+}
+
+/* 今効いている作戦の表（設定が無ければ既定の 2 種）を、作戦表の JSON の配列にする（brainScript も入る）。管理者の頭脳エディタが、
+   データ API の detail.tactics（丸ごと置き換え）へ書く時の元に使う */
+std::string SoccerTacticsFullJson(void)
+{
+	int i, nCount = SoccerTacticCount ();
+	std::string str = "[";
+	bool bFirst = true;
+
+	for (i = 0; i < nCount; i ++) {
+		const SOCCERTACTIC *pT = SoccerTacticAt (i);
+
+		if (pT == NULL) {
+			continue;
+		}
+		if (!bFirst) {
+			str += ",";
+		}
+		bFirst = false;
+		str += SoccerTacticToJson (*pT);
+	}
+	return str + "]";
 }
 
 /* 基本の作戦（番号か名前）をスクリプトに書き出す */

@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>チームの頭脳（Lua）｜管理者｜スクラップブックオンライン</title>
+<!--
+	サッカーNPCの「チームの頭脳」スクリプト（Lua。docs/soccer-brain.md）を、管理者が安全に編集・試験・更新・元に戻すページ（/soccer-brain。管理者専用）。
+	・認証は管理ページ（/admin）のログイン（Cookie sbo_admin）。ログインしていない時は案内だけ出す。プレイヤー向けの画面（指示書の登録・試せるページ）には出さない
+	・API は server/node/sbosvr_soccer_sheet.js の /api/admin/soccer-brain/*（get・status・check・save・history・run）と、変更履歴の /api/admin/ai/*（元に戻す・しおり）
+	・保存はデータ API と同じ入口（検査 → 反映 → 変更履歴 1 件）。保存した頭脳は次の判断から効く（再起動なし）。履歴 ID つきで元に戻せる
+	・画面の動きは soccer-brain.js。見た目は試せるページ（soccer-sim.html）と同じ暗い配色
+-->
+<style>
+	:root {
+		--bg: #1d1f24;
+		--fg: #e8e8e8;
+		--sub: #9aa0a6;
+		--panel: #272b33;
+		--field: #0f1217;
+		--border: #3a404a;
+		--accent: #f0b84a;
+		--accent-ink: #1d1f24;
+		--ok: #8fe07a;
+		--ng: #ff9b8a;
+		--ng-bg: #3a2420;
+		--warn: #f0c36a;
+		--team0: #e5534b;
+		--team1: #4c8dff;
+	}
+	* { box-sizing: border-box; }
+	[hidden] { display: none !important; }
+	html, body {
+		margin: 0;
+		padding: 0;
+		background: var(--bg);
+		color: var(--fg);
+		font: 14px/1.6 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;
+		-webkit-text-size-adjust: 100%;
+	}
+	body { min-height: 100vh; }
+	header {
+		position: sticky;
+		top: 0;
+		z-index: 5;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 8px 16px;
+		background: #14161a;
+		border-bottom: 1px solid var(--border);
+	}
+	header h1 { margin: 0; font-size: 16px; }
+	header a {
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		color: var(--fg);
+		padding: 4px 12px;
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	main { max-width: 960px; margin: 0 auto; padding: 12px 16px 48px; }
+	.lead { margin: 0 0 12px; color: var(--sub); font-size: 13px; }
+	section.card {
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 10px;
+		padding: 10px 14px 14px;
+		margin-bottom: 14px;
+	}
+	section.card h2 { margin: 0 0 6px; font-size: 15px; }
+	.sub { color: var(--sub); font-size: 12px; }
+	.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+	label.f { display: block; font-size: 12px; color: var(--sub); margin-bottom: 2px; }
+	select, input[type=text], input[type=number], textarea {
+		background: var(--field);
+		color: var(--fg);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		font: inherit;
+		padding: 5px 8px;
+		max-width: 100%;
+	}
+	input[type=number] { width: 9em; }
+	button.b {
+		background: none;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		color: var(--fg);
+		font: inherit;
+		padding: 5px 12px;
+		cursor: pointer;
+	}
+	button.b.main { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+	button.b.small { padding: 2px 8px; font-size: 12px; }
+	button.b:disabled { opacity: .45; cursor: default; }
+	.msg { border-radius: 8px; padding: 8px 12px; margin: 8px 0; border: 1px solid var(--border); background: var(--field); }
+	.msg.ok { border-color: var(--ok); color: var(--ok); }
+	.msg.ng { border-color: var(--ng); background: var(--ng-bg); color: var(--ng); }
+	.msg.warn { border-color: var(--warn); color: var(--warn); }
+	/* 行番号つきの編集欄 */
+	.editor { display: flex; border: 1px solid var(--border); border-radius: 6px; background: var(--field); overflow: hidden; }
+	.editor .gutter {
+		flex: 0 0 auto;
+		min-width: 3.2em;
+		padding: 6px 6px 6px 8px;
+		overflow: hidden;
+		text-align: right;
+		color: var(--sub);
+		background: #14161a;
+		border-right: 1px solid var(--border);
+		font: 12px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+		user-select: none;
+		white-space: pre;
+	}
+	.editor .gutter div.err { background: var(--ng-bg); color: var(--ng); font-weight: 700; }
+	.editor textarea {
+		flex: 1 1 auto;
+		min-width: 0;
+		height: 380px;
+		margin: 0;
+		border: 0;
+		border-radius: 0;
+		resize: vertical;
+		padding: 6px 8px;
+		font: 12px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+		white-space: pre;
+		overflow: auto;
+		tab-size: 2;
+	}
+	.scripterr { border: 1px solid var(--ng); background: var(--ng-bg); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+	.scripterr .where { font-weight: 700; color: var(--ng); }
+	pre.src { margin: 6px 0 0; padding: 4px 8px; background: var(--field); border-radius: 6px; overflow-x: auto; font: 12px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+	pre.src .ln { display: inline-block; min-width: 2.6em; color: var(--sub); }
+	table.t { border-collapse: collapse; width: 100%; font-size: 13px; }
+	table.t th, table.t td { border-bottom: 1px solid var(--border); padding: 3px 8px; text-align: left; vertical-align: top; }
+	table.t th { color: var(--sub); font-weight: 500; white-space: nowrap; }
+	.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+	.chip { border: 1px solid var(--border); border-radius: 999px; padding: 1px 10px; font-size: 12px; }
+	.chip.ok { border-color: var(--ok); color: var(--ok); }
+	.chip.ng { border-color: var(--ng); color: var(--ng); background: var(--ng-bg); }
+	.scoreline { font-size: 22px; font-weight: 700; margin: 4px 0; }
+	.scoreline .l { color: var(--team0); }
+	.scoreline .r { color: var(--team1); }
+	pre.log { margin: 4px 0; padding: 6px 8px; background: var(--field); border-radius: 6px; max-height: 160px; overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+	.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+	@media (max-width: 640px) { .cols { grid-template-columns: 1fr; } .editor textarea { height: 300px; } }
+</style>
+</head>
+<body>
+<header>
+	<h1>チームの頭脳（Lua）</h1>
+	<a href="/admin">管理ページへ</a>
+</header>
+<main>
+	<p class="lead">サッカーNPCのチーム 1 本の Lua スクリプト（3 人分を指揮）を、管理者がここで編集・試験・更新・元に戻します。保存すると次の判断から効きます（再起動は要りません）。仕様は docs/soccer-brain.md。</p>
+	<div id="msg" role="status"></div>
+
+	<section class="card" id="status-card">
+		<h2>本番の稼働状況</h2>
+		<div id="status-body" class="sub">読み込み中…</div>
+	</section>
+
+	<section class="card" id="edit-card">
+		<h2>① 編集して保存する</h2>
+		<div class="row">
+			<div>
+				<label class="f" for="tactic">作戦</label>
+				<select id="tactic"></select>
+			</div>
+			<button type="button" class="b" id="new-open">新しい作戦を足す…</button>
+			<span class="sub" id="tactic-info"></span>
+		</div>
+		<div id="new-box" hidden class="row">
+			<div><label class="f" for="new-name">名前（31 バイトまで）</label><input type="text" id="new-name" maxlength="31" placeholder="例：頭脳A"></div>
+			<div><label class="f" for="new-fallback">退避・整列に使う基本の作戦</label><select id="new-fallback"></select></div>
+			<button type="button" class="b" id="new-cancel">やめる</button>
+		</div>
+		<div class="row">
+			<div>
+				<label class="f" for="sample">サンプルを読み込む</label>
+				<select id="sample">
+					<option value="">（選ぶ）</option>
+					<option value="wait">全員待つだけ（いちばん小さな例）</option>
+					<option value="right">全員が右へ歩く</option>
+					<option value="neighbor">隣押し型（試作ブレイン）</option>
+					<option value="saved">この作戦の保存済みの版に戻す</option>
+				</select>
+			</div>
+			<span class="sub" id="bytes"></span>
+		</div>
+		<div class="editor">
+			<div class="gutter" id="gutter" aria-hidden="true"></div>
+			<textarea id="script" spellcheck="false" wrap="off" aria-label="Lua のスクリプト"></textarea>
+		</div>
+		<div id="check-out"></div>
+		<div class="row">
+			<button type="button" class="b" id="check">構文チェック（保存しない）</button>
+			<input type="text" id="note" maxlength="100" placeholder="ひとこと（履歴に残る。省略可）" style="min-width:14em">
+			<button type="button" class="b main" id="save">保存して反映</button>
+			<button type="button" class="b" id="remove">頭脳を外す（ルール表に戻す）</button>
+			<button type="button" class="b" id="bookmark">しおりを付ける</button>
+		</div>
+		<div class="sub">保存の検査は、データ API と同じです（長さ 16KB・制御文字・構文・最上位の実行・decide 関数の有無）。保存しても、頭脳が失敗した判断はルール表（その作戦の rules）で動きます。</div>
+	</section>
+
+	<section class="card" id="run-card">
+		<h2>② 試験：NPC 同士で対戦させる</h2>
+		<p class="sub" style="margin:0 0 6px">左＝編集中の Lua（保存前のままで試せます）。右＝相手。本番の試合・選手・ボールには触りません。</p>
+		<div class="cols">
+			<div>
+				<label class="f" for="fallback">左の退避・整列に使う基本の作戦</label>
+				<select id="fallback"></select>
+			</div>
+			<div>
+				<label class="f" for="foe">右の相手</label>
+				<select id="foe"></select>
+			</div>
+		</div>
+		<div id="foe-script-box" hidden style="margin-top:6px">
+			<label class="f" for="foe-script">相手の Lua（保存せずに試すだけ）</label>
+			<textarea id="foe-script" spellcheck="false" wrap="off" style="width:100%;height:140px;font:12px/18px ui-monospace,Menlo,Consolas,monospace"></textarea>
+		</div>
+		<div class="row">
+			<div><label class="f" for="seed">乱数の種（空欄＝1）</label><input type="number" id="seed" min="0" max="4294967295" step="1" placeholder="1"></div>
+			<div><label class="f" for="maxsec">試合の長さ（秒。10〜600）</label><input type="number" id="maxsec" min="10" max="600" step="1" value="180"></div>
+			<div><label class="f" for="seeds">まとめて試す回数（種を 1 ずつ増やす）</label><input type="number" id="seeds" min="1" max="5" step="1" value="1"></div>
+			<button type="button" class="b main" id="run">試合を始める</button>
+		</div>
+		<div id="run-out"></div>
+	</section>
+
+	<section class="card" id="hist-card">
+		<h2>③ 更新の履歴と元に戻す</h2>
+		<p class="sub" style="margin:0 0 6px">保存のたびに履歴 ID がつきます（/admin の「AI連携」の履歴・しおりと同じ記録）。「元に戻す」は、その保存より後に別の変更がない時だけ戻ります。</p>
+		<div id="hist-out" class="sub">読み込み中…</div>
+	</section>
+</main>
+<script src="soccer-brain.js"></script>
+</body>
+</html>

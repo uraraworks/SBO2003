@@ -2414,6 +2414,7 @@ Module['sboData'] = (function () {
 		adminWho: adminWho,
 		count: count,
 		getRecord: getRecord,
+		history: history,			/* 変更履歴の入れ物 {entries:[…]}（sbosvr_soccer_sheet.js の頭脳エディタが、頭脳の更新だけ抜き出して見せる。読むだけ） */
 		opTiles: opTiles,
 		opChests: opChests,
 		dataDir: dataDir,

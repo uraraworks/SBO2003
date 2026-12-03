@@ -2686,6 +2686,27 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerSimBases(void)
 	return s_strResult.c_str();
 }
 
+/* 今効いている作戦の表の全部（作戦表の JSON の配列。brainScript も入る。管理者の頭脳エディタ用） */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerTacticsFull(void)
+{
+	s_strResult = SoccerTacticsFullJson();
+	return s_strResult.c_str();
+}
+
+/* 頭脳スクリプト（Lua。docs/soccer-brain.md）の検査だけ（保存しない。作戦の保存と同じ検査）。{"ok":true,"bytes","limit"} か {"ok":false,"error","line","reason"}（管理者の頭脳エディタ用） */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerBrainCheck(const char *pszScript)
+{
+	s_strResult = SoccerBrainCheckJson(pszScript);
+	return s_strResult.c_str();
+}
+
+/* 本番の試合での頭脳の稼働状況（通算の判断数・失敗数・不正な命令数・使わなくなった数・最後のエラー。試せるページの分は数えない） */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerBrainStatus(void)
+{
+	s_strResult = SoccerBrainStatusJson();
+	return s_strResult.c_str();
+}
+
 /* 基本の作戦（番号 nID、0 以下なら名前）の元のスクリプト。{"ok":true,"id","name","script"} か {"ok":false,"error"}（ログイン不要の試し場用） */
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerBaseScript(int nID, const char *pszName)
 {

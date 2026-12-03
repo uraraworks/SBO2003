@@ -93,18 +93,23 @@ public:
 	size_t					m_nMemMax;
 	void					AddLog(const std::string &str);
 
+	/* ログ用：作戦の名前（エラーのログに付ける）と、ログを出さない指定（試せるページの試合。本番のログに混ぜない） */
+	void SetLogInfo(const std::string &strLabel, bool bQuiet) { m_strLabel = strLabel; m_bQuiet = bQuiet; }
+
 private:
 	SoccerBrain();
 	SoccerBrain(const SoccerBrain &);
 	SoccerBrain &operator =(const SoccerBrain &);
 	void Close(void);
-	void LogError(const char *pszWhat, const std::string &strErr);
+	void LogError(const char *pszWhat, const std::string &strErr, bool bForce = false);		/* bForce=TRUE は出しすぎの制限（5 件）の対象にしない（使わなくなった知らせ） */
 
 	lua_State			*m_pL;
 	std::string			m_strScript;
 	unsigned long		m_dwSeed;
 	int					m_nFailRun;									/* 続けて失敗した回数 */
 	int					m_nLogged;									/* ログに出したエラーの数（出しすぎない） */
+	std::string			m_strLabel;									/* ログに付ける作戦の名前 */
+	bool				m_bQuiet;									/* TRUE ならログを出さない（試せるページの試合） */
 	SOCCERBRAINSTAT		m_Stat;
 };
 
