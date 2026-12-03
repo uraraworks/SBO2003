@@ -4718,6 +4718,8 @@ void RecvDataProcTALKMSG(PBYTE pData, DWORD dwDataSize)
 	SAFE_DELETE_ARRAY (pszTmp);
 	/* 台詞の最後に「@y」（はい・いいえで聞く行）があった時、答えを送る相手になる NPC を覚えておく */
 	pWndTmp->dwData = pPara->dwTblID;
+	/* NPC の長い話は、キャンセルで残りを早送りできる（音・アイテム取得などの制御コードは順に処理し、はい・いいえや項目選びで止まる） */
+	pWndTmp->bMsgSkip = TRUE;
 	g_WndInfo.Add (pWndTmp);
 	g_dwActiveMsgID = pWndTmp->dwID;
 	g_bDraw = TRUE;
@@ -6649,6 +6651,8 @@ void RecvDataProcMAPMSG(PBYTE pData, DWORD dwDataSize)
 
 	PWNDINFO pWndTmp;
 	pWndTmp = MakeWindowMSG ((LPSTR)(pPara + 1), FALSE);
+	/* サーバーから届くお話（NPC 等）は、キャンセルで早送りできる */
+	pWndTmp->bMsgSkip = TRUE;
 	/* アイテムを使って 5 秒以内に届いた文は、キャンセルで残りを飛ばして閉じられる（読み物用） */
 	if (g_dwTimeUseItemSend && (timeGetTime () - g_dwTimeUseItemSend < 5000)) {
 		pWndTmp->bMsgSkip = TRUE;
