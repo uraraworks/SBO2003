@@ -18,7 +18,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 4b. **キックオフの「...」と笛**：あいさつのあと（状態 `DOTS` → `WHISTLE`）、まず **「...」の吹き出し**（`texts.kickoffBalloon`。既定 75＝「.」「..」「...」と変わる吹き出し）を、**キックオフ側（先に動く側）の追い手**（作戦の役割 `chaser` の選手 1 人。いなければ受付）が出します。`rules.kickoffWaitMs`（既定 3000ms）待ってから、同じ人が **笛の吹き出し**（`texts.whistleBalloon`。既定 19＝笛の絵）を出し、`rules.whistleWaitMs`（既定 700ms）待ってから選手が動き出します（順序：「...」→待ち→笛→待ち→動き出し）。待ちの間は選手もボールも動かしません。吹き出しは、ゴール後の再開のキックオフでも同じように出ます（ゴール後は、ボールの押し戻し・整列・合図待ちのあと）。吹き出しの番号が 0・絵が無い番号なら、その吹き出しは出しません（待ちは残ります）。待ちが 0 なら待たずに次へ進みます（`kickoffWaitMs` 0 で「...」の直後に笛、`whistleWaitMs` 0 で笛の直後に動き出し）。**試合時間は動き出した時から数えます**（最初のキックオフの「...」・笛の待ちは含みません。ゴール後は時間が流れ続けるので待ちも含まれます）。ボールが動かない時間・膠着・仕切り直しの数え方はプレイに入った時から始まり、安全装置（試合全体の時間・仕切り直しの回数）は待ちの間も働きます。
 5. **プレイ**：指揮役が 10ms ごとに見回り、各選手へ行動（向きを変える・1 歩・ボールを押す・待つ）を出す。向き変更はすぐ、1 歩・押しは選手ごとに `stepMs`（既定 280ms）あけて出す（クライアントの 1 マスのアニメ 約 253〜280ms に合わせ、続けて歩けるようにする）。膠着の「引く拍」だけ `judgeMs` の長さ。試合時間はここから数える。
    - 残り 5 分・残り 1 分に、システムメッセージで案内する（設定で消せる。試合時間が 5 分以下なら 5 分の案内は出ない）。
-   - ボールが 20 秒動かないと仕切り直す（次のキックオフは相手側）。押し合いで動いていても、ボールが狭い範囲（起点から縦横の距離の和が 2 以内）から 6 秒出ないと **膠着** とみなし、片方の追い手が押す手を引き、もう片方が横（中央の行の方）へ逃がす（8 拍ごとに入れ替わる）。膠着が 20 秒続くと仕切り直す。
+   - ボールが 20 秒動かないと仕切り直す（次のキックオフは相手側）。押し合いで動いていても、ボールが狭い範囲（起点から縦横の距離の和が 2 以内）から 6 秒出ないと **膠着** とみなし、片方の追い手が押す手を引き（既定の作戦では実際にボールの 3 マス後ろへ下がる）、もう片方が横（中央の行の方）へ逃がす（8 拍ごとに入れ替わり、続くほど間隔が長くなる）。膠着が 20 秒続くと仕切り直す。
    - **壁ぎわ・隅のボール（壁への跳ね返り）**：押す処理（人間の押しも NPC の押しも同じ）は、押した先が壁（通れない地形）だと、押された物の向きを逆にして、**押した人のマスへ 1 マス動かします**（「人・ボール・壁」と並んで壁の方へ押すと「ボール・人・壁」＝ボールが人と同じマスに入る。選手と人は重なれる）。人間はこれで、壁ぎわの行や隅のボールを内側へ引き出せます。NPC の `pushAround`（`sidePush`・向きが「ゴール方向」の `pushDir` も同じ）も、**ボールの先が壁（上下の壁ぎわの行の隅）か、手前が壁で押す位置に立てない時**は、内側の隣のマスから壁の方へ押して引き出し（隅なら 1 つ内側の行へ・手前が壁なら攻める向きへ 1 マス）、そのあとボールが自分と同じマスにあるので、いったん横へ出て回り込んでから前へ押します（同じマスのボールは押せないため）。隅・壁ぎわの各マスにボールを置いても、攻める側の NPC だけで仕切り直しにならずゴールまで運べます。引き出す押しは、押す先が人・物でふさがれている（壁ではない）時は使わず、これまでどおり縦からずらします。ゴールの口の列（x33・x41 の y65）のボールは、手前の口に立てないので縦からずらし（y64・y66 は手前が壁なので引き出せる）、ゴールへ運びます。
    - ゴール無しで仕切り直しが 5 回続くと、試合を打ち切る（下の「安全装置」）。
 6. **ゴール**：ボールがゴールのマスに入ると、全員へお知らせ。試合が終わらない得点では止まらず、すぐ 7 の押し戻しへ入る（先取点に届いて試合が終わる得点だけ 3 秒止まる）。得点板は 6b のとおり、選手が歩いていって書き換える）。このとき、**得点した側の選手に喜びの吹き出し・失点した側の選手に悲しみの吹き出し**（`COMEFC`）を出します（番号は `texts` の `cheerBalloon`・`sadBalloon`。0 なら出さない）。
@@ -96,7 +96,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | `stalemateSec` | 6 | 2〜300 | ボールが狭い範囲から出ないまま、膠着とみなす秒数 |
 | `stalemateRange` | 2 | 1〜10 | 狭い範囲（膠着の起点からの、縦と横の距離の和） |
 | `stalemateRestartSec` | 20 | 5〜600 | 膠着とみなしてから、仕切り直すまでの秒数 |
-| `yieldBeats` | 8 | 1〜200 | 膠着中に押し手を引く拍数（判断の回数。過ぎると引く側と逃がす側が入れ替わる） |
+| `yieldBeats` | 8 | 1〜200 | 膠着中に押し手を引く拍数（判断の回数）の基本の長さ。過ぎると引く側と逃がす側が入れ替わる。入れ替わりの間隔は一定でなく、最初の 2 回（引く側・逃がす側が 1 回ずつ）はこの拍数、次の 2 回は 2 倍、その次は 3 倍…と長くなる（押す側が 1 回の間に動かせるボールは 1〜2 マスなので、一定だと押し返しで元の場所へ戻り、膠着の範囲から出られない） |
 | `restartMax` | 5 | 1〜99 | ゴール無しで仕切り直しが連続したら、試合を打ち切る回数 |
 | `matchExtraSec` | 240 | 30〜3600 | 試合全体の上限は「`timeSec` ＋ この秒数」（登場から数える。超えたら打ち切る） |
 | `resetAfterSec` | 180 | 30〜3600 | （今は中断の条件に使いません。NPC だけの試合はすぐ中断できるため。設定の互換のために残してあります） |
@@ -199,7 +199,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 | `remainGe` | 残り時間が `value` 秒以上 |
 | `diffGe` | 点差（自チーム−相手）が `value` 以上 |
 | `diffLe` | 点差が `value` 以下 |
-| `stalemate` | 膠着中（ボールが `stalemateRange` 以内の狭い範囲に `stalemateSec` 秒以上いる）。`value` を省く／0＝どちらの側も、1＝自チームが押し手を引く側、2＝自チームが横へ逃がす側。引く側と逃がす側は `yieldBeats` ごとに入れ替わり、最初に引くのは点の多い側（同点なら回ごとに交代） |
+| `stalemate` | 膠着中（ボールが `stalemateRange` 以内の狭い範囲に `stalemateSec` 秒以上いる）。`value` を省く／0＝どちらの側も、1＝自チームが押し手を引く側、2＝自チームが横へ逃がす側。引く側と逃がす側は `yieldBeats` 拍ごとに入れ替わり（続くほど間隔が長くなる。1・1・2・2・3・3… 倍）、最初に引くのは点の多い側（同点なら回ごとに交代）。「引く側」は **ボールの前に立ったまま待つのでなく**、`follow`（ボールの数マス後ろへ下がる）などで実際にボールから離れると、相手が押せて膠着が解ける |
 | `ballAt` | ボールが `param` の持ち場（格子マス。`<param>GX`・`GY` か `X`・`Y` の **両方** が必要）にある。`value` はそのマスからの許容距離（縦横の大きい方。省くと 0 ＝そのマスだけ。0〜20） |
 | `enemyAt` | 相手の選手が `param` のマスにいる（`value` は `ballAt` と同じ） |
 | `mateAt` | 味方の選手が `param` のマスにいる（自分も数える。`value` は同じ） |
@@ -243,16 +243,21 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 
 3 人とも動くように、追い手のほかの 2 人は `hold`（その場で待つ）ではなく **`follow`**（ボールの後ろ・脇へ付いていく）を使います。以前の既定では実際に動くのが 1 人ほどで、残りは持ち場で立っているだけでした。今の既定は、追い手（ボールを押す）・受け手または中盤（ボールの斜め後ろ）・守り（ボールの後ろ 3〜4 マスで、自陣側の上限 `Max` まで）が別々のマスへ付いていき、ボールが動くと追従します。`Slack` は小さなボールの動きで往復しないための余裕です。保存済みの設定に古い `tactics`（や `judgeMs` 500・`lineupSec` 10 の明記）があると、省いた時の既定は効かないので、書き換えるか省いてください。
 
+**隣押しと膠着の解消**：どちらの既定も、ボールが自分の隣に来た選手は **動かずにその場で押します**（`ballNear`・`myPushFailed`・`approachPush`）。追い手は自分の押しが押し返されたら、ボールの外側（中央の行と反対側）の隣へ寄り直して、中央の行の方へ押します。膠着では、押し手を引く側の追い手が **待つ（`wait`）のでなく、実際にボールの 3 マス後ろへ下がります**（`follow` の持ち場 `retreat`。ボールの前に立ったままだと相手が押せず、向かい合いで固まっていました）。守り重視型は、逃がす側の時に守り・中央の人が追い手の通り道（ボールの脇のマス）をあけて自陣の脇・奥（`side`・`far`）へ寄ります。入れ替わりの間隔は膠着が続くほど長くなります（`yieldBeats` の表）。
+
 ```json
 [
   {
     "id": 1, "name": "押し継ぎ型",
-    "desc": "追い手が押し、受け手が先回りして押し継ぎ、守りの1人はボールの後ろに付いて自陣を守る",
+    "desc": "ボールが隣なら動かず押し、取り返されたら別の側から押し直す。受け手は先回りで押し継ぎ、守りは自陣でボールの3マス後ろに付く",
     "roles": ["chaser", "relay", "keeper"],
-    "params": {"chaserX": 4, "chaserY": 65, "relayX": 6, "relayY": 64, "backX": 3, "backY": 66, "keeperX": 1, "keeperY": 65, "keeperAhead": -3, "keeperOff": 0, "keeperMax": 5, "keeperSlack": 1},
+    "params": {"chaserX": 4, "chaserY": 65, "relayX": 6, "relayY": 64, "backX": 3, "backY": 66, "keeperX": 1, "keeperY": 65, "keeperAhead": -3, "keeperOff": 0, "keeperMax": 5, "keeperSlack": 1, "retreatAhead": -3, "retreatOff": 0, "retreatSlack": 1, "toCenterDir": 5, "toCenterOrder": 1},
     "rules": [
-      {"name": "膠着で押し手を引く", "when": [{"type": "stalemate", "value": 1}], "do": [{"act": "wait"}, {"act": "hold"}, {"act": "hold"}]},
+      {"name": "膠着で押し手を引く", "when": [{"type": "stalemate", "value": 1}], "do": [{"act": "follow", "param": "retreat"}, {"act": "hold"}, {"act": "hold"}]},
       {"name": "膠着で横へ逃がす", "when": [{"type": "stalemate", "value": 2}], "do": [{"act": "sidePush"}, {"act": "hold"}, {"act": "hold"}]},
+      {"name": "押しが失敗したら中央側から", "when": [{"type": "myPushFailed"}], "do": [{"act": "approachPush", "param": "toCenter"}, {"act": "pushAround"}, {"act": "follow", "param": "keeper"}]},
+      {"name": "前のボールをその場で押す", "when": [{"type": "ballNear", "value": 5}], "do": [{"act": "approachPush"}, {"act": "approachPush"}, {"act": "approachPush"}]},
+      {"name": "隣のボールを中央側へ押す", "when": [{"type": "ballNear"}], "do": [{"act": "approachPush", "param": "toCenter"}, {"act": "pushAround"}, {"act": "follow", "param": "keeper"}]},
       {"name": "敵が押している自陣", "when": [{"type": "pusherEnemy"}, {"type": "ballOwn"}], "do": [{"act": "pushAround"}, {"act": "waitReturn", "param": "back"}, {"act": "follow", "param": "keeper"}]},
       {"name": "敵が押している", "when": [{"type": "pusherEnemy"}], "do": [{"act": "pushAround"}, {"act": "pushAround"}, {"act": "follow", "param": "keeper"}]},
       {"name": "敵陣の壁際で押し継ぎ", "when": [{"type": "ballEnemy"}, {"type": "ballWall", "value": 1}, {"type": "pusherOwn"}], "do": [{"act": "pushAround"}, {"act": "receive"}, {"act": "follow", "param": "keeper"}]},
@@ -262,15 +267,19 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
   },
   {
     "id": 2, "name": "守り重視型",
-    "desc": "追い手が押し、残る2人はボールの後ろに付いて守る",
+    "desc": "ボールが隣なら動かず押し、取り返されたら別の側から押し直す。守りは自陣でボールの4マス後ろ・1行上、中央の人は2マス後ろ・1行下に付く",
     "roles": ["chaser", "keeper", "mid"],
-    "params": {"chaserX": 4, "chaserY": 65, "keeperX": 1, "keeperY": 64, "midX": 4, "midY": 66, "waitX": 5, "waitY": 65, "keeperAhead": -4, "keeperOff": -1, "keeperMax": 4, "keeperSlack": 1, "midAhead": -2, "midOff": 1, "midSlack": 1},
+    "params": {"chaserX": 4, "chaserY": 65, "keeperX": 1, "keeperY": 64, "midX": 4, "midY": 66, "waitX": 5, "waitY": 65, "keeperAhead": -4, "keeperOff": -1, "keeperMax": 4, "keeperSlack": 1, "midAhead": -2, "midOff": 1, "midSlack": 1, "farX": 5, "farY": 66, "retreatAhead": -3, "retreatOff": 0, "retreatSlack": 1, "sideX": 3, "sideY": 64, "toCenterDir": 5, "toCenterOrder": 1},
     "rules": [
-      {"name": "膠着で押し手を引く", "when": [{"type": "stalemate", "value": 1}], "do": [{"act": "wait"}, {"act": "hold"}, {"act": "hold"}]},
-      {"name": "膠着で横へ逃がす", "when": [{"type": "stalemate", "value": 2}], "do": [{"act": "sidePush"}, {"act": "hold"}, {"act": "hold"}]},
+      {"name": "膠着で押し手を引く", "when": [{"type": "stalemate", "value": 1}], "do": [{"act": "follow", "param": "retreat"}, {"act": "stand", "param": "side"}, {"act": "follow", "param": "mid"}]},
+      {"name": "膠着で横へ逃がす", "when": [{"type": "stalemate", "value": 2}], "do": [{"act": "sidePush"}, {"act": "stand", "param": "side"}, {"act": "stand", "param": "far"}]},
       {"name": "負けていて残りわずか", "when": [{"type": "remainLe", "value": 60}, {"type": "diffLe", "value": -1}], "do": [{"act": "pushAround"}, {"act": "hold"}, {"act": "pushAround"}]},
       {"name": "壁際で戻り球", "when": [{"type": "ballWall"}, {"type": "pusherEnemy"}], "do": [{"act": "waitReturn", "param": "wait"}, {"act": "follow", "param": "keeper"}, {"act": "follow", "param": "mid"}]},
-      {"name": "敵に押されている自陣", "when": [{"type": "ballOwn"}, {"type": "pusherEnemy"}], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "cutBack"}]},
+      {"name": "押しが失敗したら中央側から", "when": [{"type": "myPushFailed"}], "do": [{"act": "approachPush", "param": "toCenter"}, {"act": "follow", "param": "keeper"}, {"act": "follow", "param": "mid"}]},
+      {"name": "前のボールをその場で押す", "when": [{"type": "ballNear", "value": 5}], "do": [{"act": "approachPush"}, {"act": "approachPush"}, {"act": "follow", "param": "mid"}]},
+      {"name": "自陣のボールをその場で押す", "when": [{"type": "ballNear"}, {"type": "ballOwn"}], "do": [{"act": "approachPush"}, {"act": "follow", "param": "keeper"}, {"act": "follow", "param": "mid"}]},
+      {"name": "隣のボールを中央側へ押す", "when": [{"type": "ballNear"}], "do": [{"act": "approachPush", "param": "toCenter"}, {"act": "follow", "param": "keeper"}, {"act": "follow", "param": "mid"}]},
+      {"name": "敵に押されている自陣", "when": [{"type": "ballOwn"}, {"type": "pusherEnemy"}], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "follow", "param": "mid"}]},
       {"name": "敵に押されている", "when": [{"type": "pusherEnemy"}], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "pushAround"}]},
       {"name": "中央", "when": [{"type": "ballCenter", "value": 1}], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "tap"}]},
       {"name": "通常", "when": [], "do": [{"act": "pushAround"}, {"act": "follow", "param": "keeper"}, {"act": "follow", "param": "mid"}]}
@@ -281,7 +290,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 
 ## 作戦の部品の例（段階3-b）
 
-人が書いた日本語の作戦（「押し継ぎ」「ニダディフェンス」「壁からの跳ね返り」など）を、**作戦の表のデータだけで** 書けるようにするための部品です。既定の作戦（[soccer-default-tactics.json](soccer-default-tactics.json)）は変えていません。
+人が書いた日本語の作戦（「押し継ぎ」「ニダディフェンス」「壁からの跳ね返り」など）を、**作戦の表のデータだけで** 書けるようにするための部品です。既定の作戦（[soccer-default-tactics.json](soccer-default-tactics.json)）は、このうち隣押し・膠着で下がる動きを取り入れています。
 使い方の例は [soccer-sample-tactics.json](soccer-sample-tactics.json) にあります（そのまま `tools/data/sbo-data.mjs import` や `sbo_add` の `records` に使える形。`tactics` が 2 つ入っています）。
 
 | 作戦 | 中身 |
