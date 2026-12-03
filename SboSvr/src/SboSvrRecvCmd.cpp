@@ -6402,9 +6402,9 @@ static BOOL OpenDoorFront(PCHARINFO pChar)
 				if (SpaceDoorIsOpen (pChar->dwMapID, pEvent, pDoor, pChar->dwSpaceID)) {
 					return FALSE;
 				}
-				/* 数える範囲の外（奥）にいる人は、閉じ込められないよう中から開けられる */
+				/* 数える範囲の外にいる人は開けて入れる（範囲の外が奥でも廊下でも使えるよう、文は「内側から」と言わない） */
 				if (SpaceDoorOpenEnemyInside (pChar->dwMapID, pEvent, pDoor, pChar->dwSpaceID, pChar->dwX, pChar->dwY)) {
-					SendCmdMAPMSG (pChar->pID, "内側から扉を押し開けた。@2");
+					SendCmdMAPMSG (pChar->pID, "扉を押し開けた。@2");
 					SendCmdPLAYSOUND (pChar->pID, SOUND_DOOR);
 					SendCmdCHARPOS (pChar->pID, pChar->dwTblID, 0, 0);
 					return TRUE;
