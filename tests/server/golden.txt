@@ -322,6 +322,10 @@ tactic3b act cases=28 ok
 tactic3b order cases=11 ok
 tactic3b cond cases=18 ok
 tactic3b names cond=ballAt,enemyAt,mateAt,pushFailed act=stand,pushDir,waitAt home=35,64 old-left=39,64 limit=111
+neighbor ballNear cases=26 ok
+neighbor approachPush cases=12 ok
+neighbor myPushFailed cases=17 ok
+neighbor names cond=ballNear,myPushFailed act=approachPush from=1,1,1 range-near=1 range-ms=1 other=1
 start nohuman=3 human-in-court=4 state=0 players=0 chars=0
 match start=0 state=1 players=6 spawn-row=6 names=6 parent=6 nosave=1 save-same=1
 match enter ticks=29 state=2 in-court=6 via-gate=1 kick-chaser=36,65 other-chaser=39,63
@@ -353,7 +357,7 @@ soccercfg bad team-one ng=1 reason=1
 soccercfg bad gate-inside ng=1 reason=1
 soccercfg bad unknown-key ng=1 reason=1
 soccercfg bad unknown-top ng=1 reason=1
-soccercfg bad total ng=14 reason=14 count-same=1 tactic7=0 first={"ok":false,"error":"tactics[0].rules[0].when[0].type の「ballMid」は知らない条件です（使えるのは ballOwn, ballEnemy, ballWall, ballCenter, pusherOwn, pusherEnemy, pusherNone, nearest, remainLe, remainGe, diffGe, diffLe, stalemate, ballAt, enemyAt, mateAt, pushFailed）"}
+soccercfg bad total ng=14 reason=14 count-same=1 tactic7=0 first={"ok":false,"error":"tactics[0].rules[0].when[0].type の「ballMid」は知らない条件です（使えるのは ballOwn, ballEnemy, ballWall, ballCenter, pusherOwn, pusherEnemy, pusherNone, nearest, remainLe, remainGe, diffGe, diffLe, stalemate, ballAt, enemyAt, mateAt, pushFailed, ballNear, myPushFailed）"}
 soccercfg preview ok=1 count-same=1 tactic7=0 win=5
 soccercfg rules-32 ok=1
 soccercfg3b bad ballat-no-param ng=1 reason=1
@@ -373,7 +377,12 @@ soccercfg3b bad face-6 ng=1 reason=1
 soccercfg3b bad dir-neg ng=1 reason=1
 soccercfg3b bad order-3 ng=1 reason=1
 soccercfg3b bad order-neg ng=1 reason=1
-soccercfg3b bad total ng=17 reason=17 of=17 ok-valid=1 count-same=1
+soccercfg3b bad ballnear-7 ng=1 reason=1
+soccercfg3b bad ballnear-neg ng=1 reason=1
+soccercfg3b bad mypush-99 ng=1 reason=1
+soccercfg3b bad mypush-3001 ng=1 reason=1
+soccercfg3c ok-valid=1
+soccercfg3b bad total ng=21 reason=21 of=21 ok-valid=1 count-same=1
 soccercfg add ok=1 info=1 win=2 time=120 court-map=7 gate=37,62 tactic7=1 tactic8=1 tactic1=0 teams=2 active=1
 soccercfg get typeName=1 teams=1 tactics=1 rules=1
 soccercfg admin-window sent=1 size=1 type=9 still=1
@@ -545,9 +554,9 @@ script round file-3-id4 norm=1 write=1 read=1 same=1 stable=1
 script round builtin-0 norm=1 write=1 read=1 same=1 stable=1
 script round builtin-1 norm=1 write=1 read=1 same=1 stable=1
 script round all-parts norm=1 write=1 read=1 same=1 stable=1
-script vocab cond-types=17 act-words=13 item-words=11 dir-words=6 cond-forms=25 seen cond=17 act=13
+script vocab cond-types=19 act-words=14 item-words=11 dir-words=6 cond-forms=34 seen cond=19 act=14
 script doc-vocab missing=0
-script round total=7 ok=7 script-lines=281
+script round total=7 ok=7 script-lines=292
 script syntax base=1 mixed=1 alias=1 deep=1 split=1 same-mixed=1 same-alias=1 same-deep=1 same-split=1
 script not-forms spaced=1 attached=1 same=1 not-flag=1
 script do-short=1 do-gap-filled=1
@@ -614,7 +623,10 @@ script bad-input null-ng=1 export-broken-ng=1 export-no-roles-ng=1 export-array-
 script export meta=1 no-meta=1
 script doc-example 1 same-as-file=1
 script doc-example 2 same-as-file=1
-script doc-examples blocks=5 ok=5 prompt=1
+script round doc-example-5 norm=1 write=1 read=1 same=1 stable=1
+script round doc-example-6 norm=1 write=1 read=1 same=1 stable=1
+script doc-examples blocks=7 ok=7 prompt=1
+script neighbor cond cases=15 ok
 script default-scripts blocks=4 builtin=2 base-json=1 base-count=4
 script round builtin-押し継ぎ型 norm=1 write=1 read=1 same=1 stable=1
 script default-scripts builtin-押し継ぎ型 same=1 plain-same=1 comment-lines=46 body-lines=43 bare=0 round=1 base-script=1

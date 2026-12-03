@@ -70,7 +70,16 @@ const CondDef s_aCond[] = {
 	{SCOND_MATE_AT,			"味方が {P:持ち場名} にいる",				0},
 	{SCOND_MATE_AT,			"味方が {P:持ち場名} から{N}マス以内にいる",	NOFIX},
 	{SCOND_PUSH_FAILED,		"押しが失敗",								0},
-	{SCOND_PUSH_FAILED,		"押しが失敗 {N}秒以上",						NOFIX}
+	{SCOND_PUSH_FAILED,		"押しが失敗 {N}秒以上",						NOFIX},
+	{SCOND_BALL_NEAR,		"ボールが自分の隣",							0},
+	{SCOND_BALL_NEAR,		"ボールが自分の隣 上",						1},
+	{SCOND_BALL_NEAR,		"ボールが自分の隣 下",						2},
+	{SCOND_BALL_NEAR,		"ボールが自分の隣 左",						3},
+	{SCOND_BALL_NEAR,		"ボールが自分の隣 右",						4},
+	{SCOND_BALL_NEAR,		"ボールが自分の隣 前",						5},
+	{SCOND_BALL_NEAR,		"ボールが自分の隣 後ろ",					6},
+	{SCOND_MY_PUSH_FAILED,	"自分の押しが失敗",							0},
+	{SCOND_MY_PUSH_FAILED,	"自分の押しが失敗 {N}ミリ秒以内",			NOFIX}
 };
 const int s_nCond = (int)(sizeof (s_aCond) / sizeof (s_aCond[0]));
 
@@ -93,7 +102,8 @@ const ActDef s_aAct[] = {
 	{SACT_STAND,		"立つ",					""},
 	{SACT_PUSH_DIR,		"向きを決めて押す",		""},
 	{SACT_WAIT_AT,		"先読みして待つ",		""},
-	{SACT_FOLLOW,		"ボールに付いていく",	"付いていく"}
+	{SACT_FOLLOW,		"ボールに付いていく",	"付いていく"},
+	{SACT_APPROACH_PUSH,	"隣へ寄って押す",	""}
 };
 const int s_nAct = (int)(sizeof (s_aAct) / sizeof (s_aAct[0]));
 
@@ -392,6 +402,15 @@ bool ParseCond(const Line &L, size_t nFrom, size_t nTo, JVal &Cond, bool &bAlway
 			if ((D.nFixed == NOFIX) && ((nValue < nMin) || (nValue > nMax))) {
 				SboScript::SetError (Err, L.nLine, w[M.aNumWord[0]].nCol, "数が範囲外です（" + Num (nMin) + "〜" + Num (nMax) + " まで）", "");
 				return false;
+			}
+			/* 条件ごとの範囲（自分の押しが失敗：100〜3000 ミリ秒） */
+			{
+				std::string strRange;
+
+				if ((D.nFixed == NOFIX) && (!SoccerCondValueOk (D.nType, nValue, strRange) || ((D.nType == SCOND_MY_PUSH_FAILED) && (nValue == 0)))) {
+					SboScript::SetError (Err, L.nLine, w[M.aNumWord[0]].nCol, "数が範囲外です（" + ((D.nType == SCOND_MY_PUSH_FAILED) ? std::string ("100〜3000") : strRange) + " まで）", "省くなら「自分の押しが失敗」だけを書きます（既定は 800 ミリ秒）");
+					return false;
+				}
 			}
 			Cond = JObj ();
 			JAdd (Cond, "type", JStr (SoccerCondName (D.nType)));

@@ -52,6 +52,7 @@ def cond_insert(form):
     s = form
     s = s.replace('持ち場名', '{持ち場}').replace('役割名', '{役割}')
     s = re.sub(r'○秒', '60秒', s)
+    s = re.sub(r'○ミリ秒', '800ミリ秒', s)
     s = re.sub(r'○点', '1点', s)
     s = re.sub(r'○マス', '2マス', s)
     return s

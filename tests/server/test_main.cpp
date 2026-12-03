@@ -1373,6 +1373,257 @@ static void TestSoccerParts3b(void)
 }
 
 /* ========================================================================= */
+/* 関数名：	TestSoccerNeighbor												 */
+/* 内容：	隣押しの部品：条件 ballNear（選手ごと）・行動 approachPush・条件 myPushFailed（選手ごと） */
+/* ========================================================================= */
+static void TestSoccerNeighbor(void)
+{
+	TestSoccerField Field;
+	SOCCERTACTIC Tb;
+	Tb.nID = 1; Tb.aRole.push_back("a"); Tb.aRole.push_back("b");
+	SOCCERMOVE aM[3];
+
+	/* (a) ballNear：隣（上下左右）で真・斜めや離れていれば偽。値で向きを絞れる（前＝攻める向きの隣）。選手ごとに別のルールになる */
+	{
+		struct NearCase { int nValue; int nDir; int px, py; int bx, by; int bNot; int nWant; };
+		const NearCase aNear[] = {
+			{0, 1, 36, 65, 37, 65, 0, 0}, {0, 1, 38, 65, 37, 65, 0, 0}, {0, 1, 37, 64, 37, 65, 0, 0}, {0, 1, 37, 66, 37, 65, 0, 0},	/* 4 方向の隣は真 */
+			{0, 1, 36, 64, 37, 65, 0, 1}, {0, 1, 35, 65, 37, 65, 0, 1}, {0, 1, 37, 65, 37, 65, 0, 1},								/* 斜め・2 マス・同じマスは偽 */
+			{0, 1, 35, 65, 37, 65, 1, 0},																							/* 否定 */
+			{1, 1, 37, 66, 37, 65, 0, 0}, {1, 1, 37, 64, 37, 65, 0, 1},																/* 上（ボールが上にある） */
+			{2, 1, 37, 64, 37, 65, 0, 0}, {2, 1, 37, 66, 37, 65, 0, 1},																/* 下 */
+			{3, 1, 38, 65, 37, 65, 0, 0}, {3, 1, 36, 65, 37, 65, 0, 1},																/* 左 */
+			{4, 1, 36, 65, 37, 65, 0, 0}, {4, 1, 38, 65, 37, 65, 0, 1},																/* 右 */
+			{5, 1, 36, 65, 37, 65, 0, 0}, {5, 1, 38, 65, 37, 65, 0, 1}, {5, -1, 38, 65, 37, 65, 0, 0}, {5, -1, 36, 65, 37, 65, 0, 1},	/* 前（右へ攻めるなら右隣・左へなら左隣） */
+			{5, 1, 37, 64, 37, 65, 0, 1},
+			{6, 1, 38, 65, 37, 65, 0, 0}, {6, 1, 36, 65, 37, 65, 0, 1}, {6, -1, 36, 65, 37, 65, 0, 0}, {6, -1, 38, 65, 37, 65, 0, 1},	/* 後ろ */
+		};
+		int nOk = 0;
+		for (size_t i = 0; i < sizeof(aNear) / sizeof(aNear[0]); i ++) {
+			const NearCase &K = aNear[i];
+			SOCCERTACTIC Tx = Tb;
+			SOCCERRULE R0, R1;
+			SOCCERCOND Cond;
+			Cond.nType = SCOND_BALL_NEAR; Cond.nValue = K.nValue; Cond.bNot = (K.bNot != 0);
+			R0.aCond.push_back(Cond);
+			R0.aAct.resize(2); R1.aAct.resize(2);
+			Tx.aRule.push_back(R0); Tx.aRule.push_back(R1);
+			SOCCERCTX C;
+			TestSoccerCtx(C, &Field, K.nDir, K.bx, K.by, K.px, K.py, 33, 63, 33, 63);
+			C.nCount = 1;
+			int nRule = SoccerTacticDecide(Tx, C, aM);
+			if (nRule != K.nWant) { printf("NEAR FAIL case %d got %d want %d\n", (int)i, nRule, K.nWant); abort(); }
+			nOk ++;
+		}
+		/* 選手ごと：隣にいる選手 0 だけがルール 0（ちょん押し）・離れた選手 1 はルール 1（待つ）。採用の番号は一番上のルール（0） */
+		{
+			SOCCERTACTIC Tx = Tb;
+			SOCCERRULE R0, R1;
+			SOCCERCOND Cond;
+			SOCCERACTION Tap, Wait;
+			Cond.nType = SCOND_BALL_NEAR;
+			Tap.nType = SACT_TAP; Wait.nType = SACT_WAIT;
+			R0.aCond.push_back(Cond);
+			R0.aAct.push_back(Tap); R0.aAct.push_back(Tap);
+			R1.aAct.push_back(Wait); R1.aAct.push_back(Wait);
+			Tx.aRule.push_back(R0); Tx.aRule.push_back(R1);
+			SOCCERCTX C;
+			TestSoccerCtx(C, &Field, 1, 37, 65, 36, 65, 33, 63, 33, 63);
+			C.nCount = 2;
+			int nRule = SoccerTacticDecide(Tx, C, aM);
+			if (nRule != 0 || aM[0].nKind != SMOVE_PUSH || aM[1].nKind != SMOVE_WAIT || aM[0].nAct != SACT_TAP || aM[1].nAct != SACT_WAIT) { printf("NEAR FAIL per-player %d %s %s\n", nRule, TestSoccerKind(aM[0]), TestSoccerKind(aM[1])); abort(); }
+			/* 両方遠ければ、どちらもルール 1 */
+			TestSoccerCtx(C, &Field, 1, 37, 65, 34, 65, 33, 63, 33, 63);
+			C.nCount = 2;
+			nRule = SoccerTacticDecide(Tx, C, aM);
+			if (nRule != 1 || aM[0].nKind != SMOVE_WAIT || aM[1].nKind != SMOVE_WAIT) { printf("NEAR FAIL far %d\n", nRule); abort(); }
+			nOk ++;
+		}
+		printf("neighbor ballNear cases=%d ok\n", nOk);
+	}
+
+	/* (b) approachPush：離れた位置から歩いて隣に着き、1 回押す。押したあとボールが再び隣に来れば、また押す */
+	{
+		Tb.mapParam["upDir"] = 0;			/* 上へ押す（ボールの下の隣へ寄る） */
+		Tb.mapParam["downDir"] = 1;
+		Tb.mapParam["ownDir"] = 3;			/* 自陣側（押せない）→ 回り込みへ */
+		Tb.mapParam["goalDir"] = 2;			/* ゴール方向（手前から） */
+		Tb.mapParam["slowDir"] = 0; Tb.mapParam["slowOrder"] = 2;
+		struct AppCase { const char *pszParam; int bx, by; int sx, sy; const char *pszWant; int ex, ey; };
+		const AppCase aApp[] = {
+			{"",     37, 65, 36, 65, "P",           36, 65},		/* Dir 省略：もう隣（手前）ならその場で押す */
+			{"",     37, 65, 36, 66, "",            0, 0},			/* Dir 省略：斜め（隣ではない）なら手前（36,65）へ歩いて押す */
+			{"up",   37, 65, 34, 66, "3,3,3,P",     37, 66},		/* 上へ押すなら、ボールの下（37,66）へ歩く */
+			{"down", 37, 65, 34, 64, "3,3,3,P",     37, 64},		/* 下へ押すなら、ボールの上（37,64）へ歩く */
+			{"up",   37, 65, 37, 66, "P",           37, 66},		/* もう着いていれば押す */
+			{"up",   37, 65, 35, 67, "3,3,0,P",     37, 66},		/* 歩く順の指定なし：長い軸（横）から */
+			{"slow", 37, 65, 35, 67, "0,3,3,P",     37, 66},		/* 歩く順 2（縦を先）：先に縦へ進み切る */
+			{"goal", 37, 65, 34, 67, "",            0, 0},			/* ゴール方向：回り込みの動き（結果は歩数だけ確かめる）*/
+		};
+		int nWalkOk = 0;
+		for (size_t i = 0; i < sizeof(aApp) / sizeof(aApp[0]); i ++) {
+			const AppCase &K = aApp[i];
+			SOCCERTACTIC Tx = Tb;
+			SOCCERRULE R;
+			SOCCERACTION A; A.nType = SACT_APPROACH_PUSH; A.strParam = K.pszParam;
+			R.aAct.push_back(A);
+			Tx.aRule.push_back(R);
+			Field.Blocked.clear();
+			Field.Blocked.insert(std::make_pair(K.bx, K.by));
+			int x = K.sx, y = K.sy;
+			std::string strGot;
+			bool bPushed = false;
+			for (int nStep = 0; nStep < 14; nStep ++) {
+				SOCCERCTX C;
+				TestSoccerCtx(C, &Field, 1, K.bx, K.by, x, y, x, y, x, y);
+				C.nCount = 1;
+				SoccerTacticDecide(Tx, C, aM);
+				if (aM[0].nKind == SMOVE_PUSH) { strGot += (strGot.empty() ? "" : ",") + std::string("P"); bPushed = true; break; }
+				if (aM[0].nKind != SMOVE_STEP) { strGot += (strGot.empty() ? "" : ",") + std::string(TestSoccerKind(aM[0])); break; }
+				strGot += (strGot.empty() ? "" : ",") + std::to_string(aM[0].nDir);
+				x += (aM[0].nDir == 2) ? -1 : ((aM[0].nDir == 3) ? 1 : 0);
+				y += (aM[0].nDir == 0) ? -1 : ((aM[0].nDir == 1) ? 1 : 0);
+			}
+			if (std::string(K.pszWant).empty()) {
+				/* 手前（36,65）に着いて押す（回り込みの動き） */
+				if (!bPushed || x != 36 || y != 65) { printf("APPROACH FAIL behind case %d got %s (%d,%d)\n", (int)i, strGot.c_str(), x, y); abort(); }
+			} else if (strGot != K.pszWant || x != K.ex || y != K.ey) { printf("APPROACH FAIL case %d got %s (%d,%d) want %s\n", (int)i, strGot.c_str(), x, y, K.pszWant); abort(); }
+			nWalkOk ++;
+		}
+		/* 押したあと：ボールが 1 つ先へ行って離れたら追って寄り、ボールが再び隣に来たらもう一度押す（ちょん押しのように「済み」で止まらない） */
+		{
+			SOCCERTACTIC Tx = Tb;
+			SOCCERRULE R;
+			SOCCERACTION A; A.nType = SACT_APPROACH_PUSH; A.strParam = "up";
+			R.aAct.push_back(A);
+			Tx.aRule.push_back(R);
+			SOCCERCTX C;
+			Field.Blocked.clear(); Field.Blocked.insert(std::make_pair(37, 64));
+			TestSoccerCtx(C, &Field, 1, 37, 64, 37, 66, 37, 66, 37, 66);			/* 押したあと：ボールは 1 つ上（37,64）へ */
+			C.nCount = 1;
+			SoccerTacticDecide(Tx, C, aM);
+			if (aM[0].nKind != SMOVE_STEP || aM[0].nDir != 0) { printf("APPROACH FAIL follow-up %s\n", TestSoccerKind(aM[0])); abort(); }
+			Field.Blocked.clear(); Field.Blocked.insert(std::make_pair(37, 65));
+			TestSoccerCtx(C, &Field, 1, 37, 65, 37, 66, 37, 66, 37, 66);			/* ボールが再び（37,65）＝隣へ来た */
+			C.nCount = 1;
+			C.abTapDone[0] = true;													/* ちょん押しの「済み」は関係ない */
+			SoccerTacticDecide(Tx, C, aM);
+			if (aM[0].nKind != SMOVE_PUSH || aM[0].nAct != SACT_APPROACH_PUSH) { printf("APPROACH FAIL re-push %s\n", TestSoccerKind(aM[0])); abort(); }
+			nWalkOk ++;
+		}
+		/* 自陣ゴールの方へは押さない：Dir＝自陣側・ボールが自陣側の隣（省略）・押す先がふさがる・Dir が決まらない（中央の行の中央側）は、待たず回り込みの動きになる */
+		{
+			struct FbCase { const char *pszParam; int bx, by; int sx, sy; };
+			const FbCase aFb[] = {
+				{"own", 37, 65, 38, 65},			/* 自陣側へ押す指定：押さない */
+				{"",    37, 65, 38, 65},			/* 省略で、ボールが自陣側の隣（押すと自陣へ行く）：押さずに回り込む */
+				{"up",  37, 65, 36, 65},			/* 上がふさがっている（下で設定） */
+			};
+			int nFb = 0;
+			for (size_t i = 0; i < sizeof(aFb) / sizeof(aFb[0]); i ++) {
+				SOCCERTACTIC Tx = Tb;
+				SOCCERRULE R;
+				SOCCERACTION A; A.nType = SACT_APPROACH_PUSH; A.strParam = aFb[i].pszParam;
+				R.aAct.push_back(A);
+				Tx.aRule.push_back(R);
+				Field.Blocked.clear();
+				Field.Blocked.insert(std::make_pair(aFb[i].bx, aFb[i].by));
+				if (i == 2) Field.Blocked.insert(std::make_pair(37, 64));
+				SOCCERCTX C;
+				TestSoccerCtx(C, &Field, 1, aFb[i].bx, aFb[i].by, aFb[i].sx, aFb[i].sy, aFb[i].sx, aFb[i].sy, aFb[i].sx, aFb[i].sy);
+				C.nCount = 1;
+				SoccerTacticDecide(Tx, C, aM);
+				/* 自陣側（x38 から x36 方向）へ押す「push」は出さない。(36,65) のように手前にいれば、ゴール方向へ押すのは回り込みの押し */
+				bool bOwnPush = (aM[0].nKind == SMOVE_PUSH) && (aFb[i].sx > aFb[i].bx);
+				if (bOwnPush || aM[0].nKind == SMOVE_WAIT) { printf("APPROACH FAIL fallback case %d %s\n", (int)i, TestSoccerKind(aM[0])); abort(); }
+				nFb ++;
+			}
+			nWalkOk += nFb;
+		}
+		printf("neighbor approachPush cases=%d ok\n", nWalkOk);
+	}
+
+	/* (c) myPushFailed：自分の最後の押しのあと、ボールが押した先へ行かなかった（押し返された・動かなかった）か敵に押された時だけ真。時間（既定 800ms）が過ぎたら偽 */
+	{
+		struct FailCase { bool bRec; int nAgo; int nBy; int bx, by; int nValue; int nNot; int nWant; };
+		const FailCase aFail[] = {
+			{true, 300, 0, 38, 65, 0, 0, 1},		/* 押した先（38,65）にボールがある：成功なので偽（rule1） */
+			{true, 300, 0, 37, 65, 0, 0, 0},		/* ボールが動いていない（元の場所）：失敗 */
+			{true, 300, 0, 38, 64, 0, 0, 0},		/* 押した向きと違う向きへ動いた（上へ） */
+			{true, 300, 0, 36, 65, 0, 0, 0},		/* 押し返された */
+			{true, 300, 2, 38, 65, 0, 0, 0},		/* 敵に押された（ボールが先にあっても） */
+			{true, 300, 1, 36, 65, 0, 0, 1},		/* 味方が押したあとは失敗にしない */
+			{true, 800, 0, 37, 65, 0, 0, 0},		/* 既定 800ms ちょうどは真 */
+			{true, 801, 0, 37, 65, 0, 0, 1},		/* 過ぎたら偽 */
+			{true, 5000, 2, 37, 65, 0, 0, 1},
+			{true, 300, 0, 37, 65, 200, 0, 1},		/* 200ms 以内の指定なら 300ms 後は偽 */
+			{true, 150, 0, 37, 65, 200, 0, 0},
+			{true, 2500, 0, 37, 65, 3000, 0, 0},	/* 3000ms 以内なら 2500ms 後も真 */
+			{true, 3001, 0, 37, 65, 3000, 0, 1},
+			{true, -1, 0, 37, 65, 0, 0, 1},			/* 押していない */
+			{false, 300, 0, 37, 65, 0, 0, 1},		/* 記録を渡さない呼び側は常に偽 */
+			{true, 300, 0, 38, 65, 0, 1, 0},		/* 否定：成功の時に真 */
+		};
+		int nOk = 0;
+		for (size_t i = 0; i < sizeof(aFail) / sizeof(aFail[0]); i ++) {
+			const FailCase &K = aFail[i];
+			SOCCERTACTIC Tx = Tb;
+			SOCCERRULE R0, R1;
+			SOCCERCOND Cond;
+			Cond.nType = SCOND_MY_PUSH_FAILED; Cond.nValue = K.nValue; Cond.bNot = (K.nNot != 0);
+			R0.aCond.push_back(Cond);
+			R0.aAct.resize(2); R1.aAct.resize(2);
+			Tx.aRule.push_back(R0); Tx.aRule.push_back(R1);
+			SOCCERCTX C;
+			TestSoccerCtx(C, &Field, 1, K.bx, K.by, 36, 65, 33, 63, 33, 63);
+			C.nCount = 1;
+			C.bPushRec = K.bRec;
+			C.anPushAgoMs[0] = K.nAgo;
+			C.anPushExpX[0] = 38; C.anPushExpY[0] = 65;				/* 36,65 から 37,65 のボールを押して、38,65 へ行くはずだった */
+			C.anPushBy[0] = K.nBy;
+			int nRule = SoccerTacticDecide(Tx, C, aM);
+			if (nRule != K.nWant) { printf("MYFAIL FAIL case %d got %d want %d\n", (int)i, nRule, K.nWant); abort(); }
+			nOk ++;
+		}
+		/* 選手ごと：選手 0 は押し返された・選手 1 は成功 → 選手 0 だけがルール 0 */
+		{
+			SOCCERTACTIC Tx = Tb;
+			SOCCERRULE R0, R1;
+			SOCCERCOND Cond;
+			SOCCERACTION Tap, Wait;
+			Cond.nType = SCOND_MY_PUSH_FAILED;
+			Tap.nType = SACT_TAP; Wait.nType = SACT_WAIT;
+			R0.aCond.push_back(Cond);
+			R0.aAct.push_back(Tap); R0.aAct.push_back(Tap);
+			R1.aAct.push_back(Wait); R1.aAct.push_back(Wait);
+			Tx.aRule.push_back(R0); Tx.aRule.push_back(R1);
+			SOCCERCTX C;
+			TestSoccerCtx(C, &Field, 1, 37, 65, 36, 65, 36, 65, 33, 63);
+			C.nCount = 2;
+			C.bPushRec = true;
+			C.anPushAgoMs[0] = 100; C.anPushExpX[0] = 38; C.anPushExpY[0] = 65; C.anPushBy[0] = 0;		/* ボールは 37,65 のまま：失敗 */
+			C.anPushAgoMs[1] = 100; C.anPushExpX[1] = 37; C.anPushExpY[1] = 65; C.anPushBy[1] = 0;		/* ボールは行く先にいる：成功 */
+			int nRule = SoccerTacticDecide(Tx, C, aM);
+			if (nRule != 0 || aM[0].nKind != SMOVE_PUSH || aM[1].nKind != SMOVE_WAIT) { printf("MYFAIL FAIL per-player %d %s %s\n", nRule, TestSoccerKind(aM[0]), TestSoccerKind(aM[1])); abort(); }
+			nOk ++;
+		}
+		printf("neighbor myPushFailed cases=%d ok\n", nOk);
+	}
+
+	/* 名前・値の検証 */
+	{
+		std::string strRange;
+		bool b1 = SoccerCondValueOk(SCOND_BALL_NEAR, 0, strRange) && SoccerCondValueOk(SCOND_BALL_NEAR, 6, strRange) && !SoccerCondValueOk(SCOND_BALL_NEAR, 7, strRange) && !SoccerCondValueOk(SCOND_BALL_NEAR, -1, strRange);
+		bool b2 = SoccerCondValueOk(SCOND_MY_PUSH_FAILED, 0, strRange) && SoccerCondValueOk(SCOND_MY_PUSH_FAILED, 100, strRange) && SoccerCondValueOk(SCOND_MY_PUSH_FAILED, 3000, strRange) &&
+			!SoccerCondValueOk(SCOND_MY_PUSH_FAILED, 99, strRange) && !SoccerCondValueOk(SCOND_MY_PUSH_FAILED, 3001, strRange) && !SoccerCondValueOk(SCOND_MY_PUSH_FAILED, -1, strRange);
+		bool b3 = SoccerCondValueOk(SCOND_PUSH_FAILED, 99999, strRange);
+		printf("neighbor names cond=%s,%s act=%s from=%d,%d,%d range-near=%d range-ms=%d other=%d\n", SoccerCondName(SCOND_BALL_NEAR), SoccerCondName(SCOND_MY_PUSH_FAILED), SoccerActName(SACT_APPROACH_PUSH),
+			SoccerCondFromName("ballNear") == SCOND_BALL_NEAR, SoccerCondFromName("myPushFailed") == SCOND_MY_PUSH_FAILED, SoccerActFromName("approachPush") == SACT_APPROACH_PUSH, b1, b2, b3);
+		if (!b1 || !b2 || !b3) abort();
+	}
+}
+
+/* ========================================================================= */
 /* 関数名：	TestSoccerConfig												 */
 /* 内容：	サッカーの設定（サブゲーム情報 byType 9）。TestSoccerMatch の環境（作り物のコート）の中で流す */
 /* ========================================================================= */
@@ -1505,6 +1756,10 @@ static void TestSoccerConfig(TestSoccerEnv &E)
 			{ "dir-neg", "\"aDir\":-1", "", "\"wait\"", "aDir" },
 			{ "order-3", "\"aOrder\":3", "", "\"wait\"", "aOrder" },
 			{ "order-neg", "\"aOrder\":-1", "", "\"wait\"", "aOrder" },
+			{ "ballnear-7", "", "{\"type\":\"ballNear\",\"value\":7}", "\"wait\"", "0〜6" },
+			{ "ballnear-neg", "", "{\"type\":\"ballNear\",\"value\":-1}", "\"wait\"", "0〜6" },
+			{ "mypush-99", "", "{\"type\":\"myPushFailed\",\"value\":99}", "\"wait\"", "100〜3000" },
+			{ "mypush-3001", "", "{\"type\":\"myPushFailed\",\"value\":3001}", "\"wait\"", "100〜3000" },
 		};
 		int nNg3 = 0, nWhy3 = 0;
 		for (size_t i = 0; i < sizeof(aBad3) / sizeof(aBad3[0]); i ++) {
@@ -1517,6 +1772,10 @@ static void TestSoccerConfig(TestSoccerEnv &E)
 		}
 		/* 正しい書き方は通る（確かめだけ） */
 		std::string strOk3 = SboWebDataApply("subGame", nSub, "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"params\":{\"bGX\":6,\"bGY\":3,\"sGX\":5,\"sGY\":2,\"sFace\":2,\"uDir\":5,\"fFace\":0},\"rules\":[{\"when\":[{\"type\":\"ballAt\",\"param\":\"b\",\"value\":1},{\"type\":\"enemyAt\",\"param\":\"b\"},{\"type\":\"mateAt\",\"param\":\"s\"},{\"type\":\"pushFailed\",\"value\":4}],\"do\":[{\"act\":\"stand\",\"param\":\"s\"}]},{\"do\":[{\"act\":\"pushDir\",\"param\":\"u\"}]},{\"do\":[{\"act\":\"stand\",\"param\":\"f\"}]},{\"do\":[{\"act\":\"waitAt\",\"param\":\"s\"}]}]}]}}", 0, "test");
+		/* 隣押しの部品（ballNear・myPushFailed・approachPush）の正しい書き方は通る（範囲の端も） */
+		std::string strOkN = SboWebDataApply("subGame", nSub, "{\"byType\":9,\"detail\":{\"tactics\":[{\"id\":7,\"roles\":[\"a\"],\"params\":{\"upDir\":0,\"upOrder\":1},\"rules\":[{\"when\":[{\"type\":\"ballNear\"},{\"type\":\"ballNear\",\"value\":6},{\"type\":\"myPushFailed\"},{\"type\":\"myPushFailed\",\"value\":100},{\"type\":\"myPushFailed\",\"value\":3000,\"not\":true}],\"do\":[{\"act\":\"approachPush\",\"param\":\"up\"}]},{\"do\":[\"approachPush\"]}]}]}}", 0, "test");
+		printf("soccercfg3c ok-valid=%d\n", strOkN.find("\"ok\":true") != std::string::npos);
+		if (strOkN.find("\"ok\":true") == std::string::npos) abort();
 		printf("soccercfg3b bad total ng=%d reason=%d of=%d ok-valid=%d count-same=%d\n", nNg3, nWhy3, (int)(sizeof(aBad3) / sizeof(aBad3[0])), strOk3.find("\"ok\":true") != std::string::npos, g_aSubaGameInfo.GetSize() == nSub);
 		if (nNg3 != (int)(sizeof(aBad3) / sizeof(aBad3[0])) || nWhy3 != nNg3 || strOk3.find("\"ok\":true") == std::string::npos || g_aSubaGameInfo.GetSize() != nSub) abort();
 	}
@@ -2500,7 +2759,7 @@ static void TestSoccerScript(void)
 		}
 	}
 
-	/* 2. 部品を全部使った作戦表・特別な文字・足りない do・番号つき の往復（条件 17 種・行動 13 種・持ち場の項目 10 種・params の末尾なし） */
+	/* 2. 部品を全部使った作戦表・特別な文字・足りない do・番号つき の往復（条件 19 種・行動 14 種・持ち場の項目 11 種・params の末尾なし） */
 	{
 		std::string strAll =
 			"{\"id\":77,\"name\":\"全部 #入り\",\"desc\":\"説明に \\\"引用符\\\" と # と  二重空白\","
@@ -2515,14 +2774,18 @@ static void TestSoccerScript(void)
 			"{\"name\":\"条件 全部3\",\"when\":[{\"type\":\"stalemate\",\"value\":2},{\"type\":\"ballAt\",\"param\":\"p\"},{\"type\":\"ballAt\",\"param\":\"p\",\"value\":2,\"not\":true},{\"type\":\"enemyAt\",\"param\":\"q\"},{\"type\":\"enemyAt\",\"param\":\"p\",\"value\":3},{\"type\":\"mateAt\",\"param\":\"p\"},{\"type\":\"mateAt\",\"param\":\"p\",\"value\":1},{\"type\":\"pushFailed\"}],"
 			"\"do\":[{\"act\":\"hold\"},{\"act\":\"hold\",\"param\":\"q\"},{\"act\":\"cutBack\"}]},"
 			"{\"name\":\"行動 全部\",\"when\":[{\"type\":\"pushFailed\",\"value\":4}],\"do\":[{\"act\":\"sidePush\"},{\"act\":\"stand\",\"param\":\"p\"},{\"act\":\"pushDir\",\"param\":\"p\"}]},"
-			"{\"name\":\"行動 全部2\",\"when\":[],\"do\":[{\"act\":\"waitAt\",\"param\":\"w\"},{\"act\":\"follow\",\"param\":\"f\"}]}"
+			"{\"name\":\"行動 全部2\",\"when\":[],\"do\":[{\"act\":\"waitAt\",\"param\":\"w\"},{\"act\":\"follow\",\"param\":\"f\"}]},"
+			"{\"name\":\"隣押し 1\",\"when\":[{\"type\":\"ballNear\"},{\"type\":\"ballNear\",\"value\":1},{\"type\":\"ballNear\",\"value\":2},{\"type\":\"ballNear\",\"value\":3},{\"type\":\"ballNear\",\"value\":4},{\"type\":\"ballNear\",\"value\":5},{\"type\":\"ballNear\",\"value\":6,\"not\":true}],"
+			"\"do\":[{\"act\":\"approachPush\"},{\"act\":\"approachPush\",\"param\":\"p\"}]},"
+			"{\"name\":\"隣押し 2\",\"when\":[{\"type\":\"myPushFailed\"},{\"type\":\"myPushFailed\",\"value\":500},{\"type\":\"myPushFailed\",\"value\":3000,\"not\":true}],"
+			"\"do\":[{\"act\":\"approachPush\",\"param\":\"w\"},{\"act\":\"wait\"},{\"act\":\"approachPush\"}]}"
 			"]}";
 		std::string strScript;
 		int nLines = 0;
 		nRound ++;
 		if (TestScriptRound("all-parts", strAll, &strScript, &nLines)) nRoundOk ++;
 		nTotalLines += nLines;
-		/* 全部の語彙が書き出しに出ている（条件 17 種・行動 13 種） */
+		/* 全部の語彙が書き出しに出ている（条件 19 種・行動 14 種） */
 		std::vector<std::string> aCond, aAct, aItem, aDir;
 		SoccerScriptVocab(aCond, aAct, aItem, aDir);
 		int nCondSeen = 0;
@@ -2544,7 +2807,7 @@ static void TestSoccerScript(void)
 			nCondSeen += bSeen;
 		}
 		printf("script vocab cond-types=%d act-words=%d item-words=%d dir-words=%d cond-forms=%d seen cond=%d act=%d\n", SCOND_MAX, SACT_MAX, (int)aItem.size(), (int)aDir.size(), (int)aCond.size(), nCondSeen, nActSeen);
-		if (SCOND_MAX != 17 || SACT_MAX != 13 || (int)aAct.size() != SACT_MAX || nCondSeen != SCOND_MAX || nActSeen != SACT_MAX || aItem.size() != 11 || aDir.size() != 6) abort();
+		if (SCOND_MAX != 19 || SACT_MAX != 14 || (int)aAct.size() != SACT_MAX || nCondSeen != SCOND_MAX || nActSeen != SACT_MAX || aItem.size() != 11 || aDir.size() != 6) abort();
 		/* 文書の表（docs/soccer-script.md）に語彙が全部載っている */
 		int nDocMiss = 0;
 		for (size_t i = 0; i < aCond.size(); i ++) if (strDoc.find(aCond[i]) == std::string::npos) { nDocMiss ++; printf("  doc miss cond %s\n", aCond[i].c_str()); }
@@ -2774,9 +3037,34 @@ static void TestSoccerScript(void)
 				if (!bSame) abort();
 			}
 			if (!b) printf("  doc block %d: %s\n", nBlocks, SboScript::FormatError(Err).c_str());
+			/* 例 5・例 6（隣押し型・見張り型）：スクリプト → 作戦表 → スクリプト → 作戦表 が往復して元と一致する */
+			if (b && (nBlocks >= 6)) {
+				char szLabel[32];
+				snprintf(szLabel, sizeof(szLabel), "doc-example-%d", nBlocks - 1);
+				if (!TestScriptRound(szLabel, strJson, NULL, NULL)) abort();
+			}
 		}
 		printf("script doc-examples blocks=%d ok=%d prompt=%d\n", nBlocks, nOk, strDoc.find("AI に書かせる") != std::string::npos);
-		if (nBlocks < 4 || nOk != nBlocks || strDoc.find("AI に書かせる") == std::string::npos) abort();
+		if (nBlocks < 7 || nOk != nBlocks || strDoc.find("AI に書かせる") == std::string::npos) abort();
+		/* 隣押しの条件の書き間違い：ミリ秒の範囲（100〜3000）・向きの語は断り、範囲の端は通る */
+		{
+			struct NbCase { const char *pszCond; int bOk; };
+			const NbCase aNb[] = {
+				{"自分の押しが失敗", 1}, {"自分の押しが失敗 100ミリ秒以内", 1}, {"自分の押しが失敗 3000ミリ秒以内", 1}, {"自分の押しが失敗 800ミリ秒以内 でない", 1},
+				{"自分の押しが失敗 99ミリ秒以内", 0}, {"自分の押しが失敗 3001ミリ秒以内", 0}, {"自分の押しが失敗 0ミリ秒以内", 0}, {"自分の押しが失敗 -5ミリ秒以内", 0},
+				{"ボールが自分の隣", 1}, {"ボールが自分の隣 前", 1}, {"ボールが自分の隣 後ろ", 1}, {"ボールが自分の隣 上", 1}, {"ボールが自分の隣 でない", 1},
+				{"ボールが自分の隣 斜め", 0}, {"ボールが自分の隣 7", 0},
+			};
+			int nNbOk = 0;
+			for (size_t i = 0; i < sizeof(aNb) / sizeof(aNb[0]); i ++) {
+				std::string strScript = std::string(TEST_SCRIPT_HEAD) + "ルール x\n  もし " + aNb[i].pszCond + " なら\n    a は 隣へ寄って押す\n    b は 隣へ寄って押す 持ち場なし\n", strJson;
+				SboScript::Error Err;
+				bool b = TestScriptCompile(strScript, strJson, Err);
+				if (b != (aNb[i].bOk != 0)) { printf("NB SCRIPT FAIL case %d (%s) got %d: %s\n", (int)i, aNb[i].pszCond, b, SboScript::FormatError(Err).c_str()); abort(); }
+				nNbOk ++;
+			}
+			printf("script neighbor cond cases=%d ok\n", nNbOk);
+		}
 		(void)TestScriptCountSub;
 	}
 
@@ -3117,6 +3405,7 @@ static void TestSoccerMatch(void)
 	int nProcCharBack = g_nProcChar;
 	TestSoccerTactic();
 	TestSoccerParts3b();
+	TestSoccerNeighbor();
 
 	std::vector<SOCCERTACTIC> aDef, aTest;
 	SoccerTacticDefaults(aDef);

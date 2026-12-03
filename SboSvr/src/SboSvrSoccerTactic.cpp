@@ -244,11 +244,11 @@ const SOCCERTACTIC *SoccerTacticAt(int nIndex)
 static const char *s_apszCondName[SCOND_MAX] = {
 	"ballOwn", "ballEnemy", "ballWall", "ballCenter", "pusherOwn", "pusherEnemy", "pusherNone",
 	"nearest", "remainLe", "remainGe", "diffGe", "diffLe", "stalemate",
-	"ballAt", "enemyAt", "mateAt", "pushFailed"
+	"ballAt", "enemyAt", "mateAt", "pushFailed", "ballNear", "myPushFailed"
 };
 static const char *s_apszActName[SACT_MAX] = {
 	"wait", "pushAround", "tap", "receive", "switchPush", "waitReturn", "hold", "cutBack", "sidePush",
-	"stand", "pushDir", "waitAt", "follow"
+	"stand", "pushDir", "waitAt", "follow", "approachPush"
 };
 
 const char *SoccerCondName(int nType)
@@ -365,6 +365,19 @@ bool SoccerTacticParamLimit(const std::string &strName, int &nMin, int &nMax)
 		nMax = 2;
 	} else {
 		return false;
+	}
+	return true;
+}
+
+bool SoccerCondValueOk(int nType, int nValue, std::string &strRange)
+{
+	if (nType == SCOND_BALL_NEAR) {
+		strRange = "0〜6";											/* 0=どの隣でも 1=上 2=下 3=左 4=右 5=前 6=後ろ */
+		return (nValue >= 0) && (nValue <= 6);
+	}
+	if (nType == SCOND_MY_PUSH_FAILED) {
+		strRange = "0（省くと 800）か 100〜3000";					/* ミリ秒 */
+		return (nValue == 0) || ((nValue >= 100) && (nValue <= 3000));
 	}
 	return true;
 }
@@ -713,6 +726,36 @@ struct Mover {
 		return Face (nFace);
 	}
 
+	/* 隣へ寄って押す：<名前>Dir（DirOf の符号）の向きへボールを押せる隣のマス（ボールの反対側）へ歩き、着いたら 1 回押す。
+	   Dir を省くと、ボールがもう隣にあってゴールの方へ（自陣側へは押さずに）押せるなら、その場で押す（動かずに隣のボールを押す）。隣でなければボールの手前へ歩く。
+	   押したあとは次の判断でまた条件を見る（ちょん押しと違い、ボールが再び押せる所へ来れば、もう一度押す。押す間隔は呼び側の stepMs・300ms の制限に従う）。
+	   Dir が自陣側・決まらない向き（中央の行の中央側など）・ボールの先がふさがる・立つマスが床でない時は、固まらないよう PushAround（回り込んで押す）にする */
+	SOCCERMOVE ApproachPush(const SOCCERACTION &Act) const {
+		int nCode = Param (Act, "Dir", -1), nDir, nSX, nSY;
+		SOCCERMOVE M;
+
+		if (nCode < 0) {
+			if (CanPushBall (false)) {
+				return Push ();
+			}
+			return PushAround ();
+		}
+		nDir = DirOf (nCode, C.nBallY);
+		if ((nDir < 0) || (nCode == 2) || ((s_anAddX[nDir] != 0) && (s_anAddX[nDir] * C.nAttackDir < 0))) {
+			return PushAround ();
+		}
+		nSX = C.nBallX - s_anAddX[nDir];
+		nSY = C.nBallY - s_anAddY[nDir];
+		if (!C.pField->CanBall (C.nBallX + s_anAddX[nDir], C.nBallY + s_anAddY[nDir]) || !C.pField->IsFloor (nSX, nSY)) {
+			return PushAround ();
+		}
+		if ((nPX == nSX) && (nPY == nSY)) {
+			return Push ();
+		}
+		M = Approach (nSX, nSY, OrderOf (Act));
+		return (M.nKind == SMOVE_WAIT) ? PushAround () : M;		/* どちらへも進めない時は待たず、回り込みに任せる */
+	}
+
 	/* ボールに付いていく：ボールの <名前>Ahead 列先（攻める向きが正。既定 -2＝2 マス後ろ）・<名前>Off 行ずれ（既定 0）のマスへ歩く。
 	   ボールは押さない（押すのは追い手）。床の列の内側（ゴールの列は除く）・コートの中に収め、ボールのマスなら 1 つ後ろへずらす。着いたら攻める向きを向いて待つ。
 	   <名前>Max があれば、自陣のゴールの列からその数の列より先へは出ない（守りが自陣に残る）。
@@ -796,6 +839,9 @@ struct Mover {
 		case SACT_FOLLOW:
 			M = Follow (Act);
 			break;
+		case SACT_APPROACH_PUSH:
+			M = ApproachPush (Act);
+			break;
 		case SACT_CUT_BACK:
 			/* ボールの行と反対側の列（中央の行について対称な行）に入る */
 			Home (Act, nX, nY);
@@ -809,8 +855,14 @@ struct Mover {
 	}
 };
 
-/* 条件 1 つ */
-bool CondMet(const SOCCERTACTIC &T, const SOCCERCOND &Cond, const SOCCERCTX &C, int nNearest)
+/* 選手ごとに見る条件か（チーム全体では決まらず、その選手の位置・押しで決まる） */
+bool IsPlayerCond(int nType)
+{
+	return (nType == SCOND_BALL_NEAR) || (nType == SCOND_MY_PUSH_FAILED);
+}
+
+/* 条件 1 つ。nMe＝いま見ている選手（選手ごとの条件 SCOND_BALL_NEAR・SCOND_MY_PUSH_FAILED だけが使う） */
+bool CondMet(const SOCCERTACTIC &T, const SOCCERCOND &Cond, const SOCCERCTX &C, int nNearest, int nMe)
 {
 	const SOCCERCOURT &Court = SoccerGetCourt ();
 	int nCX2 = Court.nX1 + Court.nX2, nWall, nCenter, i, nRole;
@@ -893,6 +945,35 @@ bool CondMet(const SOCCERTACTIC &T, const SOCCERCOND &Cond, const SOCCERCTX &C, 
 	case SCOND_PUSH_FAILED:
 		bMet = (C.nBallStillMs >= ((Cond.nValue > 0) ? Cond.nValue : 3) * 1000);
 		break;
+	case SCOND_BALL_NEAR:
+		/* ボールが自分の上下左右の隣にある。nValue で向きを絞れる（前＝攻める向きの隣・後ろ＝自陣ゴール側の隣） */
+		{
+			int nDX = C.nBallX - C.anX[nMe], nDY = C.nBallY - C.anY[nMe];
+
+			if (abs (nDX) + abs (nDY) == 1) {
+				switch (Cond.nValue) {
+				case 1:		bMet = (nDY < 0);					break;
+				case 2:		bMet = (nDY > 0);					break;
+				case 3:		bMet = (nDX < 0);					break;
+				case 4:		bMet = (nDX > 0);					break;
+				case 5:		bMet = (nDX == C.nAttackDir);		break;
+				case 6:		bMet = (nDX == -C.nAttackDir);		break;
+				default:	bMet = true;						break;
+				}
+			}
+		}
+		break;
+	case SCOND_MY_PUSH_FAILED:
+		/* 自分の最後の押しから nValue ミリ秒以内に、ボールが押した先のマスにいない（押し返された・動かなかった）か、敵に押された。
+		   そのあとに味方が押していれば、ボールを運んでいるので失敗にしない */
+		if (C.bPushRec && (C.anPushAgoMs[nMe] >= 0) && (C.anPushAgoMs[nMe] <= ((Cond.nValue > 0) ? Cond.nValue : 800))) {
+			if (C.anPushBy[nMe] == 2) {
+				bMet = true;
+			} else if (C.anPushBy[nMe] == 0) {
+				bMet = (C.nBallX != C.anPushExpX[nMe]) || (C.nBallY != C.anPushExpY[nMe]);
+			}
+		}
+		break;
 	}
 	return Cond.bNot ? !bMet : bMet;
 }
@@ -901,7 +982,8 @@ bool CondMet(const SOCCERTACTIC &T, const SOCCERCOND &Cond, const SOCCERCTX &C, 
 
 int SoccerTacticDecide(const SOCCERTACTIC &Tactic, const SOCCERCTX &Ctx, SOCCERMOVE *aMove)
 {
-	int i, j, nRule = -1, nNearest = -1, nBest = 0x7FFFFFFF, nDist, nRuleCount;
+	int i, j, n, nRule = -1, nNearest = -1, nBest = 0x7FFFFFFF, nDist, nRuleCount;
+	int anRule[SOCCER_TEAM_MAX];
 	size_t nRoleCount = Tactic.aRole.size ();
 
 	for (i = 0; i < Ctx.nCount; i ++) {
@@ -926,27 +1008,39 @@ int SoccerTacticDecide(const SOCCERTACTIC &Tactic, const SOCCERCTX &Ctx, SOCCERM
 	if (nNearest >= (int)nRoleCount) {
 		nNearest = (int)nRoleCount - 1;
 	}
-	for (i = 0; (i < nRuleCount) && (nRule < 0); i ++) {
-		const SOCCERRULE &Rule = Tactic.aRule[i];
-		bool bAll = true;
+	/* 選手ごとに、条件が全部当てはまる最初のルールを探す。選手ごとの条件（SCOND_BALL_NEAR・SCOND_MY_PUSH_FAILED）が無いルールの並びでは
+	   全員が同じルールになる（従来どおり）。戻り値は、採用された中で一番上のルールの番号 */
+	for (n = 0; n < Ctx.nCount; n ++) {
+		anRule[n] = -1;
+		for (i = 0; (i < nRuleCount) && (anRule[n] < 0); i ++) {
+			const SOCCERRULE &Rule = Tactic.aRule[i];
+			bool bAll = true;
 
-		for (j = 0; j < (int)Rule.aCond.size (); j ++) {
-			if (!CondMet (Tactic, Rule.aCond[j], Ctx, nNearest)) {
-				bAll = false;
-				break;
+			for (j = 0; j < (int)Rule.aCond.size (); j ++) {
+				if (!CondMet (Tactic, Rule.aCond[j], Ctx, nNearest, n)) {
+					bAll = false;
+					break;
+				}
+			}
+			if (bAll) {
+				anRule[n] = i;
 			}
 		}
-		if (bAll) {
-			nRule = i;
+		if ((anRule[n] >= 0) && ((nRule < 0) || (anRule[n] < nRule))) {
+			nRule = anRule[n];
 		}
 	}
 	if (nRule < 0) {
 		return -1;
 	}
 	for (i = 0; i < Ctx.nCount; i ++) {
-		const SOCCERRULE &Rule = Tactic.aRule[nRule];
 		size_t nRole = ((size_t)i < nRoleCount) ? (size_t)i : nRoleCount - 1;
 		Mover Mv (Tactic, Ctx, i);
+
+		if (anRule[i] < 0) {
+			continue;											/* 当てはまるルールが無い選手は待つ */
+		}
+		const SOCCERRULE &Rule = Tactic.aRule[anRule[i]];
 
 		if (nRole < Rule.aAct.size ()) {
 			aMove[i] = Mv.Make (Rule.aAct[nRole]);

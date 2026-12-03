@@ -336,6 +336,12 @@ struct Match {
 	bool		bNotice1, bNotice2;								/* 残り時間の案内を済ませた */
 	bool		abTapDone[2][SOCCER_TEAM_MAX];
 	DWORD		adwPushAt[2][SOCCER_TEAM_MAX];					/* 押す反応の遅れ（pushReactMs）：押せる状態になって、この時刻（g_dwTime）になったら押す。0=まだ押せる状態になっていない */
+		int			nPushSeq;										/* ボールを押した通し番号（押すたびに 1 ずつ増える。人間の押しも）。「そのあとに誰かが押したか」を見る */
+		int			nPushSeqTeam;									/* 最後に押したチーム（通し番号 nPushSeq の押し。nPusher と違い、時間が経っても忘れない） */
+		int			anMyPushSeq[2][SOCCER_TEAM_MAX];				/* 選手の最後の押しの通し番号（0=押していない。条件 myPushFailed 用） */
+		DWORD		adwMyPushTime[2][SOCCER_TEAM_MAX];				/* その押しの時刻 */
+		int			anMyPushExpX[2][SOCCER_TEAM_MAX];				/* その押しで、ボールが行くはずだったマス */
+		int			anMyPushExpY[2][SOCCER_TEAM_MAX];
 	int			nStall;											/* 仕切り直した回数 */
 	int			nWinner;										/* 終了時の勝ち（-1=引き分け） */
 	int			nWinScore;										/* この試合の先取点（試合開始時の設定。途中で設定を変えても変わらない） */
@@ -389,6 +395,7 @@ struct Match {
 		nPusher = -1;
 		nBallX = nBallY = 0;
 		bNotice1 = bNotice2 = false;
+		nPushSeq = nPushSeqTeam = 0;
 		nStall = 0;
 		dwMatchStart = dwAnchorTime = dwStalemateStart = 0;
 		nAnchorX = nAnchorY = 0;
@@ -430,6 +437,9 @@ struct Match {
 				anLineX[i][j] = anLineY[i][j] = 0;
 				abTapDone[i][j] = false;
 				adwPushAt[i][j] = 0;
+					anMyPushSeq[i][j] = 0;
+					adwMyPushTime[i][j] = 0;
+					anMyPushExpX[i][j] = anMyPushExpY[i][j] = 0;
 				abHelper[i][j] = false;
 				abGreetPending[i][j] = false;
 				adwGreetAt[i][j] = 0;
@@ -1744,6 +1754,8 @@ void SoccerNotifyBallPushed(PCHARINFO pPusher, PCHARINFO pPushed)
 	}
 	g_Match.nPusher = nTeam;
 	g_Match.dwPusherTime = timeGetTime ();
+	g_Match.nPushSeq ++;											/* 人間の押しも「そのあとに押された」に数える（myPushFailed） */
+	g_Match.nPushSeqTeam = nTeam;
 }
 
 int SoccerMatchGetPusher(void)
@@ -1930,6 +1942,18 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 		Ctx.anY[nCount] = (int)pChar->dwY;
 		Ctx.anDir[nCount] = (int)pChar->byDirection;
 		Ctx.abTapDone[nCount] = g_Match.abTapDone[nTeam][i];
+		/* 自分の最後の押し（条件 myPushFailed 用）：押してからの時間・ボールが行くはずだったマス・そのあとに押した者 */
+		Ctx.bPushRec = true;
+		if (g_Match.anMyPushSeq[nTeam][i] > 0) {
+			DWORD dwAgo = dwNow - g_Match.adwMyPushTime[nTeam][i];
+
+			Ctx.anPushAgoMs[nCount] = (dwNow >= g_Match.adwMyPushTime[nTeam][i]) ? (int)(dwAgo > 60000 ? 60000 : dwAgo) : 0;
+			Ctx.anPushExpX[nCount] = g_Match.anMyPushExpX[nTeam][i];
+			Ctx.anPushExpY[nCount] = g_Match.anMyPushExpY[nTeam][i];
+			Ctx.anPushBy[nCount] = (g_Match.nPushSeq == g_Match.anMyPushSeq[nTeam][i]) ? 0 : ((g_Match.nPushSeqTeam == nTeam) ? 1 : 2);
+		} else {
+			Ctx.anPushAgoMs[nCount] = -1;
+		}
 		nCount ++;
 	}
 	if (nCount == 0) {
@@ -2006,13 +2030,26 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 			}
 			break;
 		case SMOVE_PUSH:
-			if (PushReactReady (nTeam, nIndex, pBall, bDue) && CharPushByChar (pChar, pBall)) {
-				g_Match.adwPushAt[nTeam][nIndex] = 0;
-				g_Match.anPushCount[nTeam] ++;
-				g_Match.nPusher = nTeam;
-				g_Match.dwPusherTime = dwNow;
-				if (aMove[i].nAct == SACT_TAP) {
-					g_Match.abTapDone[nTeam][nIndex] = true;
+			{
+				/* 押す前のボールと自分の位置から、ボールが行くはずだったマス（押す向きの 1 つ先）を控える（myPushFailed 用） */
+				int nBX0 = (int)pBall->dwX, nBY0 = (int)pBall->dwY;
+				int nExpX = nBX0 + (((nBX0 > (int)pChar->dwX) ? 1 : 0) - ((nBX0 < (int)pChar->dwX) ? 1 : 0));
+				int nExpY = nBY0 + (((nBY0 > (int)pChar->dwY) ? 1 : 0) - ((nBY0 < (int)pChar->dwY) ? 1 : 0));
+
+				if (PushReactReady (nTeam, nIndex, pBall, bDue) && CharPushByChar (pChar, pBall)) {
+					g_Match.adwPushAt[nTeam][nIndex] = 0;
+					g_Match.anPushCount[nTeam] ++;
+					g_Match.nPusher = nTeam;
+					g_Match.dwPusherTime = dwNow;
+					g_Match.nPushSeq ++;
+					g_Match.nPushSeqTeam = nTeam;
+					g_Match.anMyPushSeq[nTeam][nIndex] = g_Match.nPushSeq;
+					g_Match.adwMyPushTime[nTeam][nIndex] = dwNow;
+					g_Match.anMyPushExpX[nTeam][nIndex] = nExpX;
+					g_Match.anMyPushExpY[nTeam][nIndex] = nExpY;
+					if (aMove[i].nAct == SACT_TAP) {
+						g_Match.abTapDone[nTeam][nIndex] = true;
+					}
 				}
 			}
 			break;
@@ -2045,6 +2082,7 @@ static void BeginLineup(PCHARINFO pBall, DWORD dwNow)
 			}
 			g_Match.abTapDone[t][i] = false;
 			g_Match.adwPushAt[t][i] = 0;
+			g_Match.anMyPushSeq[t][i] = 0;								/* ボールを定位置へ戻すので、自分の押しの記録は忘れる（myPushFailed） */
 		}
 	}
 	SoccerResetBall (pBall, FALSE);
@@ -2138,6 +2176,7 @@ static void BeginReturn(PCHARINFO pBall, DWORD dwNow)
 		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
 			g_Match.abTapDone[t][i] = false;
 			g_Match.adwPushAt[t][i] = 0;
+			g_Match.anMyPushSeq[t][i] = 0;
 		}
 	}
 	g_Match.nRetTeam = g_Match.nRetIdx = -1;

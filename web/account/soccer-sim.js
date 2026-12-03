@@ -47,7 +47,7 @@
 	var ACT_LABEL = {
 		wait: '待つ', pushAround: '回り込んで押す', tap: 'ちょん押し', receive: '受け位置へ先回り', switchPush: '押し替える',
 		waitReturn: '戻り球を待つ', hold: '持ち場に残る', cutBack: '折り返しを切る', sidePush: '横へ逃がす', stand: '立つ',
-		pushDir: '向きを決めて押す', follow: 'ボールに付いていく', waitAt: '先読み待ち'
+		pushDir: '向きを決めて押す', follow: 'ボールに付いていく', waitAt: '先読み待ち', approachPush: '隣へ寄って押す'
 	};
 	var STATE_LABEL = ['待機', '入場', 'あいさつ', 'プレイ', 'ゴール', '整列', '再開待ち', '終了', '退場', 'ボール戻し', '笛', '合図待ち', '終了後のボール戻し'];
 	var SYSTEM_KINDS = { goal: 1, finish: 1, restart: 1, forced: 1, msg: 1 };
