@@ -2314,6 +2314,15 @@ std::string SoccerTacticsFullJson(void)
 	return str + "]";
 }
 
+/* 頭脳スクリプト（Lua）を外した写し（指示書スクリプトにはルール表だけを書き出す。既定の作戦は Lua を持つ） */
+static SOCCERTACTIC RuleOnly(const SOCCERTACTIC &T)
+{
+	SOCCERTACTIC C = T;
+
+	C.strBrain.clear ();
+	return C;
+}
+
 /* 基本の作戦（番号か名前）をスクリプトに書き出す */
 std::string SoccerBaseScriptJson(int nID, const char *pszName)
 {
@@ -2329,7 +2338,7 @@ std::string SoccerBaseScriptJson(int nID, const char *pszName)
 	if (pT == NULL) {
 		Add (o, "ok", MakeBool (false));
 		Add (o, "error", MakeStr ("その基本の作戦はありません"));
-	} else if (!SoccerScriptFromTacticJson (SoccerTacticToJson (*pT).c_str (), TRUE, strScript, strErr)) {
+	} else if (!SoccerScriptFromTacticJson (SoccerTacticToJson (RuleOnly (*pT)).c_str (), TRUE, strScript, strErr)) {
 		Add (o, "ok", MakeBool (false));
 		Add (o, "error", MakeStr (strErr));
 	} else {

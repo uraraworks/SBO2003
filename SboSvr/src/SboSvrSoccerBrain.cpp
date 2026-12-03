@@ -212,7 +212,7 @@ static int OpenSandbox(lua_State *L)
 
 SoccerBrain::SoccerBrain()
 	: m_pObs (NULL), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (SOCCERBRAIN_MEM_MAX), m_nMemMax (0),
-	  m_pL (NULL), m_dwSeed (1), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
+	  m_pL (NULL), m_dwSeed (1), m_nRule (-1), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
 
@@ -399,6 +399,7 @@ static void PushObs(lua_State *L, const SOCCERBRAINOBS &O)
 		lua_pushinteger (L, C.anPushExpX[i]);	lua_setfield (L, -2, "pushExpX");		/* その押しでボールが行くはずだったマス */
 		lua_pushinteger (L, C.anPushExpY[i]);	lua_setfield (L, -2, "pushExpY");
 		lua_pushinteger (L, C.anPushBy[i]);		lua_setfield (L, -2, "pushBy");			/* そのあとにボールを押した者（0=いない 1=味方 2=敵） */
+		lua_pushboolean (L, C.abTapDone[i]);	lua_setfield (L, -2, "tapDone");		/* 命令に act="tap" を付けて押した、その押しが済んだか（act が tap でなくなると false に戻る） */
 		lua_rawseti (L, -2, i + 1);
 	}
 	lua_setfield (L, -2, "me");
@@ -433,6 +434,9 @@ static bool ReadCmd(lua_State *L, int nTable, int nIndex, SOCCERMOVE &Move)
 		if (lua_getfield (L, nItem, "kind") == LUA_TSTRING) {
 			pszKind = lua_tostring (L, -1);
 		}
+		if (lua_getfield (L, nItem, "act") == LUA_TSTRING) {
+			Move.nAct = SoccerActFromName (lua_tostring (L, -1));				/* 任意：行動の名前（試せるページの行動ログ・行動の回数・tap の押し済みの管理に使う。知らない名前は -1＝記録しない） */
+		}
 		lua_getfield (L, nItem, "dir");
 		nDir = lua_tointegerx (L, -1, &bOk);							/* 3・3.0・"3" は通る。2.5・nil・数に読めない文字列は通らない（待ちにする） */
 		if (!bOk) {
@@ -465,6 +469,7 @@ bool SoccerBrain::Decide(const SOCCERBRAINOBS &Obs, SOCCERMOVE *aMove, std::stri
 		aMove[i].nAct = -1;
 	}
 	m_Stat.nCalls ++;
+	m_nRule = -1;
 	if ((m_pL == NULL) || m_Stat.bDisabled) {
 		strErr = m_Stat.strLastError.empty () ? std::string ("頭脳が使えません") : m_Stat.strLastError;
 		m_Stat.nErrors ++;
@@ -499,6 +504,16 @@ bool SoccerBrain::Decide(const SOCCERBRAINOBS &Obs, SOCCERMOVE *aMove, std::stri
 				if (!ReadCmd (m_pL, 1, i + 1, aMove[i])) {
 					m_Stat.nBadCmds ++;
 				}
+			}
+			/* 任意：採用したルールの番号（1 から。ルール表の並びと同じ番号で、試せるページの行動ログにルールの名前を出す） */
+			{
+				int bRuleOk = 0;
+				lua_Integer nRule;
+
+				lua_getfield (m_pL, 1, "rule");
+				nRule = lua_tointegerx (m_pL, -1, &bRuleOk);
+				m_nRule = (bRuleOk && (nRule >= 1) && (nRule <= 1000)) ? (int)nRule - 1 : -1;
+				lua_pop (m_pL, 1);
 			}
 		} else {
 			m_Stat.nBadCmds += nCount;									/* 表でなければ全員待つ（エラーにはしない） */

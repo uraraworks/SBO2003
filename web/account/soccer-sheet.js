@@ -972,6 +972,10 @@
 			}));
 			elApp.appendChild(h('label', { class: 'f', for: 'base', text: 'はじめの作戦（コピーして始めます）' }));
 			elApp.appendChild(sel);
+			if (bases[ed.from] && bases[ed.from].lua) {
+				/* 基本の作戦は本番では Lua の頭脳で動く。ここに読み込むのは、同じ動きのルール表（退避版） */
+				elApp.appendChild(h('div', { class: 'count', id: 'base-lua-note', text: '基本の作戦は、本番では Lua の頭脳スクリプトで動いています。ここに読み込むのは、同じ動きのルール表（Lua が失敗した時の退避版）です。' }));
+			}
 		}
 
 		elApp.appendChild(h('label', { class: 'f', for: 'name' }, ['名前 ', h('small', { text: '（受付で「チーム名指示書名前」と話すので、話して言える名前に。31バイト＝日本語でほぼ10文字まで）' })]));

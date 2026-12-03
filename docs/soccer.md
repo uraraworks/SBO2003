@@ -242,6 +242,12 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 
 設定に `tactics` が無い時の表です（1 押し継ぎ型・2 守り重視型）。書き換える時の出発点にできます。そのまま `detail.tactics` に使える JSON を [soccer-default-tactics.json](soccer-default-tactics.json) に置いています（下と同じ中身。`tools/data/sbo-data.mjs import` や `sbo_add` の `records` に貼れる形）。
 
+**既定の動きは Lua の頭脳スクリプトで動いています**（[soccer-brain.md](soccer-brain.md) の段階 3）。既定の 2 種は、下のルール表と **同じ判断** を Lua で書いた [soccer-brain-base1.lua](soccer-brain-base1.lua)（押し継ぎ型）・[soccer-brain-base2.lua](soccer-brain-base2.lua)（守り重視型）を `brainScript` に持ちます（`SoccerTacticDefaults`。Lua は `SboSvrSoccerBrainDefaults.inl` として埋め込み。`python3 tools/soccer/make-brain-defaults.py` で docs の .lua から作り直す）。
+下のルール表（と [soccer-default-tactics.json](soccer-default-tactics.json) の `rules`）は、**Lua が失敗した判断の退避**・整列の持ち場・ルール表エディタ（`/soccer-sheet`）に基本作戦を読み込んだ時の中身として残しています（そのため JSON には `brainScript` を書いていません）。Lua とルール表は同じ動きなので、同じ seed の試合は一手ずつ同じ記録になります（回帰テストで確かめています）。
+**ルール表エディタに基本作戦を読み込むと、Lua ではなく表（退避版）が入ります**。プレイヤーの指示書には Lua は使えません。
+
+**既定を直しても、保存済みの作戦には効きません**：サッカーの設定（サブゲーム情報 `byType` 9）の `detail.tactics` に作戦が **保存されている間は、保存された表（と Lua）が正** で、コードの既定は使われません（`tactics` が無い・`[]` の時だけ既定を使います）。管理者が `/soccer-brain` で Lua を直して「保存して反映」すると、その時の作戦の表が **全部** 設定に保存されます（既定の Lua もその時の版で保存される）。以後、docs の `.lua` や `SoccerTacticDefaults` を直してデプロイしても、保存済みの作戦は変わりません。既定の Lua を直した時に本番へ反映する手順は [soccer-brain.md](soccer-brain.md) の「既定の Lua の更新を本番へ反映する」。
+
 3 人とも動くように、追い手のほかの 2 人は `hold`（その場で待つ）ではなく **`follow`**（ボールの後ろ・脇へ付いていく）を使います。以前の既定では実際に動くのが 1 人ほどで、残りは持ち場で立っているだけでした。今の既定は、追い手（ボールを押す）・受け手または中盤（ボールの斜め後ろ）・守り（ボールの後ろ 3〜4 マスで、自陣側の上限 `Max` まで）が別々のマスへ付いていき、ボールが動くと追従します。`Slack` は小さなボールの動きで往復しないための余裕です。保存済みの設定に古い `tactics`（や `judgeMs` 500・`lineupSec` 10 の明記）があると、省いた時の既定は効かないので、書き換えるか省いてください。
 
 **隣押しと膠着の解消**：どちらの既定も、ボールが自分の隣に来た選手は **動かずにその場で押します**（`ballNear`・`myPushFailed`・`approachPush`）。追い手は自分の押しが押し返されたら、ボールの外側（中央の行と反対側）の隣へ寄り直して、中央の行の方へ押します。膠着では、押し手を引く側の追い手が **待つ（`wait`）のでなく、実際にボールの 3 マス後ろへ下がります**（`follow` の持ち場 `retreat`。ボールの前に立ったままだと相手が押せず、向かい合いで固まっていました）。守り重視型は、逃がす側の時に守り・中央の人が追い手の通り道（ボールの脇のマス）をあけて自陣の脇・奥（`side`・`far`）へ寄ります。入れ替わりの間隔は膠着が続くほど長くなります（`yieldBeats` の表）。
@@ -250,7 +256,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 [
   {
     "id": 1, "name": "押し継ぎ型",
-    "desc": "ボールが隣なら動かず押し、取り返されたら別の側から押し直す。受け手は先回りで押し継ぎ、守りは自陣でボールの3マス後ろに付く",
+    "desc": "【Lua】ボールが隣なら動かず押し、取られたら別の側から押し直す。受け手は先回りで押し継ぎ、守りは自陣でボールの3マス後ろに付く",
     "roles": ["chaser", "relay", "keeper"],
     "params": {"chaserX": 4, "chaserY": 65, "relayX": 6, "relayY": 64, "backX": 3, "backY": 66, "keeperX": 1, "keeperY": 65, "keeperAhead": -3, "keeperOff": 0, "keeperMax": 5, "keeperSlack": 1, "retreatAhead": -3, "retreatOff": 0, "retreatSlack": 1, "toCenterDir": 5, "toCenterOrder": 1},
     "rules": [
@@ -268,7 +274,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
   },
   {
     "id": 2, "name": "守り重視型",
-    "desc": "ボールが隣なら動かず押し、取り返されたら別の側から押し直す。守りは自陣でボールの4マス後ろ・1行上、中央の人は2マス後ろ・1行下に付く",
+    "desc": "【Lua】ボールが隣なら動かず押し、取られたら別の側から押し直す。守りは自陣でボールの4マス後ろ・1行上、中央の人は2マス後ろ・1行下に付く",
     "roles": ["chaser", "keeper", "mid"],
     "params": {"chaserX": 4, "chaserY": 65, "keeperX": 1, "keeperY": 64, "midX": 4, "midY": 66, "waitX": 5, "waitY": 65, "keeperAhead": -4, "keeperOff": -1, "keeperMax": 4, "keeperSlack": 1, "midAhead": -2, "midOff": 1, "midSlack": 1, "farX": 5, "farY": 66, "retreatAhead": -3, "retreatOff": 0, "retreatSlack": 1, "sideX": 3, "sideY": 64, "toCenterDir": 5, "toCenterOrder": 1},
     "rules": [
@@ -314,7 +320,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 
 - 守備に切り替える条件の置き方：`pushFailed` のルールを `stalemate` の次あたりに置くと、押しても動かない時に守りへ移れます（動き出せば条件が外れて、次のルールに戻る）。
 - `ballAt`・`enemyAt`・`mateAt` は、ルールの `when` に並べれば AND で効きます。`not: true` で「いない時」も書けます。
-- **隣押し（動かずに隣のボールを押し、取れなければ別の隣へ寄る）**：`ballNear` のルールで `approachPush`（`Dir` 省略＝その場で押す）、`myPushFailed` のルールで `approachPush` の `<param>Dir`（0＝上へ押す＝ボールの下へ寄る・1＝下へ押す）を使います。`myPushFailed` のルールを `ballNear` より上に置くと、押し返された選手が先に別の側へ寄ります。どちらも選手ごとの条件なので、ボールの隣にいる選手だけが押し、ほかの選手は下のルール（追い手の `pushAround`・`follow` など）の動きをします。書いた例は [soccer-script.md](soccer-script.md) の「例 5：動画のような隣押し型」「例 6：見張り型」（既定の作戦 id1・id2 は変えていません）。
+- **隣押し（動かずに隣のボールを押し、取れなければ別の隣へ寄る）**：`ballNear` のルールで `approachPush`（`Dir` 省略＝その場で押す）、`myPushFailed` のルールで `approachPush` の `<param>Dir`（0＝上へ押す＝ボールの下へ寄る・1＝下へ押す）を使います。`myPushFailed` のルールを `ballNear` より上に置くと、押し返された選手が先に別の側へ寄ります。どちらも選手ごとの条件なので、ボールの隣にいる選手だけが押し、ほかの選手は下のルール（追い手の `pushAround`・`follow` など）の動きをします。書いた例は [soccer-script.md](soccer-script.md) の「例 5：動画のような隣押し型」「例 6：見張り型」。
 
 ```json
 "rules": [
@@ -682,7 +688,7 @@ NPC の選手 3 対 3 の自動の試合です。ボールを押してゴール�
 - 練習試合（段階3-c）：`SboSvrSoccer.cpp` の `MatchStart`（`SoccerMatchStart` が practice なし・`SoccerMatchStartPractice` が受付用）・左右の人数 `CountHumanSides`・途中退場の見張り `WatchPracticeHumans`。目印・説明などの文と `helperMode`・`helperLeaveSec` は `SboSvrSoccerConfig.cpp`（`helperMode` は 0 が有効な値なので、保存は 1 を足した値で持つ。保存が 0＝未設定は既定の 1）。テスト：`TestSoccerPractice`（`practice` の行。人間 1/2/3 人・両側・中央の列・4 人・0 人・`helperMode` 0/1・目印・途中退場と戻り・最後までの進行・受付の返事と作戦の切り替え）。
 - テスト：`tests/server/test_main.cpp` の `TestSoccerConfig`（`soccercfg` の行。不正な部品名・33 ルールの拒否・次の試合から新しい設定・設定を消すと既定に戻る・保存と読み直し）。
 - 指示書の登録ページ（段階3-d の 2 段目）：ページは `web/account/soccer-sheet.{html,js}`（`/soccer-sheet`。`sbosvr_net.js` が `/soccer-sheet.html` へ回す。`tools/web/build.sh` が配信フォルダへ写す）。ゲーム内のポップアップは `web/shell/sbocli.html` の `#sbo-sheet-pop`・`sboOpenSoccerSheet`。通知は `WEBACC_OPENSHEET`（`common/TypedefCommon.h`）・サーバー側 `SendCmdWEBACCOUNT`（`SboSvrSendCmd.cpp`）・`SoccerReceptionHear` の `SOCCERCMD_REGISTER`・クライアント側 `WebAccOpenSheet`。
-- チームの頭脳スクリプト（Lua。試作）：`SboSvrSoccerBrain.{h,cpp}`（Lua は `third_party/lua/`）。`JudgeTeam` が作戦の `brainScript` があれば `BrainJudge` でルール表の代わりに呼ぶ（本番の稼働状況は `SoccerBrainStatusJson`）。管理者の編集・試験・更新の画面は `web/account/soccer-brain.{html,js}`（`/soccer-brain`）と `server/node/sbosvr_soccer_sheet.js` の `/api/admin/soccer-brain/*`（段階 2）。詳細は [soccer-brain.md](soccer-brain.md)。
+- チームの頭脳スクリプト（Lua。試作）：`SboSvrSoccerBrain.{h,cpp}`（Lua は `third_party/lua/`）。既定の作戦 id1・id2 は Lua で動く（`docs/soccer-brain-base1.lua`・`base2.lua` → `SboSvrSoccerBrainDefaults.inl`）。`JudgeTeam` が作戦の `brainScript` があれば `BrainJudge` でルール表の代わりに呼ぶ（本番の稼働状況は `SoccerBrainStatusJson`）。管理者の編集・試験・更新の画面は `web/account/soccer-brain.{html,js}`（`/soccer-brain`）と `server/node/sbosvr_soccer_sheet.js` の `/api/admin/soccer-brain/*`（段階 2）。詳細は [soccer-brain.md](soccer-brain.md)。
 - 指示書のスクリプト（段階3-d の 3 段目）：汎用層は `SboSvrScript.{h,cpp}`、語彙表と変換・書き出しは `SboSvrSoccerScript.{h,cpp}`、検証つきの入口は `SboSvrSoccerConfig.cpp` の `SoccerScriptCompile`・`SoccerScriptToTacticJson`・`SoccerScriptFromTacticJson`（Node への入口は `web_data_svr.cpp` の `SboWebSoccerScriptCompile`・`SboWebSoccerScriptExport`）。詳細は上の「指示書のスクリプト」と [soccer-script.md](soccer-script.md)。
 - プレイヤーの指示書（段階3-d）：保存と API は `server/node/sbosvr_soccer_sheet.js`（`/api/soccer/sheets/*`）。検証・登録の写し・探し方は `SboSvrSoccerConfig.cpp` の `SoccerSheetCheck`・`SoccerSheetLoad`・`SoccerSheetFindMine`・`SoccerSheetFindPublic`・`SoccerSheetIsOthersPrivate`（`web_data_svr.cpp` の `SboWebSoccerSheetCheck`・`SboWebSoccerSheetsLoad` が Node から呼ばれる入口）。試合側は `SboSvrSoccer.cpp` の `Match::abSheet`・`aSheet`（作戦表の写し）・`TeamTactic`（チームの今の作戦表）・`SoccerReceptionHear` の `SOCCERCMD_SHEET`。テスト：`tests/server/test_main.cpp` の `TestSoccerSheet`（`sheet` の行。検証・登録の読み込み・解析・権限・再読み込み・同じ指示書同士の対戦）と、API の `node tests/server/test_soccer_sheet.js`。
 - 作戦の試し場（`/soccer-lab`）：`web/account/soccer-sim.{html,js}` の試し場のモード（上の「作戦の試し場」）。`sbosvr_net.js` が `/soccer-lab` を `/soccer-sim.html` へ回す。`tools/web/build.sh` が `soccer-sim-court.png`・`soccer-sim-chars.png` も配信フォルダへ写す。

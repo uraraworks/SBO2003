@@ -41,7 +41,8 @@ for group, tactics in (('基本', load('soccer-default-tactics.json')), ('サン
         body = {k: t[k] for k in ('roles', 'params', 'rules')}
         if t['name'] not in scripts:
             raise SystemExit('docs/soccer-default-scripts.md に「作戦 %s」のスクリプトがありません' % t['name'])
-        out.append({'group': group, 'name': t['name'], 'desc': t.get('desc', ''), 'tactic': body, 'script': for_sheet(scripts[t['name']])})
+        # 基本の作戦（既定）は本番では Lua の頭脳で動く。ここに入れるのは同じ動きのルール表（退避版）なので、desc の先頭の「【Lua】」は外し、lua: true の印を付ける（登録ページが説明を出す）
+        out.append({'group': group, 'name': t['name'], 'desc': re.sub(r'^【Lua】', '', t.get('desc', '')), 'lua': group == '基本', 'tactic': body, 'script': for_sheet(scripts[t['name']])})
 
 js = ('/* 指示書の登録ページ（soccer-sheet.js）の「基本の作戦」（作戦表 tactic とコメントつきスクリプト script）。tools/soccer/make-sheet-bases.py が docs の JSON と md から作る（手で直さない） */\n'
       'window.SBO_SHEET_BASES = ' + json.dumps(out, ensure_ascii=False, indent=1) + ';\n')

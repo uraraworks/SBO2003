@@ -1951,7 +1951,7 @@ BRAINGLOBAL s_BrainGlobal;
 /* チームの頭脳スクリプト（作戦の brainScript）に、3 人分の命令を決めさせる。TRUE=命令が決まった（aMove に入っている）。
    FALSE=頭脳が使えない（スクリプトの読み込み失敗・エラー・上限超え。呼び側がルール表へ退避する）。
    スクリプトが前回と違えば（データ API で作戦が更新された）、この判断から新しいスクリプトで動く（Lua の状態は作り直す） */
-static BOOL BrainJudge(int nTeam, const SOCCERTACTIC &T, const SOCCERBRAINOBS &Obs, SOCCERMOVE *aMove)
+static BOOL BrainJudge(int nTeam, const SOCCERTACTIC &T, const SOCCERBRAINOBS &Obs, SOCCERMOVE *aMove, int &nRule)
 {
 	std::shared_ptr<SoccerBrain> &pBrain = g_Match.apBrain[nTeam];
 	std::string strErr;
@@ -1967,6 +1967,7 @@ static BOOL BrainJudge(int nTeam, const SOCCERTACTIC &T, const SOCCERBRAINOBS &O
 	bWasDisabled = pBrain->Stat ().bDisabled;
 	nBad0 = pBrain->Stat ().nBadCmds;
 	bOk = pBrain->Decide (Obs, aMove, strErr) ? TRUE : FALSE;
+	nRule = bOk ? pBrain->Rule () : -1;							/* スクリプトが示したルールの番号（試せるページの行動ログ用。示していなければ -1） */
 	if (!g_pSim) {
 		BRAINGLOBAL &G = s_BrainGlobal;
 
@@ -2118,15 +2119,15 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 			}
 			Obs.anFoeDir[nEnemy] = (int)pEnemy->byDirection;
 		}
-		bBrain = BrainJudge (nTeam, *pT, Obs, aMove);
+		bBrain = BrainJudge (nTeam, *pT, Obs, aMove, nRule);
 	}
 	if (!bBrain) {
 		nRule = SoccerTacticDecide (*pT, Ctx, aMove);
 	}
 
 	/* 試せるページの行動ログ：採用したルールと各選手の行動が変わった時だけ記録する（kind=rule / act。team・idx つき） */
-	if (g_pSim && !bBrain && (nTeam >= 0) && (nTeam < 2) && (g_pSim->nActNote < SOCCERSIM_ACTNOTE_MAX)) {
-		if (nRule != g_pSim->anLastRule[nTeam]) {
+	if (g_pSim && (nTeam >= 0) && (nTeam < 2) && (g_pSim->nActNote < SOCCERSIM_ACTNOTE_MAX)) {
+		if ((!bBrain || (nRule >= 0)) && (nRule != g_pSim->anLastRule[nTeam])) {		/* 頭脳がルールの番号を示さなければ（-1）記録しない */
 			g_pSim->anLastRule[nTeam] = nRule;
 			SimNote ("rule", nTeam, -1, ((nRule >= 0) && (nRule < (int)pT->aRule.size ())) ? pT->aRule[nRule].strName.c_str () : "");
 			g_pSim->nActNote ++;

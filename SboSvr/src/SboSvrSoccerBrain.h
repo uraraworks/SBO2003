@@ -85,6 +85,9 @@ public:
 
 	const SOCCERBRAINSTAT &Stat(void) const { return m_Stat; }
 
+	/* 直前の Decide で、スクリプトが返した表の rule（採用したルールの番号。0 から。無い・不正なら -1）。試せるページの行動ログ用 */
+	int Rule(void) const { return m_nRule; }
+
 	/* 内部（Lua から呼ばれる関数が使う） */
 	const SOCCERBRAINOBS	*m_pObs;
 	unsigned long			m_dwRand;
@@ -106,6 +109,7 @@ private:
 	lua_State			*m_pL;
 	std::string			m_strScript;
 	unsigned long		m_dwSeed;
+	int					m_nRule;									/* 直前の判断でスクリプトが示したルールの番号（0 から。-1＝示していない） */
 	int					m_nFailRun;									/* 続けて失敗した回数 */
 	int					m_nLogged;									/* ログに出したエラーの数（出しすぎない） */
 	std::string			m_strLabel;									/* ログに付ける作戦の名前 */
