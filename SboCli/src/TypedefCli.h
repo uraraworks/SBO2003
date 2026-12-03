@@ -333,7 +333,7 @@ typedef struct _WNDINFO {
 	int				nMsgScrollMax;								/* メッセージ：最後に描いた時にずれていた行数（読み返せる上限） */
 	BOOL			bDungeonReception;							/* 姿の一覧と一緒に表示する受付の説明 */
 	WORD			wMsgQuestIntro;								/* メッセージ：依頼の導入のお話の窓（依頼番号。0=違う）。キャンセルで何もせず閉じ、最後まで読んだら「受けますか？」を出す */
-	BOOL			bMsgSkip;									/* メッセージ：キャンセルで残りを飛ばして閉じてよい（アイテムを使った時の読み物だけ） */
+	BOOL			bMsgSkip;									/* メッセージ：キャンセルで残りを早送りしてよい（アイテムの読み物・NPC の会話・サーバーからのお話） */
 } WNDINFO, *PWNDINFO;
 
 /* システムメッセージ情報 */
