@@ -10802,8 +10802,10 @@ static void TestStoryGoal(const std::vector<int> &aLogin)
 		Npc.dwTblID = 1;
 		int nState0 = MockCmdCount(1000, CMD_QUESTSTATE);
 		TalkNpcTalk(pPC, &Npc);
+		TalkViewFlush(pPC);		/* 台詞の窓を閉じた知らせ（CMD_TALKCLOSE）の代わり。目的の送り直しは窓を閉じてから */
 		int nState1 = MockCmdCount(1000, CMD_QUESTSTATE);
 		TalkNpcTalk(pPC, &Npc);
+		TalkViewFlush(pPC);
 		int nState2 = MockCmdCount(1000, CMD_QUESTSTATE);
 		printf("storygoal resend talk=%d again=%d flag231=%d %s\n", nState1 - nState0, nState2 - nState1, FlagBitGet(pPC->abyFlag, 231) ? 1 : 0, StoryGoalSent(pPC).c_str());
 		g_aTalkInfo.RemoveAt(g_aTalkInfo.GetSize() - 1);
@@ -11012,11 +11014,13 @@ static void TestScene(const std::vector<int> &aLogin)
 		ZeroMemory(pPC->waItem, sizeof(pPC->waItem));
 		int nS0 = MockCmdCount(1000, CMD_SCENE), nO0 = MockCmdCount(1001, CMD_SCENE), nT0 = MockCmdCount(1000, CMD_TALKMSG), nLen0 = MockCmdLen(1000);
 		TalkNpcTalk(pPC, &Npc);
+		TalkViewFlush(pPC);		/* 台詞の窓を閉じた知らせの代わり（寸劇は窓を閉じてから届く） */
 		printf("scene talk noitem scene=%d talkmsg=%d", MockCmdCount(1000, CMD_SCENE) - nS0, MockCmdCount(1000, CMD_TALKMSG) - nT0);
 		/* 持っている：成功。本人にだけ 1 回、セリフの窓の後 */
 		pPC->waItem[0] = wItemS;
 		nS0 = MockCmdCount(1000, CMD_SCENE); nO0 = MockCmdCount(1001, CMD_SCENE); nT0 = MockCmdCount(1000, CMD_TALKMSG); nLen0 = MockCmdLen(1000);
 		TalkNpcTalk(pPC, &Npc);
+		TalkViewFlush(pPC);
 		printf(" ok scene=%d other=%d talkmsg=%d order_window_first=%d", MockCmdCount(1000, CMD_SCENE) - nS0, MockCmdCount(1001, CMD_SCENE) - nO0,
 			MockCmdCount(1000, CMD_TALKMSG) - nT0, MockCmdBefore(1000, nLen0, CMD_TALKMSG, CMD_SCENE));
 		/* 寸劇が無効（状態 0）・存在しない番号・番号 0 は送らない */
@@ -11024,17 +11028,20 @@ static void TestScene(const std::vector<int> &aLogin)
 		pPC->waItem[0] = wItemS;
 		nS0 = MockCmdCount(1000, CMD_SCENE);
 		TalkNpcTalk(pPC, &Npc);
+		TalkViewFlush(pPC);
 		printf(" off=%d", MockCmdCount(1000, CMD_SCENE) - nS0);
 		g_aSceneInfo[0]->byState = SCENESTATE_ON;
 		pTalk->aLine[0].wScene = 8;
 		pPC->waItem[0] = wItemS;
 		nS0 = MockCmdCount(1000, CMD_SCENE);
 		TalkNpcTalk(pPC, &Npc);
+		TalkViewFlush(pPC);
 		printf(" unknown=%d", MockCmdCount(1000, CMD_SCENE) - nS0);
 		pTalk->aLine[0].wScene = 0;
 		pPC->waItem[0] = wItemS;
 		nS0 = MockCmdCount(1000, CMD_SCENE);
 		TalkNpcTalk(pPC, &Npc);
+		TalkViewFlush(pPC);
 		printf(" none=%d\n", MockCmdCount(1000, CMD_SCENE) - nS0);
 		(void)pOther;
 
@@ -12347,10 +12354,20 @@ static void TestQuest(const std::vector<int> &aLogin)
 		nPz = QuestCountItem(pP4, wItemQ);
 		TestRecv(pP4, &Ans, sizeof(Ans));
 		printf(" | yes flag=%d num=%d item%+d pend=%d", FlagBitGet(pP4->abyFlag, 504) ? 1 : 0, FlagNumGet(pP4->abyFlagNum, 9), QuestCountItem(pP4, wItemQ) - nPz, TalkPendGet(pP4->dwTblID) ? 1 : 0);
+		/* 「はい」で印・数値が動いた時の見え直し・寸劇も、台詞の窓を閉じた知らせまで保留する。知らせを受けたら送って、保留は消える */
+		int nView1 = TalkViewPending(pP4->dwTblID) ? 1 : 0, nView2 = 0;
+		{
+			CMDPARA_DATA1 Close;
+			ZeroMemory(&Close, sizeof(Close));
+			Close.byCmd = CMD_TALKCLOSE; Close.dwTblID = pP4->dwTblID;
+			TestRecv(pP4, &Close, sizeof(Close));
+			nView2 = TalkViewPending(pP4->dwTblID) ? 1 : 0;
+		}
 		/* 保留が無い時の答えは無視（二重に送っても 1 回しか動かない） */
 		nPz = QuestCountItem(pP4, wItemQ);
 		TestRecv(pP4, &Ans, sizeof(Ans));
 		printf(" again flag=%d num=%d item%+d\n", FlagBitGet(pP4->abyFlag, 504) ? 1 : 0, FlagNumGet(pP4->abyFlagNum, 9), QuestCountItem(pP4, wItemQ) - nPz);
+		printf("talk ask yes view hold=%d after_close=%d\n", nView1, nView2);
 
 		/* いいえ：何も動かず、返事（szNoMsg）が届く。保留は消える */
 		FlagBitSet(pP4->abyFlag, 504, FALSE);
@@ -18232,6 +18249,7 @@ static void TestViewFlagTalk(const std::vector<int> &aLogin)
 		int ai = SpCnt(pA, CMD_CHARINFO), ap = SpCnt(pA, CMD_CHARPOS), at = SpCnt(pA, CMD_TALKMSG);
 		int bi = SpCnt(pB, CMD_CHARINFO), bp = SpCnt(pB, CMD_CHARPOS), ci = SpCnt(pC, CMD_CHARINFO), cp = SpCnt(pC, CMD_CHARPOS);
 		QuestSendTalk(pA, pHelper->dwTblID);
+		TalkViewFlush(pA);		/* 台詞の窓を閉じた知らせの代わり（人の出入りは窓を閉じてから届く） */
 		printf("viewflag talk first flag=%d talkmsg=%d a_charinfo=%d a_hide=%d b_charinfo=%d b_hide=%d admin_charinfo=%d admin_hide=%d",
 			(int)FlagBitGet(pA->abyFlag, 5), SpCnt(pA, CMD_TALKMSG) - at, SpCnt(pA, CMD_CHARINFO) - ai, SpCnt(pA, CMD_CHARPOS) - ap,
 			SpCnt(pB, CMD_CHARINFO) - bi, SpCnt(pB, CMD_CHARPOS) - bp, SpCnt(pC, CMD_CHARINFO) - ci, SpCnt(pC, CMD_CHARPOS) - cp);
@@ -20494,9 +20512,106 @@ static void TestMapLayer(const std::vector<int> &aLogin)
 			int nNum0 = pA->abyFlagNum[5];
 			a0 = SpCnt(pA, CMD_MAPLAYER); as0 = SpCnt(pA, CMD_MAPSWAP);
 			TalkNpcTalk(pA, &Npc);
+			TalkViewFlush(pA);		/* 台詞の窓を閉じた知らせの代わり（レイヤー・差し替えは窓を閉じてから届く） */
 			printf("maplayer send talk num+=%d layer=%d swap=%d\n", (int)pA->abyFlagNum[5] - nNum0, SpCnt(pA, CMD_MAPLAYER) - a0, SpCnt(pA, CMD_MAPSWAP) - as0);
 			g_aTalkInfo.RemoveAt(g_aTalkInfo.GetSize() - 1);
 			delete pTalk;
+		}
+		/* 会話で数値が動いた時の見え直し（レイヤー・差し替え）・目的・寸劇は、話した直後には送らず、
+		   台詞の窓を閉じた知らせ（CMD_TALKCLOSE）・歩いた・時間切れ・切断で扱う。数値そのものはすぐ動く */
+		{
+			PTALKINFO pTalk = new TALKINFO;
+			PSCENEINFO pScene = new SCENEINFO;
+			CHARINFO Npc;
+			char szSpeech[8];
+			CMDPARA_DATA1 Close;
+			ZeroMemory(pTalk, sizeof(*pTalk));
+			pTalk->wID = 906; pTalk->byState = TALKSTATE_ON; pTalk->byLineCount = 1;
+			TalkTestLineInit(&pTalk->aLine[0], 1);
+			pTalk->aLine[0].byQuestStepMax = QUESTNPC_NOSTEP;
+			pTalk->aLine[0].abyActNo[0] = 5;
+			pTalk->aLine[0].abyActOp[0] = TALKNUMOP_ADD;
+			pTalk->aLine[0].abyActVal[0] = 1;
+			pTalk->aLine[0].wScene = 906;
+			strcpy(pTalk->aLine[0].szSpeech, "数値を動かして寸劇");
+			g_aTalkInfo.Add(pTalk);
+			ZeroMemory(pScene, sizeof(*pScene));
+			pScene->wID = 906; pScene->byState = SCENESTATE_ON; pScene->byStepCount = 1;
+			pScene->aStep[0].byOp = SCENEOP_WAIT; pScene->aStep[0].wWait = 100;
+			g_aSceneInfo.Add(pScene);
+			ZeroMemory((PBYTE)&Npc, sizeof(CHARINFO));
+			strcpy(szSpeech, "@t906");
+			Npc.pszNpcSpeech = szSpeech;
+			Npc.dwTblID = 1;
+			ZeroMemory(&Close, sizeof(Close));
+			Close.byCmd = CMD_TALKCLOSE;
+			Close.dwTblID = pA->dwTblID;
+			TalkViewClear(pA->dwTblID);
+			Clear(pA);
+
+			/* 話した直後：台詞だけ届く。数値は動くが、見え直し・差し替え・目的・寸劇は保留（保留あり） */
+			int nNum0 = pA->abyFlagNum[5];
+			int l0 = SpCnt(pA, CMD_MAPLAYER), s0 = SpCnt(pA, CMD_MAPSWAP), c0 = SpCnt(pA, CMD_SCENE), q0 = SpCnt(pA, CMD_QUESTSTATE), t0 = SpCnt(pA, CMD_TALKMSG);
+			TalkNpcTalk(pA, &Npc);
+			printf("talkclose hold num+=%d talkmsg=%d layer=%d swap=%d scene=%d state=%d pending=%d\n", (int)pA->abyFlagNum[5] - nNum0, SpCnt(pA, CMD_TALKMSG) - t0,
+				SpCnt(pA, CMD_MAPLAYER) - l0, SpCnt(pA, CMD_MAPSWAP) - s0, SpCnt(pA, CMD_SCENE) - c0, SpCnt(pA, CMD_QUESTSTATE) - q0, (int)TalkViewPending(pA->dwTblID));
+			/* 窓を閉じた知らせ（本物のパケット経由。一般のプレイヤーが送れる）：レイヤー → 差し替え → 目的 → 寸劇の順で本人にだけ届く。保留は消える */
+			int nLen0 = MockCmdLen(1000), b0 = SpCnt(pB, CMD_MAPLAYER), bs0 = SpCnt(pB, CMD_SCENE);
+			TestRecv(pA, &Close, sizeof(Close));
+			printf("talkclose close layer=%d swap=%d scene=%d state=%d pending=%d order_layer_swap_scene=%d%d other=%d%d\n", SpCnt(pA, CMD_MAPLAYER) - l0, SpCnt(pA, CMD_MAPSWAP) - s0,
+				SpCnt(pA, CMD_SCENE) - c0, SpCnt(pA, CMD_QUESTSTATE) - q0, (int)TalkViewPending(pA->dwTblID),
+				MockCmdBefore(1000, nLen0, CMD_MAPLAYER, CMD_MAPSWAP), MockCmdBefore(1000, nLen0, CMD_MAPSWAP, CMD_SCENE),
+				SpCnt(pB, CMD_MAPLAYER) - b0, SpCnt(pB, CMD_SCENE) - bs0);
+			/* もう一度知らせても（保留が無いので）何も増えない */
+			l0 = SpCnt(pA, CMD_MAPLAYER); c0 = SpCnt(pA, CMD_SCENE);
+			TestRecv(pA, &Close, sizeof(Close));
+			printf("talkclose again layer=%d scene=%d", SpCnt(pA, CMD_MAPLAYER) - l0, SpCnt(pA, CMD_SCENE) - c0);
+			/* 古いクライアント（知らせを送らない）：歩くまで・時間が経つまでは保留のまま、歩いたら届く */
+			TalkNpcTalk(pA, &Npc);
+			l0 = SpCnt(pA, CMD_MAPLAYER); c0 = SpCnt(pA, CMD_SCENE);
+			TalkViewProc(pA);
+			printf(" | walk still=%d", (int)TalkViewPending(pA->dwTblID));
+			{
+				DWORD dwXBack = pA->dwX;
+				pA->dwX ++;
+				TalkViewProc(pA);
+				pA->dwX = dwXBack;
+			}
+			printf(" layer=%d scene=%d pending=%d", SpCnt(pA, CMD_MAPLAYER) - l0, SpCnt(pA, CMD_SCENE) - c0, (int)TalkViewPending(pA->dwTblID));
+			/* 時間切れ（TALK_VIEW_TIMEOUT）：窓が閉じていなくても届く */
+			TalkNpcTalk(pA, &Npc);
+			l0 = SpCnt(pA, CMD_MAPLAYER); c0 = SpCnt(pA, CMD_SCENE);
+			{
+				DWORD dwNowBack = s_dwFakeNow, dwTimeBack = g_dwTime;
+				s_dwFakeNow += TALK_VIEW_TIMEOUT - 1000;
+				TalkViewProc(pA);
+				int nBefore = (int)TalkViewPending(pA->dwTblID);
+				s_dwFakeNow += 2000;
+				TalkViewProc(pA);
+				printf(" | timeout before=%d layer=%d scene=%d pending=%d", nBefore, SpCnt(pA, CMD_MAPLAYER) - l0, SpCnt(pA, CMD_SCENE) - c0, (int)TalkViewPending(pA->dwTblID));
+				s_dwFakeNow = dwNowBack; g_dwTime = dwTimeBack;
+			}
+			/* マップが変わっていたら寸劇は捨てる（見え方はマップに入った時に届く） */
+			TalkNpcTalk(pA, &Npc);
+			l0 = SpCnt(pA, CMD_MAPLAYER); c0 = SpCnt(pA, CMD_SCENE);
+			{
+				DWORD dwMapBack = pA->dwMapID;
+				pA->dwMapID = dwMapBack + 1;
+				TalkViewProc(pA);
+				pA->dwMapID = dwMapBack;
+			}
+			printf(" | othermap scene=%d pending=%d", SpCnt(pA, CMD_SCENE) - c0, (int)TalkViewPending(pA->dwTblID));
+			/* 切断した時は送らない */
+			TalkNpcTalk(pA, &Npc);
+			l0 = SpCnt(pA, CMD_MAPLAYER); c0 = SpCnt(pA, CMD_SCENE);
+			TalkViewClear(pA->dwTblID);
+			TestRecv(pA, &Close, sizeof(Close));
+			printf(" | logout layer=%d scene=%d pending=%d\n", SpCnt(pA, CMD_MAPLAYER) - l0, SpCnt(pA, CMD_SCENE) - c0, (int)TalkViewPending(pA->dwTblID));
+			TalkViewClear(pA->dwTblID);
+			g_aTalkInfo.RemoveAt(g_aTalkInfo.GetSize() - 1);
+			delete pTalk;
+			g_aSceneInfo.RemoveAt(g_aSceneInfo.GetSize() - 1);
+			delete pScene;
 		}
 		Clear(pA);
 		/* マップに入った時（マップ情報）：MAPINFO の中にレイヤーは入らず、本人にだけレイヤー→差し替えが届く */

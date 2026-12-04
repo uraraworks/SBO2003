@@ -360,6 +360,126 @@ void TalkPendClear(DWORD dwTblID)
 }
 
 /* ========================================================================= */
+/* 会話で印・数値が動いた時の「見え直し・寸劇」の保留						 */
+/*   印で見えるNPC・マス・レイヤー（CharViewRefresh）・物語の目的				 */
+/*   （QuestSendStateSelf）・寸劇（SceneSend）は、台詞の窓を読み終えて閉じる	 */
+/*   までは送らない。クライアントが窓を閉じた時に送る CMD_TALKCLOSE を受けたら	 */
+/*   （TalkViewFlush）送る。取りこぼさないよう、次のどれかでも送る			 */
+/*     ・別の NPC に話した（RecvDataProcTALKRAND）・歩いた・マップや空間が変わった */
+/*     ・TALK_VIEW_TIMEOUT 経った（TalkViewProc。CMD_TALKCLOSE を送らない古い	 */
+/*       クライアントもここで必ず反映される）								 */
+/*   切断した時は送らない（TalkViewClear）。キャラごとに 1 つ、メモリだけ	 */
+/*   （保存しない）。印・数値そのものはすぐ動かすので、サーバーの移動判定・	 */
+/*   話しかけた時の判定は新しい印で行う（窓の間は歩けない）				 */
+/* ========================================================================= */
+typedef struct _TALKVIEW {
+	BOOL		bView;												/* 見え直し（CharViewRefresh）が要る */
+	BOOL		bState;												/* 物語の目的（QuestSendStateSelf）が要る */
+	WORD		wScene;												/* 流す寸劇の番号（0=無し） */
+	DWORD		dwTime;												/* 保留した時刻（timeGetTime） */
+	DWORD		dwMapID;											/* 保留した時にいたマップ */
+	DWORD		dwSpaceID;											/* 保留した時にいた空間 */
+	DWORD		dwX;												/* 保留した時にいたマス */
+	DWORD		dwY;
+} TALKVIEW;
+static std::map<DWORD, TALKVIEW> s_mapTalkView;
+
+/* 見え直し・寸劇を保留する（すでに保留があれば足す。寸劇は新しい方） */
+static void TalkViewHold(PCHARINFO pChar, BOOL bView, BOOL bState, WORD wScene)
+{
+	std::map<DWORD, TALKVIEW>::iterator it = s_mapTalkView.find (pChar->dwTblID);
+	TALKVIEW View;
+
+	if (!bView && !bState && !wScene) {
+		return;
+	}
+	if (it != s_mapTalkView.end ()) {
+		View = it->second;
+		View.bView |= bView;
+		View.bState |= bState;
+		if (wScene) {
+			View.wScene = wScene;
+		}
+	} else {
+		ZeroMemory (&View, sizeof (View));
+		View.bView = bView;
+		View.bState = bState;
+		View.wScene = wScene;
+	}
+	View.dwTime = timeGetTime ();
+	View.dwMapID = pChar->dwMapID;
+	View.dwSpaceID = pChar->dwSpaceID;
+	View.dwX = pChar->dwX;
+	View.dwY = pChar->dwY;
+	s_mapTalkView[pChar->dwTblID] = View;
+}
+
+/* 保留があるか */
+BOOL TalkViewPending(DWORD dwTblID)
+{
+	return (s_mapTalkView.find (dwTblID) != s_mapTalkView.end ()) ? TRUE : FALSE;
+}
+
+/* 保留を捨てる（切断した時。送らない） */
+void TalkViewClear(DWORD dwTblID)
+{
+	s_mapTalkView.erase (dwTblID);
+}
+
+/* 保留していた見え直し・寸劇を、本人に送る（無ければ何もしない）。
+   マップ・空間が変わっていたら、見え方はマップに入った時に届いているので寸劇だけ捨てる */
+void TalkViewFlush(PCHARINFO pChar)
+{
+	std::map<DWORD, TALKVIEW>::iterator it;
+	TALKVIEW View;
+
+	if (pChar == NULL) {
+		return;
+	}
+	it = s_mapTalkView.find (pChar->dwTblID);
+	if (it == s_mapTalkView.end ()) {
+		return;
+	}
+	View = it->second;
+	s_mapTalkView.erase (it);
+	if (pChar->pID == 0) {
+		return;
+	}
+	if ((View.dwMapID != pChar->dwMapID) || (View.dwSpaceID != pChar->dwSpaceID)) {
+		View.wScene = 0;
+	}
+	/* 窓の後ろで見え方を変える順は今まで通り：見え直し → 目的 → 寸劇 */
+	if (View.bView) {
+		CharViewRefresh (pChar);
+	}
+	if (View.bState) {
+		QuestSendStateSelf (pChar);
+	}
+	if (View.wScene) {
+		SceneSend (pChar, View.wScene);
+	}
+}
+
+/* 毎回の処理（キャラごと）から呼ぶ。歩いた・マップや空間が変わった・時間が経った時に、保留を送る */
+void TalkViewProc(PCHARINFO pChar)
+{
+	std::map<DWORD, TALKVIEW>::iterator it;
+
+	if (pChar == NULL) {
+		return;
+	}
+	it = s_mapTalkView.find (pChar->dwTblID);
+	if (it == s_mapTalkView.end ()) {
+		return;
+	}
+	if (((DWORD)(timeGetTime () - it->second.dwTime) > (DWORD)TALK_VIEW_TIMEOUT) ||
+		(it->second.dwMapID != pChar->dwMapID) || (it->second.dwSpaceID != pChar->dwSpaceID) ||
+		(it->second.dwX != pChar->dwX) || (it->second.dwY != pChar->dwY)) {
+		TalkViewFlush (pChar);
+	}
+}
+
+/* ========================================================================= */
 /* 関数名：TalkGiveGoldExp													 */
 /* 内容：行のお金・経験値（dwGiveGold・dwGiveExp）を渡す					 */
 /*       お金は所持金の上限（999999）で止め、「○○ゴールド手に入れました」を	 */
@@ -393,6 +513,7 @@ static void TalkLineApply(PCHARINFO pChar, const TALKLINEINFO *pLine)
 	BYTE abyFlagBak[sizeof (pChar->abyFlag)];
 	BYTE abyNumBak[sizeof (pChar->abyFlagNum)];
 	BOOL bApplied = FALSE;
+	BOOL bMoved;
 
 	CopyMemory (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak));
 	CopyMemory (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak));
@@ -401,18 +522,11 @@ static void TalkLineApply(PCHARINFO pChar, const TALKLINEINFO *pLine)
 		TalkGiveGoldExp (pChar, pLine);
 		bApplied = TRUE;
 	}
-	/* 印・数値が動いたら、印で見える・消えるNPCや、印・数値で変わる範囲（レイヤー）も含めて見え直す */
-	if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) {
-		CharViewRefresh (pChar);
-	}
-	/* 印・数値が動いたら、物語の「いまの目的」も送り直す */
-	if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) {
-		QuestSendStateSelf (pChar);
-	}
-	/* 話し終えた後の寸劇は、見え方の送り直しの後に、本人にだけ送る（印・品の受け渡しが通った時だけ） */
-	if (bApplied && pLine->wScene) {
-		SceneSend (pChar, pLine->wScene);
-	}
+	bMoved = ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) ? TRUE : FALSE;
+	/* 印・数値が動いたら、印で見える・消えるNPCや、印・数値で変わる範囲（レイヤー）も含めた見え直し・物語の「いまの目的」の送り直し・
+	   話し終えた後の寸劇（印・品の受け渡しが通った時だけ）は、台詞の窓を閉じる（CMD_TALKCLOSE）まで保留して、その後に
+	   見え直し → 目的 → 寸劇の順で本人にだけ送る（台詞を読み終える前に人の出入り・マップの見た目・寸劇が始まらないように） */
+	TalkViewHold (pChar, bMoved, bMoved, (bApplied && pLine->wScene) ? pLine->wScene : (WORD)0);
 }
 
 /* ========================================================================= */
@@ -494,18 +608,14 @@ void TalkNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 	if (pGiveLine) {
 		TalkGiveGoldExp (pChar, pGiveLine);
 	}
-	/* 印・数値が動いたら、印で変わるマス・印・数値で変わる範囲（レイヤー）も含めて見え直す（レイヤーの条件には数値がある） */
-	if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) {
-		CharViewRefresh (pChar);
-	}
-	/* 印・数値が動いたら、物語の「いまの目的」も送り直す */
-	if ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) {
-		QuestSendStateSelf (pChar);
-	}
-	/* 話し終えた後の寸劇は、台詞（と見え方の送り直し）の後に、本人にだけ送る。
-	   印・品の受け渡しが通った行（pGiveLine）だけ。聞く行は「はい」の答えが通った時（TalkLineApply）に送る */
-	if (pGiveLine && pGiveLine->wScene) {
-		SceneSend (pChar, pGiveLine->wScene);
+	/* 印・数値が動いたら、印で変わるマス・印・数値で変わる範囲（レイヤー）も含めた見え直し（レイヤーの条件には数値がある）と、
+	   物語の「いまの目的」の送り直しは、台詞の窓を閉じる（CMD_TALKCLOSE）まで保留する。
+	   話し終えた後の寸劇も同じく窓を閉じてから（見え直し → 目的 → 寸劇の順）。印・品の受け渡しが通った行（pGiveLine）だけ。
+	   聞く行は「はい」の答えが通った時（TalkLineApply）に保留する */
+	{
+		BOOL bMoved = ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) ? TRUE : FALSE;
+
+		TalkViewHold (pChar, bMoved, bMoved, (pGiveLine && pGiveLine->wScene) ? pGiveLine->wScene : (WORD)0);
 	}
 }
 

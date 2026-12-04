@@ -277,6 +277,7 @@ void	RecvDataProcRECYCLECLOSE				(PBYTE, DWORD);				/* リサイクルボック�
 void	RecvDataProcADMINCHEST					(PBYTE, DWORD);				/* 管理者ウィンドウのキャラの開けた宝箱の記録 */
 void	RecvDataProcADMINSWAP					(PBYTE, DWORD);				/* 管理者ウィンドウの「印で変わるマス・宝箱」 */
 void	RecvDataProcTALKANSWER					(PBYTE, DWORD);				/* 会話データの「はい・いいえ」の答え */
+void	RecvDataProcTALKCLOSE					(PBYTE, DWORD);				/* 会話データの台詞の窓を閉じた知らせ */
 /* 端末トークン（server/web_account_svr.cpp） */
 BOOL	WebAccTokenToAccount					(LPCSTR, LPSTR, int);		/* 端末トークンからアカウント名を引く */
 static void	SendWebOptBgm					(PCHARINFO);				/* 音楽ON/OFFのアカウント設定を送る */
@@ -560,6 +561,7 @@ const RECVDATAPROC RecvDataProcTbl[] = {
 	NULL,								/* CMD_MAPLAYER(サーバー→クライアントのみ) */
 	NULL,								/* CMD_PINBALLSE(サーバー→クライアントのみ) */
 	NULL,								/* CMD_SCENE(サーバー→クライアントのみ) */
+	RecvDataProcTALKCLOSE,				/* CMD_TALKCLOSE */
 
 	NULL
 };
@@ -1202,6 +1204,7 @@ void RecvCmdOnDecPlayer(int nNo)
 	s_mapMsgCode.erase ((DWORD)nNo);
 	s_mapPartyInvite.erase ((DWORD)nNo);
 	TalkPendClear ((DWORD)nNo);		/* 「はい・いいえ」の保留中の問い */
+	TalkViewClear ((DWORD)nNo);		/* 台詞の窓が閉じるまで保留していた見え直し・寸劇（切断したので送らない） */
 	/* 戦闘で列を離れた時の戻り先と、戦闘モードの覚えを消す。
 	   プレイヤーのキャラは切断しても消えない(DeleteChar を通らない)うえ、接続番号(pID)は
 	   空いた枠から使い回すので、残っていると入り直した時に「戦闘モード中」と見なされ、
@@ -3949,7 +3952,7 @@ void RecvDataProc(PBYTE pData, DWORD dwDataSize)
 		return;
 	}
 	/* 管理者用のコマンド（管理者ウィンドウからしか送らないもの）は管理者だけ */
-	if (((byCmd >= CMD_MAPPARTSADD) && (byCmd != CMD_WEBACCOUNT) && (byCmd != CMD_REQ_GUARD) && (byCmd != CMD_RECIPEMAKE) && (byCmd != CMD_APPRAISE) && (byCmd != CMD_BATTLEMODE) && (byCmd != CMD_QUEST) && (byCmd != CMD_DUNGEONSEL) && (byCmd != CMD_DUNGEONMAP) && (byCmd != CMD_SORTITEM) && (byCmd != CMD_LEAVEITEMDISPOSE) && (byCmd != CMD_MAGICKEY) && (byCmd != CMD_TALKANSWER) && (byCmd != CMD_PUZZLEKEY) && (byCmd != CMD_PINBALLKEY) && (byCmd != CMD_MAZEKEY) && (byCmd != CMD_JANKEY) && (byCmd != CMD_BOTDECLARE) && ((byCmd < CMD_MARKETLIST) || (byCmd > CMD_MARKETGOLDGET)) && ((byCmd < CMD_RECYCLELIST) || (byCmd > CMD_RECYCLECLOSE))) ||
+	if (((byCmd >= CMD_MAPPARTSADD) && (byCmd != CMD_WEBACCOUNT) && (byCmd != CMD_REQ_GUARD) && (byCmd != CMD_RECIPEMAKE) && (byCmd != CMD_APPRAISE) && (byCmd != CMD_BATTLEMODE) && (byCmd != CMD_QUEST) && (byCmd != CMD_DUNGEONSEL) && (byCmd != CMD_DUNGEONMAP) && (byCmd != CMD_SORTITEM) && (byCmd != CMD_LEAVEITEMDISPOSE) && (byCmd != CMD_MAGICKEY) && (byCmd != CMD_TALKANSWER) && (byCmd != CMD_TALKCLOSE) && (byCmd != CMD_PUZZLEKEY) && (byCmd != CMD_PINBALLKEY) && (byCmd != CMD_MAZEKEY) && (byCmd != CMD_JANKEY) && (byCmd != CMD_BOTDECLARE) && ((byCmd < CMD_MARKETLIST) || (byCmd > CMD_MARKETGOLDGET)) && ((byCmd < CMD_RECYCLELIST) || (byCmd > CMD_RECYCLECLOSE))) ||
 			(byCmd == CMD_CHARITEM)) {
 		if (!CheckAdminBan (nNo)) {
 			SAFE_DELETE_ARRAY (pData);
@@ -8514,6 +8517,8 @@ void RecvDataProcTALKRAND(PBYTE pData, DWORD dwDataSize)
 	/* 何かに話しかけたら、会話データの「はい・いいえ」の保留中の問いは消える（別の NPC に話した時） */
 	if (s_nCharNoRecv >= 0) {
 		TalkPendClear ((DWORD)s_nCharNoRecv);
+		/* 前の会話で保留していた見え直し・寸劇があれば、次の話の前に送る（別の NPC に話した時の取りこぼし防止） */
+		TalkViewFlush (g_aCharInfo[s_nCharNoRecv]);
 	}
 	/* 別の空間にいるキャラ・印で見えないNPCとは話せない */
 	if ((s_nCharNoRecv >= 0) && (!IsSameSpace (g_aCharInfo[s_nCharNoRecv], pChar) || !IsCharSeenBy (pChar, g_aCharInfo[s_nCharNoRecv]))) {
@@ -15545,7 +15550,7 @@ BOOL RecvCmdApplyAdminPacket(const BYTE *pData, DWORD dwSize, LPCSTR pszSource, 
 	/* 管理者用のコマンドだけ（ログインや「元に戻す」自体は通さない） */
 	if ((byCmd >= CMD_MAX) || (RecvDataProcTbl[byCmd] == NULL) ||
 			((byCmd < CMD_MAPPARTSADD) && (byCmd != CMD_CHARITEM)) ||
-			(byCmd == CMD_WEBACCOUNT) || (byCmd == CMD_ADMINUNDO) || (byCmd == CMD_ADMINSPACE) || (byCmd == CMD_ADMINVIEWALL) || (byCmd == CMD_REQ_GUARD) || (byCmd == CMD_RECIPEMAKE) || (byCmd == CMD_APPRAISE) || (byCmd == CMD_BATTLEMODE) || (byCmd == CMD_QUEST) || (byCmd == CMD_DUNGEONSEL) || (byCmd == CMD_DUNGEONMAP) || (byCmd == CMD_SORTITEM) || (byCmd == CMD_LEAVEITEMDISPOSE) || (byCmd == CMD_MAGICKEY) || (byCmd == CMD_TALKANSWER) || (byCmd == CMD_PUZZLEKEY) || (byCmd == CMD_PINBALLKEY) || (byCmd == CMD_MAZEKEY) || (byCmd == CMD_JANKEY) || (byCmd == CMD_BOTDECLARE) || ((byCmd >= CMD_MARKETLIST) && (byCmd <= CMD_MARKETGOLDGET)) || ((byCmd >= CMD_RECYCLELIST) && (byCmd <= CMD_RECYCLECLOSE))) {
+			(byCmd == CMD_WEBACCOUNT) || (byCmd == CMD_ADMINUNDO) || (byCmd == CMD_ADMINSPACE) || (byCmd == CMD_ADMINVIEWALL) || (byCmd == CMD_REQ_GUARD) || (byCmd == CMD_RECIPEMAKE) || (byCmd == CMD_APPRAISE) || (byCmd == CMD_BATTLEMODE) || (byCmd == CMD_QUEST) || (byCmd == CMD_DUNGEONSEL) || (byCmd == CMD_DUNGEONMAP) || (byCmd == CMD_SORTITEM) || (byCmd == CMD_LEAVEITEMDISPOSE) || (byCmd == CMD_MAGICKEY) || (byCmd == CMD_TALKANSWER) || (byCmd == CMD_TALKCLOSE) || (byCmd == CMD_PUZZLEKEY) || (byCmd == CMD_PINBALLKEY) || (byCmd == CMD_MAZEKEY) || (byCmd == CMD_JANKEY) || (byCmd == CMD_BOTDECLARE) || ((byCmd >= CMD_MARKETLIST) && (byCmd <= CMD_MARKETGOLDGET)) || ((byCmd >= CMD_RECYCLELIST) && (byCmd <= CMD_RECYCLECLOSE))) {
 		return FALSE;
 	}
 
@@ -16914,4 +16919,18 @@ void RecvDataProcTALKANSWER(PBYTE pData, DWORD dwDataSize)
 		return;
 	}
 	TalkAnswer (g_aCharInfo[s_nCharNoRecv], pPara->dwTblID, pPara->byData ? TRUE : FALSE);
+}
+
+/* ========================================================================= */
+/* 関数名：RecvDataProcTALKCLOSE											 */
+/* 内容：受信データ処理(会話データの台詞の窓を閉じた)						 */
+/*       会話で印・数値が動いた時に保留していた、印で見えるNPC・マス・		 */
+/*       レイヤー・目的の送り直しと寸劇を、本人に送る（保留が無ければ何もしない）*/
+/* ========================================================================= */
+void RecvDataProcTALKCLOSE(PBYTE pData, DWORD dwDataSize)
+{
+	if ((s_nCharNoRecv < 0) || (s_nCharNoRecv >= g_aCharInfo.GetSize ())) {
+		return;
+	}
+	TalkViewFlush (g_aCharInfo[s_nCharNoRecv]);
 }

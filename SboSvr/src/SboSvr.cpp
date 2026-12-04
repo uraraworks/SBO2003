@@ -1268,6 +1268,7 @@ BOOL TimerProcChar(PCHARINFO pChar)
 
 	/* 戦闘から列に戻る途中のプレイヤーを、前の人のところまで歩かせる */
 	if (pChar->byNpcType == NPCTYPE_INIT) {
+		TalkViewProc (pChar);		/* 会話で動いた印の見え直し・寸劇を、窓を閉じた知らせが来ないまま歩いた・時間が経った時に送る */
 		TailChaseProc (pChar);
 	}
 

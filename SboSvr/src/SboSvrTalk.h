@@ -41,6 +41,11 @@ typedef struct _TALKPEND {
 	DWORD		dwMapID;											/* 問いかけた時にいたマップ */
 	DWORD		dwSpaceID;											/* 問いかけた時にいた空間 */
 } TALKPEND;
+/* 会話で印・数値が動いた時の「見え直し・寸劇」の保留（台詞の窓を閉じるまで送らない。キャラごとに 1 つ。保存しない） */
+extern BOOL TalkViewPending(DWORD dwTblID);							/* 保留があるか */
+extern void TalkViewFlush(PCHARINFO pChar);							/* 保留していた見え直し・目的・寸劇を本人に送る（窓を閉じた知らせ CMD_TALKCLOSE・別の NPC に話した時。保留が無ければ何もしない） */
+extern void TalkViewProc(PCHARINFO pChar);							/* 毎回の処理から呼ぶ（歩いた・マップや空間が変わった・TALK_VIEW_TIMEOUT 経った時に送る） */
+extern void TalkViewClear(DWORD dwTblID);							/* 保留を捨てる（切断した時。送らない） */
 extern TALKPEND *TalkPendGet(DWORD dwTblID);							/* 保留中の問い（無ければ NULL） */
 extern void TalkPendClear(DWORD dwTblID);								/* 保留中の問いを消す（ログアウト・別の NPC に話した時） */
 
