@@ -334,6 +334,7 @@ typedef struct _WNDINFO {
 	BOOL			bDungeonReception;							/* 姿の一覧と一緒に表示する受付の説明 */
 	WORD			wMsgQuestIntro;								/* メッセージ：依頼の導入のお話の窓（依頼番号。0=違う）。キャンセルで何もせず閉じ、最後まで読んだら「受けますか？」を出す */
 	BOOL			bMsgSkip;									/* メッセージ：キャンセルで残りを早送りしてよい（アイテムの読み物・NPC の会話・サーバーからのお話） */
+	BOOL			bTalkClose;									/* メッセージ：会話データの台詞の窓（CMD_TALKMSG）。閉じたらサーバーへ CMD_TALKCLOSE を送る（保留していた見え直し・寸劇を送ってもらう） */
 } WNDINFO, *PWNDINFO;
 
 /* システムメッセージ情報 */

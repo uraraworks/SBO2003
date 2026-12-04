@@ -511,6 +511,7 @@ const RECVDATAPROC RecvDataProcTbl[] = {
 	RecvDataProcMAPLAYER,				/* CMD_MAPLAYER */
 	RecvDataProcPINBALLSE,				/* CMD_PINBALLSE */
 	RecvDataProcSCENE,					/* CMD_SCENE */
+	NULL,								/* CMD_TALKCLOSE(クライアント→サーバーのみ) */
 	NULL
 };
 /* 番号とテーブルの並びがずれていないか */
@@ -3621,8 +3622,9 @@ static void	MapPendClear	(void);					/* 溜めたものを捨てる */
 /* ========================================================================= */
 void RecvDataProc(PBYTE pData, DWORD dwDataSize)
 {
-	/* 台詞の窓が開いている間に来た印によるマップの差し替え（レイヤー・マス）と、話し終えた後の寸劇は、溜めて、窓を閉じてから届いた順に反映する
-	   （寸劇は差し替えより後に届くので、差し替えの後に始まる。台詞の最後のページを読む前に役者が動き出さない） */
+	/* 台詞の窓が開いている間に来た印によるマップの差し替え（レイヤー・マス）と寸劇は、溜めて、窓を閉じてから届いた順に反映する。
+	   会話（会話データ）で動いた分は、サーバーが窓を閉じた知らせ（CMD_TALKCLOSE）を受けてから送ってくるので、ここでは溜まらない。
+	   ここで溜めるのは、ほかの経路（依頼・宝箱・管理者ウィンドウなど）の分と、念のための取りこぼし防止 */
 	if (((*pData == CMD_MAPLAYER) || (*pData == CMD_MAPSWAP) || (*pData == CMD_SCENE)) && !s_bRecvHold && MapPendHold ()) {
 		MapPendAdd (pData, dwDataSize);
 		return;
@@ -4727,8 +4729,17 @@ void RecvDataProcTALKMSG(PBYTE pData, DWORD dwDataSize)
 	memcpy (pszTmp, pData + sizeof (CMDPARA_TALKMSG), dwSize);
 
 	BOOL bDungeonReception = DungeonReceptionMessage (pszTmp);
+	/* 開いたままの前の会話の窓は、この窓に置き換わる。前の窓の「閉じた知らせ」は送らない
+	   （サーバーが今の話で保留した見え直し・寸劇を、今の台詞を読み終える前に送らせないため。閉じた知らせはこの窓が閉じる時に送る） */
+	for (int i = 0; i < g_WndInfo.GetSize (); i ++) {
+		if (g_WndInfo[i]->nType == WNDTYPE_MSG) {
+			g_WndInfo[i]->bTalkClose = FALSE;
+		}
+	}
 	pWndTmp = MakeWindowMSG (pszTmp, TRUE);
 	pWndTmp->bDungeonReception = bDungeonReception;
+	/* 窓を閉じたらサーバーへ CMD_TALKCLOSE を送る（会話で印・数値が動いた時、サーバーは人の出入り・マス・レイヤー・目的・寸劇を、窓を閉じてから送ってくる） */
+	pWndTmp->bTalkClose = !bDungeonReception;
 	SAFE_DELETE_ARRAY (pszTmp);
 	/* 台詞の最後に「@y」（はい・いいえで聞く行）があった時、答えを送る相手になる NPC を覚えておく */
 	pWndTmp->dwData = pPara->dwTblID;
@@ -6715,7 +6726,8 @@ static BOOL SysMsgPendNeed(void)
 }
 
 /* メッセージ窓が開いている間に来た CMD_MAPLAYER・CMD_MAPSWAP・CMD_SCENE（寸劇）は、ここへ溜めて、窓を閉じてから届いた順に反映する。
-   （台詞の最後のページを読む前にマップの見た目が変わらないように。窓の間は歩けないので反映が遅れても支障はない） */
+   （台詞の最後のページを読む前にマップの見た目が変わらないように。窓の間は歩けないので反映が遅れても支障はない。
+   会話データで動いた分は、サーバーが窓を閉じた知らせ（CMD_TALKCLOSE）まで送らないので、窓が閉じた後に届いてここでは溜まらない） */
 static std::vector<std::pair<PBYTE, DWORD> > s_vMapPend;
 
 /* 溜める時か（すでに溜めてあれば順番を守るため続けて溜める。ダンジョン受付の常駐の窓は数えない） */

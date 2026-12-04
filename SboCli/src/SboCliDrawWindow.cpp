@@ -9,6 +9,7 @@
 #include "../../Common/Info/InfoJob.h"
 #include "Glbldata.h"
 #include "SboCliRecvCmd.h"
+#include "SboCliSendCmd.h"
 #include "SboCliMakeWindow.h"
 #include "SboCliKeyProc.h"
 #include "SboCliMagicExplain.h"
@@ -5670,6 +5671,11 @@ void EraseWindow(PWNDINFO pWnd)
 	case WNDTYPE_MSG:
 	case WNDTYPE_MSGVIEW:
 	case WNDTYPE_MSG3SEC:
+		/* 会話データの台詞の窓を閉じたら、サーバーへ知らせる（保留していた見え直し・寸劇を送ってもらう） */
+		if ((pWnd->nType == WNDTYPE_MSG) && pWnd->bTalkClose && (g_byGameState >= GAMESTATE_MOVE)) {
+			pWnd->bTalkClose = FALSE;
+			SendCmdTALKCLOSE ();
+		}
 		SAFE_DELETE_ARRAY (pWnd->pszMsg);
 		break;
 
