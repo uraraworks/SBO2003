@@ -1715,6 +1715,7 @@ talk ask reload ask=1 nomsg=また今度ね。 speech=ほしいですか？ | ol
 talk givegold first gold+1000 exp+14 flag=1 names=1 sysmsg+=2 order_window_first=1 cap=999999 notake gold+0 exp+0 flag=0 goldonly gold+500 exp+0 exponly gold+0 exp+9
 talk givegold ask first gold+0 exp+0 yes gold+300 exp+5 no gold+0 exp+0
 talk giveexp levelup lv=2>=2 sysmsg+=1 maxlv exp+0 lv=1
+talk givegold close held talkmsg=1 gold+0 exp+0 sys=0 sys2=0 pending=1 closed gold+500 exp+7 sys=2 sys2=2 order_window_first=1 pending=0 twice gold+1000 exp+14 clear gold+500 exp+7 sys2=0 pending=0
 talk givegold reload gold=123456 exp=4567890 speech=【ティカ】@1一つ目。@0【テスカニア】@1二つ目。@0【キャメル】@1三つ目。@2
 quest info reload count=3 same=1
 quest char save=1 load=1
@@ -2484,7 +2485,7 @@ maplayer send flag layer=1 swap=1 b=0 admin=0 order_layer_first=1
 maplayer send num layer=1 swap=1 b=0 num=7
 maplayer send talk num+=1 layer=1 swap=1
 talkclose hold num+=1 talkmsg=1 layer=0 swap=0 scene=0 state=0 pending=1
-talkclose close layer=1 swap=1 scene=1 state=1 pending=0 order_layer_swap_scene=11 other=00
+talkclose close layer=1 swap=1 scene=1 state=1 pending=0 order_layer_swap_scene=10 other=00
 talkclose again layer=0 scene=0 | walk still=1 layer=1 scene=1 pending=0 | timeout before=1 layer=1 scene=1 pending=0 | othermap scene=0 pending=0 | logout layer=0 scene=0 pending=0
 maplayer send mapinfo layercount_in_info=0 layer=1 swap=1 b=0
 maplayer send api same layer a=0 b=0
