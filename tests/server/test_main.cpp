@@ -11043,6 +11043,23 @@ static void TestScene(const std::vector<int> &aLogin)
 		TalkNpcTalk(pPC, &Npc);
 		TalkViewFlush(pPC);
 		printf(" none=%d\n", MockCmdCount(1000, CMD_SCENE) - nS0);
+
+		/* 台詞の途中の「ここで反映」（制御コード @v。クライアントが CMD_TALKCLOSE の byData=1 で送る＝TalkViewMid）：
+		   保留していた寸劇を途中で送り、そのあとに送り終えた合図（CMD_TALKCLOSE）を返す。窓を閉じた時（TalkViewFlush）には保留が無いので二重に送らない。
+		   保留が無い時に @v が来ても、合図だけ返す（クライアントが止まりっぱなしにならない） */
+		pTalk->aLine[0].wScene = 7;
+		pPC->waItem[0] = wItemS;
+		nS0 = MockCmdCount(1000, CMD_SCENE); nO0 = MockCmdCount(1001, CMD_SCENE); nLen0 = MockCmdLen(1000);
+		int nC0 = MockCmdCount(1000, CMD_TALKCLOSE);
+		TalkNpcTalk(pPC, &Npc);
+		printf("scene talk mid held=%d pending=%d", MockCmdCount(1000, CMD_SCENE) - nS0, TalkViewPending(pPC->dwTblID) ? 1 : 0);
+		TalkViewMid(pPC);
+		printf(" mid scene=%d ack=%d other=%d order_scene_first=%d pending=%d", MockCmdCount(1000, CMD_SCENE) - nS0, MockCmdCount(1000, CMD_TALKCLOSE) - nC0,
+			MockCmdCount(1001, CMD_SCENE) - nO0, MockCmdBefore(1000, nLen0, CMD_SCENE, CMD_TALKCLOSE), TalkViewPending(pPC->dwTblID) ? 1 : 0);
+		TalkViewFlush(pPC);
+		printf(" close scene=%d ack=%d", MockCmdCount(1000, CMD_SCENE) - nS0, MockCmdCount(1000, CMD_TALKCLOSE) - nC0);
+		TalkViewMid(pPC);
+		printf(" nohold scene=%d ack=%d\n", MockCmdCount(1000, CMD_SCENE) - nS0, MockCmdCount(1000, CMD_TALKCLOSE) - nC0);
 		(void)pOther;
 
 		/* 行の wScene の保存・取得・データ API */

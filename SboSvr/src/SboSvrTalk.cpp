@@ -460,6 +460,21 @@ void TalkViewFlush(PCHARINFO pChar)
 	}
 }
 
+/* 台詞の途中の「ここで反映」（制御コード @v。クライアントが CMD_TALKCLOSE の byData=1 で送ってくる）。
+   保留していた見え直し・寸劇を今送り（TalkViewFlush）、送り終えた合図を本人に返す（保留が無くても返す。
+   クライアントはこの合図と寸劇の終わりを待って台詞の続きを流す）。送った後は保留が無いので、
+   窓を閉じた時の CMD_TALKCLOSE（byData=0）では何も送らない */
+void TalkViewMid(PCHARINFO pChar)
+{
+	if (pChar == NULL) {
+		return;
+	}
+	TalkViewFlush (pChar);
+	if (pChar->pID != 0) {
+		SendCmdTALKCLOSE (pChar->pID);
+	}
+}
+
 /* 毎回の処理（キャラごと）から呼ぶ。歩いた・マップや空間が変わった・時間が経った時に、保留を送る */
 void TalkViewProc(PCHARINFO pChar)
 {

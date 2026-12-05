@@ -1752,6 +1752,24 @@ void SendCmdPLAYSOUNDinside(DWORD dwID, BYTE byNo)
 }
 
 /* ========================================================================= */
+/* 関数名：SendCmdTALKCLOSE													 */
+/* 内容：コマンド送信(台詞の途中の「ここで反映」への返事。pIDSend の本人だけに送る)	 */
+/*       保留していた見え直し・寸劇を送り終えた合図（byData=1）。クライアントは	 */
+/*       これと寸劇の終わりを待って、台詞の続きを流す						 */
+/* ========================================================================= */
+void SendCmdTALKCLOSE(DWORD pIDSend)
+{
+	PCMDPARA_DATA1 pSendData;
+
+	pSendData = (PCMDPARA_DATA1)new CMDPARA_DATA1;
+	ZeroMemory (pSendData, sizeof (CMDPARA_DATA1));
+	pSendData->byCmd = CMD_TALKCLOSE;
+	pSendData->byData = 1;
+	svrSock.SendTo (pIDSend, (LPBYTE)pSendData, sizeof (CMDPARA_DATA1), SENDTIMEOUT);
+	delete pSendData;
+}
+
+/* ========================================================================= */
 /* 関数名：SendCmdMAPMSG													 */
 /* 内容：コマンド送信(メッセージ通知)										 */
 /* 日付：2003/07/21															 */

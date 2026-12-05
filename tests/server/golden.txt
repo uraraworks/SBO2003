@@ -2782,6 +2782,7 @@ scene api xover {"ok":false,"error":"steps[0].x は 0〜255 の範囲で指定�
 scene api rename {"ok":true,"id":0,"added":false,...} now=改名 steps=12
 scene save=1 load=1 n=1 id=7 state=1 name=改名 actors=4 steps=12 a0=2,10,A a3=D s4=1,0,48,72 nowait=1 s8actor=255 s9wait=500 s10=3,1000 s11op=5
 scene talk noitem scene=0 talkmsg=1 ok scene=1 other=0 talkmsg=1 order_window_first=1 off=0 unknown=0 none=0
+scene talk mid held=0 pending=1 mid scene=1 ack=1 other=0 order_scene_first=1 pending=0 close scene=1 ack=1 nohold scene=1 ack=2
 scene talk save=1 load=1 wScene=7 get=1 api set {"ok":true,"id":0,"added":false,...} now=9 over {"ok":false,"error":"lines[0].wScene は scene の番号（1〜999。0 はなし）で指定してください"}
 scene body sent=1 cap=1 cmd=1 actors=4 steps=12 scene=7 map=1 size_ok=1 a0=2,10,A,hide=1 a1=11,B step0=0,0,48,77,nw=1 step7=3,1,52,72,nw=0
 scene npc look=1 name=1 hide=1
