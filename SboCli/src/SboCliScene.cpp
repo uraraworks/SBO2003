@@ -473,7 +473,8 @@ void SceneProc(void)
 /* ========================================================================= */
 /* 関数名：SceneKeyProc														 */
 /* 内容：キー入力。再生中は全部ここで受けて、ゲーム本体（歩く・コマンド）へは渡さない	 */
-/*       Esc・決定（X）・Enter で飛ばす（役者は終わりで全部消えるので、飛ばす＝終える）	 */
+/*       Esc（スマホはキャンセル）でだけ飛ばす。決定・Enter では飛ばさない（台詞を	 */
+/*       送るつもりで押して、役者が一気に終わりの場所へ飛んで見えないように）	 */
 /* ========================================================================= */
 BOOL SceneKeyProc(BYTE byEvent, BYTE byCode)
 {
@@ -488,7 +489,7 @@ BOOL SceneKeyProc(BYTE byEvent, BYTE byCode)
 		}
 		return FALSE;
 	}
-	if ((byEvent == KEY_DOWN) && ((byCode == VK_ESCAPE) || (byCode == 'A') || (byCode == VK_RETURN))) {
+	if ((byEvent == KEY_DOWN) && (byCode == VK_ESCAPE)) {
 		if ((DWORD)(timeGetTime () - s_dwStartTime) >= SCENE_SKIP_GUARD) {
 			s_byEatUp = byCode;
 			SceneEnd ();
