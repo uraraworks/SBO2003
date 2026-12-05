@@ -368,6 +368,11 @@ void DrawWindow(CImg32 *pDib, int x, int y)
 		if ((pWnd->nType == WNDTYPE_LOGIN) && g_bLoginHide) {
 			continue;
 		}
+		/* 台詞の途中の「ここで反映」（@v）をページ送りの直後（@n@v）に置いた時は、寸劇の間、空の窓を出さない
+		   （ボタンで窓が消え、寸劇が終わると次のページの窓が出る） */
+		if ((pWnd->nType == WNDTYPE_MSG) && (pWnd->nData2 == MSGSTATE_TALKVIEW) && pWnd->bMsgPageBlank) {
+			continue;
+		}
 		if ((pWnd->nType == WNDTYPE_ITEMINFO) && (pWnd->nType2 == ITEMINFOPOS_LIST) && ((pWnd->nData1 <= 0) || (pWnd->nData1 > 0xFFFF) || !ItemIDValid ((WORD)pWnd->nData1))) {
 			continue;
 		}
@@ -1043,6 +1048,7 @@ void DrawWindowMSG(PWNDINFO pWnd)
 	int nBack = 0;				/* 入力待ちの間に読み返している行数（上へ戻した分だけ下にずらして描く） */
 	int nPageFrom = 0;			/* 最後の「@n」（ページ切り替え）の後ろ（pszMsg のバイト位置）。これより前の文字は消えているので描かない */
 	int nPagePos = 0;
+	int nPageChars = 0;			/* 今のページに出した文字の数（@n で新しいページに進んだら 0 から） */
 	for (nPass = 0; nPass < 2; nPass ++) {
 		BOOL bDraw = (nPass == 1);
 		int nScroll = 0;		/* その文字を描く時点でずれた行数 */
@@ -1050,6 +1056,7 @@ void DrawWindowMSG(PWNDINFO pWnd)
 		y = 16;
 		nCount = 0;
 		nPagePos = 0;
+		nPageChars = 0;
 		for (i = 0; i < pWnd->nData1; i ++) {
 			if (pWnd->pszMsg[i] == '@') {
 				switch (pWnd->pszMsg[i + 1]) {
@@ -1062,6 +1069,7 @@ void DrawWindowMSG(PWNDINFO pWnd)
 						nCount = 0;
 						nScroll = 0;
 						nPagePos = i + 1;
+						nPageChars = 0;
 					} else {
 						/* まだ入力待ちの間は今のページを見せたままにして、入力待ちの印だけ次の行に出す（@0 と同じ） */
 						nCount ++;
@@ -1144,8 +1152,10 @@ void DrawWindowMSG(PWNDINFO pWnd)
 			}
 			/* 半角は 8 ドット、全角は 16 ドット進む */
 			x += 8 * SboTextCharWidth (szTmp);
+			nPageChars ++;
 		}
 		nScrollTotal = nScroll;
+		pWnd->bMsgPageBlank = (nPageChars == 0);
 
 		if (nPass == 0) {
 			nPageFrom = nPagePos;

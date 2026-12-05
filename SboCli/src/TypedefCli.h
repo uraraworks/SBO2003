@@ -339,6 +339,7 @@ typedef struct _WNDINFO {
 	int				nTalkViewWait;								/* メッセージ：台詞の途中の「ここで反映」（@v）で、サーバーの返事をまだ受けていない数（0 より大きい間は、届いたマップの差し替え・寸劇を溜めずにすぐ反映する） */
 	DWORD			dwTalkViewTime;								/* メッセージ：最後に「ここで反映」を送った時刻（TALKVIEW_WAIT_MAX を過ぎたら返事を待たない） */
 	BOOL			bTalkClose;									/* メッセージ：会話データの台詞の窓（CMD_TALKMSG）。閉じたらサーバーへ CMD_TALKCLOSE を送る（保留していた見え直し・寸劇を送ってもらう） */
+	BOOL			bMsgPageBlank;								/* メッセージ：今のページにまだ文字が無い（DrawWindowMSG が数える。@n@v で寸劇を待つ間は窓ごと隠す） */
 } WNDINFO, *PWNDINFO;
 
 /* システムメッセージ情報 */
