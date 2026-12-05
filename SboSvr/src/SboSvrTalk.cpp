@@ -448,15 +448,17 @@ void TalkViewFlush(PCHARINFO pChar)
 	if ((View.dwMapID != pChar->dwMapID) || (View.dwSpaceID != pChar->dwSpaceID)) {
 		View.wScene = 0;
 	}
-	/* 窓の後ろで見え方を変える順は今まで通り：見え直し → 目的 → 寸劇 */
+	/* 寸劇を先に送る：役者が出て本物の NPC を隠し始めてから、印で見える NPC が届くようにする
+	   （見え直しを先に送ると、寸劇が届くまでの一瞬、部屋の中の NPC の名前が壁の上に見えていた）。
+	   その後に 見え直し → 目的 */
+	if (View.wScene) {
+		SceneSend (pChar, View.wScene);
+	}
 	if (View.bView) {
 		CharViewRefresh (pChar);
 	}
 	if (View.bState) {
 		QuestSendStateSelf (pChar);
-	}
-	if (View.wScene) {
-		SceneSend (pChar, View.wScene);
 	}
 }
 
