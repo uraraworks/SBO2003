@@ -3943,7 +3943,10 @@ void KeyProcMSG(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		pWnd->byData1 = 0;		/* 1 文字ごとの音は鳴らさない */
 		pWnd->nData2 = 0;
 		while (pWnd->nData1 < nLen) {
-			pWnd->nData1 += max (SboTextCharLen (&pWnd->pszMsg[pWnd->nData1]), 1);
+			/* 制御コードの直後に続く制御コードを読み飛ばさない（TimerProc と同じ） */
+			if (pWnd->pszMsg[pWnd->nData1] != '@') {
+				pWnd->nData1 += max (SboTextCharLen (&pWnd->pszMsg[pWnd->nData1]), 1);
+			}
 			MsgProc (pWnd);
 			if ((pWnd->nData2 == MSGSTATE_STARTPOSCONF) || (pWnd->nData2 == MSGSTATE_TALKASK)) {
 				break;

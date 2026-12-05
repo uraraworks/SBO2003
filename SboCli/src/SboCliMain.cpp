@@ -2214,7 +2214,11 @@ void TimerProc(void)
 						int nLen = strlen (pWnd->pszMsg);
 						for (j = 0; j < dwTmp; j ++) {
 							if (pWnd->nData1 < nLen) {
-								pWnd->nData1 += max (SboTextCharLen (&pWnd->pszMsg[pWnd->nData1]), 1);
+								/* 制御コードの直後（入力待ち @0・@n の後など）は、次の文字の位置で止まっている。
+								   そこが別の制御コード（@v など）なら、読み飛ばさずにそのまま処理する */
+								if (pWnd->pszMsg[pWnd->nData1] != '@') {
+									pWnd->nData1 += max (SboTextCharLen (&pWnd->pszMsg[pWnd->nData1]), 1);
+								}
 								BOOL bRet = MsgProc (pWnd);
 								pWnd->dwTimeDrawStart = 0;
 								g_bDraw = TRUE;
