@@ -65,6 +65,11 @@
 	#sbo-move-bar:hover {
 		opacity: 1;
 	}
+	/* ログイン画面（#sbo-quick は #sbo-screen の中の position:fixed）の間は、移動のずらしを効かせない。
+	   transform があると fixed の基準がビューポートでなくゲーム画面の箱になり、ログイン画面が小さな箱に押し込まれて崩れる */
+	body.sbo-loginscr #sbo-screen {
+		transform: none !important;
+	}
 	#canvas {
 		display: block;
 		max-width: calc(100vw - 32px);
@@ -4538,6 +4543,8 @@
 				screenEl.style.transform = '';
 				return;
 			}
+			/* ログイン画面の間は CSS で打ち消し中（位置の計算が狂うので触らない。終わった時にクラスの変化でまた来る） */
+			if (document.body.classList.contains('sbo-loginscr')) { return; }
 			var r = screenEl.getBoundingClientRect();
 			if (r.width === 0) { return; }
 			var bx = r.left - ox, by = r.top - oy;	/* ずらす前の位置 */
