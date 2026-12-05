@@ -368,13 +368,20 @@ void TalkPendClear(DWORD dwTblID)
 /*     ・別の NPC に話した（RecvDataProcTALKRAND）・歩いた・マップや空間が変わった */
 /*     ・TALK_VIEW_TIMEOUT 経った（TalkViewProc。CMD_TALKCLOSE を送らない古い	 */
 /*       クライアントもここで必ず反映される）								 */
-/*   切断した時は送らない（TalkViewClear）。キャラごとに 1 つ、メモリだけ	 */
-/*   （保存しない）。印・数値そのものはすぐ動かすので、サーバーの移動判定・	 */
-/*   話しかけた時の判定は新しい印で行う（窓の間は歩けない）				 */
+/*   切断した時は見え直し・寸劇は送らない（TalkViewClear）。キャラごとに 1 つ、*/
+/*   メモリだけ（保存しない）。印・数値そのものはすぐ動かすので、サーバーの	 */
+/*   移動判定・話しかけた時の判定は新しい印で行う（窓の間は歩けない）		 */
+/*   行の品・お金・経験値の知らせ（「手に入れました」「経験値を得ました」・	 */
+/*   レベルアップ）も窓を閉じてから流す。品は渡した時点で持ち物に入っていて、	 */
+/*   お金・経験値は AddExp が知らせとレベルアップを一緒にするので渡すこと自体を	 */
+/*   窓の後にする。切断した時は、知らせを送らずにお金・経験値だけ入れる		 */
 /* ========================================================================= */
 typedef struct _TALKVIEW {
 	BOOL		bView;												/* 見え直し（CharViewRefresh）が要る */
 	BOOL		bState;												/* 物語の目的（QuestSendStateSelf）が要る */
+	QUESTNOTICEVEC	vNotice;										/* 窓の後に流す品の知らせ（白文字） */
+	DWORD		dwGold;												/* 窓の後に渡すお金（合計） */
+	DWORD		dwExp;												/* 窓の後に渡す経験値（合計） */
 	WORD		wScene;												/* 流す寸劇の番号（0=無し） */
 	DWORD		dwTime;												/* 保留した時刻（timeGetTime） */
 	DWORD		dwMapID;											/* 保留した時にいたマップ */
@@ -384,13 +391,14 @@ typedef struct _TALKVIEW {
 } TALKVIEW;
 static std::map<DWORD, TALKVIEW> s_mapTalkView;
 
-/* 見え直し・寸劇を保留する（すでに保留があれば足す。寸劇は新しい方） */
-static void TalkViewHold(PCHARINFO pChar, BOOL bView, BOOL bState, WORD wScene)
+/* 見え直し・寸劇・窓の後の知らせとお金・経験値を保留する（すでに保留があれば足す。寸劇は新しい方） */
+static void TalkViewHold(PCHARINFO pChar, BOOL bView, BOOL bState, WORD wScene, const QUESTNOTICEVEC *pvNotice = NULL, DWORD dwGold = 0, DWORD dwExp = 0)
 {
 	std::map<DWORD, TALKVIEW>::iterator it = s_mapTalkView.find (pChar->dwTblID);
 	TALKVIEW View;
+	BOOL bNotice = (pvNotice && !pvNotice->empty ()) ? TRUE : FALSE;
 
-	if (!bView && !bState && !wScene) {
+	if (!bView && !bState && !wScene && !bNotice && !dwGold && !dwExp) {
 		return;
 	}
 	if (it != s_mapTalkView.end ()) {
@@ -401,11 +409,19 @@ static void TalkViewHold(PCHARINFO pChar, BOOL bView, BOOL bState, WORD wScene)
 			View.wScene = wScene;
 		}
 	} else {
-		ZeroMemory (&View, sizeof (View));
 		View.bView = bView;
 		View.bState = bState;
+		View.dwGold = 0;
+		View.dwExp = 0;
 		View.wScene = wScene;
+		View.dwTime = View.dwMapID = View.dwSpaceID = View.dwX = View.dwY = 0;
 	}
+	if (bNotice) {
+		View.vNotice.insert (View.vNotice.end (), pvNotice->begin (), pvNotice->end ());
+	}
+	/* お金・経験値は足し合わせる（それぞれ 1 回ぶんの上限で止める） */
+	View.dwGold = (DWORD)min ((ULONGLONG)View.dwGold + dwGold, (ULONGLONG)TALK_GIVE_GOLD_MAX);
+	View.dwExp = (DWORD)min ((ULONGLONG)View.dwExp + dwExp, (ULONGLONG)TALK_GIVE_EXP_MAX);
 	View.dwTime = timeGetTime ();
 	View.dwMapID = pChar->dwMapID;
 	View.dwSpaceID = pChar->dwSpaceID;
@@ -420,10 +436,46 @@ BOOL TalkViewPending(DWORD dwTblID)
 	return (s_mapTalkView.find (dwTblID) != s_mapTalkView.end ()) ? TRUE : FALSE;
 }
 
-/* 保留を捨てる（切断した時。送らない） */
+/* 窓の後に渡す品の知らせ・お金・経験値を渡す。
+   bSend=TRUE：知らせ → お金（AddGold＋SYSMSG_BATTLEEND3）→ 経験値（AddExp。知らせ・レベルアップも AddExp がする）の順。
+   bSend=FALSE：知らせを送らず、お金・経験値だけキャラに入れる（接続が無い時。AddExp の送信先は pID=0 にして誰にも届けない） */
+static void TalkViewGive(PCHARINFO pChar, const TALKVIEW *pView, BOOL bSend)
+{
+	if (bSend) {
+		QUESTNOTICEVEC vNotice = pView->vNotice;
+
+		QuestNoticeFlush (pChar, &vNotice);
+		if (pView->dwGold != 0) {
+			AddGold (pChar, pView->dwGold, TRUE);
+			SendCmdSYSMSG2 (pChar->pID, SYSMSG_BATTLEEND3, pChar->pID, pView->dwGold);
+		}
+		if (pView->dwExp != 0) {
+			AddExp (pChar, pView->dwExp, TRUE);
+		}
+	} else {
+		DWORD dwPIDBak = pChar->pID;
+
+		pChar->pID = 0;
+		AddGold (pChar, pView->dwGold, FALSE);
+		AddExp (pChar, pView->dwExp, FALSE);
+		pChar->pID = dwPIDBak;
+	}
+}
+
+/* 保留を捨てる（切断した時。見え直し・寸劇・知らせは送らないが、お金・経験値は必ずキャラに入れる） */
 void TalkViewClear(DWORD dwTblID)
 {
-	s_mapTalkView.erase (dwTblID);
+	std::map<DWORD, TALKVIEW>::iterator it = s_mapTalkView.find (dwTblID);
+	TALKVIEW View;
+
+	if (it == s_mapTalkView.end ()) {
+		return;
+	}
+	View = it->second;
+	s_mapTalkView.erase (it);
+	if (((int)dwTblID < g_aCharInfo.GetSize ()) && (g_aCharInfo[dwTblID] != NULL) && (View.dwGold || View.dwExp)) {
+		TalkViewGive (g_aCharInfo[dwTblID], &View, FALSE);
+	}
 }
 
 /* 保留していた見え直し・寸劇を、本人に送る（無ければ何もしない）。
@@ -443,8 +495,12 @@ void TalkViewFlush(PCHARINFO pChar)
 	View = it->second;
 	s_mapTalkView.erase (it);
 	if (pChar->pID == 0) {
+		/* 接続が無い：知らせは送れないが、お金・経験値は必ず入れる */
+		TalkViewGive (pChar, &View, FALSE);
 		return;
 	}
+	/* 品の知らせ → お金 → 経験値（マップ・空間が変わっていても必ず渡す）。台詞の窓を閉じた後なので、ここで流す */
+	TalkViewGive (pChar, &View, TRUE);
 	if ((View.dwMapID != pChar->dwMapID) || (View.dwSpaceID != pChar->dwSpaceID)) {
 		View.wScene = 0;
 	}
@@ -498,24 +554,18 @@ void TalkViewProc(PCHARINFO pChar)
 
 /* ========================================================================= */
 /* 関数名：TalkGiveGoldExp													 */
-/* 内容：行のお金・経験値（dwGiveGold・dwGiveExp）を渡す					 */
+/* 内容：行のお金・経験値（dwGiveGold・dwGiveExp）と品の知らせを、窓を閉じた後に */
+/*       渡すよう保留に入れる（TalkViewFlush が閉じた時に渡す）				 */
 /*       お金は所持金の上限（999999）で止め、「○○ゴールド手に入れました」を	 */
 /*       討伐の報酬と同じ文（SYSMSG_BATTLEEND3）で知らせる。				 */
 /*       経験値は AddExp を通す（討伐・依頼の報酬と同じ。レベルアップの処理と	 */
 /*       「経験値を得ました」の知らせも AddExp がする。最高レベルなら増えない）*/
 /*       「印・数値を動かしてよい」時（取り上げる→渡すが通った時）だけ呼ぶ	 */
 /* ========================================================================= */
-static void TalkGiveGoldExp(PCHARINFO pChar, const TALKLINEINFO *pLine)
+static void TalkGiveGoldExp(PCHARINFO pChar, const TALKLINEINFO *pLine, QUESTNOTICEVEC *pvNotice)
 {
-	if (pLine->dwGiveGold != 0) {
-		DWORD dwGold = min (pLine->dwGiveGold, (DWORD)TALK_GIVE_GOLD_MAX);
-
-		AddGold (pChar, dwGold, TRUE);
-		SendCmdSYSMSG2 (pChar->pID, SYSMSG_BATTLEEND3, pChar->pID, dwGold);
-	}
-	if (pLine->dwGiveExp != 0) {
-		AddExp (pChar, min (pLine->dwGiveExp, (DWORD)TALK_GIVE_EXP_MAX), TRUE);
-	}
+	/* 渡すこと自体を窓を閉じるまで保留する（AddExp は知らせ・レベルアップを一緒に送るので、知らせだけ後にはできない） */
+	TalkViewHold (pChar, FALSE, FALSE, 0, pvNotice, min (pLine->dwGiveGold, (DWORD)TALK_GIVE_GOLD_MAX), min (pLine->dwGiveExp, (DWORD)TALK_GIVE_EXP_MAX));
 }
 
 /* ========================================================================= */
@@ -531,14 +581,18 @@ static void TalkLineApply(PCHARINFO pChar, const TALKLINEINFO *pLine)
 	BYTE abyNumBak[sizeof (pChar->abyFlagNum)];
 	BOOL bApplied = FALSE;
 	BOOL bMoved;
+	QUESTNOTICEVEC vLater;			/* 品を渡す知らせ。窓を閉じた後に流す */
 
 	CopyMemory (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak));
 	CopyMemory (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak));
-	if (QuestTalkExchange (pChar, pLine->wTakeItem, pLine->wGiveItem)) {
+	if (QuestTalkExchange (pChar, pLine->wTakeItem, pLine->wGiveItem, &vLater)) {
 		TalkApplyLine (pLine, pChar->abyFlag, pChar->abyFlagNum);
-		TalkGiveGoldExp (pChar, pLine);
+		TalkGiveGoldExp (pChar, pLine, &vLater);	/* 知らせとお金・経験値は窓を閉じるまで保留 */
+		vLater.clear ();
 		bApplied = TRUE;
 	}
+	/* 取り上げた・渡せなかった時の知らせも溜まっていれば、窓の後に流す（通らなかった時の知らせを失わない） */
+	TalkViewHold (pChar, FALSE, FALSE, 0, &vLater);
 	bMoved = ((memcmp (abyFlagBak, pChar->abyFlag, sizeof (abyFlagBak)) != 0) || (memcmp (abyNumBak, pChar->abyFlagNum, sizeof (abyNumBak)) != 0)) ? TRUE : FALSE;
 	/* 印・数値が動いたら、印で見える・消えるNPCや、印・数値で変わる範囲（レイヤー）も含めた見え直し・物語の「いまの目的」の送り直し・
 	   話し終えた後の寸劇（印・品の受け渡しが通った時だけ）は、台詞の窓を閉じる（CMD_TALKCLOSE）まで保留して、その後に
@@ -563,7 +617,7 @@ void TalkNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 	BYTE abyNumBak[sizeof (pChar->abyFlagNum)];
 	BOOL bAsk = FALSE;
 	const TALKLINEINFO *pGiveLine = NULL;	/* お金・経験値を渡す行（窓を送った後に渡す） */
-	QUESTNOTICEVEC vLater;			/* 品を渡す知らせ。窓を送った後に流す */
+	QUESTNOTICEVEC vLater;			/* 品を渡す知らせ。窓を閉じた後に流す（保留する） */
 
 	if ((pChar == NULL) || (pNpc == NULL) || (pChar->pID == 0)) {
 		return;
@@ -619,12 +673,13 @@ void TalkNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 		ItemMsgAddWait (szSpeech, sizeof (szSpeech));
 	}
 	SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szSpeech);
-	/* 品を渡す知らせは、窓を開かせた後に送る（窓が開いたまま「手に入れました」が重ならないように） */
-	QuestNoticeFlush (pChar, &vLater);
-	/* お金・経験値も、窓の後に渡す（「手に入れました」「経験値を得ました」の白文字・レベルアップが窓に先回りしないように） */
+		/* 品の知らせ・お金・経験値は、窓を閉じる（CMD_TALKCLOSE）まで保留して、閉じてから流す
+	   （王様との長い会話の裏で「手に入れました」「経験値を得ました」・レベルアップが流れないように） */
 	if (pGiveLine) {
-		TalkGiveGoldExp (pChar, pGiveLine);
+		TalkGiveGoldExp (pChar, pGiveLine, &vLater);
+		vLater.clear ();
 	}
+	TalkViewHold (pChar, FALSE, FALSE, 0, &vLater);		/* 取り上げた知らせなど、渡す行が通らなかった時の分 */
 	/* 印・数値が動いたら、印で変わるマス・印・数値で変わる範囲（レイヤー）も含めた見え直し（レイヤーの条件には数値がある）と、
 	   物語の「いまの目的」の送り直しは、台詞の窓を閉じる（CMD_TALKCLOSE）まで保留する。
 	   話し終えた後の寸劇も同じく窓を閉じてから（見え直し → 目的 → 寸劇の順）。印・品の受け渡しが通った行（pGiveLine）だけ。

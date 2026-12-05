@@ -12199,26 +12199,26 @@ static void TestQuest(const std::vector<int> &aLogin)
 		FlagBitSet(pP4->abyFlag, 502, FALSE);
 		int nItem0 = QuestCountItem(pP4, wItemQ);
 		int nSys0 = MockCmdCount(anConn[3], CMD_SYSMSG), nTalk0 = MockCmdCount(anConn[3], CMD_TALKMSG), nLen0 = MockCmdLen(anConn[3]);
-		TalkNpcTalk(pP4, &Npc);
+		TalkNpcTalk(pP4, &Npc);  TalkViewFlush(pP4);
 		printf("talk give first item+=%d flag=%d talkmsg=%d sysmsg=%d", QuestCountItem(pP4, wItemQ) - nItem0, FlagBitGet(pP4->abyFlag, 502) ? 1 : 0,
 			MockCmdCount(anConn[3], CMD_TALKMSG) - nTalk0, MockCmdCount(anConn[3], CMD_SYSMSG) - nSys0);
 		/* 送る順番：セリフの窓（TALKMSG）が先、「手に入れました」の白文字（SYSMSG）は窓の後（1=窓が先） */
 		printf(" order_window_first=%d", MockCmdBefore(anConn[3], nLen0, CMD_TALKMSG, CMD_SYSMSG));
 		nItem0 = QuestCountItem(pP4, wItemQ);
 		nSys0 = MockCmdCount(anConn[3], CMD_SYSMSG);
-		TalkNpcTalk(pP4, &Npc);
+		TalkNpcTalk(pP4, &Npc);  TalkViewFlush(pP4);
 		printf(" second item+=%d sysmsg=%d", QuestCountItem(pP4, wItemQ) - nItem0, MockCmdCount(anConn[3], CMD_SYSMSG) - nSys0);
 		/* 依頼を受けている間は依頼の行が選ばれ、アイテムは渡さない */
 		FlagBitSet(pP4->abyFlag, 502, FALSE);
 		pP4->wQuestID = 2; pP4->byQuestStep = 1;
 		nItem0 = QuestCountItem(pP4, wItemQ);
-		TalkNpcTalk(pP4, &Npc);
+		TalkNpcTalk(pP4, &Npc);  TalkViewFlush(pP4);
 		printf(" quest item+=%d flag=%d", QuestCountItem(pP4, wItemQ) - nItem0, FlagBitGet(pP4->abyFlag, 502) ? 1 : 0);
 		pP4->wQuestID = 0; pP4->byQuestStep = 0;
 		/* 持ち物がいっぱいなら預かり所へ */
 		for (int i = 0; i < MAX_MYITEM; i ++) pP4->waItem[i] = wItemR;
 		nItem0 = QuestCountItem(pP4, wItemQ);
-		TalkNpcTalk(pP4, &Npc);
+		TalkNpcTalk(pP4, &Npc);  TalkViewFlush(pP4);
 		int nLeaveQ = 0;
 		if (pP4->dwLeaveID && pP4->dwLeaveID < (DWORD)g_aLeaveInfo.GetSize()) {
 			PLEAVEINFO pL = g_aLeaveInfo[pP4->dwLeaveID];
@@ -12263,7 +12263,7 @@ static void TestQuest(const std::vector<int> &aLogin)
 		pP4->waItem[0] = wItemR;
 		int nTk = QuestCountItem(pP4, wItemR), nPz = QuestCountItem(pP4, wItemQ);
 		int nSys = MockCmdCount(anConn[3], CMD_SYSMSG), nTalk = MockCmdCount(anConn[3], CMD_TALKMSG);
-		TalkNpcTalk(pP4, &Npc);
+		TalkNpcTalk(pP4, &Npc);  TalkViewFlush(pP4);
 		printf("talk take ok ticket%+d prize%+d flag=%d num=%d sysmsg=%d talkmsg=%d", QuestCountItem(pP4, wItemR) - nTk, QuestCountItem(pP4, wItemQ) - nPz,
 			FlagBitGet(pP4->abyFlag, 503) ? 1 : 0, FlagNumGet(pP4->abyFlagNum, 9), MockCmdCount(anConn[3], CMD_SYSMSG) - nSys, MockCmdCount(anConn[3], CMD_TALKMSG) - nTalk);
 		/* 券を持っていない：何も動かない（台詞は出る） */
@@ -12273,17 +12273,17 @@ static void TestQuest(const std::vector<int> &aLogin)
 		ZeroMemory(pP4->waImportant, sizeof(pP4->waImportant));
 		nPz = QuestCountItem(pP4, wItemQ);
 		nSys = MockCmdCount(anConn[3], CMD_SYSMSG); nTalk = MockCmdCount(anConn[3], CMD_TALKMSG);
-		TalkNpcTalk(pP4, &Npc);
+		TalkNpcTalk(pP4, &Npc);  TalkViewFlush(pP4);
 		printf(" none prize%+d flag=%d num=%d sysmsg=%d talkmsg=%d", QuestCountItem(pP4, wItemQ) - nPz, FlagBitGet(pP4->abyFlag, 503) ? 1 : 0, FlagNumGet(pP4->abyFlagNum, 9),
 			MockCmdCount(anConn[3], CMD_SYSMSG) - nSys, MockCmdCount(anConn[3], CMD_TALKMSG) - nTalk);
 		/* 装備中の券は取らない（装備していない同じ券があればそれを取る） */
 		pP4->waItem[0] = wItemR; pP4->waEqu[1] = 0;
 		nPz = QuestCountItem(pP4, wItemQ);
-		TalkNpcTalk(pP4, &Npc);
+		TalkNpcTalk(pP4, &Npc);  TalkViewFlush(pP4);
 		printf(" equ prize%+d ticket=%d flag=%d", QuestCountItem(pP4, wItemQ) - nPz, QuestCountItem(pP4, wItemR), FlagBitGet(pP4->abyFlag, 503) ? 1 : 0);
 		pP4->waItem[1] = wItemR;
 		FlagBitSet(pP4->abyFlag, 503, FALSE);
-		TalkNpcTalk(pP4, &Npc);
+		TalkNpcTalk(pP4, &Npc);  TalkViewFlush(pP4);
 		printf(" equ2 slot0=%d slot1=%d equ=%u", pP4->waItem[0] == wItemR ? 1 : 0, pP4->waItem[1] == wItemR ? 1 : 0, (unsigned)pP4->waEqu[1]);
 		pP4->waEqu[1] = 0xFFFF;
 		/* 手持ちを先に見る（手持ちと大事な物の欄の両方にあれば、手持ちの 1 つを取る） */
@@ -12291,7 +12291,7 @@ static void TestQuest(const std::vector<int> &aLogin)
 		ZeroMemory(pP4->waImportant, sizeof(pP4->waImportant));
 		pP4->waItem[0] = wItemR; pP4->waImportant[0] = wItemR;
 		FlagBitSet(pP4->abyFlag, 503, FALSE);
-		TalkNpcTalk(pP4, &Npc);
+		TalkNpcTalk(pP4, &Npc);  TalkViewFlush(pP4);
 		int nBag = 0;
 		for (int i = 0; i < MAX_MYITEM; i ++) if (pP4->waItem[i] == wItemR) nBag ++;
 		printf(" order bag=%d imp=%d", nBag, CountImportantItem(pP4, wItemR));
@@ -12304,7 +12304,7 @@ static void TestQuest(const std::vector<int> &aLogin)
 		FlagBitSet(pP4->abyFlag, 503, FALSE);
 		FlagNumSet(pP4->abyFlagNum, 9, 0);
 		nSys = MockCmdCount(anConn[3], CMD_SYSMSG); nTalk = MockCmdCount(anConn[3], CMD_TALKMSG);
-		TalkNpcTalk(pP4, &Npc);
+		TalkNpcTalk(pP4, &Npc);  TalkViewFlush(pP4);
 		printf(" full ticket=%d prize=%d flag=%d num=%d sysmsg=%d talkmsg=%d\n", QuestCountItem(pP4, wItemR), QuestCountItem(pP4, wItemQ), FlagBitGet(pP4->abyFlag, 503) ? 1 : 0,
 			FlagNumGet(pP4->abyFlagNum, 9), MockCmdCount(anConn[3], CMD_SYSMSG) - nSys, MockCmdCount(anConn[3], CMD_TALKMSG) - nTalk);
 		g_aItemInfo[wItemQ]->byFlg = byFlgBak;
@@ -12631,19 +12631,19 @@ static void TestQuest(const std::vector<int> &aLogin)
 		pP4->dwGold = 1000; pP4->byLevel = 1; pP4->dwExp = 0;
 		int nSys0 = MockCmdCount(anConn[3], CMD_SYSMSG2), nLen0 = MockCmdLen(anConn[3]);
 		SvrSendCaptureBegin();
-		TalkNpcTalk(pP4, pNpcReal);
+		TalkNpcTalk(pP4, pNpcReal);  TalkViewFlush(pP4);
 		SvrSendCaptureEnd(aCap);
 		bool bNames = Has::In(aCap, "【ティカ】@1一つ目。@0【テスカニア】@1二つ目。@0【キャメル】@1三つ目。@2");
-		TalkNpcTalk(pP4, pNpcReal);
+		TalkNpcTalk(pP4, pNpcReal);  TalkViewFlush(pP4);
 		printf("talk givegold first gold%+d exp%+d flag=%d names=%d sysmsg+=%d", (int)pP4->dwGold - 1000, (int)pP4->dwExp - 0, FlagBitGet(pP4->abyFlag, 505) ? 1 : 0, bNames ? 1 : 0,
 			MockCmdCount(anConn[3], CMD_SYSMSG2) - nSys0);
 		/* 窓が先・お金の知らせは窓の後 */
 		nLen0 = MockCmdLen(anConn[3]);
-		TalkNpcTalk(pP4, pNpcReal);
+		TalkNpcTalk(pP4, pNpcReal);  TalkViewFlush(pP4);
 		printf(" order_window_first=%d", MockCmdBefore(anConn[3], nLen0, CMD_TALKMSG, CMD_SYSMSG2));
 		/* 所持金は 999999 で止まる */
 		pP4->dwGold = 999900;
-		TalkNpcTalk(pP4, pNpcReal);
+		TalkNpcTalk(pP4, pNpcReal);  TalkViewFlush(pP4);
 		printf(" cap=%u", (unsigned)pP4->dwGold);
 		/* 取り上げる品を持っていない時は渡さない（印も動かさない） */
 		pTalk->aLine[0].wTakeItem = wItemR;
@@ -12651,29 +12651,29 @@ static void TestQuest(const std::vector<int> &aLogin)
 		ZeroMemory(pP4->waImportant, sizeof(pP4->waImportant));
 		FlagBitSet(pP4->abyFlag, 505, FALSE);
 		pP4->dwGold = 1000; DWORD dwExp1 = pP4->dwExp;
-		TalkNpcTalk(pP4, pNpcReal);
+		TalkNpcTalk(pP4, pNpcReal);  TalkViewFlush(pP4);
 		printf(" notake gold%+d exp%+d flag=%d", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1), FlagBitGet(pP4->abyFlag, 505) ? 1 : 0);
 		pTalk->aLine[0].wTakeItem = 0;
 		/* お金だけ・経験値だけ */
 		pTalk->aLine[0].dwGiveExp = 0;
 		pP4->dwGold = 1000; dwExp1 = pP4->dwExp;
-		TalkNpcTalk(pP4, pNpcReal);
+		TalkNpcTalk(pP4, pNpcReal);  TalkViewFlush(pP4);
 		printf(" goldonly gold%+d exp%+d", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1));
 		pTalk->aLine[0].dwGiveGold = 0; pTalk->aLine[0].dwGiveExp = 9;
 		pP4->dwGold = 1000; dwExp1 = pP4->dwExp;
-		TalkNpcTalk(pP4, pNpcReal);
+		TalkNpcTalk(pP4, pNpcReal);  TalkViewFlush(pP4);
 		printf(" exponly gold%+d exp%+d\n", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1));
 
 		/* 聞く行：話した時は渡さず、「はい」の時だけ渡す。「いいえ」は渡さない */
 		pTalk->aLine[0].byAsk = 1; pTalk->aLine[0].dwGiveGold = 300; pTalk->aLine[0].dwGiveExp = 5;
 		pP4->dwGold = 1000; dwExp1 = pP4->dwExp;
-		TalkNpcTalk(pP4, pNpcReal);
+		TalkNpcTalk(pP4, pNpcReal);  TalkViewFlush(pP4);
 		printf("talk givegold ask first gold%+d exp%+d", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1));
-		TalkAnswer(pP4, dwGuild, TRUE);
+		TalkAnswer(pP4, dwGuild, TRUE);  TalkViewFlush(pP4);
 		printf(" yes gold%+d exp%+d", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1));
 		pP4->dwGold = 1000; dwExp1 = pP4->dwExp;
-		TalkNpcTalk(pP4, pNpcReal);
-		TalkAnswer(pP4, dwGuild, FALSE);
+		TalkNpcTalk(pP4, pNpcReal);  TalkViewFlush(pP4);
+		TalkAnswer(pP4, dwGuild, FALSE);  TalkViewFlush(pP4);
 		printf(" no gold%+d exp%+d\n", (int)pP4->dwGold - 1000, (int)(pP4->dwExp - dwExp1));
 		pTalk->aLine[0].byAsk = 0;
 
@@ -12684,13 +12684,43 @@ static void TestQuest(const std::vector<int> &aLogin)
 				pTalk->aLine[0].dwGiveGold = 0; pTalk->aLine[0].dwGiveExp = pJob->aLevelUpInfo[1]->dwExp + 1;
 				pP4->byLevel = 1; pP4->dwExp = 0;
 				nSys0 = MockCmdCount(anConn[3], CMD_SYSMSG2);
-				TalkNpcTalk(pP4, pNpcReal);
+				TalkNpcTalk(pP4, pNpcReal);  TalkViewFlush(pP4);
 				printf("talk giveexp levelup lv=%d>=2 sysmsg+=%d", pP4->byLevel, MockCmdCount(anConn[3], CMD_SYSMSG2) - nSys0);
 				/* 最高レベルなら増えない */
 				pP4->byLevel = (BYTE)pJob->aLevelUpInfo.GetSize(); dwExp1 = pP4->dwExp;
-				TalkNpcTalk(pP4, pNpcReal);
+				TalkNpcTalk(pP4, pNpcReal);  TalkViewFlush(pP4);
 				printf(" maxlv exp%+d lv=%d\n", (int)(pP4->dwExp - dwExp1), (int)(pP4->byLevel == pJob->aLevelUpInfo.GetSize()));
 			}
+		}
+
+		/* 窓を閉じてから知らせる：話した時はお金・経験値・品の知らせを保留し（窓だけ届く）、窓を閉じた知らせ（TalkViewFlush）で
+		   品の知らせ → お金 → 経験値の順に流れる。2 回話したら足し合わせる。切断（TalkViewClear）では知らせずにお金・経験値だけ入る */
+		{
+			pTalk->aLine[0].byAsk = 0; pTalk->aLine[0].wGiveItem = wItemQ;
+			pTalk->aLine[0].dwGiveGold = 500; pTalk->aLine[0].dwGiveExp = 7;
+			ZeroMemory(pP4->waItem, sizeof(pP4->waItem));
+			pP4->dwGold = 1000; pP4->byLevel = 1; pP4->dwExp = 0;
+			int nS2 = MockCmdCount(anConn[3], CMD_SYSMSG2), nS1 = MockCmdCount(anConn[3], CMD_SYSMSG), nT = MockCmdCount(anConn[3], CMD_TALKMSG), nL = MockCmdLen(anConn[3]);
+			TalkNpcTalk(pP4, pNpcReal);
+			printf("talk givegold close held talkmsg=%d gold%+d exp%+d sys=%d sys2=%d pending=%d", MockCmdCount(anConn[3], CMD_TALKMSG) - nT, (int)pP4->dwGold - 1000, (int)pP4->dwExp,
+				MockCmdCount(anConn[3], CMD_SYSMSG) - nS1, MockCmdCount(anConn[3], CMD_SYSMSG2) - nS2, TalkViewPending(pP4->dwTblID) ? 1 : 0);
+			TalkViewFlush(pP4);
+			printf(" closed gold%+d exp%+d sys=%d sys2=%d order_window_first=%d pending=%d", (int)pP4->dwGold - 1000, (int)pP4->dwExp,
+				MockCmdCount(anConn[3], CMD_SYSMSG) - nS1, MockCmdCount(anConn[3], CMD_SYSMSG2) - nS2, MockCmdBefore(anConn[3], nL, CMD_TALKMSG, CMD_SYSMSG),
+				TalkViewPending(pP4->dwTblID) ? 1 : 0);
+			/* 2 回話す：足し合わせて 1 度に渡す */
+			pTalk->aLine[0].wGiveItem = 0;
+			pP4->dwGold = 1000; pP4->dwExp = 0;
+			TalkNpcTalk(pP4, pNpcReal); TalkNpcTalk(pP4, pNpcReal);
+			TalkViewFlush(pP4);
+			printf(" twice gold%+d exp%+d", (int)pP4->dwGold - 1000, (int)pP4->dwExp);
+			/* 切断：知らせは送らず、お金・経験値だけ入る */
+			pP4->dwGold = 1000; pP4->dwExp = 0; nS2 = MockCmdCount(anConn[3], CMD_SYSMSG2);
+			TalkNpcTalk(pP4, pNpcReal);
+			TalkViewClear(pP4->dwTblID);
+			printf(" clear gold%+d exp%+d sys2=%d pending=%d\n", (int)pP4->dwGold - 1000, (int)pP4->dwExp, MockCmdCount(anConn[3], CMD_SYSMSG2) - nS2, TalkViewPending(pP4->dwTblID) ? 1 : 0);
+			ZeroMemory(pP4->waItem, sizeof(pP4->waItem));
+			pTalk->aLine[0].dwGiveGold = 0; pTalk->aLine[0].dwGiveExp = 0;
 		}
 
 		/* 保存して読み直す（新しい列が無い古いファイルは 0 で読める。列の読み飛ばしは abyAsk などと同じ仕組み） */
