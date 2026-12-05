@@ -99,7 +99,7 @@
 				return '〔復活地点を ' + mapName(parseInt(m, 10)) + ' (' + parseInt(x, 10) + ',' + parseInt(y, 10) + ') に〕';
 			});
 			msg = msg.replace(/@9\d{5}/g, '〔見た目を記録〕').replace(/@3\d\d/g, '');
-			msg = msg.split('@0').join(' ▼ ').split('@n').join(' ▼ ').split('@1').join(' ').split('@2').join('');
+			msg = msg.split('@0').join(' ▼ ').split('@n').join(' ▼ ').split('@1').join(' ').split('@2').join('').split('@v').join('');
 			msg = msg.replace(/\|/g, '｜').replace(/\s+/g, ' ');
 			return msg.trim();
 		}

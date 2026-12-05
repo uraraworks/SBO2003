@@ -189,6 +189,7 @@ void	RecvDataProcPUZZLESE				(PBYTE, DWORD);			/* 受信データ処理(落ち�
 void	RecvDataProcPUZZLESTATE				(PBYTE, DWORD);			/* 受信データ処理(落ち物パズルの盤面・落ち物・得点) */
 void	RecvDataProcPINBALLSE				(PBYTE, DWORD);			/* 受信データ処理(ピンボールの効果音。SboCliPinball.cpp) */
 void	RecvDataProcSCENE					(PBYTE, DWORD);			/* 受信データ処理(寸劇。SboCliScene.cpp) */
+void	RecvDataProcTALKCLOSE				(PBYTE, DWORD);			/* 受信データ処理(台詞の途中の「ここで反映」への返事) */
 void	RecvDataProcPINBALLSTATE			(PBYTE, DWORD);			/* 受信データ処理(ピンボールのボール・フリッパー・得点。SboCliPinball.cpp) */
 void	RecvDataProcJANSTATE				(PBYTE, DWORD);			/* 受信データ処理(SBOじゃんの卓の状態) */
 void	RecvDataProcMAZESTATE				(PBYTE, DWORD);			/* 受信データ処理(迷路対戦の盤面・コマ・壁。今は空のスタブ。クライアント担当が実装する) */
@@ -511,7 +512,7 @@ const RECVDATAPROC RecvDataProcTbl[] = {
 	RecvDataProcMAPLAYER,				/* CMD_MAPLAYER */
 	RecvDataProcPINBALLSE,				/* CMD_PINBALLSE */
 	RecvDataProcSCENE,					/* CMD_SCENE */
-	NULL,								/* CMD_TALKCLOSE(クライアント→サーバーのみ) */
+	RecvDataProcTALKCLOSE,				/* CMD_TALKCLOSE（サーバー→クライアントは、台詞の途中の「ここで反映」への返事。クライアント→サーバーは窓を閉じた知らせ・「ここで反映」） */
 	NULL
 };
 /* 番号とテーブルの並びがずれていないか */
@@ -3611,6 +3612,7 @@ void RecvDataHoldClear(void)
 }
 
 
+extern BOOL	TalkViewWaiting	(PWNDINFO);				/* 台詞の途中の「ここで反映」（@v）の返事を待っているか（SboCliMain.cpp） */
 static BOOL	MapPendHold		(void);					/* マップの差し替えを溜める時か */
 static void	MapPendAdd		(PBYTE, DWORD);			/* 溜める（pData の持ち主が移る） */
 static void	MapPendClear	(void);					/* 溜めたものを捨てる */
@@ -4748,6 +4750,24 @@ void RecvDataProcTALKMSG(PBYTE pData, DWORD dwDataSize)
 	g_WndInfo.Add (pWndTmp);
 	g_dwActiveMsgID = pWndTmp->dwID;
 	g_bDraw = TRUE;
+}
+
+/* ========================================================================= */
+/* 関数名：RecvDataProcTALKCLOSE											 */
+/* 内容：受信データ処理(台詞の途中の「ここで反映」（@v）への返事)			 */
+/*       サーバーが保留していた見え直し・寸劇を送り終えた合図。寸劇が始まって	 */
+/*       いれば先に届いている（同じ通信路で順に届く）。待っている窓の数を 1 つ	 */
+/*       減らす（窓の側が、寸劇の終わりも待ってから台詞の続きを流す）			 */
+/* ========================================================================= */
+void RecvDataProcTALKCLOSE(PBYTE pData, DWORD dwDataSize)
+{
+	for (int i = 0; i < g_WndInfo.GetSize (); i ++) {
+		if ((g_WndInfo[i]->nType == WNDTYPE_MSG) && (g_WndInfo[i]->nTalkViewWait > 0)) {
+			g_WndInfo[i]->nTalkViewWait --;
+			g_bDraw = TRUE;
+			return;
+		}
+	}
 }
 
 /* ========================================================================= */
@@ -6735,6 +6755,12 @@ static BOOL MapPendHold(void)
 {
 	if (g_byGameState < GAMESTATE_MOVE) {
 		return FALSE;
+	}
+	/* 台詞の途中の「ここで反映」（@v）の返事を待っている間は溜めず、すぐ反映する（レイヤー・差し替え・寸劇を、台詞の続きの前に見せるため） */
+	for (int i = 0; i < g_WndInfo.GetSize (); i ++) {
+		if ((g_WndInfo[i]->nType == WNDTYPE_MSG) && TalkViewWaiting (g_WndInfo[i])) {
+			return FALSE;
+		}
 	}
 	if (!s_vMapPend.empty ()) {
 		return TRUE;

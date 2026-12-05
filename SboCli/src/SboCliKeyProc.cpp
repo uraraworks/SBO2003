@@ -3936,7 +3936,7 @@ void KeyProcMSG(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 	}
 	/* アイテムの読み物：キャンセルで残りのページを飛ばして閉じる
 	   （音・アイテム取得などの制御コードは順に処理する。復活位置の「はい・いいえ」が出たらそこで止まる） */
-	if (pWnd->bMsgSkip && (byEvent == KEY_UP) && ((byCode == 'B') || (byCode == VK_ESCAPE)) && (pWnd->nData2 != MSGSTATE_STARTPOSCONF) && (pWnd->nData2 != MSGSTATE_TALKASK) && pWnd->pszMsg) {
+	if (pWnd->bMsgSkip && (byEvent == KEY_UP) && ((byCode == 'B') || (byCode == VK_ESCAPE)) && (pWnd->nData2 != MSGSTATE_STARTPOSCONF) && (pWnd->nData2 != MSGSTATE_TALKASK) && (pWnd->nData2 != MSGSTATE_TALKVIEW) && pWnd->pszMsg) {
 		BYTE byBak = pWnd->byData1;
 		int nLen = (int)strlen (pWnd->pszMsg);
 
@@ -3957,8 +3957,8 @@ void KeyProcMSG(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		g_bDraw = TRUE;
 		return;
 	}
-	if (pWnd->nData2 == 0) {
-		return;
+	if ((pWnd->nData2 == 0) || (pWnd->nData2 == MSGSTATE_TALKVIEW)) {
+		return;		/* 流している間・台詞の途中の「ここで反映」（@v）を待つ間（寸劇の再生中を含む）は、キーで進めない */
 	}
 	/* 復活位置・会話データの「はい・いいえ」を選ぶまでは進めない */
 	if ((pWnd->nData2 == MSGSTATE_STARTPOSCONF) || (pWnd->nData2 == MSGSTATE_TALKASK)) {

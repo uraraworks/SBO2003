@@ -286,6 +286,8 @@ enum {
 #define MSGSTATE_STARTPOSCONF	(3)								/* 復活位置の「はい・いいえ」待ち */
 #define TALKMENU_MAX			(8)								/* 項目メニューの項目数の上限 */
 #define MSGSTATE_TALKASK		(4)								/* 会話データの「はい・いいえ」待ち（@y） */
+#define MSGSTATE_TALKVIEW		(5)								/* 会話データの台詞の途中の「ここで反映」待ち（@v）。サーバーの返事と、始まった寸劇の終わりを待つ（キーでは進まない） */
+#define TALKVIEW_WAIT_MAX		(3000)							/* 「ここで反映」の返事を待つ上限（ミリ秒。返事が来なくても止まりっぱなしにならない） */
 
 /* ３秒メッセージ終了後イベントID */
 enum {
@@ -334,6 +336,8 @@ typedef struct _WNDINFO {
 	BOOL			bDungeonReception;							/* 姿の一覧と一緒に表示する受付の説明 */
 	WORD			wMsgQuestIntro;								/* メッセージ：依頼の導入のお話の窓（依頼番号。0=違う）。キャンセルで何もせず閉じ、最後まで読んだら「受けますか？」を出す */
 	BOOL			bMsgSkip;									/* メッセージ：キャンセルで残りを早送りしてよい（アイテムの読み物・NPC の会話・サーバーからのお話） */
+	int				nTalkViewWait;								/* メッセージ：台詞の途中の「ここで反映」（@v）で、サーバーの返事をまだ受けていない数（0 より大きい間は、届いたマップの差し替え・寸劇を溜めずにすぐ反映する） */
+	DWORD			dwTalkViewTime;								/* メッセージ：最後に「ここで反映」を送った時刻（TALKVIEW_WAIT_MAX を過ぎたら返事を待たない） */
 	BOOL			bTalkClose;									/* メッセージ：会話データの台詞の窓（CMD_TALKMSG）。閉じたらサーバーへ CMD_TALKCLOSE を送る（保留していた見え直し・寸劇を送ってもらう） */
 } WNDINFO, *PWNDINFO;
 

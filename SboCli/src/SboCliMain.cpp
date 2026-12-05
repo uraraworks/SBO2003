@@ -98,6 +98,8 @@ void	TimerProcCharTurnLV			(PCHARINFO pChar);					/* タイマー処理(キャ�
 static void	TimerProcAutoTurnGage	(PCHARINFO pChar, DWORD dwTime);	/* 目の前の敵で自動でゲージを溜める */
 void	TimerProcCharMagicLV		(PCHARINFO pChar);					/* タイマー処理(キャラ魔法ターンゲージ処理) */
 BOOL	MsgProc						(PWNDINFO);							/* メッセージ処理 */
+BOOL	TalkViewRequest				(PWNDINFO);							/* 台詞の途中の「ここで反映」（@v）を送って止まる */
+BOOL	TalkViewWaiting				(PWNDINFO);							/* 「ここで反映」の返事を待っているか */
 void	StartPosConfirmOpen			(PWNDINFO, int, int, int, int);		/* 復活位置の確認を出す */
 void	TalkAskOpen					(PWNDINFO);							/* 会話データの「はい・いいえ」を出す */
 void	TalkMenuOpen				(PWNDINFO);							/* 会話データの項目メニューを出す（台詞の最後の @m の後ろに項目名） */
@@ -2248,6 +2250,15 @@ void TimerProc(void)
 					pWnd->dwTimeDrawStart = 0;
 					g_bDraw = TRUE;
 				}
+			} else if (pWnd->nData2 == MSGSTATE_TALKVIEW) {
+				/* 台詞の途中の「ここで反映」：サーバーの返事が来て、始まった寸劇も終わったら続きを流す（窓は出したまま） */
+				if (!TalkViewWaiting (pWnd) && !SceneIsPlaying ()) {
+					pWnd->nData2 = 0;
+					pWnd->nTalkViewWait = 0;
+					pWnd->dwTime = dwTime;
+					pWnd->dwTimeDrawStart = 0;
+					g_bDraw = TRUE;
+				}
 			}
 			break;
 
@@ -3559,6 +3570,37 @@ void TalkMenuOpen(PWNDINFO pWnd)
 }
 
 /* ========================================================================= */
+/* 関数名：TalkViewRequest													 */
+/* 内容：台詞の途中の「ここで反映」（@v）：サーバーへ CMD_TALKCLOSE（byData=1）を送る	 */
+/*       返事（CMD_TALKCLOSE）と、その間に始まった寸劇の終わりまで台詞を止める	 */
+/*       （TimerProc。TALKVIEW_WAIT_MAX で返事が来なくても続ける）。止まる間は	 */
+/*       窓を出したまま。届いたレイヤー・差し替え・寸劇は溜めずにすぐ反映する	 */
+/*       （MapPendHold）。送るのは文字が @v に来た時の 1 回だけ（読み返しでは	 */
+/*       文字は進まない）。早送りの途中でも送るが、止まらずに続ける（MsgProc の	 */
+/*       呼び出し側が状態を戻す）。止まるなら TRUE								 */
+/* ========================================================================= */
+BOOL TalkViewRequest(PWNDINFO pWnd)
+{
+	if ((pWnd->nType != WNDTYPE_MSG) || !pWnd->bTalkClose || (g_byGameState < GAMESTATE_MOVE)) {
+		return FALSE;
+	}
+	/* 先に溜まっていた分（ほかの経路のもの）は、順番を守るため先に反映する */
+	SysMsgPendFlush (TRUE);
+	pWnd->nTalkViewWait ++;
+	pWnd->dwTalkViewTime = timeGetTime ();
+	SendCmdTALKCLOSE (1);
+	pWnd->nData2 = MSGSTATE_TALKVIEW;
+	pWnd->dwTime = pWnd->dwTalkViewTime;
+	return TRUE;
+}
+
+/* 「ここで反映」の返事を待っているか（返事が来ない時のため、TALKVIEW_WAIT_MAX で待つのをやめる） */
+BOOL TalkViewWaiting(PWNDINFO pWnd)
+{
+	return (pWnd->nTalkViewWait > 0) && ((DWORD)(timeGetTime () - pWnd->dwTalkViewTime) < (DWORD)TALKVIEW_WAIT_MAX);
+}
+
+/* ========================================================================= */
 /* 関数名：MsgProc															 */
 /* 内容：メッセージ処理														 */
 /* 日付：2003/06/11															 */
@@ -3647,6 +3689,15 @@ BOOL MsgProc(PWNDINFO pWnd)
 		pWnd->nData1 ++;
 		TalkAskOpen (pWnd);
 		bRet = FALSE;
+		break;
+
+	/* 台詞の途中の「ここで反映」（会話データの台詞だけ。字は出さない）。サーバーに保留していた見え直し・寸劇を送ってもらい、
+	   返事と寸劇の終わりを待ってから続きを流す。会話データの台詞でない窓では何もしない */
+	case 'v':
+		pWnd->nData1 ++;
+		if (TalkViewRequest (pWnd)) {
+			bRet = FALSE;
+		}
 		break;
 
 	/* 会話データの項目メニュー（行の最後。後ろの項目名ごと台詞から切り離して、選ぶまで止める） */

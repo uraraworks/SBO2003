@@ -1111,6 +1111,10 @@ void DrawWindowMSG(PWNDINFO pWnd)
 					i ++;
 					continue;
 
+				case 'v':		/* 台詞の途中の「ここで反映」（字は出さない。行・ページの長さにも数えない） */
+					i ++;
+					continue;
+
 				case '9':		/* キャラ画像記録 */
 					i += 6;
 					continue;
@@ -1162,7 +1166,7 @@ void DrawWindowMSG(PWNDINFO pWnd)
 			   長いメッセージほど重く、スマホでは文字の流れや効果音が遅れていた */
 			nDrawFrom = 0;
 			if ((nBack == 0) && (pWnd->nMsgDrawLen > 0) && (pWnd->nMsgDrawLen <= pWnd->nData1) &&
-					(pWnd->nData2 == 0) && (pWnd->nMsgDrawScroll == nScrollTotal) && (nPageFrom == pWnd->nMsgDrawPage) &&
+					((pWnd->nData2 == 0) || (pWnd->nData2 == MSGSTATE_TALKVIEW)) && (pWnd->nMsgDrawScroll == nScrollTotal) && (nPageFrom == pWnd->nMsgDrawPage) &&
 					(pWnd->dwMsgDrawHash == MsgDrawHash (pWnd->pszMsg, pWnd->nMsgDrawLen))) {
 				nDrawFrom = pWnd->nMsgDrawLen;
 			} else {
@@ -1172,7 +1176,7 @@ void DrawWindowMSG(PWNDINFO pWnd)
 	}
 
 	/* 入力待ちの印は点滅で消すので、待っている間は毎回全部描き直す */
-	if ((pWnd->nData2 == 0) && (pWnd->nData1 > 0)) {
+	if (((pWnd->nData2 == 0) || (pWnd->nData2 == MSGSTATE_TALKVIEW)) && (pWnd->nData1 > 0)) {
 		pWnd->nMsgDrawLen		= pWnd->nData1;
 		pWnd->nMsgDrawScroll	= nScrollTotal;
 		pWnd->nMsgDrawPage		= nPageFrom;
@@ -5674,7 +5678,7 @@ void EraseWindow(PWNDINFO pWnd)
 		/* 会話データの台詞の窓を閉じたら、サーバーへ知らせる（保留していた見え直し・寸劇を送ってもらう） */
 		if ((pWnd->nType == WNDTYPE_MSG) && pWnd->bTalkClose && (g_byGameState >= GAMESTATE_MOVE)) {
 			pWnd->bTalkClose = FALSE;
-			SendCmdTALKCLOSE ();
+			SendCmdTALKCLOSE (0);
 		}
 		SAFE_DELETE_ARRAY (pWnd->pszMsg);
 		break;

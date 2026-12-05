@@ -63,7 +63,7 @@ DWORD SendCmdPUZZLEKEY		(BYTE);									/* 落ち物パズルのキー入力 */
 DWORD SendCmdPINBALLKEY		(BYTE);									/* ピンボールのキー入力 */
 void SendCmdJANKEY			(BYTE, BYTE);							/* SBOじゃんの操作 */
 void SendCmdTALKANSWER		(DWORD, BOOL);							/* 会話データの「はい・いいえ」の答え */
-void SendCmdTALKCLOSE		(void);									/* 会話データの台詞の窓を閉じた知らせ */
+void SendCmdTALKCLOSE		(BYTE);									/* 会話データの台詞の窓を閉じた知らせ */
 void SendCmdTALKANSWERNo	(DWORD, BYTE);							/* 会話データの項目メニューの答え（選んだ番号） */
 void SendCmdSTOPRAND		(DWORD);								/* 止まるかランダム切り替え */
 void SendCmdGETACCINFO		(DWORD);								/* アカウント情報要求 */
@@ -1382,13 +1382,16 @@ void SendCmdTALKANSWER(DWORD dwNpcTblID, BOOL bYes)
 /* 内容：コマンド送信(会話データの台詞の窓を閉じた)							 */
 /*       サーバーは、会話で印・数値が動いた時に保留していた、印で見えるNPC・	 */
 /*       マス・レイヤー・目的の送り直しと寸劇を、これを受けて送ってくる		 */
+/*       byMid=1 は窓を閉じたのではなく、台詞の途中の「ここで反映」（@v）。	 */
+/*       サーバーは保留を今送り、送り終えた合図（CMD_TALKCLOSE）を返してくる	 */
 /* ========================================================================= */
-void SendCmdTALKCLOSE(void)
+void SendCmdTALKCLOSE(BYTE byMid)
 {
 	PCMDPARA_DATA1 pSendData;
 	pSendData = new CMDPARA_DATA1;
 	ZeroMemory (pSendData, sizeof (CMDPARA_DATA1));
 	pSendData->byCmd = CMD_TALKCLOSE;
+	pSendData->byData = byMid;
 
 	cliSock.Send ((PBYTE)pSendData, sizeof (CMDPARA_DATA1));
 	delete pSendData;

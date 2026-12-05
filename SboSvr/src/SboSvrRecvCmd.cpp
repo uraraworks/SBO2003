@@ -16924,12 +16924,18 @@ void RecvDataProcTALKANSWER(PBYTE pData, DWORD dwDataSize)
 /* ========================================================================= */
 /* 関数名：RecvDataProcTALKCLOSE											 */
 /* 内容：受信データ処理(会話データの台詞の窓を閉じた)						 */
+/*       byData=1 は窓を閉じたのではなく、台詞の途中の「ここで反映」（@v）：	 */
+/*       保留を送ったあと、送り終えた合図を返す（TalkViewMid）				 */
 /*       会話で印・数値が動いた時に保留していた、印で見えるNPC・マス・		 */
 /*       レイヤー・目的の送り直しと寸劇を、本人に送る（保留が無ければ何もしない）*/
 /* ========================================================================= */
 void RecvDataProcTALKCLOSE(PBYTE pData, DWORD dwDataSize)
 {
 	if ((s_nCharNoRecv < 0) || (s_nCharNoRecv >= g_aCharInfo.GetSize ())) {
+		return;
+	}
+	if (((PCMDPARA_DATA1)pData)->byData == 1) {
+		TalkViewMid (g_aCharInfo[s_nCharNoRecv]);
 		return;
 	}
 	TalkViewFlush (g_aCharInfo[s_nCharNoRecv]);
