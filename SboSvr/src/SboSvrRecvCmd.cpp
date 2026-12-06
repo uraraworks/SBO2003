@@ -5022,8 +5022,8 @@ static BOOL IsCharInfoReqAllowed(PCHARINFO pChar, PCHARINFO pTarget)
 	if (pChar == pTarget) {
 		return TRUE;
 	}
-	/* 同じマップ・同じ空間で、画面に入りうる範囲（動き回る分のゆとりを持たせる） */
-	if ((pChar->dwMapID == pTarget->dwMapID) && IsSameSpace (pChar, pTarget) &&
+	/* 同じマップで、相手が見える条件と画面に入りうる距離を満たす（動き回る分のゆとりを持たせる） */
+	if ((pChar->dwMapID == pTarget->dwMapID) && IsCharVisibleTo (pTarget, pChar) &&
 		(abs ((int)pChar->dwX - (int)pTarget->dwX) <= DRAW_PARTS_X + 6) &&
 		(abs ((int)pChar->dwY - (int)pTarget->dwY) <= DRAW_PARTS_Y + 6)) {
 		return TRUE;

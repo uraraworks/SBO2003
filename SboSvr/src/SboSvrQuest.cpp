@@ -5604,8 +5604,20 @@ static void DgDefViewSync(CHALLENGE *pCh, PSUBGAME_DUNGEONINFO pDungeon, DWORD d
 
 		DgDefStatusMake (pCh, Para, dwNow);
 		for (i = 0; i < (int)aIn.size (); i ++) {
+			PCHARINFO pViewer = g_aCharInfo[aIn[i]];
+
 			pCh->setViewer.insert (aIn[i]);
-			SendCmdDGDEFSTATUS (g_aCharInfo[aIn[i]]->pID, &Para);
+			SendCmdDGDEFSTATUS (pViewer->pID, &Para);
+			/* ログイン時の全体同期と同じ範囲の敵を、観客席に入った時に送る */
+			for (int j = 0; j < nCount; j ++) {
+				PCHARINFO pEnemy = g_aCharInfo[j];
+				if (DgDefIsEnemyOf (pCh, pEnemy) && (pEnemy->dwMapID == pViewer->dwMapID) &&
+					(abs ((int)pEnemy->dwX - (int)pViewer->dwX) <= DRAW_PARTS_X + 2) &&
+					(abs ((int)pEnemy->dwY - (int)pViewer->dwY) <= DRAW_PARTS_Y + 2) &&
+					IsCharVisibleTo (pEnemy, pViewer)) {
+					SendCmdCHARINFO (pViewer->pID, j);
+				}
+			}
 		}
 	}
 }
