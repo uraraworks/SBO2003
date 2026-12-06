@@ -80,7 +80,7 @@ void DrawWindowCOMMANDEQU2						(PWNDINFO);			/* 装備 */
 void DrawWindowCOMMANDEQUSUB					(PWNDINFO);			/* 装備(種類別) */
 void DrawWindowCOMMANDEQUSELECT					(PWNDINFO);			/* 装備(選択) */
 void DrawWindowCOMMANDPARTY						(PWNDINFO);			/* 仲間ウィンドウ */
-void DrawWindowCOMMANDPARTYCHAR					(PWNDINFO);			/* 誘う相手選択 */
+void DrawWindowTargetChar					(PWNDINFO);			/* 話す・誘う相手選択 */
 void DrawWindowSPEECH							(PWNDINFO);			/* 発言入力ウィンドウ */
 void DrawWindowMSG								(PWNDINFO);			/* メッセージ */
 void DrawWindowMALEFAMALE						(PWNDINFO);			/* 男女 */
@@ -322,7 +322,8 @@ void DrawWindow(CImg32 *pDib, int x, int y)
 		case WNDTYPE_SUBGAME_BOMBSET:		DrawWindowSUBGAME_BOMBSET (pWnd);		break;
 		case WNDTYPE_CHGPASSWORD:			DrawWindowCHGPASSWORD(pWnd);			break;
 		case WNDTYPE_COMMANDPARTY:			DrawWindowCOMMANDPARTY(pWnd);			break;
-		case WNDTYPE_COMMANDPARTYCHAR:		DrawWindowCOMMANDPARTYCHAR (pWnd);		break;
+		case WNDTYPE_COMMANDTALK:
+		case WNDTYPE_COMMANDPARTYCHAR:		DrawWindowTargetChar (pWnd);		break;
 		case WNDTYPE_CONF:					DrawWindowCONF (pWnd);					break;
 		case WNDTYPE_JOB:					DrawWindowJOB (pWnd);					break;
 		case WNDTYPE_COMMANDMAGIC:			DrawWindowCOMMANDMAGIC (pWnd);			break;
@@ -2522,7 +2523,7 @@ void DrawWindowCOMMANDPARTY(PWNDINFO pWnd)
 /* 内容：ウィンドウの描画(誘う相手選択)										 */
 /* 日付：2004/05/30															 */
 /* ========================================================================= */
-void DrawWindowCOMMANDPARTYCHAR(PWNDINFO pWnd)
+void DrawWindowTargetChar(PWNDINFO pWnd)
 {
 	if (pWnd->dwTimeDrawStart) {
 		return;
@@ -2533,20 +2534,27 @@ void DrawWindowCOMMANDPARTYCHAR(PWNDINFO pWnd)
 	HDC hDC = pWnd->pDib->Lock ();
 	HFONT hFontOld = (HFONT)SelectObject (hDC, g_hFontBasic);
 
+	char szTitle[32];
+	strcpy (szTitle, pWnd->nType == WNDTYPE_COMMANDTALK ? "誰と話す？" : "誰を？");
 	SetBkColor (hDC, RGB (40, 40, 40));
-	TextOut2 (hDC, 16, 0, "誰を？", RGB (255, 255, 255));
+	TextOut2 (hDC, 16, 0, szTitle, RGB (255, 255, 255));
 	SetBkMode (hDC, TRANSPARENT);
-	TextOut2 (hDC, 16, 0, "誰を？", RGB (255, 255, 255));
-	int i;
-	for (i = 0; i < g_aUseCharInfo.GetSize (); i ++) {
-		TextOut2 (hDC, 32, 16 + 16 * i, g_aUseCharInfo[i]->szName, RGB (255, 255, 255));
+	TextOut2 (hDC, 16, 0, szTitle, RGB (255, 255, 255));
+	int nFirst = 0;
+	int nRows = pWnd->nData2;
+	if (pWnd->nType == WNDTYPE_COMMANDTALK) {
+		nRows = min (nRows, TALK_TARGET_VISIBLE_ROWS);
+		nFirst = max (0, pWnd->nData1 - nRows + 1);
+	}
+	for (int i = nFirst; i < nFirst + nRows; i ++) {
+		TextOut2 (hDC, 32, 16 + 16 * (i - nFirst), g_aUseCharInfo[i]->szName, RGB (255, 255, 255));
 	}
 	SelectObject (hDC, hFontOld);
 	pWnd->pDib->Unlock ();
 	pWnd->dwTimeDrawStart = timeGetTime ();
 
 	if (pWnd->byAnime) {
-		pWnd->pDib->Blt (16, 16 + pWnd->nData1 * 16, 16, 16, g_pDibSystem, 48, 0, TRUE);
+		pWnd->pDib->Blt (16, 16 + (pWnd->nData1 - nFirst) * 16, 16, 16, g_pDibSystem, 48, 0, TRUE);
 	}
 }
 
@@ -5746,6 +5754,7 @@ void EraseWindow(PWNDINFO pWnd)
 	case WNDTYPE_COMMANDITEMBATTLE:
 	case WNDTYPE_COMMANDTRADE:
 	case WNDTYPE_BATTLE_TARGET:
+	case WNDTYPE_COMMANDTALK:
 	case WNDTYPE_COMMANDPARTYCHAR:
 		for (i = 0; i < g_aUseCharInfo.GetSize (); i ++) {
 			SAFE_DELETE (g_aUseCharInfo[i]);

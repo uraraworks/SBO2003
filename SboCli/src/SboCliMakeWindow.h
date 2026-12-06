@@ -56,6 +56,7 @@ extern PWNDINFO MakeWindowLEAVE_DISPOSECOUNT			(BYTE);						/* 預かり所：�
 extern PWNDINFO MakeWindowSHOP_COUNT					(int, BOOL);				/* 店:買う個数 */
 extern PWNDINFO MakeWindowCOMMANDITEMCHAR				(void);						/* 道具使う相手選択 */
 extern PWNDINFO MakeWindowCOMMANDITEMCHARBATTLE			(void);						/* 道具使う相手選択(戦闘マップ) */
+extern PWNDINFO MakeWindowCOMMANDTALK					(void);					/* 話す相手選択 */
 extern PWNDINFO MakeWindowCOMMANDTRADE					(void);						/* 取り引きコマンド */
 extern int GetTradeTargets								(DWORD *padwTblID, int nMax);	/* 取り引きできる相手の一覧 */
 extern PWNDINFO MakeWindowTRADE							(DWORD);					/* コマンド */
