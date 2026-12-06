@@ -1053,6 +1053,9 @@ void CharViewRefreshNpc(PCHARINFO pNpc)
 }
 
 /* 闘技場の空間か（ふつうの世界から観戦できる） */
+static PSUBGAME_DUNGEONINFO DgInfo(int nID);
+static BOOL DgDefArenaOn(PSUBGAME_DUNGEONINFO p);
+
 BOOL SpaceIsArena(DWORD dwSpaceID)
 {
 	std::map<DWORD, CHALLENGE>::iterator itC;
@@ -1061,7 +1064,11 @@ BOOL SpaceIsArena(DWORD dwSpaceID)
 		return FALSE;
 	}
 	itC = s_mapChallenge.find (dwSpaceID);			/* 空間番号は挑戦の番号と同じ */
-	return (itC != s_mapChallenge.end ()) && itC->second.bArena && (itC->second.dwSpaceID == dwSpaceID);
+	if ((itC == s_mapChallenge.end ()) || !itC->second.bArena || (itC->second.dwSpaceID != dwSpaceID)) {
+		return FALSE;
+	}
+	// A defense session can outlive an edit that disables spectator mode.
+	return (itC->second.byKind != CHALLENGEKIND_DUNGEON) || DgDefArenaOn (DgInfo (itC->second.byDungeonID));
 }
 
 void QuestRemovingBegin(void)	{ s_nRemoving ++; }
