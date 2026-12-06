@@ -23,6 +23,7 @@
 #include "common/Janjan.h"
 #include "common/MazeAttack.h"
 #include "common/MazeTable.h"
+#include <vector>
 
 /* 装備品の装備職業情報の番号を返す（装備品でなければ 0xFFFF） */
 static WORD ShopGetItemEquNo(PITEMINFO pItem)
@@ -167,7 +168,7 @@ void KeyProcTRADEGOLD						(PWNDINFO, BYTE, BYTE);		/* 取り引き：金額設�
 void KeyProcSUBGAME_BOMBSET					(PWNDINFO, BYTE, BYTE);		/* サブゲーム：爆弾ゲーム設定 */
 void KeyProcCHGPASSWORD						(PWNDINFO, BYTE, BYTE);		/* パスワードの変更 */
 void KeyProcCOMMANDPARTY					(PWNDINFO, BYTE, BYTE);		/* 仲間ウィンドウ */
-void KeyProcCOMMANDPARTYCHAR				(PWNDINFO, BYTE, BYTE);		/* 誘う相手選択 */
+void KeyProcTargetChar				(PWNDINFO, BYTE, BYTE);		/* 話す・誘う相手選択 */
 void KeyProcCONF							(PWNDINFO, BYTE, BYTE);		/* 確認 */
 void StartPosConfirmEnd					(PWNDINFO, BOOL);			/* 復活位置の確認の後処理 */
 void StartPosFinish						(PWNDINFO, BOOL, int, int);	/* 復活位置を記録する・しないを決めてセリフの続きへ */
@@ -239,6 +240,8 @@ static BOOL IsMagicListOpen					(void);							/* 特技の一覧（登録でき�
 LRESULT CALLBACK SpeechEditWndProc			(HWND, UINT, WPARAM, LPARAM);	/* 自己紹介設定欄用メッセージ処理 */
 LRESULT CALLBACK ChgPasswordWndProc			(HWND, UINT, WPARAM, LPARAM);	/* パスワード変更用メッセージ処理 */
 
+static void ConfirmTalkTarget (PWNDINFO pWnd);
+static void StartTalk (PCHARINFO pChar2);
 void CmdProcHanasu		(PWNDINFO);											/* コマンド処理(話す) */
 LPSTR MakeNpcSpeechNextExp	(LPCSTR);											/* 神父さんのセリフに次のレベルまでのお告げを足す */
 BOOL CmdProcSiraberu	(PWNDINFO);											/* コマンド処理(調べる) */
@@ -333,7 +336,7 @@ const KEYPROC KeyProcTbl[] = {
 	KeyProcSUBGAME_BOMBSET,				/* WNDTYPE_SUBGAME_BOMBSET				サブゲーム：爆弾ゲーム設定 */
 	KeyProcCHGPASSWORD,					/* WNDTYPE_CHGPASSWORD					パスワードの変更 */
 	KeyProcCOMMANDPARTY,				/* WNDTYPE_COMMANDPARTY					仲間ウィンドウ */
-	KeyProcCOMMANDPARTYCHAR,			/* WNDTYPE_COMMANDPARTYCHAR				誘う相手選択 */
+	KeyProcTargetChar,			/* WNDTYPE_COMMANDPARTYCHAR				誘う相手選択 */
 	KeyProcCONF,						/* WNDTYPE_CONF							確認 */
 	KeyProcJOB,							/* WNDTYPE_JOB							冒険者登録所 */
 	KeyProcCOMMANDMAGIC,				/* WNDTYPE_COMMANDMAGIC					魔法コマンド */
@@ -372,6 +375,7 @@ const KEYPROC KeyProcTbl[] = {
 	KeyProcIMPORTANT,					/* WNDTYPE_IMPORTANT				大事な物の一覧（見るだけ） */
 	KeyProcRECYCLE,						/* WNDTYPE_RECYCLE					リサイクルボックス（おすそわけの共有の箱） */
 	KeyProcDUNGEONSEL,					/* WNDTYPE_DUNGEONSEL				番外編ダンジョン：入る姿の選択 */
+	KeyProcTargetChar,					/* WNDTYPE_COMMANDTALK				話す相手選択 */
 };
 
 
@@ -6132,11 +6136,11 @@ void KeyProcCOMMANDPARTY(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 }
 
 /* ========================================================================= */
-/* 関数名：KeyProcCOMMANDPARTYCHAR											 */
-/* 内容：キー入力処理(誘う相手選択)											 */
+/* 関数名：KeyProcTargetChar											 */
+/* 内容：キー入力処理(話す・誘う相手選択)											 */
 /* 日付：2004/05/30															 */
 /* ========================================================================= */
-void KeyProcCOMMANDPARTYCHAR(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
+void KeyProcTargetChar(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 {
 	DWORD dwTime = 250;
 	if (pWnd->byRepeate > 1) {
@@ -6151,6 +6155,10 @@ void KeyProcCOMMANDPARTYCHAR(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 
 	} else if ((byEvent == KEY_UP) && (byCode == 'A') && (g_bEnableMove)) {
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
+		if (pWnd->nType == WNDTYPE_COMMANDTALK) {
+			ConfirmTalkTarget (pWnd);
+			return;
+		}
 		pWnd->dwTimeDrawStart = 0;
 		pWnd->byAnime = 1;
 		g_bDraw = TRUE;
@@ -9627,6 +9635,66 @@ LPSTR MakeNpcSpeechNextExp(LPCSTR pszSpeech)
 	return pszNew;
 }
 
+static void GetTalkTargets(std::vector<PCHARINFO>& targets)
+{
+	if ((g_nMyCharID < 0) || (g_nMyCharID >= g_aCharInfo.GetSize ()) ||
+		!g_pMapInfo || !g_pMapInfo->pwMap) {
+		return;
+	}
+
+	PCHARINFO pMyChar = g_aCharInfo[g_nMyCharID];
+	int nStepX = anPosAddTblX[pMyChar->byDirection];
+	int nStepY = anPosAddTblY[pMyChar->byDirection];
+	DWORD dwX = pMyChar->dwX + nStepX;
+	DWORD dwY = pMyChar->dwY + nStepY;
+
+	for (int nPass = 0; nPass < 2; nPass ++) {
+		if ((dwX >= (DWORD)g_pMapInfo->nCX) || (dwY >= (DWORD)g_pMapInfo->nCY)) {
+			return;
+		}
+		for (int i = 0; i < g_aCharInfo.GetSize (); i ++) {
+			PCHARINFO pChar = g_aCharInfo[i];
+			if ((i != g_nMyCharID) && (pChar->dwX == dwX) && (pChar->dwY == dwY) &&
+				(pChar->byNpcType != NPCTYPE_PUT) && (pChar->byNpcType != NPCTYPE_MIMIC)) {
+				targets.push_back (pChar);
+			}
+		}
+		if (!targets.empty () || (nPass == 1)) {
+			return;
+		}
+		PMAPPARTSINFO pParts = &g_pMapPartsInfo[g_pMapInfo->pwMap[dwX + dwY * g_pMapInfo->nCX]];
+		if (pParts->byHitType != PARTSHIT_COUNTER) {
+			return;
+		}
+		dwX += nStepX;
+		dwY += nStepY;
+	}
+}
+
+static void ConfirmTalkTarget(PWNDINFO pWnd)
+{
+	DWORD dwTblID = g_aUseCharInfo[pWnd->nData1]->dwTblID;
+	POINT ptTarget = pWnd->ptTalkTarget;
+	EraseWindow (pWnd);
+	g_bDraw = TRUE;
+
+	int nNo = GetCharNo2 (dwTblID);
+	if (nNo >= 0) {
+		PCHARINFO pChar = g_aCharInfo[nNo];
+		if ((pChar->dwX == (DWORD)ptTarget.x) && (pChar->dwY == (DWORD)ptTarget.y)) {
+			std::vector<PCHARINFO> targets;
+			GetTalkTargets (targets);
+			for (size_t i = 0; i < targets.size (); i ++) {
+				if (targets[i] == pChar) {
+					StartTalk (pChar);
+					return;
+				}
+			}
+		}
+	}
+	StartTalk (NULL);
+}
+
 /* ========================================================================= */
 /* 関数名：CmdProcHanasu													 */
 /* 内容：コマンド処理(話す)													 */
@@ -9634,17 +9702,40 @@ LPSTR MakeNpcSpeechNextExp(LPCSTR pszSpeech)
 /* ========================================================================= */
 void CmdProcHanasu(PWNDINFO pWnd)
 {
-	PWNDINFO pWndTmp = NULL;
-	PCHARINFO pChar = g_aCharInfo[g_nMyCharID], pChar2;
-	DWORD dwX, dwY, dwCRC;
-	dwX = pChar->dwX + anPosAddTblX[pChar->byDirection];
-	dwY = pChar->dwY + anPosAddTblY[pChar->byDirection];
-
-	/* Sキーから呼ばれた時はコマンドウィンドウが無いので pWnd は NULL */
 	if (pWnd) {
 		pWnd->byAnime = 1;
 		pWnd->dwTimeDrawStart = 0;
+
+		std::vector<PCHARINFO> targets;
+		GetTalkTargets (targets);
+		if (targets.size () <= 1) {
+			StartTalk (targets.empty () ? NULL : targets[0]);
+			return;
+		}
+
+		DeleteUseCharInfo (&g_aUseCharInfo);
+		for (size_t i = 0; i < targets.size (); i ++) {
+			PUSECHARINFO pInfo = new USECHARINFO;
+			pInfo->dwTblID = targets[i]->dwTblID;
+			strcpy (pInfo->szName, targets[i]->szName);
+			g_aUseCharInfo.Add (pInfo);
+		}
+
+		PWNDINFO pWndNew = MakeWindowCOMMANDTALK ();
+		pWndNew->ptTalkTarget.x = targets[0]->dwX;
+		pWndNew->ptTalkTarget.y = targets[0]->dwY;
+		pWndNew->pParent = pWnd;
+		pWnd->pChild = pWndNew;
+		g_WndInfo.Add (pWndNew);
+		g_dwActiveMsgID = pWndNew->dwID;
+		g_bDraw = TRUE;
+		return;
 	}
+
+	/* Sキーの相手の探し方は従来どおり */
+	PCHARINFO pChar = g_aCharInfo[g_nMyCharID], pChar2;
+	DWORD dwX = pChar->dwX + anPosAddTblX[pChar->byDirection];
+	DWORD dwY = pChar->dwY + anPosAddTblY[pChar->byDirection];
 
 	int i, nCount = g_aCharInfo.GetSize ();
 	for (i = 0; i < nCount; i ++) {
@@ -9669,10 +9760,21 @@ void CmdProcHanasu(PWNDINFO pWnd)
 		}
 	}
 
-	if ((i == nCount) || (pChar2->byNpcType == NPCTYPE_PUT)) {
+	StartTalk (i == nCount ? NULL : pChar2);
+}
+
+static void StartTalk(PCHARINFO pChar2)
+{
+	PWNDINFO pWndTmp = NULL;
+	PCHARINFO pChar;
+	DWORD dwCRC;
+
+	if (!pChar2 || (pChar2->byNpcType == NPCTYPE_PUT)) {
 		pWndTmp = MakeWindowMSG ("その方向には誰もいません。@2", FALSE);
 		goto Exit;
 	}
+
+	pChar = g_aCharInfo[g_nMyCharID];
 
 	/* 宝箱の敵（正体前）？ ただの宝箱のふりなので話しても何も起きない（調べると正体を現す） */
 	if (pChar2->byNpcType == NPCTYPE_MIMIC) {

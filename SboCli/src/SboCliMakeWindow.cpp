@@ -1988,6 +1988,31 @@ int GetTradeTargets(DWORD *padwTblID, int nMax)
 	return nCount;
 }
 
+PWNDINFO MakeWindowCOMMANDTALK(void)
+{
+	int nLen = SboTextWidth ("誰と話す？");
+	for (int i = 0; i < g_aUseCharInfo.GetSize (); i ++) {
+		nLen = max (nLen, SboTextWidth (g_aUseCharInfo[i]->szName));
+	}
+	if (nLen % 2) {
+		nLen ++;
+	}
+
+	PWNDINFO pWnd = new WNDINFO;
+	ZeroMemory (pWnd, sizeof (WNDINFO));
+	pWnd->dwID = g_dwNewID ++;
+	pWnd->nType = WNDTYPE_COMMANDTALK;
+	pWnd->pDib = new CImg32;
+	pWnd->nData2 = g_aUseCharInfo.GetSize ();
+	pWnd->nX = 32 + 16 * 7;
+	pWnd->nY = 50 + 16 * 5;
+	pWnd->nCx = 16 * 4 + nLen * 8;
+	pWnd->nCy = 16 * (2 + min (pWnd->nData2, TALK_TARGET_VISIBLE_ROWS));
+	pWnd->pDib->Create (pWnd->nCx, pWnd->nCy);
+	pWnd->pDib->SetColorKey (RGB (40, 40, 40));
+	return pWnd;
+}
+
 /* ========================================================================= */
 /* 関数名：MakeWindowCOMMANDTRADE											 */
 /* 内容：ウィンドウの作成(取り引きコマンド)									 */
