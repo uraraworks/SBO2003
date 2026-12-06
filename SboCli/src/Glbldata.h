@@ -191,7 +191,6 @@ extern HWND g_hWndMain,												/* メインウィンドウ */
 extern RECT rcMain,													/* ウィンドウ位置（メインウィンドウ） */
 			rcDebug,												/* ウィンドウ位置（デバッグ情報ウィンドウ） */
 			rcMsgLog,												/* ウィンドウ位置（メッセージログウィンドウ） */
-			rcBalloon,												/* ウィンドウ位置（吹き出しウィンドウ） */
 			rcAdmin;												/* ウィンドウ位置（管理者ウィンドウ） */
 
 extern WNDPROC g_OrgWndProcAcc,										/* アカウント名入力用メッセージ処理 */
