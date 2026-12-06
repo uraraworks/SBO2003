@@ -314,7 +314,9 @@ Module['sboAccount'] = (function () {
 		var xff = req.headers['x-forwarded-for'];
 		if (xff) {
 			var a = String(xff).split(',');
-			return a[a.length - 1].trim();
+			return a[a.length - 1].trim()
+				.replace(/^\[([^\]]+)\](?::\d+)?$/, '$1')
+				.replace(/^((?:::ffff:)?\d+\.\d+\.\d+\.\d+):\d+$/i, '$1');
 		}
 		return String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
 	}
