@@ -1053,6 +1053,9 @@ void CharViewRefreshNpc(PCHARINFO pNpc)
 }
 
 /* 闘技場の空間か（ふつうの世界から観戦できる） */
+static PSUBGAME_DUNGEONINFO DgInfo(int nID);
+static BOOL DgDefArenaOn(PSUBGAME_DUNGEONINFO p);
+
 BOOL SpaceIsArena(DWORD dwSpaceID)
 {
 	std::map<DWORD, CHALLENGE>::iterator itC;
@@ -1061,7 +1064,11 @@ BOOL SpaceIsArena(DWORD dwSpaceID)
 		return FALSE;
 	}
 	itC = s_mapChallenge.find (dwSpaceID);			/* 空間番号は挑戦の番号と同じ */
-	return (itC != s_mapChallenge.end ()) && itC->second.bArena && (itC->second.dwSpaceID == dwSpaceID);
+	if ((itC == s_mapChallenge.end ()) || !itC->second.bArena || (itC->second.dwSpaceID != dwSpaceID)) {
+		return FALSE;
+	}
+	// A defense session can outlive an edit that disables spectator mode.
+	return (itC->second.byKind != CHALLENGEKIND_DUNGEON) || DgDefArenaOn (DgInfo (itC->second.byDungeonID));
 }
 
 void QuestRemovingBegin(void)	{ s_nRemoving ++; }
@@ -5604,8 +5611,20 @@ static void DgDefViewSync(CHALLENGE *pCh, PSUBGAME_DUNGEONINFO pDungeon, DWORD d
 
 		DgDefStatusMake (pCh, Para, dwNow);
 		for (i = 0; i < (int)aIn.size (); i ++) {
+			PCHARINFO pViewer = g_aCharInfo[aIn[i]];
+
 			pCh->setViewer.insert (aIn[i]);
-			SendCmdDGDEFSTATUS (g_aCharInfo[aIn[i]]->pID, &Para);
+			SendCmdDGDEFSTATUS (pViewer->pID, &Para);
+			/* ログイン時の全体同期と同じ範囲の敵を、観客席に入った時に送る */
+			for (int j = 0; j < nCount; j ++) {
+				PCHARINFO pEnemy = g_aCharInfo[j];
+				if (DgDefIsEnemyOf (pCh, pEnemy) && (pEnemy->dwMapID == pViewer->dwMapID) &&
+					(abs ((int)pEnemy->dwX - (int)pViewer->dwX) <= DRAW_PARTS_X + 2) &&
+					(abs ((int)pEnemy->dwY - (int)pViewer->dwY) <= DRAW_PARTS_Y + 2) &&
+					IsCharVisibleTo (pEnemy, pViewer)) {
+					SendCmdCHARINFO (pViewer->pID, j);
+				}
+			}
 		}
 	}
 }
