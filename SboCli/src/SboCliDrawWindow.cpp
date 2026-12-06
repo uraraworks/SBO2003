@@ -2534,11 +2534,12 @@ void DrawWindowTargetChar(PWNDINFO pWnd)
 	HDC hDC = pWnd->pDib->Lock ();
 	HFONT hFontOld = (HFONT)SelectObject (hDC, g_hFontBasic);
 
-	const char *pszTitle = pWnd->nType == WNDTYPE_COMMANDTALK ? "誰と話す？" : "誰を？";
+	char szTitle[32];
+	strcpy (szTitle, pWnd->nType == WNDTYPE_COMMANDTALK ? "誰と話す？" : "誰を？");
 	SetBkColor (hDC, RGB (40, 40, 40));
-	TextOut2 (hDC, 16, 0, pszTitle, RGB (255, 255, 255));
+	TextOut2 (hDC, 16, 0, szTitle, RGB (255, 255, 255));
 	SetBkMode (hDC, TRANSPARENT);
-	TextOut2 (hDC, 16, 0, pszTitle, RGB (255, 255, 255));
+	TextOut2 (hDC, 16, 0, szTitle, RGB (255, 255, 255));
 	int nFirst = 0;
 	int nRows = pWnd->nData2;
 	if (pWnd->nType == WNDTYPE_COMMANDTALK) {
