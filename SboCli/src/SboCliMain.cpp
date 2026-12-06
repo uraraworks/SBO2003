@@ -29,6 +29,7 @@
 #include "SboCliSendCmd.h"
 #include "SboAdminWindow.h"
 #include "SboCliMsgLogWindow.h"
+#include "SboCliBalloonWindow.h"
 #include "SboCliAdminWindow.h"
 
 /* 接続ボタンを押してから、サーバーの返事を待つ長さ（ミリ秒）。
@@ -741,11 +742,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			}
 
 			if (g_hWndBalloon && IsWindowVisible (g_hWndBalloon)) {
-				GetWindowRect (g_hWndBalloon, &rc);
-				wsprintf (szBuf, "%d", rc.left);
-				WritePrivateProfileString ("Pos", "BalloonX", szBuf, szName);
-				wsprintf (szBuf, "%d", rc.top);
-				WritePrivateProfileString ("Pos", "BalloonY", szBuf, szName);
+				SaveBalloonPosition (g_hWndBalloon);
 			}
 
 			SaveMsgLog ();
@@ -963,9 +960,6 @@ BOOL OnCreate(HWND hWnd)
 	rcMsgLog.top	= GetPrivateProfileInt ("Pos", "LogY1", 0, szBuf);
 	rcMsgLog.right	= GetPrivateProfileInt ("Pos", "LogX2", 0, szBuf);
 	rcMsgLog.bottom	= GetPrivateProfileInt ("Pos", "LogY2", 0, szBuf);
-
-	rcBalloon.left	= GetPrivateProfileInt ("Pos", "BalloonX", 0, szBuf);
-	rcBalloon.top	= GetPrivateProfileInt ("Pos", "BalloonY", 0, szBuf);
 
 	rcAdmin.left	= GetPrivateProfileInt ("Pos", "AdminX1", 0, szBuf);
 	rcAdmin.top		= GetPrivateProfileInt ("Pos", "AdminY1", 0, szBuf);
