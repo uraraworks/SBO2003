@@ -1,0 +1,67 @@
+name: sync-main-to-prs
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: sync-main-to-prs
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: main を同一リポジトリの PR に取り込む
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+
+          branches=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" \
+            --jq '.[] | select(.head.repo.full_name == .base.repo.full_name and .head.ref != "main") | [.number, .head.ref] | @tsv')
+
+          while IFS=$'\t' read -r number branch; do
+            if [[ -z "$number" ]]; then
+              continue
+            fi
+            echo "PR #$number ($branch)"
+            if ! git fetch --no-tags origin "refs/heads/$branch" ||
+               ! git switch --detach FETCH_HEAD; then
+              echo "::warning::PR #$number: could not fetch or check out head"
+              continue
+            fi
+            if git merge-base --is-ancestor origin/main HEAD; then
+              echo "PR #$number: already up to date"
+              continue
+            fi
+            if ! git merge --no-ff --no-commit origin/main; then
+              git merge --abort
+              echo "::warning::PR #$number: merge conflict, skipped"
+              continue
+            fi
+            # union が競合マーカーを出さなくても、移行前の変更や重複 ID がないか確かめる。
+            if ! jq -e '.items | type == "array" and (length == (map(.id) | unique | length))' \
+                 web/changes/changes.json >/dev/null; then
+              git merge --abort
+              echo "::warning::PR #$number: invalid changes.json or duplicate IDs, skipped"
+              continue
+            fi
+            git commit -m "Merge origin/main into $branch"
+            if ! git push origin "HEAD:refs/heads/$branch"; then
+              echo "::warning::PR #$number: push rejected"
+            fi
+          done <<< "$branches"
