@@ -152,7 +152,10 @@ enum {
 	WNDTYPE_IMPORTANT,											/* 大事な物の一覧（見るだけ。道具の一覧の最後の行から開く） */
 	WNDTYPE_RECYCLE,											/* リサイクルボックス（おすそわけの共有の箱。マップに置いた箱を調べると開く） */
 	WNDTYPE_DUNGEONSEL,											/* 番外編ダンジョン：入る姿（テンプレート）の選択 */
+	WNDTYPE_COMMANDTALK,										/* 話す相手選択 */
 };
+
+static const int TALK_TARGET_VISIBLE_ROWS = 10;
 
 /* 取引所ウィンドウ(WNDTYPE_MARKET)の nType2 */
 enum {
@@ -340,6 +343,7 @@ typedef struct _WNDINFO {
 	DWORD			dwTalkViewTime;								/* メッセージ：最後に「ここで反映」を送った時刻（TALKVIEW_WAIT_MAX を過ぎたら返事を待たない） */
 	BOOL			bTalkClose;									/* メッセージ：会話データの台詞の窓（CMD_TALKMSG）。閉じたらサーバーへ CMD_TALKCLOSE を送る（保留していた見え直し・寸劇を送ってもらう） */
 	BOOL			bMsgPageBlank;								/* メッセージ：今のページにまだ文字が無い（DrawWindowMSG が数える。@n@v で寸劇を待つ間は窓ごと隠す） */
+	POINT			ptTalkTarget;								/* 話す相手を選んだマス */
 } WNDINFO, *PWNDINFO;
 
 /* システムメッセージ情報 */
