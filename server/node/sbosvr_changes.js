@@ -61,13 +61,26 @@ Module['sboChanges'] = (function () {
 		}
 	}
 
-	/* 新しい日付が先。同じ日付の中は今の並びのまま */
+	/* 表示日が新しい順。同じ日付の履歴は管理者の追加分、時刻 ID、旧 ID の順 */
 	function sortItems() {
-		var a = store.items.map(function (it, i) { return { it: it, i: i }; });
-		a.sort(function (x, y) {
-			return x.it.date < y.it.date ? 1 : x.it.date > y.it.date ? -1 : x.i - y.i;
+		store.items.sort(function (a, b) {
+			if (a.date !== b.date) {
+				return a.date < b.date ? 1 : -1;
+			}
+			var aAdmin = a.id.charAt(0) === 'a', bAdmin = b.id.charAt(0) === 'a';
+			if (aAdmin || bAdmin) {
+				return Number(bAdmin) - Number(aAdmin);
+			}
+			var aTimed = isTimestampId(a.id), bTimed = isTimestampId(b.id);
+			if (aTimed !== bTimed) {
+				return Number(bTimed) - Number(aTimed);
+			}
+			return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 		});
-		store.items = a.map(function (x) { return x.it; });
+	}
+
+	function isTimestampId(id) {
+		return /^\d{4}-\d{2}-\d{2}-\d{6}$/.test(id);
 	}
 
 	function load() {
@@ -88,13 +101,14 @@ Module['sboChanges'] = (function () {
 		store.items = Array.isArray(store.items) ? store.items : [];
 		store.seedIds = Array.isArray(store.seedIds) ? store.seedIds : [];
 		importSeed(bFirst);
+		sortItems();
 		return store;
 	}
 
 	/* まだ取り込んでいない「最初の中身」の項目を取り込む。
 	 * bFirst（保存ファイルが無かった）でなければ、取り込んだ項目は非公開にしておく */
 	function importSeed(bFirst) {
-		var known = {}, nAdd = 0, prevId = null;
+		var known = Object.create(null), nAdd = 0;
 		store.seedIds.forEach(function (id) { known[id] = true; });
 		readSeed().forEach(function (src) {
 			var it = cleanItem(src);
@@ -108,15 +122,11 @@ Module['sboChanges'] = (function () {
 				if (!bFirst) {
 					it.hidden = true;
 				}
-				/* 「最初の中身」の並びを保つよう、1 つ前の項目のすぐ後ろに入れる */
-				var at = prevId ? findItem(prevId) + 1 : 0;
-				store.items.splice(Math.max(0, at), 0, it);
+				store.items.push(it);
 				nAdd++;
 			}
-			prevId = findItem(it.id) >= 0 ? it.id : prevId;
 		});
 		if (nAdd) {
-			sortItems();
 			save();
 			log('最初の中身から ' + nAdd + ' 件を取り込みました' + (bFirst ? '' : '（非公開）'));
 		}
