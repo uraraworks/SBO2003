@@ -45,7 +45,7 @@ Module['sboNet'] = (function () {
 	var LIM_RECV_BYTES = envNum('SBO2003_MAX_RECV_BYTES', 256 * 1024);	/* 1 秒あたりの受信バイト数 */
 	var LIM_RECV_SECS = 3;												/* 上の上限を何秒続けて超えたら切るか */
 	var LIM_SEND_QUEUE = envNum('SBO2003_MAX_SEND_QUEUE', 8 * 1024 * 1024);	/* 送信待ちのバイト数 */
-	var aIpCount = {};		/* IP → 同時接続数 */
+	var aIpCount = Object.create(null);		/* IP → 同時接続数 */
 
 	var MIME = {
 		'.html': 'text/html; charset=utf-8',
@@ -166,7 +166,10 @@ Module['sboNet'] = (function () {
 	/* 新しい接続を C 側に知らせる。満員なら閉じる */
 	function accept(conn) {
 		/* 同じ IP からの同時接続数に上限を設ける（自分のマシン宛ての接続は手前のプロキシ経由なので数えない） */
-		var ip = conn.addr;
+		var ip = conn.addr.trim()
+			.replace(/^\[([^\]]+)\](?::\d+)?$/, '$1')
+			.replace(/^::ffff:(?=\d+\.)/i, '')
+			.replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, '$1');
 		if (!/^(127\.|::1$)/.test(ip)) {
 			if (LIM_IP_CONN > 0 && (aIpCount[ip] || 0) >= LIM_IP_CONN) {
 				log('同じ IP からの接続が多いため切断: ' + ip);
@@ -174,7 +177,7 @@ Module['sboNet'] = (function () {
 				return false;
 			}
 			aIpCount[ip] = (aIpCount[ip] || 0) + 1;
-			conn.ipCounted = true;
+			conn.ipCountKey = ip;
 		}
 		conn.tConnect = conn.tLast = Date.now();
 		conn.nPkts = conn.nBytes = conn.nOver = 0;
@@ -250,10 +253,11 @@ Module['sboNet'] = (function () {
 
 	/* 相手から切られた */
 	function onClose(conn) {
-		if (conn.ipCounted) {
-			conn.ipCounted = false;
-			if (--aIpCount[conn.addr] <= 0) {
-				delete aIpCount[conn.addr];
+		var ip = conn.ipCountKey;
+		if (ip !== undefined) {
+			delete conn.ipCountKey;
+			if (--aIpCount[ip] <= 0) {
+				delete aIpCount[ip];
 			}
 		}
 		if (aConn[conn.id] !== conn) {
