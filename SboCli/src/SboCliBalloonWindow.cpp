@@ -9,7 +9,8 @@
 #include "Glbldata.h"
 #include "SboCliSendCmd.h"
 #include "SboCliRecvCmd.h"
-#include "SboCliMsgLogWindow.h"
+#include <stdlib.h>
+#include "SboCliBalloonWindow.h"
 
 /* ========================================================================= */
 /* 定数定義																	 */
@@ -27,9 +28,39 @@
 /* ========================================================================= */
 /* 関数プロトタイプ宣言														 */
 /* ========================================================================= */
-void MakeBalloonWindow(void);									/* 吹き出しウィンドウ作成 */
 LRESULT WINAPI WndProcBalloonWindow(HWND, UINT, WPARAM, LPARAM);/* メッセージの処理 */
 void BalloonOnPaint(HWND);										/* WM_PAINT処理 */
+
+static POINT s_balloonPosition;
+static BOOL s_hasBalloonPosition;
+
+static void GetBalloonIniPath(char (&path)[MAX_PATH + 1])
+{
+	ZeroMemory (path, sizeof (path));
+	GetModuleFileName (NULL, path, MAX_PATH);
+	strcpy (path + strlen (path) - 3, "ini");
+}
+
+void SaveBalloonPosition(HWND hWnd)
+{
+	RECT rect;
+	if (!GetWindowRect (hWnd, &rect)
+			|| (s_hasBalloonPosition && rect.left == s_balloonPosition.x
+				&& rect.top == s_balloonPosition.y)) {
+		return;
+	}
+
+	char path[MAX_PATH + 1], x[16], y[16];
+	GetBalloonIniPath (path);
+	wsprintf (x, "%ld", rect.left);
+	wsprintf (y, "%ld", rect.top);
+	if (WritePrivateProfileString ("Pos", "BalloonX", x, path)
+			&& WritePrivateProfileString ("Pos", "BalloonY", y, path)) {
+		s_balloonPosition.x = rect.left;
+		s_balloonPosition.y = rect.top;
+		s_hasBalloonPosition = TRUE;
+	}
+}
 
 extern void MyTextOut(HDC, int, int, char *, COLORREF Color = RGB (255, 255, 255));	/* 文字描画 */
 
@@ -66,9 +97,15 @@ void MakeBalloonWindow(void)
 			176 + 2 + GetSystemMetrics (SM_CXEDGE) * 2,
 			176 + 2 + GetSystemMetrics (SM_CYEDGE) * 2 + GetSystemMetrics (SM_CYCAPTION));
 
-	if (rcBalloon.left && rcBalloon.top) {
-		rect.left = rcBalloon.left;
-		rect.top = rcBalloon.top;
+	char path[MAX_PATH + 1], x[16], y[16];
+	GetBalloonIniPath (path);
+	s_hasBalloonPosition = GetPrivateProfileString ("Pos", "BalloonX", "", x, sizeof (x), path)
+			&& GetPrivateProfileString ("Pos", "BalloonY", "", y, sizeof (y), path);
+	if (s_hasBalloonPosition) {
+		s_balloonPosition.x = strtol (x, NULL, 10);
+		s_balloonPosition.y = strtol (y, NULL, 10);
+		rect.left = s_balloonPosition.x;
+		rect.top = s_balloonPosition.y;
 	}
 
 	/* ウィンドウ作成 */
@@ -94,6 +131,17 @@ LRESULT WINAPI WndProcBalloonWindow(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
 	case WM_CREATE:
 		/* Alt + F4を無効化 */
 		SetClassLong (hWnd, GCL_STYLE, GetClassLong (hWnd, GCL_STYLE) | (CS_NOCLOSE));
+		break;
+
+#ifdef __EMSCRIPTEN__
+	/* ブラウザ版の WM_MOVE はドラッグ終了時に届く */
+	case WM_MOVE:
+#else
+	case WM_EXITSIZEMOVE:
+#endif
+		if (hWnd == g_hWndBalloon) {
+			SaveBalloonPosition (hWnd);
+		}
 		break;
 
 	case WM_LBUTTONDOWN:
