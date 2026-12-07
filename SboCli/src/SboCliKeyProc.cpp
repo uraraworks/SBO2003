@@ -1317,12 +1317,15 @@ void KeyProcMove(BYTE byEvent, BYTE byCode)
 	}
 
     /* ロック中の X/C はコマンドを開かない。既存ウィンドウの決定は別経路。 */
-    if ((byEvent == KEY_UP) && bCommand && HandleBowLockKey(pChar, byCode)) return;
+    if ((byEvent == KEY_UP) && bCommand && pChar->byGhost != CHARGHOST_DEFSPECTATOR &&
+        HandleBowLockKey(pChar, byCode)) return;
 
 	if ((byEvent == KEY_UP) && (byCode == 'A') && (bCommand == TRUE)) {
 		PWNDINFO pWnd = NULL;
 		/* 爆弾ゲームに参加中？ */
-		if (pChar->abySubStatus[0] == SUBGAMEID_BOMB) {
+		if (pChar->byGhost == CHARGHOST_DEFSPECTATOR) {
+			pWnd = MakeWindowCOMMAND ();
+		} else if (pChar->abySubStatus[0] == SUBGAMEID_BOMB) {
 			PSUBSTATUS_BOMB pSubStatus = (PSUBSTATUS_BOMB)pChar->abySubStatus;
 			/* 試合中ではない？ */
 			if (!pSubStatus->byFlgEntry) {
@@ -1713,6 +1716,15 @@ void KeyProcLOGINMENU(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 /* ========================================================================= */
 void KeyProcCOMMAND(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 {
+	PCHARINFO pPlayer = g_aCharInfo[g_nMyCharID];
+	if (pPlayer->byGhost == CHARGHOST_DEFSPECTATOR) {
+		if (byEvent == KEY_UP && (byCode == 'A' || byCode == 'B')) {
+			if (byCode == 'A') SendCmdTALKANSWERNo (pPlayer->dwTblID, DEFSPECTATOR_LEAVE);
+			EraseWindow (pWnd);
+			g_bDraw = TRUE;
+		}
+		return;
+	}
 	DWORD dwTime = 250;
 	if (pWnd->byRepeate > 1) {
 		dwTime = 125;
@@ -10730,7 +10742,8 @@ void ChatMsgProc(LPCTSTR pszMsg)
 
 		case '!':		/* マップ内放送 */
 			/* マップ内放送が許可されてる？ */
-			if (g_pMapInfo->byFlg & MAPFLG_SPEECH) {
+			if ((g_pMapInfo->byFlg & MAPFLG_SPEECH) ||
+				g_aCharInfo[g_nMyCharID]->byGhost == CHARGHOST_DEFSPECTATOR) {
 				byType = SPEECHCMD_MAP;
 				pszMsg ++;
 			}
@@ -10861,7 +10874,8 @@ void ChatMsgProc(LPCTSTR pszMsg)
 		break;
 	case 2:
 		/* マップ内放送が許可されてる？ */
-		if (g_pMapInfo->byFlg & MAPFLG_SPEECH) {
+		if ((g_pMapInfo->byFlg & MAPFLG_SPEECH) ||
+			g_aCharInfo[g_nMyCharID]->byGhost == CHARGHOST_DEFSPECTATOR) {
 			byType = SPEECHCMD_MAP;
 		}
 		break;

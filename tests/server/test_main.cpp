@@ -22148,10 +22148,24 @@ static void DgTestLegacyBegin(PCHARINFO p)
     DungeonSelectionCommand(para, p->dwTblID, DUNGEONSEL_BEGIN, 0);
     TestRecv(p, &para, DungeonSelectionCommandSize());
 }
+static BOOL DgTestText(PCHARINFO p, BYTE cmd, const char *text);
+
+static void DgTestTalkAnswer(PCHARINFO p, DWORD dwNpc, BYTE byAnswer)
+{
+    CMDPARA_DATA1 Para = {};
+    Para.byCmd = CMD_TALKANSWER;
+    Para.dwTblID = dwNpc;
+    Para.byData = byAnswer;
+    TestRecv(p, &Para, sizeof(Para));
+}
+
 static void DgTestTalk(PCHARINFO p, DWORD dwNpc)
 {
     MockTrace(1);
     QuestSendTalk(p, dwNpc);
+    if (DgTestText(p, CMD_TALKMSG, "防衛戦の受付です。@m")) {
+        DgTestTalkAnswer(p, dwNpc, 0);
+    }
     MockTrace(0);
 }
 
@@ -24170,6 +24184,28 @@ static void TestDungeonDefense(const std::vector<int> &aLogin)
 		/* 観客席の外の人が受付に申し込んでも（2 組目）断られる */
 		DgTestTalk(pD, dwReception);
 		printf("dungeondefense arena second busy=%d sel=%d\n", (int)DgTestText(pD, CMD_TALKMSG, "いま別の組が拠点を守っています。終わるまで観客席で観戦して待ちましょう。"), DungeonSelCount());
+		Mark();
+		auto Watch = [&]() {
+			QuestSendTalk(pD, dwReception);
+			DgTestTalkAnswer(pD, dwReception, 1);
+			DgTestTalkAnswer(pD, dwReception, 0);
+			if (!pD->bDefSpectator || pD->dwSpaceID != dwSpace || QuestInDungeon(pD) ||
+				IsCharVisibleTo(pD, pA) || !IsCharVisibleTo(pD, pD) || !IsCharVisibleTo(pA, pD) ||
+				IsInteractable(pA, pD) || IsInteractable(pD, pA) ||
+				CheckCharBlockPC(pD->dwMapID, pD->dwX, pD->dwY, dwSpace) == pD->dwTblID ||
+				LastState(pD) != DGDEFSTATUS_PREP) {
+				fprintf(stderr, "dungeondefense spectator entry/isolation failed\n");
+				abort();
+			}
+		};
+		Watch();
+		DgTestTalkAnswer(pD, pD->dwTblID, DEFSPECTATOR_LEAVE);
+		if (pD->bDefSpectator || pD->dwSpaceID != SPACE_NORMAL || pD->dwX != 4 || pD->dwY != 5) {
+			fprintf(stderr, "dungeondefense spectator leave failed\n");
+			abort();
+		}
+		QuestMovePC(pD, nMapNo, 4, 5);
+		Watch();
 		/* 周期処理で、観客席の人に帯が届く（外の人には届かない） */
 		Mark();
 		Tick(1);
@@ -24206,6 +24242,11 @@ static void TestDungeonDefense(const std::vector<int> &aLogin)
 			printf("dungeondefense arena lose in-state=%d fallen=%d out=%d\n", LastState(pB), SayTo(pB, "拠点が落ちた…"), SayTo(pC, "拠点が落ちた…"));
 			Tick(10);
 			printf("dungeondefense arena end in-state=%d runs=%d out-sent=%d\n", LastState(pB), DungeonRunCount(), SpCnt(pC, CMD_DGDEFSTATUS));
+			if (pD->bDefSpectator || pD->dwSpaceID != SPACE_NORMAL || LastState(pD) != 0 ||
+				pD->dwMapID != pA->dwMapID || pD->dwX != pA->dwX || pD->dwY != pA->dwY) {
+				fprintf(stderr, "dungeondefense spectator session cleanup failed\n");
+				abort();
+			}
 		}
 		Info.byDefArena = 0; Info.byViewX1 = 0; Info.byViewY1 = 0; Info.byViewX2 = 0; Info.byViewY2 = 0;
 		for (int k = 0; k < 3; k ++) {

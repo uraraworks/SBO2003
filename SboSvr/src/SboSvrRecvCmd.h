@@ -76,7 +76,7 @@ extern BOOL		CharPushByChar				(PCHARINFO pChar, PCHARINFO pCharPush);		/* キ�
 extern BOOL		CheckEventBlock				(DWORD, DWORD, DWORD, BYTE bCheck = 0xFF);		/* 指定座標にイベントがあるか判定 */
 extern void		RenewATDF					(DWORD);										/* 攻撃力・守備力の更新 */
 extern BOOL		CheckMagicUserInfo			(BYTE, BYTE);									/* 魔法利用者情報にあるか判定 */
-extern void		SubProcMapMove				(PCHARINFO, DWORD, DWORD, DWORD);				/* マップ移動処理 */
+extern void		SubProcMapMove				(PCHARINFO, DWORD, DWORD, DWORD, BOOL bEndSpectating = FALSE);				/* マップ移動処理 */
 extern void		TailReturnForget			(DWORD);										/* 戦闘で列を離れた時に覚えた先頭を消す */
 extern void		TailChaseProc				(PCHARINFO);									/* 列に戻る途中のプレイヤーを歩かせる(タイマー処理から) */
 extern void		TailChaseMapMove			(PCHARINFO, DWORD, DWORD, DWORD);				/* マップ出口で列へ復帰中の人を連れて行く */

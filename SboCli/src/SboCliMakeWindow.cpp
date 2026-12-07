@@ -388,7 +388,10 @@ PWNDINFO MakeWindowCOMMAND(void)
 	pWnd->nCx = 16 * 10;
 	pWnd->nCy = 16 * 7;
 	/* 自分か仲間が依頼を受けている時か、物語の「いまの目的」がある時だけ「目的」の段を出す（nData2=1）。1 行ぶん高くする */
-	if (QuestHasAny ()) {
+	if (g_aCharInfo[g_nMyCharID]->byGhost == CHARGHOST_DEFSPECTATOR) {
+		pWnd->nCx = 16 * 12;
+		pWnd->nCy = 16 * 3;
+	} else if (QuestHasAny ()) {
 		pWnd->nData2 = 1;
 		pWnd->nCy = 16 * 8;
 	}
