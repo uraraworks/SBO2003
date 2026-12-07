@@ -2369,6 +2369,7 @@ typedef struct _MAGICINFO {
 	WORD		wData4;												/* 付加データ */
 	WORD		wMana;												/* 消費Mana */
 	char		szExplain[MAX_MAGICEXPLAIN];						/* 説明文（空なら数値から自動で作る） */
+	BYTE		byCancelCastOnMove;								/* 0=移動中は減速、1=移動で中断 */
 } MAGICINFO, *PMAGICINFO;
 
 /* 店情報 */
@@ -2917,6 +2918,8 @@ typedef struct _CHARINFO {
 	DWORD		dwLastSake;											/* 最後に酒を飲んだ時間 */
 	DWORD		dwLastSakeHikku;									/* 最後の「ﾋｯｸ」な時間 */
 	DWORD		dwLastTurnLV;										/* 最後にターンゲージを動かした時間 */
+	BYTE		byVoluntaryWalk;									/* クライアントの自発歩行アニメーション */
+	DWORD		dwMagicCastElapsed;								/* 詠唱の積算進行量（半ミリ秒単位） */
 	DWORD		dwLastTurnMagicLV;									/* 最後に魔法ターンゲージを動かした時間 */
 	DWORD		dwTimeDelete;										/* 削除開始時間 */
 	DWORD		dwTimeAdd;											/* 表示開始時間 */
@@ -5990,6 +5993,7 @@ typedef struct _CMDPARA_MAGICINFO {
 	WORD		wData4;												/* 付加データ */
 	WORD		wMana;												/* 消費Mana */
 	char		szExplain[MAX_MAGICEXPLAIN];						/* 説明文（古い版との互換のため最後に置く） */
+	BYTE		byCancelCastOnMove;								/* 0=移動中は減速、1=移動で中断 */
 } CMDPARA_MAGICINFO, *PCMDPARA_MAGICINFO;
 
 /* 魔法利用者情報通知 */

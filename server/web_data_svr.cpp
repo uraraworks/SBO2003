@@ -351,6 +351,7 @@ static const DATAFIELD s_aFieldMagic[] = {
 	FLD (MAGICINFO, byTargetEfectID,	"エフェクト番号(相手)",	FT_U8, 0, NULL),
 	FLD (MAGICINFO, byUserEfectID,		"エフェクト番号(利用者)",	FT_U8, 0, NULL),
 	FLD (MAGICINFO, byTime,				"詠唱時間(秒)",			FT_U8, 0, NULL),
+	FLD (MAGICINFO, byCancelCastOnMove,	"移動でキャンセル",		FT_U8, 0, "0=移動中は詠唱速度が半分 1=移動で詠唱をキャンセル"),
 	FLD (MAGICINFO, byAttr,				"属性",					FT_U8, 0, s_pszNoteAttr),
 	FLD (MAGICINFO, wData1,				"付加データ1",			FT_U16, 0, "意味は効果種別による。HP減少/増加は効果量の最小、率系は%、蘇生は復活時HP%、魔法発生は発生させる特技の番号"),
 	FLD (MAGICINFO, wData2,				"付加データ2",			FT_U16, 0, "意味は効果種別による。HP減少/増加は効果量の最大、魔法発生は残る秒数"),
@@ -6287,6 +6288,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataApply(const char *pszKind,
 			}
 			if (!CheckKnownKeys(chg, s_aFieldMagic, COUNTOF(s_aFieldMagic), NULL, strErr) ||
 					!ApplyFields((BYTE *)&Info, s_aFieldMagic, COUNTOF(s_aFieldMagic), chg, strErr, "")) {
+				goto Exit;
+			}
+			if (Info.byCancelCastOnMove > 1) {
+				strErr = "移動でキャンセルは 0 または 1 を指定してください。";
 				goto Exit;
 			}
 			strRecord = FieldsJson((const BYTE *)&Info, s_aFieldMagic, COUNTOF(s_aFieldMagic));
