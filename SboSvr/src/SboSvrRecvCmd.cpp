@@ -11404,7 +11404,8 @@ void RecvDataProcMAGICINFO(PBYTE pData, DWORD dwDataSize)
 	int nCount;
 
 	/* 名前と説明文は可変長で届くので構造体に戻す */
-	if (SboPackGetMAGICINFO (&Para, pData, RecvEnd (pData)) == NULL) {
+	BOOL bHasMoveFlag;
+	if (SboPackGetMAGICINFO (&Para, pData, RecvEnd (pData), &bHasMoveFlag) == NULL) {
 		return;
 	}
 
@@ -11431,6 +11432,10 @@ void RecvDataProcMAGICINFO(PBYTE pData, DWORD dwDataSize)
 	pInfo->byTargetEfectID = pPara->byTargetEfectID;
 	pInfo->byUserEfectID = pPara->byUserEfectID;
 	pInfo->byTime = pPara->byTime;
+	/* 旧管理クライアントの編集では既存のフラグを維持する。 */
+	if (bHasMoveFlag) {
+		pInfo->byCancelCastOnMove = pPara->byCancelCastOnMove;
+	}
 	pInfo->byAttr = pPara->byAttr;
 	pInfo->wData1 = pPara->wData1;
 	pInfo->wData2 = pPara->wData2;

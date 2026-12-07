@@ -1506,8 +1506,7 @@ void KeyProcMove(BYTE byEvent, BYTE byCode)
 		/* 詠唱中？ */
 		} else if (pChar->dwTimeTurnMagicLV) {
 			/* 詠唱中止 */
-			pChar->dwTimeTurnMagicLV = 0;
-			pChar->byTurnMagicLV = 0;
+			ResetMagicCast (pChar, FALSE);
 			CancelTurnGage (pChar);
 			SendCmdEFECTCHG (0, TRUE);
 			SAFE_DELETE (g_pTargetSelectInfo);
@@ -6796,8 +6795,7 @@ void KeyProcCOMMANDMAGIC(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 					/* 詠唱開始 */
 					g_byTownWarpSel = 0;
 					g_byComSelectMagic = (BYTE)g_aMagicInfoWalk[nData1];
-					pChar->dwTimeTurnMagicLV = timeGetTime ();
-					pChar->byTurnMagicLV = 1;
+					ResetMagicCast (pChar, TRUE);
 					SendCmdEFECTCHG (pInfo->byUserEfectID, TRUE);
 				}
 			}
@@ -6956,8 +6954,7 @@ void KeyProcCOMMANDMAGICBATTLE(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 					/* 詠唱開始 */
 					g_byTownWarpSel = 0;
 					g_byComSelectMagic = (BYTE)g_aMagicInfoBattle[nData1];
-					pChar->dwTimeTurnMagicLV = timeGetTime ();
-					pChar->byTurnMagicLV = 1;
+					ResetMagicCast (pChar, TRUE);
 					SendCmdEFECTCHG (pInfo->byUserEfectID, TRUE);
 				}
 			}
@@ -8514,8 +8511,7 @@ void KeyProcBATTLE_TARGET(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 				g_byComSelectMagic = (BYTE)g_aMagicInfoWalk[pWndTmp->nData1];
 				break;
 			}
-			pChar->dwTimeTurnMagicLV = timeGetTime ();
-			pChar->byTurnMagicLV = 1;
+			ResetMagicCast (pChar, TRUE);
 			pMagicInfo = g_aMagicInfo[g_byComSelectMagic];
 			SendCmdEFECTCHG (pMagicInfo->byUserEfectID, TRUE);
 		}
@@ -8815,8 +8811,7 @@ void KeyProcTOWNWARP(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		if (bStart) {
 			/* 選んだ行き先で詠唱開始 */
 			g_byTownWarpSel = (BYTE)pWnd->nData1;
-			pChar->dwTimeTurnMagicLV = timeGetTime ();
-			pChar->byTurnMagicLV = 1;
+			ResetMagicCast (pChar, TRUE);
 			pMagicInfo = g_aMagicInfo[g_byComSelectMagic];
 			SendCmdEFECTCHG (pMagicInfo->byUserEfectID, TRUE);
 		}
@@ -11619,8 +11614,7 @@ void UseMagicKey(PCHARINFO pChar, int nNo)
 	/* 詠唱開始（特技一覧から選んだ時と同じ） */
 	g_byTownWarpSel = 0;
 	g_byComSelectMagic = byMagicID;
-	pChar->dwTimeTurnMagicLV = timeGetTime ();
-	pChar->byTurnMagicLV = 1;
+	ResetMagicCast (pChar, TRUE);
 	SendCmdEFECTCHG (pInfo->byUserEfectID, TRUE);
 	DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
 	g_bDraw = TRUE;

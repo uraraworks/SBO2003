@@ -51,6 +51,7 @@ static const char *s_aszName[] = {
 	"wData4",				/* 付加データ */
 	"wMana",				/* 消費Mana */
 	"szExplain",			/* 説明文（後から追加。古いデータには無いので空になる） */
+	"byCancelCastOnMove",	/* 移動でキャンセル */
 	"z"
 };
 
@@ -159,6 +160,7 @@ BOOL SaveMagicInfo(void)
 			case 14:	dwDataSizeTmp += sizeof (WORD);						break;		/* 付加データ */
 			case 15:	dwDataSizeTmp += sizeof (WORD);						break;		/* 付加データ */
 			case 16:	dwDataSizeTmp += sizeof (WORD);						break;		/* 消費Mana */
+			case 18:	dwDataSizeTmp += sizeof (BYTE);						break;		/* 移動でキャンセル */
 			case 17:	dwDataSizeTmp += (strlen (pInfo->szExplain) + 1);	break;		/* 説明文 */
 			}
 		}
@@ -271,6 +273,9 @@ BOOL SaveMagicInfo(void)
 			case 16:	/* 消費Mana */
 				CopyMemory (&pData[dwOffset], &pInfo->wMana, sizeof (WORD));
 				dwOffset += sizeof (WORD);
+				break;
+			case 18:	/* 移動でキャンセル */
+				pData[dwOffset++] = pInfo->byCancelCastOnMove;
 				break;
 			case 17:	/* 説明文 */
 				strcpy ((LPSTR)&pData[dwOffset], pInfo->szExplain);
@@ -493,6 +498,9 @@ BOOL LoadMagicInfo(void)
 				CopyMemory (pInfo->szExplain, pszSrc, nPos);
 				pInfo->szExplain[nPos] = 0;
 				dwOffsetTmp += (nLen + 1);
+
+			} else if (strcmp (aHeaderInfo[i].szName, s_aszName[18]) == 0) {
+				pInfo->byCancelCastOnMove = (pData[dwOffsetTmp++] == 1);
 			}
 		}
 	}
