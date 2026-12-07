@@ -59,6 +59,9 @@ public:
 	BOOL		IsPlay				(void);													/* 演奏中か判定 */
 	void		SetLoop				(BOOL bLoop);											/* ループさせるか指定 */
 	void		SetRelativeVolume	(INT nVolume);											/* ボリュームの設定 */
+#ifdef __EMSCRIPTEN__
+	void SetVolumeGain(double fGain);
+#endif
 	LPCSTR		GetTitle			(void);													/* タイトル名取得 */
 	DWORDLONG	GetAllTime			(void);													/* 総演奏時間を取得 */
 	DWORDLONG	GetPlayTime			(void);													/* 演奏時間を取得 */

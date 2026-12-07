@@ -170,7 +170,12 @@ void CLibMusicLoader::SetRelativeVolume(INT nVolume)
 	if (fVol < 0.0) {
 		fVol = 0.0;
 	}
-	SboBgmSetVolume(fVol);
+	SetVolumeGain (fVol);
+}
+
+void CLibMusicLoader::SetVolumeGain(double fGain)
+{
+	SboBgmSetVolume (fGain);
 }
 
 LPCSTR CLibMusicLoader::GetTitle(void)

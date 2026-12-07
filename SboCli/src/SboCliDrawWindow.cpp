@@ -908,73 +908,43 @@ void DrawWindowCOMMANDOPTION(PWNDINFO pWnd)
 /* 内容：ウィンドウの描画(効果音音量設定)									 */
 /* 日付：2003/11/30															 */
 /* ========================================================================= */
-void DrawWindowCOMMANDOPTIONVOLSOUND(PWNDINFO pWnd)
+static void DrawVolumeWindow(PWNDINFO pWnd, char *pszTitle)
 {
 	if (pWnd->dwTimeDrawStart) {
 		return;
 	}
 
 	DrawWindowFrame (pWnd);
+	pWnd->pDib->FillRect (16, 36, 152, 6, RGB (80, 80, 80));
+	if (pWnd->nData1 > 0) {
+		pWnd->pDib->FillRect (16, 36, 152 * pWnd->nData1 / VOLUME_LEVEL_MAX, 6, RGB (160, 208, 255));
+	}
+
 	HDC hDC = pWnd->pDib->Lock ();
 	HFONT hFontOld = (HFONT)SelectObject (hDC, g_hFontBasic);
-
+	COLORREF crText = RGB (255, 255, 255);
 	SetBkColor (hDC, RGB (40, 40, 40));
-	TextOut2 (hDC, 48, 0, "音量(効果音)", RGB (255, 255, 255));
+	TextOut2 (hDC, 48, 0, pszTitle, crText);
 	SetBkMode (hDC, TRANSPARENT);
-	TextOut2 (hDC, 48, 0, "音量(効果音)", RGB (255, 255, 255));
+	TextOut2 (hDC, 48, 0, pszTitle, crText);
+	TextOut2 (hDC, 16, 16, "X:保存 Z/Enter:閉じる", crText);
 
-	TextOut2 (hDC, 16, 16 * 1, "小　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 0, 16 * 1, "０　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 1, 16 * 1, "１　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 2, 16 * 1, "２　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 3, 16 * 1, "３　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 4, 16 * 1, "４　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 5, 16 * 1, "大", RGB (255, 255, 255));
-
+	char szValue[16];
+	wsprintf (szValue, "%3d / %d", pWnd->nData1, VOLUME_LEVEL_MAX);
+	TextOut2 (hDC, 176, 32, szValue, crText);
 	SelectObject (hDC, hFontOld);
 	pWnd->pDib->Unlock ();
 	pWnd->dwTimeDrawStart = timeGetTime ();
-
-	if (pWnd->byAnime) {
-		pWnd->pDib->Blt (50 + pWnd->nData1 * 32, 32, 16, 16, g_pDibSystem, 48, 32, TRUE);
-	}
 }
 
-/* ========================================================================= */
-/* 関数名：DrawWindowCOMMANDOPTIONVOLMUSIC									 */
-/* 内容：ウィンドウの描画(曲音量設定)										 */
-/* 日付：2003/11/30															 */
-/* ========================================================================= */
+void DrawWindowCOMMANDOPTIONVOLSOUND(PWNDINFO pWnd)
+{
+	DrawVolumeWindow (pWnd, "音量(効果音)");
+}
+
 void DrawWindowCOMMANDOPTIONVOLMUSIC(PWNDINFO pWnd)
 {
-	if (pWnd->dwTimeDrawStart) {
-		return;
-	}
-
-	DrawWindowFrame (pWnd);
-	HDC hDC = pWnd->pDib->Lock ();
-	HFONT hFontOld = (HFONT)SelectObject (hDC, g_hFontBasic);
-
-	SetBkColor (hDC, RGB (40, 40, 40));
-	TextOut2 (hDC, 48, 0, "音量(曲)", RGB (255, 255, 255));
-	SetBkMode (hDC, TRANSPARENT);
-	TextOut2 (hDC, 48, 0, "音量(曲)", RGB (255, 255, 255));
-
-	TextOut2 (hDC, 16, 16 * 1, "小　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 0, 16 * 1, "０　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 1, 16 * 1, "１　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 2, 16 * 1, "２　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 3, 16 * 1, "３　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 4, 16 * 1, "４　", RGB (255, 255, 255));
-	TextOut2 (hDC, 48 + 32 * 5, 16 * 1, "大", RGB (255, 255, 255));
-
-	SelectObject (hDC, hFontOld);
-	pWnd->pDib->Unlock ();
-	pWnd->dwTimeDrawStart = timeGetTime ();
-
-	if (pWnd->byAnime) {
-		pWnd->pDib->Blt (50 + pWnd->nData1 * 32, 32, 16, 16, g_pDibSystem, 48, 32, TRUE);
-	}
+	DrawVolumeWindow (pWnd, "音量(曲)");
 }
 
 /* ========================================================================= */

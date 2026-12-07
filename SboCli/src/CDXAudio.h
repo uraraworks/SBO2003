@@ -27,6 +27,9 @@ public:
 	BOOL PlaySecoundary(IDirectMusicSegment8 **, DWORD dwDelayMs = 0);	/* セカンダリセグメントとして再生（dwDelayMs 後に鳴らす） */
 	void SetVolPrimary(long);							/* プライマリセグメントの音量設定 */
 	void SetVolSecoundary(long);						/* セカンダリセグメントの音量設定 */
+#ifdef __EMSCRIPTEN__
+	void SetSecondaryGain(double fGain);
+#endif
 	void Stop(IDirectMusicSegment8 **, DWORD);			/* 再生停止 */
 	void SetLoopPoints(IDirectMusicSegment8 **, DWORD);	/* ループ範囲の設定 */
 	BOOL IsPlaying(IDirectMusicSegment8 **);			/* 再生中判定 */

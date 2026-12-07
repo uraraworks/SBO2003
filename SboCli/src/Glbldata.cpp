@@ -6,6 +6,8 @@
 /* ========================================================================= */
 
 #include "stdafx.h"
+#include "Glbldata.h"
+#include <math.h>
 #include "../Common/Info/InfoEfc.h"
 #include "../Common/Info/InfoJob.h"
 #include "Proc/ProcSubGame.h"
@@ -303,10 +305,85 @@ int anPosAddTblX[] = {0, 0, -1, 1},
 BYTE abyDirectionTbl[] = {1, 0, 3, 2};
 
 /* 音量設定テーブル */
-int anVolTbl[] = {-127, -15, -7, -1, 0};
+static const int anVolTbl[] = {-127, -15, -7, -1, 0};
 
 /* 音量設定テーブル(MIDI) */
-int anVolTblMIDI[] = {-127, -60, -40, -25, 10};
+static const int anVolTblMIDI[] = {-127, -60, -40, -25, 10};
+
+static double VolumeLevelDb(int nLevel)
+{
+	return -60.0 + (nLevel - 1) * 60.0 / (VOLUME_LEVEL_MAX - 1);
+}
+
+double VolumeLevelGain(int nLevel)
+{
+	return nLevel == 0 ? 0.0 : pow (10.0, VolumeLevelDb (nLevel) / 20.0);
+}
+
+static double LegacyVolumeGain(int nLevel, BOOL bMusic)
+{
+	if (nLevel == 0) {
+		return 0.0;
+	}
+	// The legacy Web music loader used relative percent; sound used dB.
+	return bMusic ? (100.0 + anVolTblMIDI[nLevel]) / 100.0
+		: pow (10.0, anVolTbl[nLevel] / 20.0);
+}
+
+int MigrateVolumeLevel(int nLegacy, BOOL bMusic)
+{
+	double fTarget = LegacyVolumeGain (nLegacy, bMusic);
+	int nBest = 0;
+	double fBest = fTarget;
+	for (int nLevel = 1; nLevel <= VOLUME_LEVEL_MAX; nLevel ++) {
+		double fDistance = fabs (VolumeLevelGain (nLevel) - fTarget);
+		if (fDistance < fBest) {
+			nBest = nLevel;
+			fBest = fDistance;
+		}
+	}
+	return nBest;
+}
+
+int ApproximateLegacyVolume(int nLevel, BOOL bMusic)
+{
+	if (nLevel == 0) {
+		return 0;
+	}
+	double fTarget = VolumeLevelGain (nLevel);
+	int nBest = 0;
+	double fBest = fTarget;
+	for (int nLegacy = 1; nLegacy <= 4; nLegacy ++) {
+		double fDistance = fabs (LegacyVolumeGain (nLegacy, bMusic) - fTarget);
+		if (fDistance < fBest) {
+			nBest = nLegacy;
+			fBest = fDistance;
+		}
+	}
+	return nBest;
+}
+
+void ApplySoundVolume(void)
+{
+#ifdef __EMSCRIPTEN__
+	DXAudio.SetSecondaryGain (VolumeLevelGain (g_byVolSound));
+#else
+	long lDb = g_byVolSound == 0 ? -127 : (long)floor (VolumeLevelDb (g_byVolSound) + 0.5);
+	DXAudio.SetVolSecoundary (lDb);
+#endif
+}
+
+void ApplyMusicVolume(void)
+{
+	double fGain = VolumeLevelGain (g_byVolMusic);
+#ifdef __EMSCRIPTEN__
+	g_LibMusic.SetVolumeGain (fGain);
+#else
+	// LibMusic accepts integer relative volume.
+	int nPercent = max (1, (int)(100.0 * fGain + 0.5));
+	g_LibMusic.SetRelativeVolume (g_byVolMusic == 0 ? -127 : nPercent - 100);
+#endif
+}
 
 /* 文字エフェクト表示位置増減テーブル */
 char achCharEfcAddTbl[] = {-4, -4, -4, -2, -2, 2, 2, 2, 2, 2, 2, 99};

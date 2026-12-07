@@ -2820,6 +2820,17 @@ void KeyProcCOMMANDOPTION(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		dwTime = 125;
 	}
 
+	// Enter activates the selected volume row and toggles its child.
+	if (byEvent == KEY_UP && byCode == VK_RETURN && (pWnd->nData1 == 5 || pWnd->nData1 == 6)) {
+		if (pWnd->pChild) {
+			EraseWindow ((PWNDINFO)pWnd->pChild);
+			g_bDraw = TRUE;
+			DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);
+			return;
+		}
+		byCode = 'A';
+	}
+
 	if ((byEvent == KEY_UP) && (byCode == 'B')) {
 		int nNo = GetWindowID (pWnd->dwID);
 		EraseWindow (pWnd);
@@ -3051,126 +3062,73 @@ void KeyProcCOMMANDOPTION(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 /* 内容：キー入力処理(効果音音量設定)										 */
 /* 日付：2003/11/30															 */
 /* ========================================================================= */
-void KeyProcCOMMANDOPTIONVOLSOUND(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
+static void KeyProcVolume(PWNDINFO pWnd, BYTE byEvent, BYTE byCode, BOOL bMusic)
 {
-	DWORD dwTime = 250;
-	if (pWnd->byRepeate > 1) {
-		dwTime = 125;
-	}
-
-	if ((byEvent == KEY_UP) && (byCode == 'B')) {
-		int nNo = GetWindowID (pWnd->dwID);
-		EraseWindow (pWnd);
-		g_bDraw = TRUE;
-		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);
-
-	} else if ((byEvent == KEY_UP) && (byCode == 'A') && (g_bEnableMove)) {
-		g_byVolSound = (BYTE)pWnd->nData1;
-		DXAudio.SetVolSecoundary ((long)anVolTbl[g_byVolSound]);
-		SaveIniOption ();
-		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
-		pWnd->dwTimeDrawStart = 0;
-		EraseWindow (pWnd);
-		g_bDraw = TRUE;
-
-	} else if ((byEvent == KEY_DOWN) && (timeGetTime () > pWnd->dwTimeKey + dwTime)) {
-		BOOL bMove = FALSE;
-
-		if (byCode == VK_UP) {
-			pWnd->nData1 = 0;
-			bMove = TRUE;
-
-		} else if (byCode == VK_DOWN) {
-			pWnd->nData1 = pWnd->nData2 - 1;
-			bMove = TRUE;
-
-		} else if ((byCode == VK_LEFT) && (pWnd->nData1 > 0)) {
-			pWnd->nData1 --;
-			bMove = TRUE;
-
-		} else if ((byCode == VK_RIGHT) && (pWnd->nData1 < pWnd->nData2 - 1)) {
-			pWnd->nData1 ++;
-			bMove = TRUE;
+	if (byEvent == KEY_UP) {
+		if (byCode == VK_RETURN && pWnd->pParent) {
+			KeyProcCOMMANDOPTION ((PWNDINFO)pWnd->pParent, byEvent, byCode);
+			return;
 		}
-
-		if (bMove) {
-			pWnd->dwTime = timeGetTime ();
-			pWnd->byAnime = 1;
-			pWnd->byRepeate ++;
-			pWnd->dwTimeKey = timeGetTime ();
-			pWnd->dwTimeDrawStart = 0;
+		if (byCode == 'B') {
+			EraseWindow (pWnd);
 			g_bDraw = TRUE;
+			DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);
+			return;
+		}
+		if (byCode == 'A' && g_bEnableMove) {
+			SaveVolumeOption (bMusic);
+			DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
 		}
 
-	} else if (byEvent == KEY_UP) {
 		pWnd->dwTimeKey = timeGetTime () - 250;
 		pWnd->byRepeate = 0;
-		g_bDraw = TRUE;
+		return;
 	}
+
+	DWORD dwTime = pWnd->byRepeate > 1 ? 125 : 250;
+	DWORD dwNow = timeGetTime ();
+	if (byEvent != KEY_DOWN || dwNow - pWnd->dwTimeKey < dwTime) {
+		return;
+	}
+
+	int nLevel = pWnd->nData1;
+	switch (byCode) {
+	case VK_UP:    nLevel = 0; break;
+	case VK_DOWN:  nLevel = VOLUME_LEVEL_MAX; break;
+	case VK_LEFT:  nLevel = max (0, nLevel - 1); break;
+	case VK_RIGHT: nLevel = min (VOLUME_LEVEL_MAX, nLevel + 1); break;
+	}
+	if (nLevel == pWnd->nData1) {
+		return;
+	}
+
+	pWnd->nData1 = nLevel;
+	if (bMusic) {
+		g_byVolMusic = (BYTE)nLevel;
+		ApplyMusicVolume ();
+	} else {
+		g_byVolSound = (BYTE)nLevel;
+		ApplySoundVolume ();
+		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
+	}
+
+	pWnd->dwTime = dwNow;
+	if (pWnd->byRepeate < 2) {
+		pWnd->byRepeate ++;
+	}
+	pWnd->dwTimeKey = dwNow;
+	pWnd->dwTimeDrawStart = 0;
+	g_bDraw = TRUE;
 }
 
-/* ========================================================================= */
-/* 関数名：KeyProcCOMMANDOPTIONVOLMUSIC										 */
-/* 内容：キー入力処理(曲音量設定)											 */
-/* 日付：2003/11/30															 */
-/* ========================================================================= */
+void KeyProcCOMMANDOPTIONVOLSOUND(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
+{
+	KeyProcVolume (pWnd, byEvent, byCode, FALSE);
+}
+
 void KeyProcCOMMANDOPTIONVOLMUSIC(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 {
-	DWORD dwTime = 250;
-	if (pWnd->byRepeate > 1) {
-		dwTime = 125;
-	}
-
-	if ((byEvent == KEY_UP) && (byCode == 'B')) {
-		int nNo = GetWindowID (pWnd->dwID);
-		EraseWindow (pWnd);
-		g_bDraw = TRUE;
-		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);
-
-	} else if ((byEvent == KEY_UP) && (byCode == 'A') && (g_bEnableMove)) {
-		g_byVolMusic = (BYTE)pWnd->nData1;
-		g_LibMusic.SetRelativeVolume (anVolTblMIDI[g_byVolMusic]);
-		SaveIniOption ();
-
-		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
-		pWnd->dwTimeDrawStart = 0;
-		EraseWindow (pWnd);
-		g_bDraw = TRUE;
-
-	} else if ((byEvent == KEY_DOWN) && (timeGetTime () > pWnd->dwTimeKey + dwTime)) {
-		BOOL bMove = FALSE;
-
-		if (byCode == VK_UP) {
-			pWnd->nData1 = 0;
-			bMove = TRUE;
-
-		} else if (byCode == VK_DOWN) {
-			pWnd->nData1 = pWnd->nData2 - 1;
-			bMove = TRUE;
-
-		} else if ((byCode == VK_LEFT) && (pWnd->nData1 > 0)) {
-			pWnd->nData1 --;
-			bMove = TRUE;
-
-		} else if ((byCode == VK_RIGHT) && (pWnd->nData1 < pWnd->nData2 - 1)) {
-			pWnd->nData1 ++;
-			bMove = TRUE;
-		}
-
-		if (bMove) {
-			pWnd->dwTime = timeGetTime ();
-			pWnd->byAnime = 1;
-			pWnd->byRepeate ++;
-			pWnd->dwTimeKey = timeGetTime ();
-			pWnd->dwTimeDrawStart = 0;
-			g_bDraw = TRUE;
-		}
-
-	} else if (byEvent == KEY_UP) {
-		pWnd->dwTimeKey = timeGetTime () - 250;
-		pWnd->byRepeate = 0;
-		g_bDraw = TRUE;
-	}
+	KeyProcVolume (pWnd, byEvent, byCode, TRUE);
 }
 
 /* ========================================================================= */

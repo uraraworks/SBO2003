@@ -809,7 +809,6 @@ PWNDINFO MakeWindowCOMMANDOPTIONVOLSOUND(void)
 	pWnd->dwID = g_dwNewID;
 	g_dwNewID ++;
 	pWnd->nData1 = g_byVolSound;
-	pWnd->nData2 = 5;
 	pWnd->nX = 16 * 3;
 	pWnd->nY = 16 * 22 + 2;
 	pWnd->nCx = 16 * 16;
@@ -833,7 +832,6 @@ PWNDINFO MakeWindowCOMMANDOPTIONVOLMUSIC(void)
 	pWnd->dwID = g_dwNewID;
 	g_dwNewID ++;
 	pWnd->nData1 = g_byVolMusic;
-	pWnd->nData2 = 5;
 	pWnd->nX = 16 * 3;
 	pWnd->nY = 16 * 21 + 2;
 	pWnd->nCx = 16 * 16;

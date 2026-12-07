@@ -12,6 +12,7 @@
 #include "SboCliAmbient.h"
 #include "SboCliScene.h"
 #include <time.h>
+#include <stdlib.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include <emscripten/html5.h>
@@ -107,6 +108,38 @@ void	TalkAskOpen					(PWNDINFO);							/* 会話データの「はい・いい�
 void	TalkMenuOpen				(PWNDINFO);							/* 会話データの項目メニューを出す（台詞の最後の @m の後ろに項目名） */
 int		GetWindowID					(DWORD);							/* ウィンドウ番号を取得 */
 BOOL	SaveAdminRura				(void);								/* 管理人ルーラ情報保存 */
+void	SaveIniOption				(void);								/* オプション設定をiniへ保存 */
+static BYTE s_bySavedVolSound, s_bySavedVolMusic;
+
+static int ReadVolumeSetting(LPCSTR pszFile, LPCSTR pszKey, int nMax, int nDefault)
+{
+	char szValue[32], *pszEnd;
+	DWORD dwLength = GetPrivateProfileString ("Option", pszKey, "", szValue, sizeof (szValue), pszFile);
+	if (dwLength == 0 || dwLength >= sizeof (szValue) - 1) {
+		return nDefault;
+	}
+	long lValue = strtol (szValue, &pszEnd, 10);
+	if (pszEnd == szValue) {
+		return nDefault;
+	}
+	while (*pszEnd == ' ' || *pszEnd == '\t') {
+		pszEnd ++;
+	}
+	if (*pszEnd != '\0') {
+		return nDefault;
+	}
+	return (int)max (0L, min ((long)nMax, lValue));
+}
+
+static BYTE ReadVolumeLevel(LPCSTR pszFile, LPCSTR pszKey, LPCSTR pszLegacyKey, BOOL bMusic)
+{
+	int nLevel = ReadVolumeSetting (pszFile, pszKey, VOLUME_LEVEL_MAX, -1);
+	if (nLevel < 0) {
+		nLevel = MigrateVolumeLevel (ReadVolumeSetting (pszFile, pszLegacyKey, 4, 2), bMusic);
+	}
+	return (BYTE)nLevel;
+}
+
 BOOL	LoadAdminRura				(void);								/* 管理人ルーラ情報読み込み */
 static void	MainLoopInit			(void);								/* メインループの初期化 */
 static int	MainLoopStep			(void);								/* メインループ１回分の処理 */
@@ -936,8 +969,8 @@ BOOL OnCreate(HWND hWnd)
 	g_bBGMONOFF				= GetPrivateProfileInt ("Option", "Bgm", 1, szBuf);
 	g_bTitleSkip			= GetPrivateProfileInt ("Option", "SkipTitle", 0, szBuf);
 	g_bTitleSkip = FALSE;
-	g_byVolSound			= GetPrivateProfileInt ("Option", "VolSound", 2, szBuf);
-	g_byVolMusic			= GetPrivateProfileInt ("Option", "VolMusic", 2, szBuf);
+	g_byVolSound = s_bySavedVolSound = ReadVolumeLevel (szBuf, "VolSoundV2", "VolSound", FALSE);
+	g_byVolMusic = s_bySavedVolMusic = ReadVolumeLevel (szBuf, "VolMusicV2", "VolMusic", TRUE);
 	g_bBalloonWindowView	= GetPrivateProfileInt ("Option", "BalloonWindow", 1, szBuf);
 	g_bSpeechView			= GetPrivateProfileInt ("Option", "SpeechView", 1, szBuf);
 	g_byViewMode			= GetPrivateProfileInt ("Option", "ViewMode", 3, szBuf);
@@ -1027,8 +1060,7 @@ BOOL OnCreate(HWND hWnd)
 				MAKEINTRESOURCE (adwBgmIDTbl[adwSoundNoTbl[i]]), "WAVE"),
 				&aSoundTbl[adwSoundNoTbl[i]]);
 	}
-	g_byVolSound = min (5, g_byVolSound);
-	DXAudio.SetVolSecoundary ((long)anVolTbl[g_byVolSound]);
+	ApplySoundVolume ();
 
 	PostMessage (hWnd, WM_INITEND, 0, 0);
 
@@ -3868,12 +3900,12 @@ void PlayBGM(DWORD dwNo, BOOL bPlay)
 	if (pAudio) {
 #ifdef __EMSCRIPTEN__
 		if (bFlg) {
-			g_LibMusic.SetRelativeVolume (anVolTblMIDI[g_byVolMusic]);
+			ApplyMusicVolume ();
 			g_LibMusic.SetLoop (TRUE);
 			if (g_LibMusic.OpenAudio (pAudio->pszFile)) {
 				g_LibMusic.Play ();
 			}
-			g_LibMusic.SetRelativeVolume (anVolTblMIDI[g_byVolMusic]);
+			ApplyMusicVolume ();
 		}
 #endif
 		/* Windows版は音声ファイルを鳴らさない */
@@ -3886,12 +3918,12 @@ void PlayBGM(DWORD dwNo, BOOL bPlay)
 	}
 
 	if (bFlg) {
-		g_LibMusic.SetRelativeVolume (anVolTblMIDI[g_byVolMusic]);
+		ApplyMusicVolume ();
 		g_LibMusic.SetLoop (TRUE);
 		g_LibMusic.Open (g_hDll, FindResource (g_hDll,
 				MAKEINTRESOURCE (adwBgmIDTbl[dwBGM]), "WAVE"));
 		g_LibMusic.Play ();
-		g_LibMusic.SetRelativeVolume (anVolTblMIDI[g_byVolMusic]);
+		ApplyMusicVolume ();
 	}
 }
 
@@ -3903,6 +3935,16 @@ void PlayBGM(DWORD dwNo, BOOL bPlay)
  * 終了時（WM_DESTROY）に加えて、オプションを変えた時にも呼ぶ。
  * ブラウザ版はページを閉じても WM_DESTROY が来ないので、その場で保存しないと残らない。
  */
+void SaveVolumeOption(BOOL bMusic)
+{
+	if (bMusic) {
+		s_bySavedVolMusic = g_byVolMusic;
+	} else {
+		s_bySavedVolSound = g_byVolSound;
+	}
+	SaveIniOption ();
+}
+
 void SaveIniOption(void)
 {
 	char szBuf[16], szName[MAX_PATH + 1];
@@ -3923,9 +3965,13 @@ void SaveIniOption(void)
 	WritePrivateProfileString ("Option", "Bgm", szBuf, szName);
 	wsprintf (szBuf, "%d", g_bTitleSkip);
 	WritePrivateProfileString ("Option", "SkipTitle", szBuf, szName);
-	wsprintf (szBuf, "%d", g_byVolSound);
+	wsprintf (szBuf, "%d", s_bySavedVolSound);
+	WritePrivateProfileString ("Option", "VolSoundV2", szBuf, szName);
+	wsprintf (szBuf, "%d", ApproximateLegacyVolume (s_bySavedVolSound, FALSE));
 	WritePrivateProfileString ("Option", "VolSound", szBuf, szName);
-	wsprintf (szBuf, "%d", g_byVolMusic);
+	wsprintf (szBuf, "%d", s_bySavedVolMusic);
+	WritePrivateProfileString ("Option", "VolMusicV2", szBuf, szName);
+	wsprintf (szBuf, "%d", ApproximateLegacyVolume (s_bySavedVolMusic, TRUE));
 	WritePrivateProfileString ("Option", "VolMusic", szBuf, szName);
 	wsprintf (szBuf, "%d", g_bBalloonWindowView);
 	WritePrivateProfileString ("Option", "BalloonWindow", szBuf, szName);
