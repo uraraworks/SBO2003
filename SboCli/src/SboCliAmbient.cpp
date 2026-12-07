@@ -167,16 +167,6 @@ static BOOL IsKindEnabled(int nKind, BYTE byTimeZone)
 }
 
 /* 効果音の音量設定（dB）を倍率にする */
-static double GetSeGain(void)
-{
-	int nDb = anVolTbl[min ((int)g_byVolSound, 4)];
-	if (nDb <= -100) {
-		return 0.0;
-	}
-	double fGain = pow (10.0, (double)nDb / 20.0);
-	return (fGain > 1.0) ? 1.0 : fGain;
-}
-
 /* マップを走査して、種類ごとの音量(0.0〜1.0)を求める */
 static void ScanMap(double *pfVol)
 {
@@ -295,7 +285,7 @@ void AmbientProc(void)
 	}
 
 	ScanMap (afVol);
-	double fSe = GetSeGain ();
+	double fSe = VolumeLevelGain (g_byVolSound);
 	for (nKind = 1; nKind <= AMBIENT_MAX; nKind ++) {
 		SboAmbSet (nKind, afVol[nKind] * fSe);
 	}

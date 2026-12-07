@@ -20,7 +20,7 @@ extern CDXAudio DXAudio;											/* 音再生オブジェクト */
 extern CLibMusicLoader g_LibMusic;									/* MIDI再生ライブラリ */
 extern CUraraSockTCP cliSock;										/* クライアントオブジェクト */
 extern CCRC g_crc;													/* CRC用クラス */
-extern IDirectMusicSegment8 *aSoundTbl[SOUND_MAX];					/* 音テーブル */
+extern IDirectMusicSegment8 *aSoundTbl[SOUND_MAX + 1];					/* 音テーブル */
 extern CImg32	*g_pDibPrimary,										/* プライマリビットマップ */
 				*g_pDibBack,										/* バックバッファビットマップ */
 				*g_pDibSystem,										/* システムグラフィックビットマップ */
@@ -302,9 +302,12 @@ extern  int anPosAddTblX[],
 /* 向き反転テーブル */
 extern BYTE abyDirectionTbl[];
 /* 音量設定テーブル */
-extern int anVolTbl[];
-/* 音量設定テーブル(MIDI) */
-extern int anVolTblMIDI[];
+enum { VOLUME_LEVEL_MAX = 100 };
+extern double VolumeLevelGain(int nLevel);
+extern int MigrateVolumeLevel(int nLegacy, BOOL bMusic);
+extern int ApproximateLegacyVolume(int nLevel, BOOL bMusic);
+extern void ApplySoundVolume(void);
+extern void ApplyMusicVolume(void);
 extern char achCharEfcAddTbl[];
 /* 効果音名テーブル */
 extern LPSTR aszSoundName[];

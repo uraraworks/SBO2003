@@ -434,12 +434,14 @@ void CDXAudio::SetVolPrimary(long lVol)
 
 void CDXAudio::SetVolSecoundary(long lVol)
 {
-	if (!s_bOpen) {
-		return;
+	SetSecondaryGain (DbToGain (lVol));
+}
+
+void CDXAudio::SetSecondaryGain(double fGain)
+{
+	if (s_bOpen) {
+		SboSeSetVolume (0, fGain);
 	}
-	lVol = max(lVol, -100L);
-	lVol = min(lVol, 10L);
-	SboSeSetVolume(0, DbToGain(lVol));
 }
 
 void CDXAudio::Stop(IDirectMusicSegment8 **pSeg, DWORD dwFlg)
