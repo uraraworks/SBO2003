@@ -1261,7 +1261,7 @@ static const char *s_apszKindNote[] = {
 	"フラグのグループ（読み書き。削除は byState=0）。キャラのフラグの印（0〜1023）・数値（0〜127）の番号の帯（bands。1 グループ 16 本まで。互換で帯 1 は wFrom・wTo でも読み書きできる）に「メイン名」szName を付けて、「メイン-サブ」で管理するための層（例: ルシー＝印 100〜139。後から番号が飛んだ場所に続きの帯 300〜319 を足せる）。番号 n が有効なグループのどれかの帯に入る時、メイン=そのグループ・サブ=帯の順に続けて数えた番号（1 始まり。ルシー=100〜139＋300〜319 なら 100〜139 がサブ 1〜40・300〜319 がサブ 41〜60）で、「ルシー-3（103）」のように呼べる（flag の一覧にも計算した group・sub が出る。読むだけ）。見せ方・入力・絞り込みだけの層で、会話データ・依頼・NPC の見える条件・思い出の本などが覚えている番号は一切変わらない。同じ種類で有効なグループのすべての帯（同じグループの帯同士も）が重なるのは不可。足す時のグループ番号（wID 1〜255）は自動。ファイルが無い時は 0 件",
 	"装備に付く「鋭い」「の加護」などの付与表（読み書き。足す・直すだけで消せない）。位置 byPos（0=前・1=後ろ）・名前 szName・付く装備種別 wEquMask（ビット）・主の値（item の byData）への% chRate と固定加算 chAdd・魔防加算 chDFMagic・格 byRank（1〜3）・出やすさ wWeight（0 なら出ない）・売値の倍率 wGoldRate（100=そのまま）・ハズレ印 byBad。足す時の付与番号（wID。1〜）は自動で、派生アイテムがこの番号で指すので変わらない・使い回さない。敵（stTmp）の byAffixRate・byAffixRank で、ドロップした装備に付く。ファイルが無い時は 0 件（0 件なら付与は付かない）。詳しくは docs/item-affix.md",
 	"お試し個室（読み書き。実験場などで、試し中の新機能をテンプレートのキャラで遊べる部屋）。NPC の台詞を \"@xNN\"（NN は番号 2 桁、例 @x01）にすると、話しかけた時に説明文 szDesc を会話窓に出して「入りますか？」を聞き、はいなら wLoanStTmp のステータステンプレートの姿を借りて dwMapID の (dwX, dwY) へ移る。個室の範囲 dwX1,dwY1〜dwX2,dwY2（同じマップの四角）の外に出ると（出口は通常のマップのイベントで作る）元の姿・元の場所に戻る。倒れて復活を選んだ時・切断・サーバー停止でも元に戻る。経験値・お金・手に入れた物は中だけ。範囲の中から話す・傭兵と一緒・戦闘中・すでに借りている時は断る（パーティのままでも入れる。各自が受付に話して個別に入り、仲間と同じ部屋で会える）。削除は無く、止めるのは byState=0。ファイルが無い時は 0 件（SBODATA/SboDataTrialRoom.dat）",
-	"寸劇（読み書き。画面だけの演出。物語の演出——たとえば扉が開いたら 4 人が部屋へ歩いて入る——を、その人の画面の中だけで見せる）。NPC の本当の位置はサーバーに 1 つしか無く、NPC を歩かせると同じ NPC が見えている全員の画面で動いてしまう。寸劇は、その人の画面の中だけに役者（クライアントだけのキャラ）を出して動かす。ほかの人の画面・サーバーの NPC の位置には何も起きない。会話データ（talk）の行の wScene に寸劇の番号（wID）を入れると、その行で話した後（台詞の窓が閉じてから）、話した本人にだけ流れる（印・数値を動かす時と同じ時だけ。byAsk=1 の行は「はい」の時だけ）。actors（役者。最大 8）は {npcId（見た目・名前を借りる NPC。0=借りない）か wGrpID・szName（直接）}。npcId の本物の NPC が見えていれば、寸劇の間だけその人の画面で隠す。steps（手順。最大 64）は {actor（役者の番号 0〜。-1=全体）, op, x, y, dir, wait, balloon, noWait}。op は appear（役者を (x,y) に向き dir で出す）・walk（(x,y) まで縦→横の単純な経路で歩く。1 マス 0.28 秒・歩きアニメ・当たり判定は見ない）・face（向き dir を変える）・wait（wait ミリ秒待つ。全体）・balloon（吹き出し balloon=1〜99）・vanish（役者を消す）。向き dir は 0=上 1=下 2=左 3=右。手順は順番に実行し、歩く手順は歩き終わるまで次へ進まない。noWait=1 を付けると待たずに次の手順を始める（4 人を同時に歩かせる時）。寸劇が終わると役者を全部消し、隠していた本物の NPC はその人の見え方どおりに戻る。再生中はプレイヤーは動けず、Esc・決定キーで飛ばせる。マップを移ったり切断すると捨てる。足す時の寸劇番号 wID（1〜999）は必ず指定。あとから変えられない。削除は byState=0（枠だけ残る。足し直す時はその枠の byState を 1 に戻す）。actors・steps は配列で丸ごと置き換え。ファイルが無い時は 0 件（SBODATA/SboDataSceneInfo.dat）。詳しくは docs/ai-data.md の「寸劇（scene）」",
+	"寸劇（読み書き。画面だけの演出。物語の演出——たとえば扉が開いたら 4 人が部屋へ歩いて入る——を、その人の画面の中だけで見せる）。NPC の本当の位置はサーバーに 1 つしか無く、NPC を歩かせると同じ NPC が見えている全員の画面で動いてしまう。寸劇は、その人の画面の中だけに役者（クライアントだけのキャラ）を出して動かす。ほかの人の画面・サーバーの NPC の位置には何も起きない。会話データ（talk）の行の wScene に寸劇の番号（wID）を入れると、その行で話した後（台詞の窓が閉じてから）、話した本人にだけ流れる（印・数値を動かす時と同じ時だけ。byAsk=1 の行は「はい」の時だけ）。actors（役者。最大 8）は {npcId（見た目・名前を借りる NPC。0=借りない）か wGrpID・szName（直接）}。npcId の本物の NPC が見えていれば、寸劇の間だけその人の画面で隠す。steps（手順。最大 64）は {actor（役者の番号 0〜。-1=全体）, op, x, y, dir, wait, balloon, noWait}。op は appear（役者を (x,y) に向き dir で出す）・walk（(x,y) まで縦→横の単純な経路で歩く。1 マス 0.28 秒・歩きアニメ・当たり判定は見ない）・face（向き dir を変える）・wait（wait ミリ秒待つ。全体）・balloon（吹き出し balloon=1〜99）・vanish（役者を消す）・effect（(x,y) を中心に range（0=1 マス 1=3×3 2=5×5 3=7×7）の各マスへエフェクト effect（特技の byTargetEfectID と同じ番号＝efc の id + 1）を出す。actor は見ない。wait>0 ならその間くり返す。消えるまで次へ進まない（noWait=1 を除く））。向き dir は 0=上 1=下 2=左 3=右。手順は順番に実行し、歩く手順は歩き終わるまで次へ進まない。noWait=1 を付けると待たずに次の手順を始める（4 人を同時に歩かせる時）。寸劇が終わると役者を全部消し、隠していた本物の NPC はその人の見え方どおりに戻る。再生中はプレイヤーは動けず、Esc・決定キーで飛ばせる。マップを移ったり切断すると捨てる。足す時の寸劇番号 wID（1〜999）は必ず指定。あとから変えられない。削除は byState=0（枠だけ残る。足し直す時はその枠の byState を 1 に戻す）。actors・steps は配列で丸ごと置き換え。ファイルが無い時は 0 件（SBODATA/SboDataSceneInfo.dat）。詳しくは docs/ai-data.md の「寸劇（scene）」",
 	"プレイヤーと NPC（敵・町の人・発生元など）の全キャラ。番号（id）はキャラのテーブル番号で再起動で変わることがある。NPC は npcId（変わらない番号）で指す。isPlayer でプレイヤーか分かる。書き換えられるのは保存される NPC だけ（プレイヤー・発生した敵は不可）。足す時は dwMapID・dwX・dwY が要る。消す時は変更に {\"deleted\": true}。アカウント名・パスワード・IP は出さない",
 	"マップの情報・イベント・店・メッセージ・アイテム配置。番号は配列の番号（dwID はマップID で、キャラの dwMapID はこちら）。events・shops・messages は配列で丸ごと置き換え。マス目のパーツは sbo_map_tiles で読み、sbo_map_tiles_set で書く。大きさの変更・マップの追加はできない",
 	"マップパーツ（マス目の parts に入る番号）の表示・当たり判定。byHitType 0 なら通れる。anime は配列で丸ごと置き換え（コマ数 byAnimeCount も変わる）。追加できる（消せない）",
@@ -2060,11 +2060,16 @@ static std::string TalkJson(const TALKINFO *pTalk)
 }
 
 /* 寸劇の手順の種類の名前（SCENEOP_* の並びと同じ） */
-static const char *s_apszSceneOp[SCENEOP_MAX] = { "appear", "walk", "face", "wait", "balloon", "vanish" };
+static const char *s_apszSceneOp[SCENEOP_MAX] = { "appear", "walk", "face", "wait", "balloon", "vanish", "effect" };
 
-/* 寸劇の手順 1 件（actor は -1=全体） */
+/* 寸劇の手順 1 件（actor は -1=全体。effect は effect・range も出す（中身は balloon・dir と同じ欄）） */
 static std::string SceneStepJson(const SCENESTEP *pStep)
 {
+	if (pStep->byOp == SCENEOP_EFFECT) {
+		return "{\"actor\":-1,\"op\":\"effect\",\"x\":" + JsonNum(pStep->wX) + ",\"y\":" + JsonNum(pStep->wY) +
+				",\"effect\":" + JsonNum(pStep->wBalloon) + ",\"range\":" + JsonNum(pStep->byDir) +
+				",\"wait\":" + JsonNum(pStep->wWait) + ",\"noWait\":" + JsonNum(pStep->byNoWait ? 1 : 0) + "}";
+	}
 	return "{\"actor\":" + JsonNum(pStep->byActor == SCENE_ACTOR_ALL ? -1 : (long long)pStep->byActor) +
 			",\"op\":" + JsonStr(pStep->byOp < SCENEOP_MAX ? s_apszSceneOp[pStep->byOp] : "") +
 			",\"x\":" + JsonNum(pStep->wX) + ",\"y\":" + JsonNum(pStep->wY) +
@@ -2094,7 +2099,7 @@ static std::string SceneJson(const SCENEINFO *pScene)
 /* 寸劇の手順 1 件を読む（op は名前（appear・walk …）か番号。actor は -1=全体か役者の番号。足りない項目は 0。確認は呼び出し側） */
 static bool SceneStepParse(const JVal &l, SCENESTEP *pStep, std::string &strErr, const std::string &strName)
 {
-	static const char *apszKeys[] = { "actor", "op", "x", "y", "dir", "wait", "balloon", "noWait" };
+	static const char *apszKeys[] = { "actor", "op", "x", "y", "dir", "wait", "balloon", "noWait", "effect", "range" };
 	long long n;
 
 	memset(pStep, 0, sizeof(*pStep));
@@ -2117,7 +2122,7 @@ static bool SceneStepParse(const JVal &l, SCENESTEP *pStep, std::string &strErr,
 	}
 	const JVal *pOp = l.Get("op");
 	if (pOp == NULL) {
-		strErr = strName + "op（appear・walk・face・wait・balloon・vanish）を指定してください";
+		strErr = strName + "op（appear・walk・face・wait・balloon・vanish・effect）を指定してください";
 		return false;
 	}
 	if (pOp->t == JVal::STR) {
@@ -2128,7 +2133,7 @@ static bool SceneStepParse(const JVal &l, SCENESTEP *pStep, std::string &strErr,
 			}
 		}
 		if (nOp < 0) {
-			strErr = strName + "op は appear・walk・face・wait・balloon・vanish のどれかで指定してください";
+			strErr = strName + "op は appear・walk・face・wait・balloon・vanish・effect のどれかで指定してください";
 			return false;
 		}
 		pStep->byOp = (BYTE)nOp;
@@ -2143,7 +2148,7 @@ static bool SceneStepParse(const JVal &l, SCENESTEP *pStep, std::string &strErr,
 			return false;
 		}
 		pStep->byActor = (n < 0) ? (BYTE)SCENE_ACTOR_ALL : (BYTE)n;
-	} else if (pStep->byOp != SCENEOP_WAIT) {
+	} else if ((pStep->byOp != SCENEOP_WAIT) && (pStep->byOp != SCENEOP_EFFECT)) {
 		strErr = strName + "actor（役者の番号 0〜" + JsonNum(MAX_SCENEACTOR - 1) + "）を指定してください";
 		return false;
 	}
@@ -2177,6 +2182,19 @@ static bool SceneStepParse(const JVal &l, SCENESTEP *pStep, std::string &strErr,
 		}
 		pStep->wBalloon = (WORD)n;
 	}
+	/* effect の番号・広さ（保存は balloon・dir の欄を使う） */
+	if (const JVal *p = l.Get("effect")) {
+		if (!GetInt(*p, 0, 255, n, strErr, strName + "effect")) {
+			return false;
+		}
+		pStep->wBalloon = (WORD)n;
+	}
+	if (const JVal *p = l.Get("range")) {
+		if (!GetInt(*p, 0, SCENE_EFFECT_RANGE_MAX, n, strErr, strName + "range")) {
+			return false;
+		}
+		pStep->byDir = (BYTE)n;
+	}
 	if (const JVal *p = l.Get("noWait")) {
 		if (p->t == JVal::BOOL_) {
 			pStep->byNoWait = p->b ? 1 : 0;
@@ -2197,6 +2215,13 @@ static bool SceneStepParse(const JVal &l, SCENESTEP *pStep, std::string &strErr,
 	} else if ((pStep->byActor == SCENE_ACTOR_ALL) && ((pStep->byOp == SCENEOP_APPEAR) || (pStep->byOp == SCENEOP_WALK))) {
 		strErr = strName + "appear・walk の actor は役者の番号（0〜" + JsonNum(MAX_SCENEACTOR - 1) + "）で指定してください（-1 の全員は wait・face・balloon・vanish だけ）";
 		return false;
+	}
+	if (pStep->byOp == SCENEOP_EFFECT) {
+		pStep->byActor = SCENE_ACTOR_ALL;		/* エフェクトは全体（マスに出す） */
+		if ((pStep->wBalloon < 1) || ((int)pStep->wBalloon > g_EfcInfo.GetCount())) {
+			strErr = strName + "effect はエフェクトの番号（特技の byTargetEfectID と同じ。efc の id + 1。1〜" + JsonNum(g_EfcInfo.GetCount()) + "）で指定してください";
+			return false;
+		}
 	}
 	if ((pStep->byOp == SCENEOP_BALLOON) && ((pStep->wBalloon < 1) || (pStep->wBalloon > MAX_COMEFC))) {
 		strErr = strName + "balloon は吹き出しの番号（1〜" + JsonNum(MAX_COMEFC) + "）で指定してください";
@@ -2945,12 +2970,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 			out += FieldSchemaJson(s_aFieldScene, COUNTOF(s_aFieldScene));
 			out.insert(out.size() - 1, ",{\"name\":\"actors\",\"type\":\"object[]\",\"label\":\"役者\",\"maxCount\":" + JsonNum(MAX_SCENEACTOR) + ",\"fields\":" + FieldSchemaJson(s_aFieldSceneActor, COUNTOF(s_aFieldSceneActor)) + ",\"note\":\"配列で丸ごと置き換え（省くと今のまま。足す時に省くと 0 人）。steps の actor はこの配列の番号（0 から）\"}"
 					",{\"name\":\"steps\",\"type\":\"object[]\",\"label\":\"手順\",\"maxCount\":" + JsonNum(MAX_SCENESTEP) + ",\"fields\":"
-					"[{\"name\":\"actor\",\"type\":\"s8\",\"label\":\"役者の番号\",\"min\":-1,\"max\":" + JsonNum(MAX_SCENEACTOR - 1) + ",\"note\":\"actors の番号（0 から）。-1=全体（wait だけ）\"},"
-					"{\"name\":\"op\",\"type\":\"string\",\"label\":\"種類\",\"note\":\"appear=役者を (x,y) に向き dir で出す（本物の NPC は寸劇の間だけ隠れる） walk=(x,y) まで縦→横の単純な経路で歩く（1 マス 0.28 秒・歩きアニメ・当たり判定は見ない） face=向き dir を変える wait=wait ミリ秒待つ（全体） balloon=吹き出し balloon（1〜99）を出す vanish=役者を消す。番号（0〜5）でも書ける\"},"
+					"[{\"name\":\"actor\",\"type\":\"s8\",\"label\":\"役者の番号\",\"min\":-1,\"max\":" + JsonNum(MAX_SCENEACTOR - 1) + ",\"note\":\"actors の番号（0 から）。-1=全体（wait・face・balloon・vanish。wait・effect は省いてよい）\"},"
+					"{\"name\":\"op\",\"type\":\"string\",\"label\":\"種類\",\"note\":\"appear=役者を (x,y) に向き dir で出す（本物の NPC は寸劇の間だけ隠れる） walk=(x,y) まで縦→横の単純な経路で歩く（1 マス 0.28 秒・歩きアニメ・当たり判定は見ない） face=向き dir を変える wait=wait ミリ秒待つ（全体） balloon=吹き出し balloon（1〜99）を出す vanish=役者を消す effect=(x,y) を中心に range の広さの各マスへエフェクト effect を出す（actor は見ない。wait>0 ならその間くり返す）。番号（0〜6）でも書ける\"},"
 					"{\"name\":\"x\",\"type\":\"u16\",\"label\":\"X\",\"min\":0,\"max\":255,\"note\":\"appear・walk\"},{\"name\":\"y\",\"type\":\"u16\",\"label\":\"Y\",\"min\":0,\"max\":255,\"note\":\"appear・walk\"},"
 					"{\"name\":\"dir\",\"type\":\"u8\",\"label\":\"向き\",\"min\":0,\"max\":3,\"note\":\"0=上 1=下 2=左 3=右（appear・face）\"},"
-					"{\"name\":\"wait\",\"type\":\"u16\",\"label\":\"待つミリ秒\",\"min\":0,\"max\":" + JsonNum(SCENE_WAIT_MAX) + ",\"note\":\"wait の手順（1 以上）\"},"
+					"{\"name\":\"wait\",\"type\":\"u16\",\"label\":\"待つミリ秒\",\"min\":0,\"max\":" + JsonNum(SCENE_WAIT_MAX) + ",\"note\":\"wait の手順（1 以上）。effect ではくり返す時間（0=1 回だけ）\"},"
 					"{\"name\":\"balloon\",\"type\":\"u16\",\"label\":\"吹き出し\",\"min\":0,\"max\":" + JsonNum(MAX_COMEFC) + ",\"note\":\"balloon の手順（comEfc の番号 +1。ゲーム内の吹き出し番号 1〜99）\"},"
+					"{\"name\":\"effect\",\"type\":\"u8\",\"label\":\"エフェクト\",\"min\":0,\"max\":255,\"note\":\"effect の手順（特技の byTargetEfectID と同じ番号＝efc の id + 1）\"},"
+					"{\"name\":\"range\",\"type\":\"u8\",\"label\":\"広さ\",\"min\":0,\"max\":" + JsonNum(SCENE_EFFECT_RANGE_MAX) + ",\"note\":\"effect の手順（0=1 マス 1=3×3 2=5×5 3=7×7）\"},"
 					"{\"name\":\"noWait\",\"type\":\"u8\",\"label\":\"待たずに次へ\",\"min\":0,\"max\":1,\"note\":\"1=この手順が終わるのを待たずに次の手順を始める（歩く手順で、何人かを同時に歩かせる時）。省くと 0（順番に実行）\"}]"
 					",\"note\":\"配列で丸ごと置き換え（省くと今のまま。足す時に省くと 0 手順）。上から順に実行。歩く手順は歩き終わるまで次へ進まない（noWait=1 を除く）。同じ役者の次の手順は、その役者が歩き終わるまで待つ\"}");
 			break;

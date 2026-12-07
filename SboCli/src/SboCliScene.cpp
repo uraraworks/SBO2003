@@ -19,6 +19,9 @@
 /*				・再生中はプレイヤーの移動・コマンドを止める。Esc・決定で飛ばせる		 */
 /*				  （役者は寸劇の終わりで全部消えるので、飛ばしたら最後の状態＝終了）	 */
 /*				・マップが変わった・切断した・本人が倒れた時は捨てる				 */
+/*				・effect の手順は、マスごとに体の無いキャラ（エフェクトだけ）を作り、	 */
+/*				  描く間だけ g_aCharInfo へ足す（g_aCharPos には入れないので体・名前は	 */
+/*				  描かれず、DrawChar2 がエフェクトだけを描く）						 */
 /* ========================================================================= */
 
 #include "stdafx.h"
@@ -32,6 +35,8 @@
 #define SCENE_PATH_MAX		512												/* 1 回の歩きで進むマスの上限 */
 #define SCENE_SKIP_GUARD	500												/* 始まってからこの間は、キーで飛ばさない（台詞を閉じた決定キーで飛んでしまわないように。ms） */
 #define SCENE_ANIME_MS		300												/* 絵のコマを切り替える間隔（普通のキャラと同じ。ms） */
+#define SCENE_EFC_MAX		64												/* 同時に出せるエフェクトのマスの数（7×7 が 1 つ＋α） */
+#define SCENE_EFC_ID_BASE	(SCENE_ID_BASE + 0x100)							/* エフェクトのマスのテーブル ID の先頭 */
 
 /* 役者の作業用 */
 typedef struct _SCENEACTORWORK {
@@ -59,6 +64,16 @@ static int				s_nBlock = -1;										/* この役者が歩き終わるまで次
 static DWORD			s_dwLastAnime = 0;
 static int				s_nDrawBase = -1;									/* SceneDrawBegin で役者を足す前の g_aCharInfo の数（-1=足していない） */
 static BYTE				s_byEatUp = 0;										/* 飛ばしたキーを離した時の通知は、ゲーム本体へ渡さない */
+
+/* エフェクトのマス（effect の手順で出す。体の無いキャラ） */
+typedef struct _SCENEEFCWORK {
+	PCHARINFO			pChar;												/* 出ている間だけ（NULL=空き） */
+	DWORD				dwEnd;												/* くり返しをやめる時刻（dwRepeat=FALSE なら使わない） */
+	BOOL				bRepeat;											/* 最後のコマの後、dwEnd まで頭からくり返す */
+	int					nStep;												/* 出した手順の番号（待つ手順の判定に使う） */
+} SCENEEFCWORK;
+static SCENEEFCWORK		s_aEfc[SCENE_EFC_MAX];
+static int				s_nEfcBlock = -1;									/* この手順のエフェクトが消えるまで次へ進まない（-1=無し） */
 
 /* 役者が本物のキャラの一覧に入っていない間だけ使う、安全なキャラ番号か */
 static BOOL IsMyCharOK(void)
@@ -235,6 +250,142 @@ static void ActorBalloonProc(PCHARINFO pChar, DWORD dwNow)
 	g_bDraw = TRUE;
 }
 
+/* エフェクトのマスを消す */
+static void EfcDelete(SCENEEFCWORK *pWork)
+{
+	if (pWork->pChar) {
+		SAFE_DELETE (pWork->pChar);
+	}
+	pWork->pChar = NULL;
+	pWork->bRepeat = FALSE;
+	pWork->nStep = -1;
+}
+
+/* エフェクトの効果音（エフェクト情報に音があれば鳴らす。受信のエフェクト変更と同じ） */
+static void EfcPlaySound(BYTE byEfect)
+{
+	PEFCINFO pEfc = g_EfcInfo.GetPtr (byEfect - 1);
+	BYTE byNo = 0;
+	int i;
+
+	if ((pEfc == NULL) || (pEfc->bySound == 0) || !g_bComEfcONOFF) {
+		return;
+	}
+	for (i = 0; ; i ++) {
+		if (adwSoundNoTbl[i] == -1) {
+			break;
+		}
+		if (pEfc->bySound == adwSoundNoTbl[i]) {
+			byNo = i;
+			break;
+		}
+	}
+	DXAudio.PlaySecoundary (&aSoundTbl[adwSoundNoTbl[byNo]]);
+}
+
+/* effect の手順：(wX,wY) を中心に広さ byDir の各マスへエフェクトを出す */
+static void EfcStart(int nStep, const SCENESTEP *pStep, DWORD dwNow)
+{
+	BYTE byEfect = (BYTE)pStep->wBalloon;
+	int nRange = min ((int)pStep->byDir, (int)SCENE_EFFECT_RANGE_MAX);
+	int x, y, i;
+
+	if ((byEfect == 0) || (g_EfcInfo.GetPtr (byEfect - 1) == NULL) || (g_EfcInfo.GetCountAnime (byEfect - 1) <= 0)) {
+		return;
+	}
+	for (y = (int)pStep->wY - nRange; y <= (int)pStep->wY + nRange; y ++) {
+		for (x = (int)pStep->wX - nRange; x <= (int)pStep->wX + nRange; x ++) {
+			PCHARINFO pChar;
+
+			if ((x < 0) || (y < 0)) {
+				continue;
+			}
+			for (i = 0; i < SCENE_EFC_MAX; i ++) {
+				if (s_aEfc[i].pChar == NULL) {
+					break;
+				}
+			}
+			if (i >= SCENE_EFC_MAX) {
+				return;		/* いっぱいなら残りは出さない */
+			}
+			pChar = new CHARINFO;
+			ZeroMemory ((PBYTE)pChar, sizeof (CHARINFO));
+			pChar->dwTargetTblID3 = (DWORD)-1;
+			pChar->dwTailTblID = (DWORD)-1;
+			pChar->dwTailBackTblID = (DWORD)-1;
+			pChar->dwXBack = (DWORD)-1;
+			pChar->dwYBack = (DWORD)-1;
+			pChar->pID = SCENE_EFC_ID_BASE + i;
+			pChar->dwTblID = SCENE_EFC_ID_BASE + i;
+			pChar->byNpcType = NPCTYPE_NOMOVE;
+			pChar->byGameState = GAMESTATE_MOVE;
+			pChar->dwMapID = s_dwMapID;
+			pChar->wMaxHP = pChar->wHP = 1;
+			pChar->dwX = (DWORD)x;
+			pChar->dwY = (DWORD)y;
+			pChar->byEfect = byEfect;
+			pChar->byEfcAnime = 0;
+			pChar->dwTimeEfc = dwNow;
+			s_aEfc[i].pChar = pChar;
+			s_aEfc[i].bRepeat = (pStep->wWait > 0);
+			s_aEfc[i].dwEnd = dwNow + min ((DWORD)pStep->wWait, (DWORD)SCENE_WAIT_MAX);
+			s_aEfc[i].nStep = nStep;
+		}
+	}
+	EfcPlaySound (byEfect);
+	g_bDraw = TRUE;
+}
+
+/* エフェクトのコマを進める（TimerProcCharEfect と同じ。待ち時間は ×10ms）。終わったマスは消す */
+static void EfcProc(DWORD dwNow)
+{
+	int i;
+
+	for (i = 0; i < SCENE_EFC_MAX; i ++) {
+		SCENEEFCWORK *pWork = &s_aEfc[i];
+		PCHARINFO pChar = pWork->pChar;
+		PEFCANIMEINFO pAnime;
+		BYTE byID;
+
+		if (pChar == NULL) {
+			continue;
+		}
+		byID = pChar->byEfect - 1;
+		pAnime = g_EfcInfo.GetPtrAnime (byID, pChar->byEfcAnime);
+		if (pAnime == NULL) {
+			EfcDelete (pWork);
+			g_bDraw = TRUE;
+			continue;
+		}
+		if (dwNow - pChar->dwTimeEfc < (DWORD)(pAnime->byWait * 10)) {
+			continue;
+		}
+		pChar->byEfcAnime ++;
+		pChar->dwTimeEfc = dwNow;
+		if (pChar->byEfcAnime >= g_EfcInfo.GetCountAnime (byID)) {
+			if (pWork->bRepeat && ((int)(pWork->dwEnd - dwNow) > 0)) {
+				pChar->byEfcAnime = 0;
+			} else {
+				EfcDelete (pWork);
+			}
+		}
+		g_bDraw = TRUE;
+	}
+}
+
+/* その手順で出したエフェクトがまだ残っているか */
+static BOOL EfcIsAlive(int nStep)
+{
+	int i;
+
+	for (i = 0; i < SCENE_EFC_MAX; i ++) {
+		if (s_aEfc[i].pChar && (s_aEfc[i].nStep == nStep)) {
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
 /* ========================================================================= */
 /* 関数名：SceneEnd															 */
 /* 内容：寸劇を終える（役者を全部消す。隠していた本物の NPC は SceneIsHidden が FALSE に		 */
@@ -250,6 +401,10 @@ void SceneEnd(void)
 		s_aWork[i].bHide = FALSE;
 		s_aWork[i].Src.dwHideTblID = 0xFFFFFFFF;
 	}
+	for (i = 0; i < SCENE_EFC_MAX; i ++) {
+		EfcDelete (&s_aEfc[i]);
+	}
+	s_nEfcBlock = -1;
 	if (s_bPlay) {
 		g_bDraw = TRUE;
 	}
@@ -314,6 +469,7 @@ void SceneStart(PBYTE pData, DWORD dwDataSize)
 	s_nPc = 0;
 	s_bWaiting = FALSE;
 	s_nBlock = -1;
+	s_nEfcBlock = -1;
 	s_dwMapID = pPara->dwMapID;
 	s_dwStartTime = timeGetTime ();
 	s_dwLastAnime = s_dwStartTime;
@@ -397,6 +553,7 @@ void SceneProc(void)
 			ActorBalloonProc (s_aWork[i].pChar, dwNow);
 		}
 	}
+	EfcProc (dwNow);
 
 	/* 手順を順番に実行する */
 	while (s_nPc < s_nStep) {
@@ -409,6 +566,22 @@ void SceneProc(void)
 				break;
 			}
 			s_nBlock = -1;
+		}
+		/* エフェクトが消えるまで待つ手順の途中 */
+		if (s_nEfcBlock >= 0) {
+			if (EfcIsAlive (s_nEfcBlock)) {
+				break;
+			}
+			s_nEfcBlock = -1;
+		}
+		if (pStep->byOp == SCENEOP_EFFECT) {
+			/* エフェクトは役者を見ない（全体）。歩いている役者がいても待たずに出す */
+			EfcStart (s_nPc, pStep, dwNow);
+			if (!pStep->byNoWait && EfcIsAlive (s_nPc)) {
+				s_nEfcBlock = s_nPc;
+			}
+			s_nPc ++;
+			continue;
 		}
 		if (pStep->byOp == SCENEOP_WAIT) {
 			if (!s_bWaiting) {
@@ -462,6 +635,11 @@ void SceneProc(void)
 		for (i = 0; i < s_nActor; i ++) {
 			if (s_aWork[i].bWalking) {
 				bWalking = TRUE;
+			}
+		}
+		for (i = 0; i < SCENE_EFC_MAX; i ++) {
+			if (s_aEfc[i].pChar) {
+				bWalking = TRUE;		/* 出ているエフェクトが消えるまで終わらない */
 			}
 		}
 		if (!bWalking) {
@@ -553,6 +731,16 @@ void SceneDrawBegin(void)
 		if ((nNo >= 0) && (nNo < DRAW_PARTS_Y * 2 + 3)) {
 			g_aCharPos[nNo].Add (g_aCharInfo.GetSize () - 1);
 		}
+	}
+	/* エフェクトのマスは一覧にだけ足す（g_aCharPos に入れないので体・名前は描かれず、エフェクトだけ描かれる） */
+	for (i = 0; i < SCENE_EFC_MAX; i ++) {
+		if (s_aEfc[i].pChar == NULL) {
+			continue;
+		}
+		if (s_nDrawBase < 0) {
+			s_nDrawBase = g_aCharInfo.GetSize ();
+		}
+		g_aCharInfo.Add (s_aEfc[i].pChar);
 	}
 }
 
