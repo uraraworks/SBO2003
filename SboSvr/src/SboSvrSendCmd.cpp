@@ -3680,6 +3680,7 @@ void SendCmdMAGICINFO(DWORD pIDSend, BYTE byID)
 	pSendData->byTargetEfectID = pInfo->byTargetEfectID;
 	pSendData->byUserEfectID = pInfo->byUserEfectID;
 	pSendData->byTime = pInfo->byTime;
+	pSendData->byCancelCastOnMove = pInfo->byCancelCastOnMove;
 	pSendData->byAttr = pInfo->byAttr;
 	pSendData->wData1 = pInfo->wData1;
 	pSendData->wData2 = pInfo->wData2;

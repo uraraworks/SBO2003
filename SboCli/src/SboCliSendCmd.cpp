@@ -13,6 +13,7 @@
 #include "../Common/Command/Command.h"
 #include "Glbldata.h"
 #include "SboCliRecvCmd.h"
+#include "SboCliMain.h"
 
 /* ========================================================================= */
 /* 関数プロトタイプ宣言														 */
@@ -465,9 +466,11 @@ void SendCmdCHARPOS(BYTE byDirection, BOOL bMovingFlg)
 SendCmdCHARPOSEND:
     if (GetBowWeapon(pChar)) PauseBowTurnGage(pChar);
 	g_bSendCharPosDone = TRUE;
+	CMDPARA_CHARPOS Wire = *pSendData;
+	pSendData->byFlg |= FLGCHARPOS_LOCAL_WALK;
 	PostMessage (g_hWndMain, WM_RCVDATA, (WPARAM)pSendData, (LPARAM)sizeof (CMDPARA_CHARPOS));
 	g_bReqestPos = TRUE;
-	cliSock.Send ((PBYTE)pSendData, sizeof (CMDPARA_CHARPOS));
+	cliSock.Send ((PBYTE)&Wire, sizeof (Wire));
 
 	if (bMovingFlg) {
 		g_bMoving = TRUE;
@@ -2851,6 +2854,7 @@ void SendCMDMAGICINFO(BYTE byID)
 	pSendData->byTargetEfectID = pInfo->byTargetEfectID;
 	pSendData->byUserEfectID = pInfo->byUserEfectID;
 	pSendData->byTime = pInfo->byTime;
+	pSendData->byCancelCastOnMove = pInfo->byCancelCastOnMove;
 	pSendData->byAttr = pInfo->byAttr;
 	pSendData->wData1 = pInfo->wData1;
 	pSendData->wData2 = pInfo->wData2;

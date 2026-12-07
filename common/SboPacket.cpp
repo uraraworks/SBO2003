@@ -174,7 +174,39 @@ SBOPACK_DEFINE (NAMESEX,				CMDPARA_NAMESEX)
 SBOPACK_DEFINE (CHGITEM,				CMDPARA_CHGITEM)
 SBOPACK_DEFINE (ADDCHAREFC,				CMDPARA_ADDCHAREFC)
 SBOPACK_DEFINE (ACCSEARCH,				CMDPARA_ACCSEARCH)
-SBOPACK_DEFINE (MAGICINFO,				CMDPARA_MAGICINFO)
+/* 固定部と可変長文字列は旧形式のまま、フラグだけを末尾に置く。 */
+static const DWORD MAGICINFO_LEGACY_SIZE = offsetof (CMDPARA_MAGICINFO, byCancelCastOnMove);
+
+DWORD SboPackSizeMAGICINFO(const CMDPARA_MAGICINFO *p)
+{
+	return SboPackSize (p, MAGICINFO_LEGACY_SIZE, s_aStrMAGICINFO, 2) + 1;
+}
+
+PBYTE SboPackPutMAGICINFO(PBYTE pDst, const CMDPARA_MAGICINFO *p)
+{
+	pDst = SboPackPut (pDst, p, MAGICINFO_LEGACY_SIZE, s_aStrMAGICINFO, 2);
+	*pDst++ = p->byCancelCastOnMove;
+	return pDst;
+}
+
+PBYTE SboPackGetMAGICINFO(CMDPARA_MAGICINFO *p, const BYTE *pSrc, const BYTE *pEnd, BOOL *pbHasMoveFlag)
+{
+	if (!pEnd) {
+		return NULL;
+	}
+	PBYTE pNext = SboPackGet (p, MAGICINFO_LEGACY_SIZE, pSrc, pEnd, s_aStrMAGICINFO, 2);
+	if (!pNext) {
+		return NULL;
+	}
+	if (pbHasMoveFlag) {
+		*pbHasMoveFlag = (pNext < pEnd);
+	}
+	p->byCancelCastOnMove = 0;
+	if (pNext < pEnd) {
+		p->byCancelCastOnMove = (*pNext++ == 1);
+	}
+	return pNext;
+}
 SBOPACK_DEFINE (MAGICUSERINFO,			CMDPARA_MAGICUSERINFO)
 SBOPACK_DEFINE (EQUUSERINFO,			CMDPARA_EQUUSERINFO)
 SBOPACK_DEFINE (WARSELECTTURN,			CMDPARA_WARSELECTTURN)
