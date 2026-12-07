@@ -106,11 +106,7 @@ void	StartPosConfirmOpen			(PWNDINFO, int, int, int, int);		/* 復活位置の�
 void	TalkAskOpen					(PWNDINFO);							/* 会話データの「はい・いいえ」を出す */
 void	TalkMenuOpen				(PWNDINFO);							/* 会話データの項目メニューを出す（台詞の最後の @m の後ろに項目名） */
 int		GetWindowID					(DWORD);							/* ウィンドウ番号を取得 */
-int		GetCharID					(DWORD);							/* キャラ番号を取得 */
-void	StopBGM						();									/* BGM停止 */
-void	PlayBGM						(DWORD, BOOL bPlay = FALSE);		/* BGM演奏 */
 BOOL	SaveAdminRura				(void);								/* 管理人ルーラ情報保存 */
-void	SaveIniOption				(void);								/* オプション設定をiniへ保存 */
 BOOL	LoadAdminRura				(void);								/* 管理人ルーラ情報読み込み */
 static void	MainLoopInit			(void);								/* メインループの初期化 */
 static int	MainLoopStep			(void);								/* メインループ１回分の処理 */
