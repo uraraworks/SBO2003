@@ -141,6 +141,7 @@ inline WORD CharFlagWireFix(WORD wWire)
 #define MAX_SCENENAME		64										/* 寸劇の名前（管理用のメモ）の欄のバイト数（終端含む） */
 #define SCENE_ACTOR_ALL		0xFF									/* 手順の役者の番号：全体（待つ手順など） */
 #define SCENE_WAIT_MAX		60000									/* 寸劇の「待つ」の最大（ミリ秒） */
+#define SCENE_EFFECT_RANGE_MAX	3										/* 寸劇の effect の広さの最大（3=7×7） */
 #define MAX_TALKLINE		16										/* 1 つの会話セットの行数 */
 #define MAX_TALKNEED		4										/* 行の「立っている必要のある印」「立っていてはいけない印」の数 */
 #define MAX_TALKCOND		2										/* 行の数値の条件の数 */
@@ -4445,6 +4446,7 @@ enum {
 	SCENEOP_WAIT,												/* wWait ミリ秒待つ（全体。役者は見ない） */
 	SCENEOP_BALLOON,											/* 吹き出し wBalloon（ゲーム内の吹き出し番号 1〜99）を出す */
 	SCENEOP_VANISH,												/* 役者を消す */
+	SCENEOP_EFFECT,												/* (wX,wY) を中心に、広さ byDir（0=1 マス 1=3×3 2=5×5 3=7×7）の各マスへエフェクト wBalloon（特技の byTargetEfectID と同じ番号 1〜255）を出す。役者は見ない（全体）。wWait>0 なら、その間くり返す。byNoWait=0 なら消えるまで次へ進まない */
 	SCENEOP_MAX
 };
 
@@ -4467,12 +4469,12 @@ typedef struct _SCENEACTOR {
 typedef struct _SCENESTEP {
 	BYTE		byActor;											/* 役者の番号（0〜MAX_SCENEACTOR-1。SCENE_ACTOR_ALL=全体） */
 	BYTE		byOp;												/* 種類(SCENEOP_*) */
-	BYTE		byDir;												/* 向き（0=上 1=下 2=左 3=右。appear・face） */
+	BYTE		byDir;												/* 向き（0=上 1=下 2=左 3=右。appear・face）。effect では広さ（0〜3） */
 	BYTE		byNoWait;											/* 1=終わるのを待たずに次の手順を始める（歩く手順で、何人かを同時に歩かせる時） */
 	WORD		wX;													/* X（appear・walk） */
 	WORD		wY;													/* Y（appear・walk） */
-	WORD		wWait;												/* 待つ時間（ミリ秒。wait。SCENE_WAIT_MAX まで） */
-	WORD		wBalloon;											/* 吹き出しの番号（balloon。1〜MAX_COMEFC） */
+	WORD		wWait;												/* 待つ時間（ミリ秒。wait。SCENE_WAIT_MAX まで）。effect ではくり返す時間（0=1 回だけ） */
+	WORD		wBalloon;											/* 吹き出しの番号（balloon。1〜MAX_COMEFC）。effect ではエフェクトの番号（1〜255） */
 } SCENESTEP, *PSCENESTEP;
 
 /* 寸劇（サーバーだけが持つ） */
