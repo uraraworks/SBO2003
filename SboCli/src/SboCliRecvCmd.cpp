@@ -5337,6 +5337,10 @@ void RecvDataProcCHARINFO(PBYTE pData, DWORD dwDataSize)
 	pCharDst->dwNpcID				= pChar->dwNpcID;
 	pCharDst->wShowFlag				= CharFlagWireFix (pChar->wShowFlagNo);
 	pCharDst->wHideFlag				= CharFlagWireFix (pChar->wHideFlagNo);
+	if (pCharDst->byVoluntaryWalk) {
+		AccumulateMagicCast (pCharDst, timeGetTime ());
+		pCharDst->byVoluntaryWalk = 0;
+	}
 	pCharDst->byDotMove				= 0;
 	pCharDst->byAreaX				= pChar->byAreaX;
 	pCharDst->byAreaY				= pChar->byAreaY;
@@ -5517,6 +5521,10 @@ void RecvDataProcCHARINFO2(PBYTE pData, DWORD dwDataSize)
 	pCharDst->dwYBack		= pChar->dwY;
 	pCharDst->dwX			= pChar->dwX;
 	pCharDst->dwY			= pChar->dwY;
+	if (pCharDst->byVoluntaryWalk) {
+		AccumulateMagicCast (pCharDst, timeGetTime ());
+		pCharDst->byVoluntaryWalk = 0;
+	}
 	pCharDst->byDotMove		= 0;
 	pCharDst->clName		= pChar->clName;
 	pCharDst->clSpeech		= pChar->clSpeech;
@@ -5684,12 +5692,16 @@ void RecvDataProcCHARPOS(PBYTE pData, DWORD dwDataSize)
 		return;
 	}
 
+	PCHARINFO pCharDst = g_aCharInfo[nNo];
+	BOOL bPosChanged = (pCharDst->dwX != pChar->byX || pCharDst->dwY != pChar->byY);
+	BOOL bVoluntaryWalk = (nNo == g_nMyCharID) && bPosChanged && (pChar->byDirection < 4) &&
+		(pChar->byFlg & FLGCHARPOS_LOCAL_WALK) && !(pChar->byFlg & FLGCHARPOS_NOANIME);
 	if (nNo == g_nMyCharID) {
 		g_bReqestPos = FALSE;
-		if (pMyChar->byTurnMagicLV) {
+		if (bVoluntaryWalk && pMyChar->dwTimeTurnMagicLV &&
+			g_aMagicInfo[g_byComSelectMagic]->byCancelCastOnMove == 1) {
 			/* 詠唱中止 */
-			pMyChar->dwTimeTurnMagicLV = 0;
-			pMyChar->byTurnMagicLV = 0;
+			ResetMagicCast (pMyChar, FALSE);
 			pMyChar->byTurnLV		= 0;
 			pMyChar->dwTimeTurnLV = 0;
 			SendCmdEFECTCHG (0, TRUE);
@@ -5707,7 +5719,6 @@ void RecvDataProcCHARPOS(PBYTE pData, DWORD dwDataSize)
 		}
 	}
 
-	PCHARINFO pCharDst = g_aCharInfo[nNo];
     if ((pChar->byFlg & FLGCHARPOS_BOW) && pCharDst->byNpcType == NPCTYPE_ATACK &&
         dwDataSize >= sizeof(CMDPARA_CHARPOS) + sizeof(BOWFLIGHTINFO)) {
         BOWFLIGHTINFO flight;
@@ -5740,7 +5751,11 @@ void RecvDataProcCHARPOS(PBYTE pData, DWORD dwDataSize)
 		pCharDst->dwTimeAdd = timeGetTime ();
 	}
 
-	if (pCharDst->dwX != pChar->byX || pCharDst->dwY != pChar->byY) {
+	if (bPosChanged) {
+		if (nNo == g_nMyCharID) {
+			AccumulateMagicCast (pCharDst, timeGetTime ());
+			pCharDst->byVoluntaryWalk = (BYTE)bVoluntaryWalk;
+		}
 		pCharDst->byDotMove = 0;
 		if (!(pChar->byFlg & FLGCHARPOS_NOANIME)) {
 			/* 1マスは32ドット。以前は31にしていたので、歩き出しの1コマ目で
@@ -5826,7 +5841,10 @@ void RecvDataProcCHARPOS(PBYTE pData, DWORD dwDataSize)
 		pCharDst->dwXBack = pCharDst->dwX;
 		pCharDst->dwYBack = pCharDst->dwY;
 	}
-	pCharDst->dwLastDotMove = 0;
+	/* 同じ座標の通知では進行中の自発歩行の終了時刻を維持する。 */
+	if (!pCharDst->byVoluntaryWalk || bPosChanged) {
+		pCharDst->dwLastDotMove = 0;
+	}
 	g_pMapInfo->pdwMapChar[g_pMapInfo->nCX * pCharDst->dwY + pCharDst->dwX] ++;
 	g_bDraw = TRUE;
 
@@ -7683,8 +7701,7 @@ void RecvDataProcCHARSTATUSHP(BYTE *pData, DWORD dwDataSize)
 				/* 詠唱エフェクトを消す */
 				SendCmdEFECTCHG (0, TRUE);
 			}
-			pChar->dwTimeTurnMagicLV	= 0;
-			pChar->byTurnMagicLV		= 0;
+			ResetMagicCast (pChar, FALSE);
 			SAFE_DELETE (g_pTargetSelectInfo);
 		}
 	}
@@ -8789,7 +8806,7 @@ void RecvDataProcMAGICINFO(BYTE *pData, DWORD dwDataSize)
 	int nCount;
 
 	/* 名前と説明文は可変長で届くので構造体に戻す */
-	if (SboPackGetMAGICINFO (&Para, pData, NULL) == NULL) {
+	if (SboPackGetMAGICINFO (&Para, pData, pData + dwDataSize) == NULL) {
 		return;
 	}
 
@@ -8816,6 +8833,7 @@ void RecvDataProcMAGICINFO(BYTE *pData, DWORD dwDataSize)
 	pInfo->byTargetEfectID = pPara->byTargetEfectID;
 	pInfo->byUserEfectID = pPara->byUserEfectID;
 	pInfo->byTime = pPara->byTime;
+	pInfo->byCancelCastOnMove = pPara->byCancelCastOnMove;
 	pInfo->byAttr = pPara->byAttr;
 	pInfo->wData1 = pPara->wData1;
 	pInfo->wData2 = pPara->wData2;

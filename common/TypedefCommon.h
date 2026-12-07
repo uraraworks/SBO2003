@@ -199,6 +199,8 @@ inline WORD CharFlagWireFix(WORD wWire)
 #define ITEMFLG_TRADE			(0x04)								/* アイテムフラグ：取り引き不可 */
 #define ITEMFLG_IMPORTANT		(0x08)								/* アイテムフラグ：大事な物（手持ちではなく大事な物の欄に入る） */
 
+#define CHARGHOST_DEFSPECTATOR (3)
+#define DEFSPECTATOR_LEAVE     (255) /* CMD_TALKANSWER: dwTblID = 本人 */
 #define CHARGHOST_NAMEONLY		(2)								/* byGhost: 体を描かず名前だけ見せる（目印用。1=半透明（霊）） */
 
 /* マップ用のフラグ */
@@ -2369,6 +2371,7 @@ typedef struct _MAGICINFO {
 	WORD		wData4;												/* 付加データ */
 	WORD		wMana;												/* 消費Mana */
 	char		szExplain[MAX_MAGICEXPLAIN];						/* 説明文（空なら数値から自動で作る） */
+	BYTE		byCancelCastOnMove;								/* 0=移動中は減速、1=移動で中断 */
 } MAGICINFO, *PMAGICINFO;
 
 /* 店情報 */
@@ -2917,6 +2920,8 @@ typedef struct _CHARINFO {
 	DWORD		dwLastSake;											/* 最後に酒を飲んだ時間 */
 	DWORD		dwLastSakeHikku;									/* 最後の「ﾋｯｸ」な時間 */
 	DWORD		dwLastTurnLV;										/* 最後にターンゲージを動かした時間 */
+	BYTE		byVoluntaryWalk;									/* クライアントの自発歩行アニメーション */
+	DWORD		dwMagicCastElapsed;								/* 詠唱の積算進行量（半ミリ秒単位） */
 	DWORD		dwLastTurnMagicLV;									/* 最後に魔法ターンゲージを動かした時間 */
 	DWORD		dwTimeDelete;										/* 削除開始時間 */
 	DWORD		dwTimeAdd;											/* 表示開始時間 */
@@ -2949,6 +2954,7 @@ typedef struct _CHARINFO {
 	DWORD		dwBridgeMapID;										/* byBridgeLayer を決めた時のマップID */
 	DWORD		dwBridgeX;											/* byBridgeLayer を決めた時の座標(X) */
 	DWORD		dwBridgeY;											/* byBridgeLayer を決めた時の座標(Y) */
+	BOOL        bDefSpectator;                                      /* 防衛戦の観戦中。保存しない */
 	DWORD		dwSpaceID;											/* 空間番号(0=ふつうの世界。保存しない。同じマップの同じ場所でも、空間が違えば見えない・ぶつからない・攻撃できない) */
 	BYTE		byMimic;											/* 直接置いた宝箱の敵が正体を現した後(1)。保存する時は宝箱の敵(NPCTYPE_MIMIC)として保存する（サーバーだけ。送信しない） */
 	WORD		wShowFlag;											/* NPC：この印が立っている人にだけ見える（番号+1。0=条件なし。0 初期化のままで条件なしになる。サーバーだけ。保存する。送信は wShowFlagNo） */
@@ -5990,6 +5996,7 @@ typedef struct _CMDPARA_MAGICINFO {
 	WORD		wData4;												/* 付加データ */
 	WORD		wMana;												/* 消費Mana */
 	char		szExplain[MAX_MAGICEXPLAIN];						/* 説明文（古い版との互換のため最後に置く） */
+	BYTE		byCancelCastOnMove;								/* 0=移動中は減速、1=移動で中断 */
 } CMDPARA_MAGICINFO, *PCMDPARA_MAGICINFO;
 
 /* 魔法利用者情報通知 */

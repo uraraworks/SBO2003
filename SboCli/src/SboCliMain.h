@@ -15,3 +15,8 @@ extern void PlayBGM(DWORD, BOOL bPlay = FALSE);					/* BGM演奏 */
 extern void SaveIniOption(void);									/* オプション設定をiniへ保存 */
 extern void SaveVolumeOption(BOOL bMusic);
 /* Copyright(C)URARA-works 2003-2005 */
+
+/* SendCmdCHARPOS がローカルに返す歩行通知だけに付ける。通信には載せない。 */
+#define FLGCHARPOS_LOCAL_WALK 0x10
+void ResetMagicCast(PCHARINFO pChar, BOOL bStart);
+void AccumulateMagicCast(PCHARINFO pChar, DWORD dwNow);

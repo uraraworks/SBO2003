@@ -21,6 +21,7 @@
 #include "Lib/png.h"
 #include "Lib/MacAddr.h"
 #include "Glbldata.h"
+#include "SboCliMain.h"
 #include "SboCliMakeWindow.h"
 #include "SboCliDrawWindow.h"
 #include "SboCliDrawScreen.h"
@@ -106,9 +107,6 @@ void	StartPosConfirmOpen			(PWNDINFO, int, int, int, int);		/* 復活位置の�
 void	TalkAskOpen					(PWNDINFO);							/* 会話データの「はい・いいえ」を出す */
 void	TalkMenuOpen				(PWNDINFO);							/* 会話データの項目メニューを出す（台詞の最後の @m の後ろに項目名） */
 int		GetWindowID					(DWORD);							/* ウィンドウ番号を取得 */
-int		GetCharID					(DWORD);							/* キャラ番号を取得 */
-void	StopBGM						();									/* BGM停止 */
-void	PlayBGM						(DWORD, BOOL bPlay = FALSE);		/* BGM演奏 */
 BOOL	SaveAdminRura				(void);								/* 管理人ルーラ情報保存 */
 void	SaveIniOption				(void);								/* オプション設定をiniへ保存 */
 static BYTE s_bySavedVolSound, s_bySavedVolMusic;
@@ -2791,6 +2789,12 @@ void TimerProcChar(PCHARINFO pChar)
 /* 日付：	2006/01/09														 */
 /* ========================================================================= */
 
+/* 1 ドットあたり 1/4ms 単位。歩行アニメーションと詠唱で終了時刻を共有する。 */
+static const int WALK_DOT_TIME_QUARTERS = 35;
+static const DWORD WALK_DURATION_MS = 32 * WALK_DOT_TIME_QUARTERS / 4;
+static const DWORD MAGIC_CAST_WALK_SPEED_DIVISOR = 2;
+static const DWORD MAGIC_CAST_MAX_MS = 1000 + 990 * 255;
+
 void TimerProcCharDotMove(PCHARINFO pChar)
 {
     if (pChar->dwBowDuration) {
@@ -2816,7 +2820,7 @@ void TimerProcCharDotMove(PCHARINFO pChar)
 	nTime1 = 27;
 	/* 1ドット進むのにかける時間（1/4ms 単位）。1マス(32ドット)は 32 × 8.75ms = 280ms で歩く
 	  （以前は 31ドット × 9ms で、歩く速さはほぼ同じ） */
-	nTime2Q = 35;
+	nTime2Q = WALK_DOT_TIME_QUARTERS;
 	/* 投げた雪玉は歩くより速く飛ぶ（サーバーは 1 マス 180ms で進める。CharProcATACK.cpp） */
 	if ((pChar->byNpcType == NPCTYPE_ATACK) && (pChar->wGrpID == 213)) {
 		nTime2Q = 20;
@@ -2845,7 +2849,8 @@ void TimerProcCharDotMove(PCHARINFO pChar)
 	/* dwLastDotMove は一歩の歩き始めの時刻。そこから過ぎた時間で残りのドット数を決める
 	  （画面の更新間隔によらず同じ速さになり、端数の時間も失われない） */
 	if (pChar->dwLastDotMove != 0) {
-		DWORD dwElapsed = timeGetTime () - pChar->dwLastDotMove;
+		DWORD dwNow = timeGetTime ();
+		DWORD dwElapsed = dwNow - pChar->dwLastDotMove;
 		if ((int)dwElapsed < 0) {
 			dwElapsed = 0;
 		}
@@ -2854,6 +2859,8 @@ void TimerProcCharDotMove(PCHARINFO pChar)
 			/* 自分がこの回で歩き終わるなら、最後の1ドットに着いた時刻を覚えておく */
 			if ((g_nProcChar == g_nMyCharID) && (nTmp == 0)) {
 				s_dwTimeMyDotEnd = pChar->dwLastDotMove + (DWORD)(32 * nTime2Q / 4);
+				AccumulateMagicCast (pChar, dwNow);
+				pChar->byVoluntaryWalk = 0;
 			}
 			pChar->byDotMove = (BYTE)nTmp;
 			g_bDraw = TRUE;
@@ -3402,21 +3409,48 @@ void TimerProcCharTurnLV(PCHARINFO pChar)
 /* 日付：	2006/01/10														 */
 /* ========================================================================= */
 
+void ResetMagicCast(PCHARINFO pChar, BOOL bStart)
+{
+	DWORD dwNow = bStart ? timeGetTime () : 0;
+	pChar->dwTimeTurnMagicLV = bStart ? max (dwNow, (DWORD)1) : 0;
+	pChar->dwLastTurnMagicLV = dwNow;
+	pChar->dwMagicCastElapsed = 0;
+	pChar->byTurnMagicLV = bStart ? 1 : 0;
+}
+
+void AccumulateMagicCast(PCHARINFO pChar, DWORD dwNow)
+{
+	if (!pChar->dwTimeTurnMagicLV) {
+		return;
+	}
+
+	DWORD dwElapsed = min (dwNow - pChar->dwLastTurnMagicLV, MAGIC_CAST_MAX_MS);
+	DWORD dwWalking = 0;
+	if (pChar->byVoluntaryWalk && pChar->byDotMove) {
+		dwWalking = dwElapsed;
+		if (pChar->dwLastDotMove) {
+			/* アニメーション終了をまたいだ分は通常速度で加算する。 */
+			int nUntilEnd = (int)(pChar->dwLastDotMove + WALK_DURATION_MS - pChar->dwLastTurnMagicLV);
+			dwWalking = min (dwElapsed, (DWORD)max (nUntilEnd, 0));
+		}
+	}
+	DWORD dwDelta = (dwElapsed - dwWalking) * MAGIC_CAST_WALK_SPEED_DIVISOR + dwWalking;
+	pChar->dwMagicCastElapsed = min (pChar->dwMagicCastElapsed + dwDelta,
+		MAGIC_CAST_MAX_MS * MAGIC_CAST_WALK_SPEED_DIVISOR);
+	pChar->dwLastTurnMagicLV = dwNow;
+}
+
 void TimerProcCharMagicLV(PCHARINFO pChar)
 {
-	DWORD dwTime;
 	PMAGICINFO pInfo;
-	DWORD dwTmp, dwTblID;
-
-	dwTime = timeGetTime ();
+	DWORD dwTblID;
 	/* 魔法ターンゲージ溜まり中 */
 	if ((pChar->dwTimeTurnMagicLV == 0) || (pChar->byTurnMagicLV >= 100)) {
 		return;
 	}
 	/* 死んでいる？(倒れた後に詠唱が終わっても特技は出さない) */
 	if ((pChar->byCharState == CHARSTATE_DEAD) || (pChar->wHP == 0)) {
-		pChar->dwTimeTurnMagicLV	= 0;
-		pChar->byTurnMagicLV		= 0;
+		ResetMagicCast (pChar, FALSE);
 		CancelTurnGage (pChar);
 		SAFE_DELETE (g_pTargetSelectInfo);
 		return;
@@ -3424,40 +3458,36 @@ void TimerProcCharMagicLV(PCHARINFO pChar)
 
 	if (!(g_FadeInOutInfo.byFadeIn || g_FadeInOutInfo.byFadeOut)) {
 		pInfo = g_aMagicInfo[g_byComSelectMagic];
-		dwTmp = 1;
-		dwTmp = 1000 + ((pInfo->byTime * 1000) - ((pInfo->byTime * 1000) * dwTmp) / 100);
-
-		if (dwTime >= pChar->dwLastTurnMagicLV + dwTmp / 100) {
-			pChar->dwLastTurnMagicLV = dwTime;
-			pChar->byTurnMagicLV = (BYTE)((dwTime - pChar->dwTimeTurnMagicLV) * 10000 / dwTmp / 100);
-			pChar->byTurnMagicLV = min (pChar->byTurnMagicLV, 100);
-			/* 満タン？ */
-			if (pChar->byTurnMagicLV == 100) {
-				/* Manaチェック */
-				if (pChar->wMana < pInfo->wMana) {
-					AddSysMsg ("Manaが足りません。", RGB (255, 255, 255));
-
-				} else {
-					/* 発動 */
-					dwTblID = pChar->dwTblID;
-					if (g_pTargetSelectInfo) {
-						dwTblID = g_pTargetSelectInfo->dwTblID;
-					}
-					SendCmdEFECTCHG (0, TRUE);
-					SendCMDUSEMAGIC (g_byComSelectMagic, dwTblID);
-					SAFE_DELETE (g_pTargetSelectInfo);
-				}
-				pChar->dwTimeTurnMagicLV	= 0;
-				pChar->byTurnMagicLV		= 0;
-				CancelTurnGage (pChar);
-			}
-			g_bDraw = TRUE;
+		AccumulateMagicCast (pChar, timeGetTime ());
+		DWORD dwFull = (1000 + 990 * pInfo->byTime) * MAGIC_CAST_WALK_SPEED_DIVISOR;
+		BYTE byLevel = (BYTE)max (1, (int)(min (pChar->dwMagicCastElapsed, dwFull) * 100 / dwFull));
+		if (pChar->byTurnMagicLV == byLevel) {
+			return;
 		}
+		pChar->byTurnMagicLV = byLevel;
+		/* 満タン？ */
+		if (pChar->byTurnMagicLV == 100) {
+			/* Manaチェック */
+			if (pChar->wMana < pInfo->wMana) {
+				AddSysMsg ("Manaが足りません。", RGB (255, 255, 255));
+
+			} else {
+				/* 発動 */
+				dwTblID = pChar->dwTblID;
+				if (g_pTargetSelectInfo) {
+					dwTblID = g_pTargetSelectInfo->dwTblID;
+				}
+				SendCmdEFECTCHG (0, TRUE);
+				SendCMDUSEMAGIC (g_byComSelectMagic, dwTblID);
+				SAFE_DELETE (g_pTargetSelectInfo);
+			}
+			ResetMagicCast (pChar, FALSE);
+			CancelTurnGage (pChar);
+		}
+		g_bDraw = TRUE;
 
 	} else {
-		pChar->byTurnMagicLV = 1;
-		pChar->dwTimeTurnMagicLV = timeGetTime ();
-		pChar->dwLastTurnMagicLV = pChar->dwTimeTurnMagicLV;
+		ResetMagicCast (pChar, TRUE);
 	}
 }
 

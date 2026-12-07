@@ -492,7 +492,7 @@ DWORD CCharProcSEARCH::FindTarget(void)
 			break;
 		}
 		pCharTmp = g_aCharInfo[pData[j]];
-		if ((pCharTmp->wHP == 0) || (pCharTmp->byGameState < GAMESTATE_MOVE)) {
+		if (pCharTmp->bDefSpectator || (pCharTmp->wHP == 0) || (pCharTmp->byGameState < GAMESTATE_MOVE)) {
 			continue;
 		}
 		/* ボスは BOT宣言したキャラ（と BOT の傭兵）には気づかない */
@@ -558,7 +558,7 @@ void CCharProcSEARCH::DropTarget(BOOL bGiveUp)
 
 BOOL CCharProcSEARCH::IsTargetValid(PCHARINFO pCharTmp)
 {
-	if (pCharTmp == NULL) {
+	if ((pCharTmp == NULL) || pCharTmp->bDefSpectator) {
 		return FALSE;
 	}
 	if (pCharTmp->byGameState == GAMESTATE_LOGOFF) {

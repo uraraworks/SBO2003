@@ -760,7 +760,7 @@ void SendCmdCHARINFO(DWORD pIDSend, int nNo)
 					pSendData->bySearchCy			= pChar->bySearchCy;
 					pSendData->byLightLevel			= pChar->byLightLevel;
 					pSendData->byHide				= pChar->byHide;
-					pSendData->byGhost				= PuzzleGhostForSend (pChar);
+					pSendData->byGhost				= pChar->bDefSpectator ? CHARGHOST_DEFSPECTATOR : PuzzleGhostForSend (pChar);
 					pSendData->wGrpID				= pChar->wGrpID;
 					pSendData->wGrpMain				= pChar->wGrpMain;
 					pSendData->wGrpSub				= pChar->wGrpSub;
@@ -889,7 +889,7 @@ void SendCmdCHARINFO2(DWORD pIDSend, DWORD dwID, int nNo)
 					pSendData->byNpcType		= pChar->byNpcType;
 					pSendData->byLightLevel		= pChar->byLightLevel;
 					pSendData->byHide			= pChar->byHide;
-					pSendData->byGhost			= PuzzleGhostForSend (pChar);
+					pSendData->byGhost			= pChar->bDefSpectator ? CHARGHOST_DEFSPECTATOR : PuzzleGhostForSend (pChar);
 					pSendData->wGrpID			= pChar->wGrpID;
 					pSendData->wGrpMain			= pChar->wGrpMain;
 					pSendData->wGrpSub			= pChar->wGrpSub;
@@ -1016,7 +1016,7 @@ void SendCmdCHARINFO3(int nNo)
 	pSendData->bySearchCy			= pChar->bySearchCy;
 	pSendData->byLightLevel			= pChar->byLightLevel;
 	pSendData->byHide				= pChar->byHide;
-	pSendData->byGhost				= PuzzleGhostForSend (pChar);
+	pSendData->byGhost				= pChar->bDefSpectator ? CHARGHOST_DEFSPECTATOR : PuzzleGhostForSend (pChar);
 	pSendData->wGrpID				= pChar->wGrpID;
 	pSendData->wGrpMain				= pChar->wGrpMain;
 	pSendData->wGrpSub				= pChar->wGrpSub;
@@ -1136,6 +1136,15 @@ void SendCmdCHARPOS(DWORD pIDSend, int nNo, BYTE byFlg, BYTE byInside)
 //	char szTmp[128];
 //	wsprintf (szTmp, "→CHARPOS送信 ID:%d\r\n", pSendData->dwTblID);
 //	OutputDebugString (szTmp);
+
+	PCHARINFO pChar = g_aCharInfo[nNo];
+	if (pChar->bDefSpectator) {
+		if (byInside != 1 && byInside != 4 && pIDSend == pChar->pID) {
+			svrSock.SendTo (pChar->pID, (LPBYTE)pSendData, packetSize, SENDTIMEOUT);
+		}
+		delete[] (PBYTE)pSendData;
+		return;
+	}
 
 	/* 依頼の見えるNPC・印で見えるNPC・別の空間にいるキャラの座標は、見える人にだけ送る（範囲送信は SendCmdInside2 が絞る） */
 	if (IsQuestNpc (g_aCharInfo[nNo]) || (g_aCharInfo[nNo]->dwSpaceID != 0) || CharHasViewCond (g_aCharInfo[nNo])) {
@@ -1354,6 +1363,13 @@ void SendCmdSPEECH(DWORD pIDSend, int nNo, BYTE byType)
 	/* マップ内放送？ */
 	} else if (byType == SPEECHCMD_MAP) {
 		PMAPINFO pMap = g_aMapInfo[g_aCharInfo[nNo]->dwMapID];
+		PCHARINFO pSpeaker = g_aCharInfo[nNo];
+		if (pSpeaker->bDefSpectator) {
+			pSendData->color = pSpeaker->clSpeech;
+			SendCmdInsideMapSpace (pSpeaker->dwMapID, pSpeaker->dwSpaceID, pData, nSize);
+			delete [] pData;
+			return;
+		}
 		/* マップ内放送が許可されている？ */
 		if (pMap->byFlg & MAPFLG_SPEECH) {
 			byType = SENDINSIDE_INSIDEMAP;
@@ -3680,6 +3696,7 @@ void SendCmdMAGICINFO(DWORD pIDSend, BYTE byID)
 	pSendData->byTargetEfectID = pInfo->byTargetEfectID;
 	pSendData->byUserEfectID = pInfo->byUserEfectID;
 	pSendData->byTime = pInfo->byTime;
+	pSendData->byCancelCastOnMove = pInfo->byCancelCastOnMove;
 	pSendData->byAttr = pInfo->byAttr;
 	pSendData->wData1 = pInfo->wData1;
 	pSendData->wData2 = pInfo->wData2;

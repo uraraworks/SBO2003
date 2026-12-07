@@ -129,6 +129,9 @@ typedef struct _CHALLENGE {
 	std::set<WORD> setMapRecord;
 	std::vector<BYTE> aMapPositions;
 	std::vector<DWORD>	aEnemy;										/* 残っている敵（テーブルID） */
+	std::set<DWORD> setSpectator;
+	DWORD dwReturnMap = 0, dwReturnX = 0, dwReturnY = 0;
+	BYTE byReturnDirection = 0;
 	BOOL		bDefense;											/* 番外編：拠点防衛（組の空間に拠点キャラがいて、波ごとに敵が来る） */
 	DWORD		dwBaseTbl;											/* 拠点防衛：拠点キャラのテーブルID（(DWORD)-1=まだ・いない） */
 	int			nWave;												/* 拠点防衛：今の波（準備中は次に来る波。1〜） */
@@ -171,6 +174,10 @@ static void DgDefProc(CHALLENGE &Ch, PSUBGAME_DUNGEONINFO pDungeon, DWORD dwNow)
 static void DgDefFieldDrop(DWORD dwSpaceID);
 static void DgDefViewClear(CHALLENGE *pCh);
 static void DgSelOnDec(PCHARINFO pChar);
+static void DgSpectatorLeave(PCHARINFO pChar, BOOL bLogout);
+static void DgDefStatusSend(CHALLENGE *pCh, DWORD dwNow, PCHARINFO pOnly, BOOL bForce);
+static void SpaceSetInternal(PCHARINFO pChar, DWORD dwSpaceID, BOOL bRefresh, BOOL bEnterSpectating);
+static void SpaceRefresh(PCHARINFO pChar);
 static void DgReceptionForget(PCHARINFO pChar);
 static BOOL HasMercenary(PCHARINFO pChar);
 static void ChallengeLeave(PCHARINFO p, int nReason);
@@ -490,6 +497,7 @@ BOOL CharViewCondOk(PCHARINFO pSrc, PCHARINFO pViewer)
 /* pSrc の情報を pDst に送ってよいか */
 BOOL IsCharVisibleTo(PCHARINFO pSrc, PCHARINFO pDst)
 {
+	if (pSrc->bDefSpectator) return pSrc == pDst;
 	/* ボスは BOT宣言したキャラには見えない（出現・移動・技などボス本人の通知は送らない） */
 	if ((pDst != NULL) && pDst->byBot && IsBossNpc (pSrc)) {
 		return FALSE;
@@ -558,6 +566,7 @@ BOOL QuestIsQuestItem(WORD wItem)
 /* 同上（相手をプレイヤーIDで指定） */
 BOOL IsCharVisibleToPID(PCHARINFO pSrc, DWORD pIDDst)
 {
+	if (pSrc->bDefSpectator) return GetCharNo (pIDDst) >= 0 && pSrc->pID == pIDDst;
 	int nNo;
 
 	/* ボスは BOT宣言したキャラには見えない */
@@ -1220,7 +1229,7 @@ static BOOL IsAnyoneOnMap(PCHARINFO pOwner, int nMapNo)
 
 	GetPartyMembers (pOwner, aMember);
 	for (i = 0; i < aMember.size (); i ++) {
-		if ((int)aMember[i]->dwMapID == nMapNo) {
+		if (!aMember[i]->bDefSpectator && (int)aMember[i]->dwMapID == nMapNo) {
 			return TRUE;
 		}
 	}
@@ -1308,7 +1317,7 @@ void QuestSyncAll(void)
 		PCHARINFO pOwner = g_aCharInfo[i];
 		PQUESTINFO pQuest;
 
-		if ((pOwner->wQuestID == 0) || !IsPlayerOnline (pOwner)) {
+		if ((pOwner->wQuestID == 0) || pOwner->bDefSpectator || !IsPlayerOnline (pOwner)) {
 			continue;
 		}
 		pQuest = FindQuest (pOwner->wQuestID);
@@ -1395,6 +1404,7 @@ void QuestOnDecPlayer(PCHARINFO pChar)
 		return;
 	}
 	s_mapStepWait.erase (pChar->dwTblID);
+	if (pChar->bDefSpectator) DgSpectatorLeave (pChar, TRUE);
 	/* お試し個室の中の人が切断した（元の姿に戻す）。そうでなければ、討伐チャレンジの敵が倒された・挑戦中の人が切断した */
 	if (!TrialRoomOnDecPlayer (pChar)) {
 		ChallengeOnDecPlayer (pChar);
@@ -1417,6 +1427,7 @@ void QuestOnLogin(PCHARINFO pChar)
 	}
 	/* 空間はログインのたびにふつうの世界から（切断した時に残っていても戻す） */
 	pChar->dwSpaceID = SPACE_NORMAL;
+	pChar->bDefSpectator = FALSE;
 	/* 討伐チャレンジ中に切断した人は、入る前の場所へ（まだマップの表に入る前なので直接書き換える） */
 	{
 		LoanPendingTake (pChar);
@@ -4383,8 +4394,48 @@ static void DgPutProc(CHALLENGE *pCh, DWORD dwNow, BOOL bFirst)
 }
 
 /* その空間の敵を全部消して、空間を空きにする */
+static void DgSpectatorLeave(PCHARINFO pChar, BOOL bLogout)
+{
+	auto it = s_mapChallenge.find (pChar->dwSpaceID);
+	if (it == s_mapChallenge.end ()) return;
+
+	CHALLENGE &Ch = it->second;
+	Ch.setSpectator.erase (pChar->dwTblID);
+	if (bLogout) {
+		LoanPendingSet (pChar->dwTblID, Ch.dwReturnMap, Ch.dwReturnX, Ch.dwReturnY, Ch.byReturnDirection);
+		pChar->bDefSpectator = FALSE;
+		pChar->dwSpaceID = SPACE_NORMAL;
+		return;
+	}
+
+	CMDPARA_DGDEFSTATUS Para = {};
+	SendCmdDGDEFSTATUS (pChar->pID, &Para);
+	SpaceSet (pChar, SPACE_NORMAL, FALSE);
+	if (pChar->dwMapID == Ch.dwReturnMap && pChar->dwX == Ch.dwReturnX && pChar->dwY == Ch.dwReturnY) {
+		pChar->bDefSpectator = FALSE;
+		SpaceRefresh (pChar);
+		QuestSyncAll ();
+	} else {
+		SendCmdFADEINOUT (pChar->pID, 0);
+		SubProcMapMove (pChar, Ch.dwReturnMap, Ch.dwReturnX, Ch.dwReturnY, TRUE);
+		SpaceSendMapState (pChar);
+	}
+}
+
 static void DgEnd(DWORD dwSession)
 {
+	auto it = s_mapChallenge.find (dwSession);
+	if (it != s_mapChallenge.end ()) {
+		while (!it->second.setSpectator.empty ()) {
+			DWORD dwTbl = *it->second.setSpectator.begin ();
+			PCHARINFO p = g_aCharInfo[dwTbl];
+			if (p && p->bDefSpectator && p->dwSpaceID == dwSession) {
+				DgSpectatorLeave (p, !IsPlayerOnline (p));
+			} else {
+				it->second.setSpectator.erase (dwTbl);
+			}
+		}
+	}
 	std::vector<DWORD> aDel;
 	int i, nCount = g_aCharInfo.GetSize ();
 
@@ -4450,6 +4501,10 @@ static void DgStart(int nDungeonID, const DGSEL &Sel, const std::vector<std::pai
 	Ch.bCleared = FALSE;
 	/* 拠点防衛：拠点を立てて、波ごとに敵を出す（周期処理の DgDefProc が進める） */
 	Ch.bDefense = (pDungeon->byClearMode == DGCLEAR_DEFENSE);
+	Ch.dwReturnMap = Sel.dwMapID;
+	Ch.dwReturnX = Sel.dwX;
+	Ch.dwReturnY = Sel.dwY;
+	Ch.byReturnDirection = Sel.byDirection;
 	/* 日替わり：入った時の版を覚える（記録は版ごと。敵の位置の乱数にも使う）。組のキャラ名・姿の名前も記録用に控える */
 	if ((pDungeon->byRebuildMode == DGREBUILD_DAILY) && pDungeon->dwDailyVer) {
 		DGDAILYVER Ver;
@@ -4920,10 +4975,10 @@ BOOL DungeonIsReceptionNpc(PCHARINFO pNpc)
 }
 
 /* 受付の番号はサブゲーム番号（0 から）。設定違いの受付では始めない */
-static void DgReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
+static int DgReceptionID(PCHARINFO pChar, PCHARINFO pNpc)
 {
 	if (!pChar || !DungeonIsReceptionNpc (pNpc)) {
-		return;
+		return -1;
 	}
 	const char *p = pNpc->pszNpcSpeech + 2;
 	int nID = 0;
@@ -4937,9 +4992,150 @@ static void DgReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
 		DgInArea (pDungeon, pNpc->dwMapID, pNpc->dwX, pNpc->dwY) ||
 		(abs ((int)pChar->dwX - (int)pNpc->dwX) > 2) || (abs ((int)pChar->dwY - (int)pNpc->dwY) > 2)) {
 		DgMessage (pChar, nID, "invalid_reception", TRUE);
+		return -1;
+	}
+	return nID;
+}
+
+struct DGSPECTATORMENU {
+	DWORD dwNpc;
+	DWORD dwOpened;
+	size_t nPage;
+	BOOL bList;
+	std::vector<DWORD> aSession;
+};
+static std::map<DWORD, DGSPECTATORMENU> s_mapDgSpectatorMenu;
+
+static BOOL DgCanWatch(const CHALLENGE &Ch, int nID)
+{
+	return Ch.bDefense && Ch.byDungeonID == nID && !Ch.aMember.empty ();
+}
+
+static void DgSpectatorList(PCHARINFO pChar, DWORD dwNpc, int nID, size_t nPage)
+{
+	const size_t nPerPage = 4;
+	std::vector<DWORD> aRunning;
+	for (const auto &entry : s_mapChallenge) {
+		if (DgCanWatch (entry.second, nID)) aRunning.push_back (entry.first);
+	}
+	if (aRunning.empty ()) {
+		SendCmdTALKMSG (pChar->pID, dwNpc, "開催中の防衛戦はありません。@2");
 		return;
 	}
-	DgSelStart (pChar, nID, pNpc->dwTblID);
+
+	nPage = min (nPage, (aRunning.size () - 1) / nPerPage);
+	DGSPECTATORMENU Menu = {dwNpc, timeGetTime (), nPage, TRUE, {}};
+	std::string strMsg = "観戦する組を選んでください。@m";
+	for (size_t i = nPage * nPerPage; i < min (aRunning.size (), (nPage + 1) * nPerPage); i ++) {
+		const CHALLENGE &Ch = s_mapChallenge.find (aRunning[i])->second;
+		if (!Menu.aSession.empty ()) strMsg += "\n";
+		int nNames = 0;
+		for (DWORD dwTbl : Ch.aMember) {
+			if (nNames == 2) break;
+			auto who = Ch.mapWho.find (dwTbl);
+			if (who == Ch.mapWho.end ()) continue;
+			if (nNames++) strMsg += " / ";
+			std::string strName = who->second.first;
+			for (char &c : strName) {
+				if (c == '\n' || c == '\r' || c == '@') c = ' ';
+			}
+			strMsg += strName;
+		}
+		if (!nNames) strMsg += "防衛戦";
+		Menu.aSession.push_back (aRunning[i]);
+	}
+	if (nPage > 0) {
+		strMsg += "\n前のページ";
+		Menu.aSession.push_back (0);
+	}
+	if ((nPage + 1) * nPerPage < aRunning.size ()) {
+		strMsg += "\n次のページ";
+		Menu.aSession.push_back ((DWORD)-1);
+	}
+	strMsg += "\nやめる";
+	s_mapDgSpectatorMenu[pChar->dwTblID] = Menu;
+	SendCmdTALKMSG (pChar->pID, dwNpc, strMsg.c_str ());
+}
+
+static void DgSpectatorEnter(PCHARINFO pChar, CHALLENGE &Ch)
+{
+	PSUBGAME_DUNGEONINFO pDungeon = DgInfo (Ch.byDungeonID);
+	if (!pDungeon || pDungeon->dwBuildNo != Ch.dwBuildNo) return;
+
+	BOOL bFixed = pDungeon->byRebuildMode == DGREBUILD_FIXED;
+	DWORD dwX = bFixed ? (DWORD)pDungeon->byStartX : (DWORD)pDungeon->byGenX1 + pDungeon->wGenStartX;
+	DWORD dwY = bFixed ? (DWORD)pDungeon->byStartY : (DWORD)pDungeon->byGenY1 + pDungeon->wGenStartY;
+	if (bFixed) DungeonFixedInside (pDungeon, &dwX, &dwY);
+
+	Ch.setSpectator.insert (pChar->dwTblID);
+	pChar->byFlg &= ~CHARINFOFLG_SPEECH;
+	BOOL bSameTile = pChar->dwMapID == Ch.dwMapNo && pChar->dwX == dwX && pChar->dwY == dwY;
+	SpaceSetInternal (pChar, Ch.dwSpaceID, bSameTile, TRUE);
+	if (!bSameTile) {
+		SendCmdFADEINOUT (pChar->pID, 0);
+		SubProcMapMove (pChar, Ch.dwMapNo, dwX, dwY);
+		SpaceSendMapState (pChar);
+	}
+	DgDefStatusSend (&Ch, timeGetTime (), pChar, TRUE);
+}
+
+BOOL DungeonReceptionAnswer(PCHARINFO pChar, DWORD dwNpcTblID, int nAnswer)
+{
+	if (pChar->bDefSpectator) {
+		if (dwNpcTblID == pChar->dwTblID && nAnswer == DEFSPECTATOR_LEAVE) {
+			DgSpectatorLeave (pChar, FALSE);
+		}
+		return TRUE;
+	}
+	auto itMenu = s_mapDgSpectatorMenu.find (pChar->dwTblID);
+	if (itMenu == s_mapDgSpectatorMenu.end () || itMenu->second.dwNpc != dwNpcTblID) return FALSE;
+
+	DGSPECTATORMENU Menu = itMenu->second;
+	s_mapDgSpectatorMenu.erase (itMenu);
+	PCHARINFO pNpc = dwNpcTblID < (DWORD)g_aCharInfo.GetSize () ? g_aCharInfo[dwNpcTblID] : NULL;
+	int nID = DgReceptionID (pChar, pNpc);
+	if (nID < 0 || timeGetTime () - Menu.dwOpened > 60000 || DgInfo (nID)->byClearMode != DGCLEAR_DEFENSE) return TRUE;
+
+	if (!Menu.bList && nAnswer == 0) {
+		DgSelStart (pChar, nID, dwNpcTblID);
+		return TRUE;
+	}
+	if (!IsPlayerOnline (pChar) || pChar->dwSpaceID != SPACE_NORMAL || !pChar->wHP ||
+		pChar->byCharState == CHARSTATE_DEAD || pChar->dwTimeTurnMagicLV || pChar->abySubStatus[0] ||
+		LoanIs (pChar) || RecvCmdIsTrading (pChar->dwTblID) || s_mapDgSelOf.count (pChar->dwTblID) ||
+		s_mapDgPreparedOf.count (pChar->dwTblID)) {
+		SendCmdTALKMSG (pChar->pID, dwNpcTblID, "今は観戦できません。@2");
+		return TRUE;
+	}
+
+	if (!Menu.bList && nAnswer == 1) {
+		DgSpectatorList (pChar, dwNpcTblID, nID, 0);
+	} else if (Menu.bList && nAnswer >= 0 && (size_t)nAnswer < Menu.aSession.size ()) {
+		DWORD dwSession = Menu.aSession[nAnswer];
+		if (dwSession == 0 || dwSession == (DWORD)-1) {
+			DgSpectatorList (pChar, dwNpcTblID, nID, dwSession == 0 ? Menu.nPage - 1 : Menu.nPage + 1);
+		} else {
+			auto it = s_mapChallenge.find (dwSession);
+			if (it != s_mapChallenge.end () && DgCanWatch (it->second, nID)) {
+				DgSpectatorEnter (pChar, it->second);
+			} else {
+				SendCmdTALKMSG (pChar->pID, dwNpcTblID, "その組の防衛戦は終了しました。@2");
+			}
+		}
+	}
+	return TRUE;
+}
+
+static void DgReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
+{
+	int nID = DgReceptionID (pChar, pNpc);
+	if (nID < 0) return;
+	if (DgInfo (nID)->byClearMode == DGCLEAR_DEFENSE) {
+		s_mapDgSpectatorMenu[pChar->dwTblID] = {pNpc->dwTblID, timeGetTime (), 0, FALSE, {}};
+		SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, "防衛戦の受付です。@m参加する\n観戦する\nやめる");
+	} else {
+		DgSelStart (pChar, nID, pNpc->dwTblID);
+	}
 }
 
 void DungeonReceptionTalk(PCHARINFO pChar, PCHARINFO pNpc)
@@ -5097,6 +5293,7 @@ void DungeonSelRecv(PCHARINFO pChar, PCMDPARA_DUNGEONSEL pPara)
 /* 選んでいる最中の人が切断した */
 static void DgSelOnDec(PCHARINFO pChar)
 {
+	s_mapDgSpectatorMenu.erase (pChar->dwTblID);
 	DgReceptionForget (pChar);
 }
 
@@ -5570,6 +5767,12 @@ static void DgDefStatusSend(CHALLENGE *pCh, DWORD dwNow, PCHARINFO pOnly, BOOL b
 		}
 	}
 	/* 観客にも同じ内容（組全体に送る時だけ。復活した人あての送り直しは観客に送らない） */
+	for (DWORD dwTbl : pCh->setSpectator) {
+		PCHARINFO p = g_aCharInfo[dwTbl];
+		if (p && IsPlayerOnline (p) && (!pOnly || pOnly == p)) {
+			SendCmdDGDEFSTATUS (p->pID, &Para);
+		}
+	}
 	if (pOnly == NULL) {
 		DgDefViewSend (pCh, Para);
 	}
@@ -6730,7 +6933,7 @@ static BOOL IsCharOnDoor(PMAPINFO pMap, PEVENTINFO pEvent, DWORD dwSpaceID, int 
 				break;
 			}
 			pCharTmp = g_aCharInfo[pData[i]];
-			if (pCharTmp->dwSpaceID != dwSpaceID) {
+			if (pCharTmp->bDefSpectator || pCharTmp->dwSpaceID != dwSpaceID) {
 				continue;
 			}
 			if (t == 0) {
@@ -6941,7 +7144,7 @@ static void SpaceCollectOnTile(DWORD dwMapID, DWORD dwX, DWORD dwY, std::vector<
 				break;
 			}
 			pCharTmp = g_aCharInfo[pData[i]];
-			if (pCharTmp->dwSpaceID == SPACE_NORMAL) {
+			if (pCharTmp->bDefSpectator || pCharTmp->dwSpaceID == SPACE_NORMAL) {
 				continue;
 			}
 			if (t == 0) {
@@ -7063,7 +7266,25 @@ void SpaceSendMapState(PCHARINFO pChar)
 }
 
 /* 空間を移す（傭兵も一緒に） */
+static void SpaceRefresh(PCHARINFO pChar)
+{
+	SendCmdMAPINFO (pChar->pID, pChar->dwMapID);
+	SendCmdEVENTPOS (pChar->pID, pChar->dwMapID);
+	SpaceSendMapState (pChar);
+	SendCmdCHARINFO (pChar->pID, -1);
+	SendCmdCHARPOS (pChar->pID, pChar->dwTblID, 0, 2);
+	SendCmdCHARSTATUS (pChar->pID, pChar->dwTblID);
+	SendCmdCHARITEM (pChar->pID, pChar->dwTblID);
+	/* 新しい空間の近くの人に自分を知らせる */
+	SendCmdCHARINFO3 (pChar->dwTblID);
+}
+
 void SpaceSet(PCHARINFO pChar, DWORD dwSpaceID, BOOL bRefresh)
+{
+	SpaceSetInternal (pChar, dwSpaceID, bRefresh, FALSE);
+}
+
+static void SpaceSetInternal(PCHARINFO pChar, DWORD dwSpaceID, BOOL bRefresh, BOOL bEnterSpectating)
 {
 	int i, nCount;
 
@@ -7089,8 +7310,8 @@ void SpaceSet(PCHARINFO pChar, DWORD dwSpaceID, BOOL bRefresh)
 		SendCmdCHARPOS (pChar->pID, pChar->dwTblID, 0, 4);
 		pChar->byDirection = byDirection;
 	}
-	/* 傭兵は一緒に移る */
-	nCount = g_aCharInfo.GetSize ();
+	/* 観戦の入退室では傭兵を移さない */
+	nCount = (bEnterSpectating || pChar->bDefSpectator) ? 0 : g_aCharInfo.GetSize ();
 	for (i = 0; i < nCount; i ++) {
 		PCHARINFO pMerc = g_aCharInfo[i];
 		if (!IsMercenary (pMerc) || (GetMercenaryOwner (pMerc) != pChar) || (pMerc->dwSpaceID == dwSpaceID)) {
@@ -7105,18 +7326,11 @@ void SpaceSet(PCHARINFO pChar, DWORD dwSpaceID, BOOL bRefresh)
 	}
 
 	pChar->dwSpaceID = dwSpaceID;
+	if (bEnterSpectating) pChar->bDefSpectator = TRUE;
 
 	if (bRefresh) {
 		/* 見え方を作り直す（マップを移った時と同じ。クライアントはマップ情報を受け取ると、知っているキャラを全部忘れる） */
-		SendCmdMAPINFO (pChar->pID, pChar->dwMapID);
-		SendCmdEVENTPOS (pChar->pID, pChar->dwMapID);
-		SpaceSendMapState (pChar);
-		SendCmdCHARINFO (pChar->pID, -1);
-		SendCmdCHARPOS (pChar->pID, pChar->dwTblID, 0, 2);
-		SendCmdCHARSTATUS (pChar->pID, pChar->dwTblID);
-		SendCmdCHARITEM (pChar->pID, pChar->dwTblID);
-		/* 新しい空間の近くの人に自分を知らせる */
-		SendCmdCHARINFO3 (pChar->dwTblID);
+		SpaceRefresh (pChar);
 	}
 	/* 依頼の見えるNPCは持ち主の空間に出すので、作り直す */
 	QuestSyncAll ();

@@ -1317,12 +1317,15 @@ void KeyProcMove(BYTE byEvent, BYTE byCode)
 	}
 
     /* ロック中の X/C はコマンドを開かない。既存ウィンドウの決定は別経路。 */
-    if ((byEvent == KEY_UP) && bCommand && HandleBowLockKey(pChar, byCode)) return;
+    if ((byEvent == KEY_UP) && bCommand && pChar->byGhost != CHARGHOST_DEFSPECTATOR &&
+        HandleBowLockKey(pChar, byCode)) return;
 
 	if ((byEvent == KEY_UP) && (byCode == 'A') && (bCommand == TRUE)) {
 		PWNDINFO pWnd = NULL;
 		/* 爆弾ゲームに参加中？ */
-		if (pChar->abySubStatus[0] == SUBGAMEID_BOMB) {
+		if (pChar->byGhost == CHARGHOST_DEFSPECTATOR) {
+			pWnd = MakeWindowCOMMAND ();
+		} else if (pChar->abySubStatus[0] == SUBGAMEID_BOMB) {
 			PSUBSTATUS_BOMB pSubStatus = (PSUBSTATUS_BOMB)pChar->abySubStatus;
 			/* 試合中ではない？ */
 			if (!pSubStatus->byFlgEntry) {
@@ -1503,8 +1506,7 @@ void KeyProcMove(BYTE byEvent, BYTE byCode)
 		/* 詠唱中？ */
 		} else if (pChar->dwTimeTurnMagicLV) {
 			/* 詠唱中止 */
-			pChar->dwTimeTurnMagicLV = 0;
-			pChar->byTurnMagicLV = 0;
+			ResetMagicCast (pChar, FALSE);
 			CancelTurnGage (pChar);
 			SendCmdEFECTCHG (0, TRUE);
 			SAFE_DELETE (g_pTargetSelectInfo);
@@ -1713,6 +1715,15 @@ void KeyProcLOGINMENU(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 /* ========================================================================= */
 void KeyProcCOMMAND(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 {
+	PCHARINFO pPlayer = g_aCharInfo[g_nMyCharID];
+	if (pPlayer->byGhost == CHARGHOST_DEFSPECTATOR) {
+		if (byEvent == KEY_UP && (byCode == 'A' || byCode == 'B')) {
+			if (byCode == 'A') SendCmdTALKANSWERNo (pPlayer->dwTblID, DEFSPECTATOR_LEAVE);
+			EraseWindow (pWnd);
+			g_bDraw = TRUE;
+		}
+		return;
+	}
 	DWORD dwTime = 250;
 	if (pWnd->byRepeate > 1) {
 		dwTime = 125;
@@ -6742,8 +6753,7 @@ void KeyProcCOMMANDMAGIC(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 					/* 詠唱開始 */
 					g_byTownWarpSel = 0;
 					g_byComSelectMagic = (BYTE)g_aMagicInfoWalk[nData1];
-					pChar->dwTimeTurnMagicLV = timeGetTime ();
-					pChar->byTurnMagicLV = 1;
+					ResetMagicCast (pChar, TRUE);
 					SendCmdEFECTCHG (pInfo->byUserEfectID, TRUE);
 				}
 			}
@@ -6902,8 +6912,7 @@ void KeyProcCOMMANDMAGICBATTLE(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 					/* 詠唱開始 */
 					g_byTownWarpSel = 0;
 					g_byComSelectMagic = (BYTE)g_aMagicInfoBattle[nData1];
-					pChar->dwTimeTurnMagicLV = timeGetTime ();
-					pChar->byTurnMagicLV = 1;
+					ResetMagicCast (pChar, TRUE);
 					SendCmdEFECTCHG (pInfo->byUserEfectID, TRUE);
 				}
 			}
@@ -8460,8 +8469,7 @@ void KeyProcBATTLE_TARGET(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 				g_byComSelectMagic = (BYTE)g_aMagicInfoWalk[pWndTmp->nData1];
 				break;
 			}
-			pChar->dwTimeTurnMagicLV = timeGetTime ();
-			pChar->byTurnMagicLV = 1;
+			ResetMagicCast (pChar, TRUE);
 			pMagicInfo = g_aMagicInfo[g_byComSelectMagic];
 			SendCmdEFECTCHG (pMagicInfo->byUserEfectID, TRUE);
 		}
@@ -8761,8 +8769,7 @@ void KeyProcTOWNWARP(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		if (bStart) {
 			/* 選んだ行き先で詠唱開始 */
 			g_byTownWarpSel = (BYTE)pWnd->nData1;
-			pChar->dwTimeTurnMagicLV = timeGetTime ();
-			pChar->byTurnMagicLV = 1;
+			ResetMagicCast (pChar, TRUE);
 			pMagicInfo = g_aMagicInfo[g_byComSelectMagic];
 			SendCmdEFECTCHG (pMagicInfo->byUserEfectID, TRUE);
 		}
@@ -10688,7 +10695,8 @@ void ChatMsgProc(LPCTSTR pszMsg)
 
 		case '!':		/* マップ内放送 */
 			/* マップ内放送が許可されてる？ */
-			if (g_pMapInfo->byFlg & MAPFLG_SPEECH) {
+			if ((g_pMapInfo->byFlg & MAPFLG_SPEECH) ||
+				g_aCharInfo[g_nMyCharID]->byGhost == CHARGHOST_DEFSPECTATOR) {
 				byType = SPEECHCMD_MAP;
 				pszMsg ++;
 			}
@@ -10819,7 +10827,8 @@ void ChatMsgProc(LPCTSTR pszMsg)
 		break;
 	case 2:
 		/* マップ内放送が許可されてる？ */
-		if (g_pMapInfo->byFlg & MAPFLG_SPEECH) {
+		if ((g_pMapInfo->byFlg & MAPFLG_SPEECH) ||
+			g_aCharInfo[g_nMyCharID]->byGhost == CHARGHOST_DEFSPECTATOR) {
 			byType = SPEECHCMD_MAP;
 		}
 		break;
@@ -11563,8 +11572,7 @@ void UseMagicKey(PCHARINFO pChar, int nNo)
 	/* 詠唱開始（特技一覧から選んだ時と同じ） */
 	g_byTownWarpSel = 0;
 	g_byComSelectMagic = byMagicID;
-	pChar->dwTimeTurnMagicLV = timeGetTime ();
-	pChar->byTurnMagicLV = 1;
+	ResetMagicCast (pChar, TRUE);
 	SendCmdEFECTCHG (pInfo->byUserEfectID, TRUE);
 	DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
 	g_bDraw = TRUE;
