@@ -792,6 +792,14 @@ void DrawWindowCOMMAND(PWNDINFO pWnd)
 	TextOut2 (hDC, 48, 0, "コマンド", RGB (255, 255, 255));
 	COLORREF cl;
 
+	if (pChar->byGhost == CHARGHOST_DEFSPECTATOR) {
+		TextOut2 (hDC, 32, 16, "観戦をやめる", RGB (255, 255, 255));
+		SelectObject (hDC, hFontOld);
+		pWnd->pDib->Unlock ();
+		pWnd->dwTimeDrawStart = timeGetTime ();
+		DrawCursor (pWnd, 16, 16);
+		return;
+	}
 	TextOut2 (hDC, 16 * 2, 16, "話す",		RGB (255, 255, 255));
 	cl = RGB (255, 255, 255);
 	if (pChar->dwTimeTurnMagicLV) {

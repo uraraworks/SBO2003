@@ -48,6 +48,7 @@ static const EVENTPROC EventProcTbl[] = {
 /* ========================================================================= */
 void EventProc(PCHARINFO pChar, PEVENTINFO pEvent, BYTE byData)
 {
+	if (pChar->bDefSpectator) return;
 	if ((pEvent->byType != EVENTTYPE_MSG) && byData) {
 		SendCmdMAPMSG (pChar->pID, "何も見つかりませんでした。@2");
 		return;

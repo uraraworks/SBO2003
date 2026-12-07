@@ -384,7 +384,7 @@ void SendCmdCHARPOS(BYTE byDirection, BOOL bMovingFlg)
 	pSendData->byDirection	= pChar->byDirection;
 
 	DWORD dwItemGet = -1;
-	if (g_bBlock) {// && g_pMapInfo->pdwMapChar[g_pMapInfo->nCX * pSendData->byY + pSendData->byX]) {
+	if (g_bBlock && pChar->byGhost != CHARGHOST_DEFSPECTATOR) {// && g_pMapInfo->pdwMapChar[g_pMapInfo->nCX * pSendData->byY + pSendData->byX]) {
 		int i, nBridgeLayer;
 		/* 行き先が橋なら、自分が橋の上を渡るか(1)下をくぐるか(2) */
 		nBridgeLayer = GetBridgeLayerPos (pChar, pSendData->byX, pSendData->byY);
@@ -844,6 +844,8 @@ void SendCmdCHGMAPINFO(void)
 BOOL SendCmdEVENTCHECK(BYTE byData)
 {
 	PCMDPARA_DATA1 pSendData;
+
+	if (g_aCharInfo[g_nMyCharID]->byGhost == CHARGHOST_DEFSPECTATOR) return FALSE;
 
 	if (g_aCharInfo[g_nMyCharID]->dwTargetTblID3 != -1) {
 		return FALSE;

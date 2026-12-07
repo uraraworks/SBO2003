@@ -119,7 +119,7 @@ BOOL	CheckEquUserInfo			(WORD, BYTE);									/* 装備職業情報にあるか�
 void	CheckCharEqu				(PCHARINFO);									/* 装備状況をチェックして正しくなければ解除する */
 void	RenewATDF					(DWORD);										/* 攻撃力・守備力の更新 */
 static void TailReturnMapMove(PCHARINFO pChar);
-void	SubProcMapMove				(PCHARINFO, DWORD, DWORD, DWORD);				/* マップ移動処理 */
+void	SubProcMapMove				(PCHARINFO, DWORD, DWORD, DWORD, BOOL bEndSpectating = FALSE);				/* マップ移動処理 */
 void	SubProcMove					(PCHARINFO, DWORD, DWORD);						/* 同マップ内移動処理 */
 void	DeleteEvent					(DWORD, int);									/* イベント情報を削除 */
 int		AddEvent					(DWORD);										/* イベント情報を追加 */
@@ -2623,6 +2623,7 @@ void TailMoveChain(PCHARINFO pParent)
 /* ========================================================================= */
 BOOL CheckCharX(PCHARINFO pChar, DWORD dwX, DWORD dwXTarget)
 {
+	if (pChar != NULL && pChar->bDefSpectator) return FALSE;
 	BOOL bRet;
 
 	bRet = FALSE;
@@ -3472,7 +3473,7 @@ void RenewATDF(DWORD dwTblID)
 /* 内容：マップ移動処理														 */
 /* 日付：2003/11/04															 */
 /* ========================================================================= */
-void SubProcMapMove(PCHARINFO pChar, DWORD dwMapID, DWORD dwX, DWORD dwY)
+void SubProcMapMove(PCHARINFO pChar, DWORD dwMapID, DWORD dwX, DWORD dwY, BOOL bEndSpectating)
 {
 	PMAPINFO pMap;
 	PCHARINFO pCharTmp;
@@ -3562,6 +3563,7 @@ void SubProcMapMove(PCHARINFO pChar, DWORD dwMapID, DWORD dwX, DWORD dwY)
 	pChar->dwXBack = pChar->dwX;
 	pChar->dwYBack = pChar->dwY;
 	pChar->dwMapID = dwMapID;
+	if (bEndSpectating) pChar->bDefSpectator = FALSE;
 	AddTblNoPC (pChar->dwTblID);
 	/* 着いたマスと時間を覚える（着いた直後に届く「歩き終わったマスのイベント問い合わせ」は
 	   RecvDataProcEVENTCHECK で捨てる。ついていく人が着いたマスの別のマップ移動に反応するのを防ぐ） */
@@ -3942,7 +3944,10 @@ void RecvDataProc(PBYTE pData, DWORD dwDataSize)
 	}
 
 	/* 取り引き中は、持ち物・お金が動くコマンドを受け付けない（公式のクライアントは取り引き窓を開いている間は送らない） */
-	if ((nNo >= 0) && RecvCmdIsTrading ((DWORD)nNo) && IsTradeBlockedCmd (byCmd)) {
+	if ((nNo >= 0) && ((RecvCmdIsTrading ((DWORD)nNo) && IsTradeBlockedCmd (byCmd)) ||
+		(g_aCharInfo[nNo]->bDefSpectator && (byCmd != CMD_CHARPOS) && (byCmd != CMD_CHGDIRECTION) &&
+		 (byCmd != CMD_HARTBEAT) && (byCmd != CMD_CHARINFOREQ) && (byCmd != CMD_SPEECH) &&
+		 (byCmd != CMD_TALKANSWER)))) {
 		SAFE_DELETE_ARRAY (pData);
 		s_pIDRecv		= 0;
 		s_nCharNoRecv	= -1;
@@ -4653,6 +4658,7 @@ void FloorDamageOnStep(PCHARINFO pChar)
 	WORD wParts;
 	char szTmp[16];
 
+	if (pChar->bDefSpectator) return;
 	/* 踏むのはプレイヤー・傭兵・敵だけ（村人・押せる岩・爆弾などは踏まない） */
 	switch (pChar->byNpcType) {
 	case NPCTYPE_INIT:			/* プレイヤー */
@@ -4794,6 +4800,7 @@ static BOOL MoveGuardCanEnter(PCHARINFO pChar, DWORD dwX, DWORD dwY, BYTE byDire
 		}
 	}
 
+	if (pChar->bDefSpectator) return TRUE;
 	/* 動かない NPC（押せる物を含む。押す時は別の要求で動かす） */
 	for (i = 0; i < (int)pMap->dwCountTblNoNPC; i ++) {
 		if (pMap->paTblNoNPC[i] == -1) {
@@ -4846,7 +4853,7 @@ static BOOL MoveGuardCheck(PCHARINFO pChar, PCMDPARA_CHARPOS pPara)
 	pGuard = &it->second;
 
 	/* 管理者は壁抜け・瞬間移動の機能があるので見ない */
-	if (pChar->byAdminLV != ADMINLV_USER) {
+	if (pChar->byAdminLV != ADMINLV_USER && !pChar->bDefSpectator) {
 		pGuard->dwMapID = pChar->dwMapID;
 		pGuard->dwX = pChar->dwX;
 		pGuard->dwY = pChar->dwY;
@@ -5005,7 +5012,7 @@ void RecvDataProcCHARPOS(PBYTE pData, DWORD dwDataSize)
 		}
 
 		/* 依頼の見えるポータルに乗った？ */
-		QuestOnStep (pChar);
+		if (!pChar->bDefSpectator) QuestOnStep (pChar);
 	}
 }
 
@@ -5104,6 +5111,7 @@ void RecvDataProcSPEECH(PBYTE pData, DWORD dwDataSize)
 	}
 
 	/* 連投？（超えた分は捨てて、本人にだけ知らせる） */
+	if (pChar->bDefSpectator && (pPara->byType != SPEECHCMD_MAP)) return;
 	if (!RecvSpeechRateOK (pChar)) {
 		SendCmdSYSMSG (s_pIDRecv, "SYSTEM:発言が早すぎます。", SPEECHCMD_BATTLE1);
 		return;
@@ -16902,6 +16910,8 @@ void RecvDataProcTALKANSWER(PBYTE pData, DWORD dwDataSize)
 		return;
 	}
 	/* お試し個室の「入りますか？」への答えなら、そちらで受ける */
+	PCHARINFO pChar = g_aCharInfo[s_nCharNoRecv];
+	if (DungeonReceptionAnswer (pChar, pPara->dwTblID, pPara->byData)) return;
 	if (TrialRoomAnswer (g_aCharInfo[s_nCharNoRecv], pPara->dwTblID, pPara->byData ? TRUE : FALSE)) {
 		return;
 	}

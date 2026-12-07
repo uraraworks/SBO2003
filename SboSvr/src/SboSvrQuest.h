@@ -40,7 +40,8 @@ extern BOOL CharViewCondOk(PCHARINFO pSrc, PCHARINFO pViewer);	/* 印の条件�
    見えない人にとっては、そのNPCは居ないのと同じ（ぶつからない・話せない・攻撃できない） */
 inline BOOL IsCharSeenBy(PCHARINFO pSrc, PCHARINFO pViewer)
 {
-	return !CharHasViewCond (pSrc) || CharViewCondOk (pSrc, pViewer);
+	return (!pSrc->bDefSpectator || pSrc == pViewer) &&
+		(!CharHasViewCond (pSrc) || CharViewCondOk (pSrc, pViewer));
 }
 
 extern BOOL BotBossPair(PCHARINFO pA, PCHARINFO pB);			/* 片方がボスで、もう片方が BOT側（BOT宣言したキャラ・BOT の傭兵）か（SboSvrRecvCmd.cpp） */
@@ -50,7 +51,7 @@ extern BOOL BotBossPair(PCHARINFO pA, PCHARINFO pB);			/* 片方がボスで、�
 inline BOOL IsInteractable(PCHARINFO pChar, PCHARINFO pTarget)
 {
 	/* BOT側とボスは、おたがいに働きかけられない（攻撃・会話・範囲技・狙い探しなど。ボスの範囲技が BOT に当たらず、BOT の技がボスに当たらない） */
-	return (pTarget != NULL) && !IsQuestNpc (pTarget) && IsSameSpace (pChar, pTarget) &&
+	return (pTarget != NULL) && !pChar->bDefSpectator && !pTarget->bDefSpectator && !IsQuestNpc (pTarget) && IsSameSpace (pChar, pTarget) &&
 			IsCharSeenBy (pTarget, pChar) && IsCharSeenBy (pChar, pTarget) && !BotBossPair (pChar, pTarget);
 }
 
@@ -146,6 +147,7 @@ extern int  DungeonRunLeaveAll(int nDungeonID, const char *pszMsg);	/* そのダ
 
 /* 空間（同じマップの同じ場所でも、別の空間の人とは出会わない。討伐チャレンジの組ごとに 1 つ作る） */
 extern void SpaceSet(PCHARINFO pChar, DWORD dwSpaceID, BOOL bRefresh = TRUE);	/* 空間を移す（遊んでいる人は、前の空間の人から消える。bRefresh なら新しい空間の見え方を作り直して送る。この後マップ移動をするなら FALSE で、移動の後に SpaceSendMapState を呼ぶ） */
+extern BOOL DungeonReceptionAnswer(PCHARINFO pChar, DWORD dwNpcTblID, int nAnswer);
 extern void SpaceSetQuiet(PCHARINFO pChar, DWORD dwSpaceID);	/* 空間番号だけ書き換える（まだ誰にも見えていない作りたてのキャラ・マップ移動の途中用） */
 extern BOOL SpaceExists(DWORD dwSpaceID);						/* 切り替えられる空間か（0 か、いま挑戦が行われている空間） */
 extern int  SpaceGetList(PADMINSPACEENTRY pEntry, int nMax);	/* いま在る空間（0 を除く）の一覧を作る。件数を返す */
