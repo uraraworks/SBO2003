@@ -175,6 +175,7 @@ static void DgDefFieldDrop(DWORD dwSpaceID);
 static void DgDefViewClear(CHALLENGE *pCh);
 static void DgSelOnDec(PCHARINFO pChar);
 static void DgSpectatorLeave(PCHARINFO pChar, BOOL bLogout);
+static void DgDefMapSend(CHALLENGE *pCh, PSUBGAME_DUNGEONINFO pDungeon, PCHARINFO pOnly = NULL);
 static void DgDefStatusSend(CHALLENGE *pCh, DWORD dwNow, PCHARINFO pOnly, BOOL bForce);
 static void SpaceSetInternal(PCHARINFO pChar, DWORD dwSpaceID, BOOL bRefresh, BOOL bEnterSpectating);
 static void SpaceRefresh(PCHARINFO pChar);
@@ -5077,6 +5078,7 @@ static void DgSpectatorEnter(PCHARINFO pChar, CHALLENGE &Ch)
 		SpaceSendMapState (pChar);
 	}
 	DgDefStatusSend (&Ch, timeGetTime (), pChar, TRUE);
+	DgDefMapSend (&Ch, pDungeon, pChar);
 }
 
 BOOL DungeonReceptionAnswer(PCHARINFO pChar, DWORD dwNpcTblID, int nAnswer)
@@ -5832,8 +5834,8 @@ static void DgDefViewSync(CHALLENGE *pCh, PSUBGAME_DUNGEONINFO pDungeon, DWORD d
 	}
 }
 
-/* 全体地図（CMD_DGDEFMAP）を組の全員に送る（周期処理ごと＝約 1 秒）。敵は座標だけの詰めた形で上限 DGDEFMAP_MAXENEMY 体 */
-static void DgDefMapSend(CHALLENGE *pCh, PSUBGAME_DUNGEONINFO pDungeon)
+/* 全体地図（CMD_DGDEFMAP）を組の全員と観戦者に送る（周期処理ごと＝約 1 秒）。敵は座標だけの詰めた形で上限 DGDEFMAP_MAXENEMY 体 */
+static void DgDefMapSend(CHALLENGE *pCh, PSUBGAME_DUNGEONINFO pDungeon, PCHARINFO pOnly)
 {
 	CMDPARA_DGDEFMAP Para;
 	std::vector<BYTE> aPos, aEnemy;
@@ -5865,7 +5867,7 @@ static void DgDefMapSend(CHALLENGE *pCh, PSUBGAME_DUNGEONINFO pDungeon)
 		PCHARINFO p = (pCh->aMember[k] < (DWORD)g_aCharInfo.GetSize ()) ? g_aCharInfo[pCh->aMember[k]] : NULL;
 		DUNGEONMAPPOS pos;
 
-		if ((p == NULL) || (p->pID == 0) || (p->dwSpaceID != pCh->dwSpaceID) || (p->dwMapID != pDungeon->dwMapID)) {
+		if ((p == NULL) || p->bDefSpectator || (p->pID == 0) || (p->dwSpaceID != pCh->dwSpaceID) || (p->dwMapID != pDungeon->dwMapID)) {
 			continue;
 		}
 		ZeroMemory (&pos, sizeof (pos));
@@ -5893,11 +5895,21 @@ static void DgDefMapSend(CHALLENGE *pCh, PSUBGAME_DUNGEONINFO pDungeon)
 		CopyMemory (&buf[0], &Para, sizeof (Para));
 		if (!aPos.empty ()) CopyMemory (&buf[sizeof (Para)], &aPos[0], aPos.size ());
 		if (!aEnemy.empty ()) CopyMemory (&buf[sizeof (Para) + aPos.size ()], &aEnemy[0], aEnemy.size ());
+		if (pOnly != NULL) {
+			SendCmdDGDEFMAP (pOnly->pID, &buf[0], (DWORD)buf.size ());
+			return;
+		}
 		for (k = 0; k < pCh->aMember.size (); k ++) {
 			PCHARINFO pTmp = (pCh->aMember[k] < (DWORD)g_aCharInfo.GetSize ()) ? g_aCharInfo[pCh->aMember[k]] : NULL;
 
 			if (pTmp && IsPlayerOnline (pTmp) && (LoanFind (pCh->aMember[k]) != NULL)) {
 				SendCmdDGDEFMAP (pTmp->pID, &buf[0], (DWORD)buf.size ());
+			}
+		}
+		for (DWORD dwTbl : pCh->setSpectator) {
+			PCHARINFO p = g_aCharInfo[dwTbl];
+			if (p && p->bDefSpectator && p->dwSpaceID == pCh->dwSpaceID && IsPlayerOnline (p)) {
+				SendCmdDGDEFMAP (p->pID, &buf[0], (DWORD)buf.size ());
 			}
 		}
 	}

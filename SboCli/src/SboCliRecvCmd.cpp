@@ -8996,6 +8996,9 @@ void RecvDataProcDGDEFSTATUS(PBYTE pData, DWORD dwDataSize)
 	}
 	memcpy (&s_DefStatus, pData, sizeof (CMDPARA_DGDEFSTATUS));
 	s_dwDefStatusTime = timeGetTime ();
+	if (s_DefStatus.byState == DGDEFSTATUS_NONE) {
+		AutoMapClearDefense ();
+	}
 	g_bDraw = TRUE;
 }
 
