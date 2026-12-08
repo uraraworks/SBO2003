@@ -52,6 +52,20 @@ struct AutoMapWalk {
 	}
 };
 
+void AutoMapClearDefense(void)
+{
+	s_bDefValid = FALSE;
+	s_aDefMember.clear ();
+	s_abyDefEnemy.clear ();
+	s_abyDefGrid.clear ();
+	s_aDefSeg.clear ();
+	s_dwDefGridAt = 0;
+	if (!s_Map.IsValid ()) {
+		s_bShown = FALSE;
+	}
+	g_bDraw = TRUE;
+}
+
 /* ========================================================================= */
 /* 関数名：AutoMapReset														 */
 /* 内容：全部消す															 */
@@ -66,12 +80,7 @@ void AutoMapReset(void)
 	s_Map.Clear ();
 	s_aSeg.clear ();
 	s_strName.clear ();
-	s_bDefValid = FALSE;
-	s_aDefMember.clear ();
-	s_abyDefEnemy.clear ();
-	s_abyDefGrid.clear ();
-	s_aDefSeg.clear ();
-	s_dwDefGridAt = 0;
+	AutoMapClearDefense ();
 	s_bShown = FALSE;
 	s_bInRange = FALSE;
 	g_bDraw = TRUE;
@@ -87,22 +96,14 @@ static BOOL DefMapActive(void)
 		(g_pMapInfo->dwID == s_Def.dwMapID) && ((int)(timeGetTime () - s_dwDefTime) < DEFMAP_EXPIRE)) {
 		PCHARINFO pChar = g_aCharInfo[g_nMyCharID];
 
-		if (((int)pChar->dwX >= (int)s_Def.wX1) && ((int)pChar->dwX <= (int)s_Def.wX2) &&
-			((int)pChar->dwY >= (int)s_Def.wY1) && ((int)pChar->dwY <= (int)s_Def.wY2)) {
+		if (pChar->byGhost == CHARGHOST_DEFSPECTATOR ||
+			(((int)pChar->dwX >= (int)s_Def.wX1) && ((int)pChar->dwX <= (int)s_Def.wX2) &&
+			 ((int)pChar->dwY >= (int)s_Def.wY1) && ((int)pChar->dwY <= (int)s_Def.wY2))) {
 			return TRUE;
 		}
 	}
 	/* 外へ出た・届かなくなった：地図の情報を消す（開いていたら閉じる） */
-	s_bDefValid = FALSE;
-	s_aDefMember.clear ();
-	s_abyDefEnemy.clear ();
-	s_abyDefGrid.clear ();
-	s_aDefSeg.clear ();
-	s_dwDefGridAt = 0;
-	if (!s_Map.IsValid ()) {
-		s_bShown = FALSE;
-	}
-	g_bDraw = TRUE;
+	AutoMapClearDefense ();
 	return FALSE;
 }
 
@@ -368,6 +369,16 @@ BOOL AutoMapIsShown(void)
 /* 内容：Tab・M キー：使える場所なら地図を出し入れして TRUE					 */
 /*       使えない場所では何もせず FALSE（Tab は今までの表示切り替えに回る）	 */
 /* ========================================================================= */
+BOOL AutoMapToggleDefenseKey(void)
+{
+	if (!DefMapActive ()) {
+		return FALSE;
+	}
+	s_bShown = !s_bShown;
+	g_bDraw = TRUE;
+	return TRUE;
+}
+
 BOOL AutoMapToggleKey(void)
 {
 	if (!AutoMapIsAvailable ()) {

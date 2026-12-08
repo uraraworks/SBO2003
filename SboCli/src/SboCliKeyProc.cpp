@@ -693,6 +693,12 @@ static void KeyProcDispatch(BYTE byEvent, BYTE byCode)
 		}
 		return;
 	}
+	if (byEvent == KEY_UP && byCode == 'M' && g_byGameState == GAMESTATE_MOVE &&
+		!g_bSpeech && g_nMyCharID >= 0 && g_nMyCharID < g_aCharInfo.GetSize () &&
+		g_aCharInfo[g_nMyCharID]->byGhost == CHARGHOST_DEFSPECTATOR) {
+		AutoMapToggleDefenseKey ();
+		return;
+	}
 	if (!g_dwActiveMsgID) {
 		if (g_nMyCharID >= 0) {
 			if ((g_FadeInOutInfo.byFadeIn == 0) && (g_FadeInOutInfo.byFadeOut == 0)) {
