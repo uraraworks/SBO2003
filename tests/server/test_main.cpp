@@ -24186,6 +24186,8 @@ static void TestDungeonDefense(const std::vector<int> &aLogin)
 		printf("dungeondefense arena second busy=%d sel=%d\n", (int)DgTestText(pD, CMD_TALKMSG, "いま別の組が拠点を守っています。終わるまで観客席で観戦して待ちましょう。"), DungeonSelCount());
 		Mark();
 		auto Watch = [&]() {
+			const int nMemberMaps = SpCnt(pA, CMD_DGDEFMAP);
+			const int nSpectatorMaps = SpCnt(pD, CMD_DGDEFMAP);
 			Mark();
 			QuestSendTalk(pD, dwReception);
 			DgTestTalkAnswer(pD, dwReception, 1);
@@ -24194,8 +24196,8 @@ static void TestDungeonDefense(const std::vector<int> &aLogin)
 				IsCharVisibleTo(pD, pA) || !IsCharVisibleTo(pD, pD) || !IsCharVisibleTo(pA, pD) ||
 				IsInteractable(pA, pD) || IsInteractable(pD, pA) ||
 				CheckCharBlockPC(pD->dwMapID, pD->dwX, pD->dwY, dwSpace) == pD->dwTblID ||
-				LastState(pD) != DGDEFSTATUS_PREP || SpCnt(pD, CMD_DGDEFMAP) != 1 ||
-				SpCnt(pA, CMD_DGDEFMAP) != 0) {
+				LastState(pD) != DGDEFSTATUS_PREP || SpCnt(pD, CMD_DGDEFMAP) != nSpectatorMaps + 1 ||
+				SpCnt(pA, CMD_DGDEFMAP) != nMemberMaps) {
 				fprintf(stderr, "dungeondefense spectator entry/isolation failed\n");
 				abort();
 			}
@@ -24209,11 +24211,14 @@ static void TestDungeonDefense(const std::vector<int> &aLogin)
 		QuestMovePC(pD, nMapNo, 4, 5);
 		Watch();
 		/* 周期処理で、観客席の人に帯が届く（外の人には届かない） */
+		const int nMemberMaps = SpCnt(pA, CMD_DGDEFMAP);
+		const int nSpectatorMaps = SpCnt(pD, CMD_DGDEFMAP);
 		Mark();
 		Tick(1);
-		std::vector<BYTE> aMemberMap, aSpectatorMap;
-		if (SpCnt(pA, CMD_DGDEFMAP) != 1 || SpCnt(pD, CMD_DGDEFMAP) != 1 ||
-			SpCnt(pB, CMD_DGDEFMAP) != 0 || SpCnt(pC, CMD_DGDEFMAP) != 0 ||
+		std::vector<BYTE> aMemberMap, aSpectatorMap, aSeatMap;
+		if (SpCnt(pA, CMD_DGDEFMAP) != nMemberMaps + 1 || SpCnt(pD, CMD_DGDEFMAP) != nSpectatorMaps + 1 ||
+			MarketLast(DgTestConn(pB), CMD_DGDEFMAP, aSeatMap) ||
+			MarketLast(DgTestConn(pC), CMD_DGDEFMAP, aSeatMap) ||
 			!MarketLast(DgTestConn(pA), CMD_DGDEFMAP, aMemberMap) ||
 			!MarketLast(DgTestConn(pD), CMD_DGDEFMAP, aSpectatorMap) ||
 			aMemberMap != aSpectatorMap || aMemberMap.size() < sizeof(CMDPARA_DGDEFMAP) + sizeof(DUNGEONMAPPOS)) {
