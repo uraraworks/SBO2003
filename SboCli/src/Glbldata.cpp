@@ -310,9 +310,9 @@ static const int anVolTbl[] = {-127, -15, -7, -1, 0};
 /* 音量設定テーブル(MIDI) */
 static const int anVolTblMIDI[] = {-127, -60, -40, -25, 10};
 
-static double VolumeLevelDb(int nLevel)
+static double VolumeLevelDb(int nLevel, int nMax = VOLUME_LEVEL_MAX)
 {
-	return -60.0 + (nLevel - 1) * 60.0 / (VOLUME_LEVEL_MAX - 1);
+	return -60.0 + (nLevel - 1) * 60.0 / (nMax - 1);
 }
 
 double VolumeLevelGain(int nLevel)
@@ -330,9 +330,8 @@ static double LegacyVolumeGain(int nLevel, BOOL bMusic)
 		: pow (10.0, anVolTbl[nLevel] / 20.0);
 }
 
-int MigrateVolumeLevel(int nLegacy, BOOL bMusic)
+static int NearestVolumeLevel(double fTarget)
 {
-	double fTarget = LegacyVolumeGain (nLegacy, bMusic);
 	int nBest = 0;
 	double fBest = fTarget;
 	for (int nLevel = 1; nLevel <= VOLUME_LEVEL_MAX; nLevel ++) {
@@ -343,6 +342,17 @@ int MigrateVolumeLevel(int nLegacy, BOOL bMusic)
 		}
 	}
 	return nBest;
+}
+
+int MigrateV2VolumeLevel(int nLevel)
+{
+	return NearestVolumeLevel (nLevel == 0 ? 0.0
+		: pow (10.0, VolumeLevelDb (nLevel, VOLUME_LEVEL_MAX_OLD_V2) / 20.0));
+}
+
+int MigrateVolumeLevel(int nLegacy, BOOL bMusic)
+{
+	return NearestVolumeLevel (LegacyVolumeGain (nLegacy, bMusic));
 }
 
 int ApproximateLegacyVolume(int nLevel, BOOL bMusic)

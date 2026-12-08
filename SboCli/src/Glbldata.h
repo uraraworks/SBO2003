@@ -302,8 +302,9 @@ extern  int anPosAddTblX[],
 /* 向き反転テーブル */
 extern BYTE abyDirectionTbl[];
 /* 音量設定テーブル */
-enum { VOLUME_LEVEL_MAX = 100 };
+enum { VOLUME_LEVEL_MAX = 10, VOLUME_LEVEL_MAX_OLD_V2 = 100 };
 extern double VolumeLevelGain(int nLevel);
+extern int MigrateV2VolumeLevel(int nLevel);
 extern int MigrateVolumeLevel(int nLegacy, BOOL bMusic);
 extern int ApproximateLegacyVolume(int nLevel, BOOL bMusic);
 extern void ApplySoundVolume(void);
