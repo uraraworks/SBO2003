@@ -336,7 +336,8 @@ static BYTE s_byAdminUndoScreen = 0xFF;
 
 /* マップパーツ一覧のスクロール（ドット単位。ホイールやトラックパッドでなめらかに動かす） */
 #define	MAPPARTS_LIST_COLS		8			/* 一覧の横の数（枠 IDC_PARTS は 184 ダイアログ単位＝276 ドットなので 32×8=256 まで） */
-#define	MAPPARTS_LIST_CY		(32 * 4)	/* 一覧の見える高さ（ドット） */
+#define	MAPPARTS_LIST_CY		MapPartsListCy ()	/* 一覧の見える高さ（ドット。枠の実際の高さ） */
+static int  MapPartsListCy		(void);							/* 一覧の枠の実際の高さ（ドット） */
 #define	MAPPARTS_LINE_STEP		32			/* スクロールバーの矢印 1 回で動かすドット数（1 段） */
 static int s_nMapPartsScrollY;				/* 一覧の今のスクロール位置（ドット） */
 static int s_nMapPartsWheelRest;			/* ホイールの端数（細かい量をためておく） */
@@ -6261,7 +6262,7 @@ void AdminOnPaintMapParts(HDC hDC)
 	/* パーツリストの表示（ドット単位でずらすので、1 段多く裏の画像に描いてから切り出す） */
 	int nScrollY = s_nMapPartsScrollY;
 	int nRowTop = nScrollY / 32;
-	int nRowsDraw = MAPPARTS_LIST_CY / 32 + 1;
+	int nRowsDraw = (MAPPARTS_LIST_CY + 31) / 32 + 1;
 	CImg32 *pDibList = new CImg32;
 	pDibList->Create (32 * MAPPARTS_LIST_COLS, 32 * nRowsDraw);
 	pDibList->FillRect (0, 0, 32 * MAPPARTS_LIST_COLS, 32 * nRowsDraw, RGB (0, 0, 0));
@@ -7336,6 +7337,22 @@ void AdminOnVScrollMapParts(HWND hWndCtl, UINT code, int pos)
 	}
 	s_nMapPartsWheelRest = 0;
 	MapPartsSetScroll (pos);
+}
+
+/* ========================================================================= */
+/* 関数名：MapPartsListCy													 */
+/* 内容：マップパーツ一覧の枠の実際の高さ（ドット）							 */
+/*       枠はダイアログ単位なので 128 ドットより低いことがあり、最後の段が	 */
+/*       見切れていた。実寸から求める										 */
+/* ========================================================================= */
+static int MapPartsListCy(void)
+{
+	RECT rc;
+	HWND hWnd = m_hWndDialog ? GetDlgItem (m_hWndDialog, IDC_PARTS) : NULL;
+	if (hWnd && GetWindowRect (hWnd, &rc) && (rc.bottom - rc.top > 0)) {
+		return rc.bottom - rc.top;
+	}
+	return 32 * 4;
 }
 
 /* ========================================================================= */
