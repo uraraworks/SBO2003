@@ -603,6 +603,17 @@
 		return want.playing && (want.kind === 'audio' ? audioName !== null : !!want.data);
 	}
 
+	function applyVolume() {
+		if (!ctx || !gain) {
+			return;
+		}
+		var isAudio = (want.kind === 'audio');
+		/* 音声の準備ができていれば、シンセの準備を待たずに音量を合わせる */
+		if (isAudio || ready) {
+			gain.gain.setTargetAtTime(want.volume * (isAudio ? AUDIO_GAIN : MASTER_GAIN), ctx.currentTime, 0.02);
+		}
+	}
+
 	/* ゲーム側の指示（want）にシンセ・音声ファイルを合わせる */
 	function sync() {
 		if (!ctx || !gain) {
@@ -616,10 +627,7 @@
 		} else {
 			disposeAudio();
 		}
-		/* 音声の準備ができていれば、シンセの準備を待たずに音量を合わせる */
-		if (isAudio || ready) {
-			gain.gain.setTargetAtTime(want.volume * (isAudio ? AUDIO_GAIN : MASTER_GAIN), ctx.currentTime, 0.02);
-		}
+		applyVolume();
 		if (isAudio) {
 			syncAudio();
 		}
@@ -742,7 +750,7 @@
 		/* 音量（0.0 〜） */
 		setVolume: function (vol) {
 			want.volume = Math.max(0, vol);
-			sync();
+			applyVolume();
 		},
 		isPlaying: function () {
 			if (want.kind === 'audio') {
