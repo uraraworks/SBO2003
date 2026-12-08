@@ -3842,6 +3842,7 @@ void SendCmdCHAR_TAIL(DWORD dwTblIDTarget)
 	CCHAR_TAIL Packet;
 
 	pChar = g_aCharInfo[g_nMyCharID];
+	if (pChar->byGhost == CHARGHOST_DEFSPECTATOR) return;
 
 	if (dwTblIDTarget == -1) {
 		dwX = pChar->dwX + anPosAddTblX[pChar->byDirection];

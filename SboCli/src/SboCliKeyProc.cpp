@@ -1527,7 +1527,7 @@ void KeyProcMove(BYTE byEvent, BYTE byCode)
 				if (nScore >= 0) {
 					/* 昔のターゲット要求で、パネルに名前を付ける（付いていれば外す） */
 					SendCmdTARGETCHAR (g_aCharInfo[nScore]->dwTblID);
-				} else if (!g_bBattleMode) {
+				} else if (!g_bBattleMode && pChar->byGhost != CHARGHOST_DEFSPECTATOR) {
 					/* ついていく要求（ついていく・解除は通常モードの時だけ。
 					   戦闘モード中の Z はふつうのキャンセルだけにして、戦闘で列を離れた人の戻り先も消さない） */
 					SendCmdCHAR_TAIL (-1);
