@@ -930,7 +930,7 @@ static void DrawVolumeWindow(PWNDINFO pWnd, char *pszTitle)
 	TextOut2 (hDC, 16, 16, "X:保存 Z/Enter:閉じる", crText);
 
 	char szValue[16];
-	wsprintf (szValue, "%3d / %d", pWnd->nData1, VOLUME_LEVEL_MAX);
+	wsprintf (szValue, "%2d / %d", pWnd->nData1, VOLUME_LEVEL_MAX);
 	TextOut2 (hDC, 176, 32, szValue, crText);
 	SelectObject (hDC, hFontOld);
 	pWnd->pDib->Unlock ();

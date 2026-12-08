@@ -133,9 +133,13 @@ static int ReadVolumeSetting(LPCSTR pszFile, LPCSTR pszKey, int nMax, int nDefau
 
 static BYTE ReadVolumeLevel(LPCSTR pszFile, LPCSTR pszKey, LPCSTR pszLegacyKey, BOOL bMusic)
 {
-	int nLevel = ReadVolumeSetting (pszFile, pszKey, VOLUME_LEVEL_MAX, -1);
+	// The V2 keys alone cannot distinguish old values 0-10 from the new scale.
+	const BOOL bTenStep = ReadVolumeSetting (pszFile, "VolumeLevelMax", VOLUME_LEVEL_MAX_OLD_V2, -1) == VOLUME_LEVEL_MAX;
+	int nLevel = ReadVolumeSetting (pszFile, pszKey, bTenStep ? VOLUME_LEVEL_MAX : VOLUME_LEVEL_MAX_OLD_V2, -1);
 	if (nLevel < 0) {
 		nLevel = MigrateVolumeLevel (ReadVolumeSetting (pszFile, pszLegacyKey, 4, 2), bMusic);
+	} else if (!bTenStep) {
+		nLevel = MigrateV2VolumeLevel (nLevel);
 	}
 	return (BYTE)nLevel;
 }
@@ -3973,6 +3977,8 @@ void SaveIniOption(void)
 	WritePrivateProfileString ("Option", "VolMusicV2", szBuf, szName);
 	wsprintf (szBuf, "%d", ApproximateLegacyVolume (s_bySavedVolMusic, TRUE));
 	WritePrivateProfileString ("Option", "VolMusic", szBuf, szName);
+	wsprintf (szBuf, "%d", VOLUME_LEVEL_MAX);
+	WritePrivateProfileString ("Option", "VolumeLevelMax", szBuf, szName);
 	wsprintf (szBuf, "%d", g_bBalloonWindowView);
 	WritePrivateProfileString ("Option", "BalloonWindow", szBuf, szName);
 	wsprintf (szBuf, "%d", g_bSpeechView);
