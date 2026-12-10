@@ -28,6 +28,9 @@ protected:
 
 
 protected:
+#if defined(__EMSCRIPTEN__) && !defined(W32_BROWSER)
+	HANDLE				m_hAppend;
+#endif
 	LPSTR				m_pszFileName;			/* ファイル名 */
 	BOOL				m_bHeader;				/* ヘッダを書き込む */
 	BOOL				m_bReturn;				/* 改行コードを書き込む */

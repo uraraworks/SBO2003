@@ -238,16 +238,30 @@ Module['sboNet'] = (function () {
 	}
 	setInterval(watchdog, 1000).unref();
 
+	/* The C++ receive handler consumes the bytes synchronously. Keep one
+	   bounded scratch buffer and use temporary storage for larger or nested calls. */
+	var RECV_SCRATCH_SIZE = 64 * 1024;
+	var pRecvScratch = 0;
+	var bRecvScratchInUse = false;
+
 	function onData(conn, buf) {
 		if (conn.slot < 0 || conn.closing || buf.length === 0) {
 			return;
 		}
-		var p = _malloc(buf.length);
-		HEAPU8.set(buf, p);
+		var bScratch = buf.length <= RECV_SCRATCH_SIZE && !bRecvScratchInUse;
+		var p = bScratch ? (pRecvScratch || (pRecvScratch = _malloc(RECV_SCRATCH_SIZE))) : _malloc(buf.length);
+		if (bScratch) {
+			bRecvScratchInUse = true;
+		}
 		try {
+			HEAPU8.set(buf, p);
 			_SboSockOnData(conn.slot, p, buf.length);
 		} finally {
-			_free(p);
+			if (bScratch) {
+				bRecvScratchInUse = false;
+			} else {
+				_free(p);
+			}
 		}
 	}
 
@@ -355,7 +369,7 @@ Module['sboNet'] = (function () {
 		var conn = {
 			kind: 'WebSocket', sock: sock, addr: addr, slot: -1, closing: false,
 			env: statsEnv(req.headers['user-agent'], new URLSearchParams(String(req.url || '').split('?').slice(1).join('?')).get('tp') === '1'),
-			send: function (u8) { sock.write(wsFrame(2, u8)); },
+			send: function (u8, frame) { sock.write(frame || wsFrame(2, u8)); },
 			end: function () {
 				try { sock.write(wsFrame(8, Buffer.from([0x03, 0xE8]))); } catch (e) {}
 				sock.end();
@@ -794,8 +808,17 @@ Module['sboNet'] = (function () {
 
 			/* 中身のハッシュは覚えておくので、304 を返すだけならファイルを読まずに済む */
 			var cached = cachedFileHash(file, st);
-			if (cached && reply304(cached, cacheControl(cached))) {
-				return;
+			if (cached) {
+				var cc = cacheControl(cached);
+				if (reply304(cached, cc)) {
+					return;
+				}
+				var zip = aZipCache[file];
+				if (enc === 'br' && st.size >= ZIP_MIN && !RANGE_EXT[ext] &&
+					zip && zip.hash === cached && zip.br) {
+					replyBody(zip.br, 'br', cached, cc);
+					return;
+				}
 			}
 			fs.readFile(file, function (err, data) {
 				if (err) {
@@ -866,18 +889,22 @@ Module['sboNet'] = (function () {
 					return;
 				}
 				zipBody(file, hash, data, enc, function (body, used) {
-					if (used) {
-						/* 圧縮した時は Content-Length を付けない。ブラウザ版の .data の読み込み表示（Emscripten）は
-						   Content-Length を全体の大きさとして展開後のバイト数と比べるので、付けると 100% を超えてしまう。
-						   付けなければ .data の本当の大きさを使ってくれる */
-						headers['Content-Encoding'] = used;
-						headers['ETag'] = etagOf(hash, used);
-					} else {
-						headers['Content-Length'] = body.length;
-					}
-					res.writeHead(200, headers);
-					res.end(req.method === 'HEAD' ? undefined : body);
+					replyBody(body, used, hash, cc);
 				});
+			}
+			function replyBody(body, used, hash, cc) {
+				headers['Cache-Control'] = cc;
+				headers['ETag'] = etagOf(hash, used);
+				if (used) {
+					/* 圧縮した時は Content-Length を付けない。ブラウザ版の .data の読み込み表示（Emscripten）は
+					   Content-Length を全体の大きさとして展開後のバイト数と比べるので、付けると 100% を超えてしまう。
+					   付けなければ .data の本当の大きさを使ってくれる */
+					headers['Content-Encoding'] = used;
+				} else {
+					headers['Content-Length'] = body.length;
+				}
+				res.writeHead(200, headers);
+				res.end(req.method === 'HEAD' ? undefined : body);
 			}
 		});
 	}
@@ -930,6 +957,18 @@ Module['sboNet'] = (function () {
 			var conn = aConn[id];
 			if (conn && !conn.closing) {
 				conn.send(u8);
+			}
+		},
+		sendMulti: function (ids, u8) {
+			var frame;
+			for (var i = 0; i < ids.length; i ++) {
+				var conn = aConn[ids[i]];
+				if (conn && !conn.closing) {
+					if (conn.kind === 'WebSocket' && !frame) {
+						frame = wsFrame(2, u8);
+					}
+					conn.send(u8, frame);
+				}
 			}
 		},
 		/* こちらから閉じる（C 側はもうスロットを空けている） */

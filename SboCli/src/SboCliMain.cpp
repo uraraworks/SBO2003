@@ -13,6 +13,7 @@
 #include "SboCliScene.h"
 #include <time.h>
 #include <stdlib.h>
+#include <vector>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include <emscripten/html5.h>
@@ -368,6 +369,7 @@ static void MainLoopWeb(void)
 	   次のマップが一度描かれてしまう */
 	FlushCharPosInfo ();
 	UpdateWindow (g_hWndMain);
+	W32RefreshScreenIfNeeded ();
 
 	/* チャットと簡易ログインの表示へ、状態が変わったフレームだけ通知する。 */
 	static int nLastGameState = -1, nLastLoginState = -1;
@@ -1139,7 +1141,14 @@ void OnPaint(HWND hWnd)
 	dwTmp	= timeGetTime ();
 	hDC		= BeginPaint (hWnd, &ps);
 
+#ifdef __EMSCRIPTEN__
+	/* 画面内の点滅やアニメは描画開始時の時刻に揃える。計測は区間外。 */
+	W32BeginTimeCache ();
+#endif
 	DrawScreen (hWnd, hDC);
+#ifdef __EMSCRIPTEN__
+	W32EndTimeCache ();
+#endif
 	EndPaint (hWnd, &ps);
 
 	g_dwTimeDrawTime = timeGetTime () - dwTmp;
@@ -1383,6 +1392,18 @@ void ChgState(int nState)
 }
 
 
+/* メイン面は色変換されるので、復元用の Back 面は独立したバッファに複製する。 */
+static void ReadGrpDataWithBack(LPSTR pszName, CImg32 **pDib, CImg32 **pDibBack)
+{
+	ReadGrpData2 (pszName, pDib, 2);
+	CImg32 *pSrc = *pDib;
+	CImg32 *pBack = new CImg32;
+	*pDibBack = pBack;
+	if (pSrc->GetBits () && pBack->CreateWithoutGdi (pSrc->Width (), pSrc->Height ())) {
+		CopyMemory (pBack->GetBits (), pSrc->GetBits (), pSrc->GetImageSize ());
+	}
+}
+
 /* ========================================================================= */
 /* 関数名：	ReadData														 */
 /* 内容：	各データの読み込み												 */
@@ -1446,8 +1467,7 @@ BOOL ReadData(void)
 
 	for (i = 0; i < g_wCountMapPartsGrp; i ++) {
 		wsprintf (szBuf, "IDP_MAP%02d", i + 1);
-		ReadGrpData2 (szBuf, &g_apDibMap[i], 2);
-		ReadGrpData2 (szBuf, &g_apDibMapBack[i], 2);
+		ReadGrpDataWithBack (szBuf, &g_apDibMap[i], &g_apDibMapBack[i]);
 	}
 
 	/* キャラグラフィックの読み込み */
@@ -1457,8 +1477,7 @@ BOOL ReadData(void)
 
 	for (i = 0; i < g_wCountCharGrp; i ++) {
 		wsprintf (szBuf, "IDP_CHAR%02d", i + 1);
-		ReadGrpData2 (szBuf, &g_apDibChar[i], 2);
-		ReadGrpData2 (szBuf, &g_apDibCharBack[i], 2);
+		ReadGrpDataWithBack (szBuf, &g_apDibChar[i], &g_apDibCharBack[i]);
 	}
 
 	/* キャラグラフィック(16x32)の読み込み */
@@ -1468,8 +1487,7 @@ BOOL ReadData(void)
 
 	for (i = 0; i < g_wCountCharGrp1632; i ++) {
 		wsprintf (szBuf, "IDP_CHAR1632_%02d", i + 1);
-		ReadGrpData2 (szBuf, &g_apDibChar1632[i], 2);
-		ReadGrpData2 (szBuf, &g_apDibChar1632Back[i], 2);
+		ReadGrpDataWithBack (szBuf, &g_apDibChar1632[i], &g_apDibChar1632Back[i]);
 	}
 
 	/* キャラグラフィック(32x32)の読み込み */
@@ -1479,8 +1497,7 @@ BOOL ReadData(void)
 
 	for (i = 0; i < g_wCountCharGrp3232; i ++) {
 		wsprintf (szBuf, "IDP_CHAR3232_%02d", i + 1);
-		ReadGrpData2 (szBuf, &g_apDibChar3232[i], 2);
-		ReadGrpData2 (szBuf, &g_apDibChar3232Back[i], 2);
+		ReadGrpDataWithBack (szBuf, &g_apDibChar3232[i], &g_apDibChar3232Back[i]);
 	}
 
 	/* キャラグラフィック(48x48)の読み込み */
@@ -1490,8 +1507,7 @@ BOOL ReadData(void)
 
 	for (i = 0; i < g_wCountCharGrp4848; i ++) {
 		wsprintf (szBuf, "IDP_CHAR4848_%02d", i + 1);
-		ReadGrpData2 (szBuf, &g_apDibChar4848[i], 2);
-		ReadGrpData2 (szBuf, &g_apDibChar4848Back[i], 2);
+		ReadGrpDataWithBack (szBuf, &g_apDibChar4848[i], &g_apDibChar4848Back[i]);
 	}
 
 	/* エフェクトグラフィックの読み込み */
@@ -2080,6 +2096,8 @@ void ReleaseData(void)
 		}
 	}
 	SAFE_DELETE_ARRAY (g_pMapPartsInfo);
+	g_wCountMapParts = 0;
+	RebuildAnimatedMapParts ();
 
 	delete [] g_apDibChar;
 
@@ -2198,6 +2216,21 @@ void ReleaseData(void)
 /* 内容：タイマー処理														 */
 /* 日付：2003/05/01															 */
 /* ========================================================================= */
+static std::vector<WORD> s_vAnimatedMapParts;
+
+void RebuildAnimatedMapParts(void)
+{
+	s_vAnimatedMapParts.clear ();
+	if (g_pMapPartsInfo == NULL) {
+		return;
+	}
+	for (int i = 0; i < g_wCountMapParts; i ++) {
+		if (g_pMapPartsInfo[i].byAnimeCount && g_pMapPartsInfo[i].pAnimeInfo) {
+			s_vAnimatedMapParts.push_back ((WORD)i);
+		}
+	}
+}
+
 void TimerProc(void)
 {
 	int i, nCount;
@@ -2221,7 +2254,10 @@ void TimerProc(void)
 	if (dwTime > g_dwTimeLastAnime + 50) {
 		g_dwTimeLastAnime = dwTime;
 		g_byAnimeNo ++;
-		g_bDraw = TRUE;
+		if (g_byGameState == GAMESTATE_LOGIN || g_byGameState == GAMESTATE_CONNECTLOST ||
+			(g_byGameState == GAMESTATE_MOVE && ScreenNeedsPeriodicDraw ())) {
+			g_bDraw = TRUE;
+		}
 
 		g_nLoginAnimeX -= 2;
 		if (g_nLoginAnimeX < -32) {
@@ -2474,7 +2510,10 @@ void TimerProc(void)
 	if (abs (timeGetTime () - g_dwTimeLastCursor) > 100) {
 		g_dwTimeLastCursor = timeGetTime ();
 		g_byCursorAnime ++;
-		g_bDraw = TRUE;
+		if ((g_dwActiveMsgID && GetWindowID (g_dwActiveMsgID) >= 0) ||
+			(g_byGameState == GAMESTATE_MOVE && ScreenNeedsPeriodicDraw ())) {
+			g_bDraw = TRUE;
+		}
 		if (g_byCursorAnime >= 4) {
 			g_byCursorAnime = 0;
 		}
@@ -2522,6 +2561,7 @@ void TimerProc(void)
 		if (timeGetTime () > g_dwTimeTextFadeInOut + 100) {
 			g_dwTimeTextFadeInOut = timeGetTime ();
 			g_byTextFadeInOut ++;
+			g_bDraw = TRUE;
 			if (g_byTextFadeInOut > 41) {
 				g_byTextFadeInOut = 0;
 				g_dwTimeTextFadeInOut = 0;
@@ -2569,28 +2609,26 @@ void TimerProc(void)
 	}
 
 	/* マップパーツ */
-	if (g_wCountMapParts) {
+	if (!s_vAnimatedMapParts.empty ()) {
 		if (g_dwTimeLastMapParts == 0) {
 			g_dwTimeLastMapParts = timeGetTime ();
 		}
 		DWORD dwTimeTmp = timeGetTime ();
 		if (dwTimeTmp >= g_dwTimeLastMapParts + 10) {
-			int j;
 			/* 10ms 単位で今の時刻まで進める。
 			   元は呼ばれるたびに 10ms だけ進めていたので、ブラウザ版のように
 			   TimerProc が描画フレームごと（60Hz なら約16.7ms ごと）にしか
 			   呼ばれないと、時計が実時間の約6割しか進まずアニメが遅くなっていた */
 			dwTimeTmp = g_dwTimeLastMapParts + (dwTimeTmp - g_dwTimeLastMapParts) / 10 * 10;
 
-			for (j = 0; j < g_wCountMapParts; j ++) {
-				PMAPPARTSINFO pParts = (PMAPPARTSINFO)&g_pMapPartsInfo[j];
+			/* 画面外のアニメも進め、再び見えた時に従来と同じコマを使う。 */
+			for (size_t k = 0; k < s_vAnimatedMapParts.size (); k ++) {
+				WORD wPart = s_vAnimatedMapParts[k];
+				PMAPPARTSINFO pParts = &g_pMapPartsInfo[wPart];
 
-				if (pParts->byAnimeCount) {
+				if (pParts->byAnimeNo < pParts->byAnimeCount) {
 					PANIMEINFO pAnime = &pParts->pAnimeInfo[pParts->byAnimeNo];
 					DWORD dwWait;
-					if (pAnime == NULL) {
-						continue;
-					}
 					dwWait = (DWORD)pAnime->byWait * 10;
 					if (dwTimeTmp >= pParts->dwLastAnime + dwWait) {
 						pParts->byAnimeNo ++;
@@ -2603,7 +2641,11 @@ void TimerProc(void)
 						} else {
 							pParts->dwLastAnime = dwTimeTmp;
 						}
-						g_bDraw = TRUE;
+						const ANIMEINFO &next = pParts->pAnimeInfo[pParts->byAnimeNo];
+						if (ScreenUsesMapPart (wPart) && (next.wGrpID != pAnime->wGrpID ||
+							next.wBackID != pAnime->wBackID || next.byLevel != pAnime->byLevel)) {
+							g_bDraw = TRUE;
+						}
 					}
 				}
 			}

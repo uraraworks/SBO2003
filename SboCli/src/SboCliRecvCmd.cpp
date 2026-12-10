@@ -5207,6 +5207,7 @@ void RecvDataProcMAPPARTSINFO(PBYTE pData, DWORD dwDataSize)
 			pRead += (pRecv->byAnimeCount * sizeof (ANIMEINFO));
 		}
 	}
+	RebuildAnimatedMapParts ();
 	delete g_pDibMapParts;
 	g_pDibMapParts = new CImg32;
 	g_pDibMapParts->CreateWithoutGdi (16 * 32, (g_wCountMapParts / 16 + 1) * 32);
@@ -6067,6 +6068,7 @@ void RecvDataProcMAPPARTS(PBYTE pData, DWORD dwDataSize)
 		}
 	}
 
+	RebuildAnimatedMapParts ();
 	delete g_pDibMapParts;
 	g_pDibMapParts = new CImg32;
 	g_pDibMapParts->CreateWithoutGdi (16 * 32, (g_wCountMapParts / 16 + 1) * 32);

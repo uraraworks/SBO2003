@@ -3579,7 +3579,7 @@
 		}
 	}
 
-	function drawSharp() {
+	function drawSharp(dx, dy, dw, dh) {
 		if (!sharpN) {
 			return;
 		}
@@ -3587,14 +3587,15 @@
 		if (!w || !h) {
 			return;
 		}
+		var full = dx === undefined || (dw === w && dh === h);
 		if (sharpBig.width !== w * sharpN || sharpBig.height !== h * sharpN || !sharpBigCtx) {
 			sharpBig.width = w * sharpN;
 			sharpBig.height = h * sharpN;
 			/* 大きさを変えると設定が初期化されるので、ここで毎回取り直す */
 			sharpBigCtx = sharpBig.getContext('2d', { alpha: false });
+			full = true;
 		}
 		sharpBigCtx.imageSmoothingEnabled = false;
-		sharpBigCtx.drawImage(canvas, 0, 0, sharpBig.width, sharpBig.height);
 		/* 縮めるのもここで画面の画素ぴったりの大きさへ描いて、ブラウザには縮めさせない。
 		   iPhone（Safari・Chrome）は大きい canvas を縮めて見せる時に滑らかにしないことがあり、
 		   線の太さが 2 画素と 3 画素でばらついて、文字が一部伸びたように見えていた */
@@ -3602,10 +3603,38 @@
 			sharp.width = sharpW;
 			sharp.height = sharpH;
 			sharpCtx = sharp.getContext('2d', { alpha: false });
+			full = true;
+		}
+		if (!full && (dw <= 0 || dh <= 0)) {
+			return;
+		}
+		if (full) {
+			sharpBigCtx.drawImage(canvas, 0, 0, sharpBig.width, sharpBig.height);
+		} else {
+			sharpBigCtx.drawImage(canvas, dx, dy, dw, dh,
+				dx * sharpN, dy * sharpN, dw * sharpN, dh * sharpN);
 		}
 		sharpCtx.imageSmoothingEnabled = true;
 		sharpCtx.imageSmoothingQuality = 'high';
+		if (!full) {
+			// Keep the full-image sampling transform and clip only the destination.
+			// Leave a margin for the browser's high-quality downsampling filter.
+			var sx = sharp.width / w, sy = sharp.height / h;
+			var px = Math.ceil(4 * Math.max(sx / sharpN, 1));
+			var py = Math.ceil(4 * Math.max(sy / sharpN, 1));
+			var left = Math.max(0, Math.floor(dx * sx) - px);
+			var top = Math.max(0, Math.floor(dy * sy) - py);
+			var right = Math.min(sharp.width, Math.ceil((dx + dw) * sx) + px);
+			var bottom = Math.min(sharp.height, Math.ceil((dy + dh) * sy) + py);
+			sharpCtx.save();
+			sharpCtx.beginPath();
+			sharpCtx.rect(left, top, right - left, bottom - top);
+			sharpCtx.clip();
+		}
 		sharpCtx.drawImage(sharpBig, 0, 0, sharp.width, sharp.height);
+		if (!full) {
+			sharpCtx.restore();
+		}
 	}
 	/* ブラウザの拡大縮小や、表示倍率の違う画面へウィンドウを移した時 */
 	(function watchDpr() {
@@ -7155,12 +7184,19 @@
 	}
 	canvas.addEventListener('contextlost', requestFullRepaint);
 	canvas.addEventListener('contextrestored', requestFullRepaint);
+	sharp.addEventListener('contextrestored', requestFullRepaint);
+	sharpBig.addEventListener('contextrestored', requestFullRepaint);
 	document.addEventListener('visibilitychange', function () {
 		if (!document.hidden) {
 			requestFullRepaint();
 		}
 	});
 	window.addEventListener('focus', requestFullRepaint);
+	window.addEventListener('pageshow', function (event) {
+		if (event.persisted) {
+			requestFullRepaint();
+		}
+	});
 	var Module = window.Module = {
 		canvas: canvas,
 		/* 「ゲームで試す」の絵を読み終わるまで main を待たせる（読めなくてもゲームは普通に動かす） */

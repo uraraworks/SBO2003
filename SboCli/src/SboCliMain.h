@@ -9,6 +9,7 @@
 /* ========================================================================= */
 /* 関数プロトタイプ宣言														 */
 /* ========================================================================= */
+void RebuildAnimatedMapParts(void);
 extern int GetCharID(DWORD);										/* キャラ番号を取得 */
 extern void StopBGM();												/* BGM停止 */
 extern void PlayBGM(DWORD, BOOL bPlay = FALSE);					/* BGM演奏 */

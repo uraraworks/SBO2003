@@ -293,7 +293,9 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 					}
 				}
 			}
+#ifndef W32_HEADLESS
 			InvalidateRect (hWnd, NULL, TRUE);
+#endif
 
 		/* 定期保存 */
 		} else if (wParam == TIMERID_SAVEINFO) {
@@ -321,6 +323,16 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			SaveRecycle ();
 			SavePuzzleRecord ();
 			SavePinballRecord ();
+#ifdef __EMSCRIPTEN__
+			/* Save character and gameplay state together before yielding for definitions. */
+			if (SetTimer (hWnd, TIMERID_SAVEINFO_REST, 1, NULL)) {
+				MsgWaitForMultipleObjects (0, NULL, FALSE, 1, QS_ALLINPUT);
+				break;
+			}
+		}
+		if (wParam == TIMERID_SAVEINFO || wParam == TIMERID_SAVEINFO_REST) {
+			KillTimer (hWnd, TIMERID_SAVEINFO_REST);
+#endif
 			SaveFlagNameInfo ();
 			SaveFlagGroupInfo ();
 			SaveTalkInfo ();
@@ -336,7 +348,11 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			HDC hDC;
 
 			hDC = BeginPaint (hWnd, &ps);
+#ifndef W32_HEADLESS
 			DrawWindow (hDC);
+#else
+			(void)hDC;
+#endif
 			EndPaint (hWnd, &ps);
 		}
 		break;
@@ -597,6 +613,9 @@ void OnDestroy(HWND hWnd)
 	WebThreadDestroy ();
 	KillTimer (hWnd, TIMERID_REDRAW);
 	KillTimer (hWnd, TIMERID_SAVEINFO);
+#ifdef __EMSCRIPTEN__
+	KillTimer (hWnd, TIMERID_SAVEINFO_REST);
+#endif
 	ZeroMemory (szName, sizeof (szName));
 	GetModuleFileName (NULL, szName, MAX_PATH);
 	szName[strlen (szName) - 3] = 0;

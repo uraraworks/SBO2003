@@ -27,6 +27,8 @@ Module['sboStatus'] = (function () {
 	var store = null;				/* { hours: [{t, max}], peak: {count, at} } */
 	var strStorePath = '';
 	var timer = null;
+	var bDirty = false;
+	var bWriting = false;
 
 	function log(msg) {
 		console.log('[status] ' + msg);
@@ -49,6 +51,32 @@ Module['sboStatus'] = (function () {
 	}
 
 	function saveStore() {
+		if (!bDirty || bWriting) {
+			return;
+		}
+		var tmp = strStorePath + '.sample.tmp';
+		var json = JSON.stringify(store);
+		bDirty = false;
+		bWriting = true;
+		fs.writeFile(tmp, json, function (err) {
+			bWriting = false;
+			try {
+				if (err) {
+					throw err;
+				}
+				fs.renameSync(tmp, strStorePath);
+			} catch (e) {
+				bDirty = true;
+				console.error('[status] 保存できません: ' + e.message);
+			}
+		});
+	}
+
+	/* 終了時は保留中の最新状態を別の一時ファイルから置き換える。 */
+	process.on('exit', function () {
+		if (!bDirty && !bWriting) {
+			return;
+		}
 		try {
 			var tmp = strStorePath + '.tmp';
 			fs.writeFileSync(tmp, JSON.stringify(store));
@@ -56,12 +84,12 @@ Module['sboStatus'] = (function () {
 		} catch (e) {
 			console.error('[status] 保存できません: ' + e.message);
 		}
-	}
+	});
 
 	/* C 側の値（失敗したら null） */
-	function svrStatus() {
+	function svrStatus(onlineOnly) {
 		try {
-			return JSON.parse(UTF8ToString(_SboSvrStatusJson()));
+			return JSON.parse(UTF8ToString(onlineOnly ? _SboSvrOnlineStatusJson() : _SboSvrStatusJson()));
 		} catch (e) {
 			return null;
 		}
@@ -92,13 +120,12 @@ Module['sboStatus'] = (function () {
 			store.peak = { count: n, at: new Date(now).toISOString() };
 			changed = true;
 		}
-		if (changed) {
-			saveStore();
-		}
+		bDirty = bDirty || changed;
+		saveStore();
 	}
 
 	function tick() {
-		var st = svrStatus();
+		var st = svrStatus(true);
 		if (st) {
 			sample(st);
 		}
@@ -160,7 +187,7 @@ Module['sboStatus'] = (function () {
 			reply(res, 405, { error: 'method' }, req.method);
 			return true;
 		}
-		var st = svrStatus();
+		var st = svrStatus(url === '/health');
 		if (!st) {
 			reply(res, 503, { status: 'starting' }, req.method);
 			return true;

@@ -1395,6 +1395,9 @@ DWORD		SetFilePointer(HANDLE hFile, LONG lDistance, PLONG plDistanceHigh, DWORD 
 DWORD		GetFileSize(HANDLE hFile, LPDWORD pdwHigh);
 BOOL		SetEndOfFile(HANDLE hFile);
 BOOL		FlushFileBuffers(HANDLE hFile);
+#ifndef W32_BROWSER
+HANDLE		ReopenAppendFile(LPCSTR pszName, HANDLE hFile);
+#endif
 BOOL		DeleteFile(LPCSTR pszName);
 BOOL		CopyFile(LPCSTR pszSrc, LPCSTR pszDst, BOOL bFailIfExists);
 BOOL		MoveFile(LPCSTR pszSrc, LPCSTR pszDst);
@@ -1500,6 +1503,7 @@ enum {
 BOOL		W32PerfEnabled(void);
 double		W32PerfNow(void);					/* 無効の時は 0 */
 void		W32PerfAdd(int nKind, double dMs);
+void		W32RefreshScreenIfNeeded(void);
 void		W32PerfBeginFrame(void);
 void		W32PerfEndFrame(void);				/* 1 秒ごとにまとめて表示する */
 #endif

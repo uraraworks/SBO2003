@@ -34,6 +34,11 @@ Module['sboNet'] = (function () {
 				c.raw.push(Buffer.from(u8));
 			}
 		},
+		sendMulti: function (ids, u8) {
+			for (var i = 0; i < ids.length; i ++) {
+				this.send(ids[i], u8);
+			}
+		},
 		close: function () {},
 		closeAll: function () {},
 		count: function () { return 0; },
