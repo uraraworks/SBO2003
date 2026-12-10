@@ -13,6 +13,18 @@ global.FS = { cwd: function () { return strDir; } };
 global.Module = {};
 require('../../server/node/sbosvr_stats.js');
 var st = Module['sboStats'];
+var periodic;
+var realSetInterval = global.setInterval;
+global.setInterval = function (callback, delay) {
+	assert.strictEqual(delay, 30000);
+	periodic = callback;
+	return { unref: function () {} };
+};
+try {
+	st.load();
+} finally {
+	global.setInterval = realSetInterval;
+}
 
 var nOk = 0;
 function eq(a, b, msg) {
@@ -132,6 +144,30 @@ eq(Object.keys(saved.days).length, 3);
 st.record('acc-e', WIN, Date.UTC(2026, 5, 30, 14, 59, 0));
 st.record('acc-e', WIN, Date.UTC(2026, 5, 30, 15, 0, 0));
 eq(Object.keys(JSON.parse((st.flush(), fs.readFileSync(strFile, 'utf8'))).days).indexOf('2026-07-01') >= 0, true);
+
+/* An explicit flush must win over an older periodic write still in flight. */
+var realWriteFile = fs.writeFile;
+var completeWrite;
+fs.writeFile = function (file, contents, callback) {
+	assert.strictEqual(completeWrite, undefined);
+	completeWrite = function () {
+		fs.writeFileSync(file, contents);
+		callback(null);
+	};
+};
+try {
+	st.record('acc-f', WIN, T0 + 2 * DAY);
+	periodic();
+	st.record('acc-g', WIN, T0 + 3 * DAY);
+	st.flush();
+	periodic();
+	completeWrite();
+	var afterFlush = JSON.parse(fs.readFileSync(strFile, 'utf8'));
+	eq(Object.keys(afterFlush.days).includes('2026-07-03'), true);
+	eq(Object.keys(afterFlush.days).includes('2026-07-02'), true);
+} finally {
+	fs.writeFile = realWriteFile;
+}
 
 fs.rmSync(strDir, { recursive: true, force: true });
 console.log('全部 OK（' + nOk + ' 件）');

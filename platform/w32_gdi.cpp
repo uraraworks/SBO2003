@@ -28,6 +28,7 @@
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <string_view>
 #include <algorithm>
 
 /* ------------------------------------------------------------------------- */
@@ -1430,84 +1431,112 @@ static int LayoutTextCells(TTF_Font *pMain, const std::string &strUtf8, std::vec
 	return nX;
 }
 
-/* 描いた文字の形（1bit マスク）を覚えておく。TextOut2 は同じ文字列を 5 回描くので効く */
-struct W32TextMask {
-	std::string			strKey;
-	int					cx, cy;
-	std::vector<BYTE>	aMask;
-};
-static std::list<W32TextMask>	s_listMask;
-static std::unordered_map<std::string, std::list<W32TextMask>::iterator>	s_mapMask;	/* 文字列 → s_listMask の位置 */
-#define TEXTMASK_CACHE_MAX		256
+/* フォント実体は共有され、斜体の指定は描画のたびに変わる。 */
+struct W32MaskKey {
+	TTF_Font *pFont;
+	int nStyle;
+	std::string_view text;
 
-static const W32TextMask *GetTextMask(TTF_Font *pTtf, const std::string &strUtf8)
+	bool operator==(const W32MaskKey &other) const
+	{
+		return pFont == other.pFont && nStyle == other.nStyle && text == other.text;
+	}
+};
+
+struct W32MaskHash {
+	size_t operator()(const W32MaskKey &key) const
+	{
+		return std::hash<std::string_view>{}(key.text) ^
+			(std::hash<TTF_Font *>{}(key.pFont) << 1) ^ (size_t)key.nStyle;
+	}
+};
+
+struct W32TextMask {
+	std::string strKey;
+	W32MaskKey aKey;
+	int cx, cy;
+	std::vector<BYTE> aMask;
+	mutable std::vector<BYTE> aOutline;
+};
+static std::list<W32TextMask> s_listMask;
+static std::unordered_map<W32MaskKey, std::list<W32TextMask>::iterator, W32MaskHash> s_mapMask;
+#define TEXTMASK_CACHE_MAX	512
+
+struct W32GlyphMask {
+	int cx, cy;
+	std::vector<BYTE> aMask;
+};
+
+/* 同じセル文字列を同じ SDL_ttf の描画方法でラスタライズする。 */
+static std::list<std::string> s_listGlyphText;
+static std::unordered_map<W32MaskKey, W32GlyphMask, W32MaskHash> s_mapGlyph;
+
+static const W32GlyphMask *GetGlyphMask(const W32TextCell &cell)
 {
-	char szKey[32];
-	snprintf(szKey, sizeof(szKey), "%p:", (void *)pTtf);
-	std::string strKey = std::string(szKey) + strUtf8;
-	std::unordered_map<std::string, std::list<W32TextMask>::iterator>::iterator itFind = s_mapMask.find(strKey);
-	if (itFind != s_mapMask.end()) {
-		std::list<W32TextMask>::iterator it = itFind->second;
-		if (it != s_listMask.begin()) {
-			s_listMask.splice(s_listMask.begin(), s_listMask, it);	/* splice しても iterator は無効にならない */
-		}
-		return &s_listMask.front();
+	W32MaskKey key = {cell.pTtf, TTF_GetFontStyle(cell.pTtf), cell.str};
+	auto it = s_mapGlyph.find(key);
+	if (it != s_mapGlyph.end()) {
+		return &it->second;
 	}
 	SDL_Color clWhite = {255, 255, 255, 255};
-	std::vector<W32TextCell> aCell;
-	int nAdvance = LayoutTextCells(pTtf, strUtf8, aCell);
+	SDL_Surface *pSurf = TTF_RenderUTF8_Solid(cell.pTtf, cell.str.c_str(), clWhite);
+	if (pSurf == NULL) {
+		return NULL;
+	}
+	W32GlyphMask glyph = {pSurf->w, pSurf->h, {}};
+	glyph.aMask.resize((size_t)glyph.cx * glyph.cy);
+	SDL_LockSurface(pSurf);
+	for (int y = 0; y < glyph.cy; y ++) {
+		const BYTE *pSrc = (const BYTE *)pSurf->pixels + (size_t)y * pSurf->pitch;
+		std::copy_n(pSrc, glyph.cx, glyph.aMask.data() + (size_t)y * glyph.cx);
+	}
+	SDL_UnlockSurface(pSurf);
+	SDL_FreeSurface(pSurf);
+	s_listGlyphText.push_front(cell.str);
+	key.text = s_listGlyphText.front();
+	return &s_mapGlyph.emplace(key, std::move(glyph)).first->second;
+}
 
-	/* 1 文字ずつ描いてマスに置く。絵文字フォントはベースラインを本文に合わせる */
-	std::vector<SDL_Surface *> aSurf(aCell.size(), (SDL_Surface *)NULL);
-	W32TextMask mask;
-	mask.strKey = strKey;
-	mask.cx = nAdvance;
+static BOOL BuildTextMask(TTF_Font *pTtf, const std::string &strUtf8, W32TextMask &mask)
+{
+	std::vector<W32TextCell> aCell;
+	mask.cx = LayoutTextCells(pTtf, strUtf8, aCell);
 	mask.cy = FontHeightOf(pTtf);
-	for (size_t c = 0; c < aCell.size(); c ++) {
-		aSurf[c] = TTF_RenderUTF8_Solid(aCell[c].pTtf, aCell[c].str.c_str(), clWhite);
-		if (aSurf[c]) {
-			mask.cx = std::max(mask.cx, aCell[c].nX + aSurf[c]->w);
+
+	/* グリフが送り幅からはみ出す場合に備えて先に描画幅を決める。 */
+	std::vector<const W32GlyphMask *> aGlyph;
+	aGlyph.reserve(aCell.size());
+	for (const W32TextCell &cell : aCell) {
+		const W32GlyphMask *pGlyph = GetGlyphMask(cell);
+		aGlyph.push_back(pGlyph);
+		if (pGlyph) {
+			mask.cx = std::max(mask.cx, cell.nX + pGlyph->cx);
 		}
 	}
 	if (mask.cx <= 0) {
-		for (size_t c = 0; c < aSurf.size(); c ++) {
-			if (aSurf[c]) {
-				SDL_FreeSurface(aSurf[c]);
-			}
-		}
-		return NULL;
+		return FALSE;
 	}
 	mask.aMask.assign((size_t)mask.cx * mask.cy, 0);
 	int nAscent = FontAscentOf(pTtf);
 	for (size_t c = 0; c < aCell.size(); c ++) {
-		SDL_Surface *pSurf = aSurf[c];
-		if (pSurf == NULL) {
+		const W32GlyphMask *pGlyph = aGlyph[c];
+		if (pGlyph == NULL) {
 			continue;
 		}
 		int nOffY = nAscent - TTF_FontAscent(aCell[c].pTtf);
-		SDL_LockSurface(pSurf);
-		for (int y = 0; y < pSurf->h; y ++) {
-			int dy = y + nOffY;
-			if (dy < 0 || dy >= mask.cy) {
-				continue;
-			}
-			const BYTE *pSrc = (const BYTE *)pSurf->pixels + (size_t)y * pSurf->pitch;
-			for (int x = 0; x < pSurf->w; x ++) {
-				if (pSrc[x]) {
-					mask.aMask[(size_t)dy * mask.cx + aCell[c].nX + x] = 1;
-				}
+		for (int y = std::max(0, -nOffY); y < std::min(pGlyph->cy, mask.cy - nOffY); y ++) {
+			const BYTE *pSrc = pGlyph->aMask.data() + (size_t)y * pGlyph->cx;
+			BYTE *pDst = mask.aMask.data() + (size_t)(y + nOffY) * mask.cx + aCell[c].nX;
+			for (int x = 0; x < pGlyph->cx; x ++) {
+				pDst[x] |= (pSrc[x] != 0);
 			}
 		}
-		SDL_UnlockSurface(pSurf);
-		SDL_FreeSurface(pSurf);
 	}
-	s_listMask.push_front(mask);
-	s_mapMask[strKey] = s_listMask.begin();
-	if (s_listMask.size() > TEXTMASK_CACHE_MAX) {
-		s_mapMask.erase(s_listMask.back().strKey);
-		s_listMask.pop_back();
+	if (s_mapGlyph.size() > 2048) {
+		s_mapGlyph.clear();
+		s_listGlyphText.clear();
 	}
-	return &s_listMask.front();
+	return TRUE;
 }
 
 /* 文字の形（マスク）を bitmap へ描く */
@@ -1541,12 +1570,53 @@ static const W32TextMask *PrepareTextMask(W32Dc *pDc, LPCSTR pszText, int nLen, 
 	if (pTtf == NULL) {
 		return NULL;
 	}
-	std::string strUtf8 = W32TextToUtf8Str(pszText, nLen);
+	/* 末尾が文字の途中なら、従来の UTF-8 判定は nLen より先のバイトにも依存する。 */
+	const char *pEnd = (const char *)memchr(pszText, 0, nLen);
+	std::string_view text(pszText, pEnd ? pEnd - pszText : nLen);
+	std::string strUtf8;
+	bool bConverted = false;
+	if (pEnd == NULL) {
+		for (size_t n = 1; n <= std::min(text.size(), size_t(3)); n ++) {
+			unsigned char by = text[text.size() - n];
+			if ((by >= 0xF0 && by <= 0xF4) ||
+				(n < 3 && by >= 0xE0 && by <= 0xEF) ||
+				(n < 2 && by >= 0xC2 && by <= 0xDF)) {
+				strUtf8 = W32TextToUtf8Str(pszText, nLen);
+				text = strUtf8;
+				bConverted = true;
+				break;
+			}
+		}
+	}
+	W32MaskKey key = {pTtf, TTF_GetFontStyle(pTtf), text};
+	auto it = s_mapMask.find(key);
+	if (it != s_mapMask.end()) {
+		s_listMask.splice(s_listMask.begin(), s_listMask, it->second);
+		return &s_listMask.front();
+	}
+	if (!bConverted) {
+		strUtf8 = W32TextToUtf8Str(pszText, nLen);
+	}
 	if (strUtf8.empty()) {
 		*pbEmpty = TRUE;
 		return NULL;
 	}
-	return GetTextMask(pTtf, strUtf8);
+	W32TextMask mask;
+	if (!BuildTextMask(pTtf, strUtf8, mask)) {
+		return NULL;
+	}
+	if (s_listMask.size() >= TEXTMASK_CACHE_MAX) {
+		auto last = std::prev(s_listMask.end());
+		/* キーが参照する文字列より先に検索項目を消す。 */
+		s_mapMask.erase(last->aKey);
+		s_listMask.pop_back();
+	}
+	mask.strKey.assign(text);
+	s_listMask.push_front(std::move(mask));
+	key.text = s_listMask.front().strKey;
+	s_listMask.front().aKey = key;
+	s_mapMask.emplace(key, s_listMask.begin());
+	return &s_listMask.front();
 }
 
 BOOL TextOut(HDC hDC, int x, int y, LPCSTR pszText, int nLen)
@@ -1588,11 +1658,52 @@ BOOL TextOutOutline(HDC hDC, int x, int y, LPCSTR pszText, int nLen, COLORREF cl
 	if (pMask == NULL) {
 		return FALSE;
 	}
-	DrawTextMask(pDc, pBmp, pMask, x - 1, y, clOutline);
-	DrawTextMask(pDc, pBmp, pMask, x + 1, y, clOutline);
-	DrawTextMask(pDc, pBmp, pMask, x, y - 1, clOutline);
-	DrawTextMask(pDc, pBmp, pMask, x, y + 1, clOutline);
-	DrawTextMask(pDc, pBmp, pMask, x, y, clText);
+	if (pDc->nBkMode == OPAQUE) {
+		/* 背景の塗りつぶしも含めて、従来の重ね順を使う。 */
+		DrawTextMask(pDc, pBmp, pMask, x - 1, y, clOutline);
+		DrawTextMask(pDc, pBmp, pMask, x + 1, y, clOutline);
+		DrawTextMask(pDc, pBmp, pMask, x, y - 1, clOutline);
+		DrawTextMask(pDc, pBmp, pMask, x, y + 1, clOutline);
+		DrawTextMask(pDc, pBmp, pMask, x, y, clText);
+		return TRUE;
+	}
+
+	int cx = pMask->cx + 2;
+	int cy = pMask->cy + 2;
+	if (pMask->aOutline.empty()) {
+		auto &outline = pMask->aOutline;
+		outline.resize((size_t)cx * cy);
+		for (int yy = 0; yy < pMask->cy; yy ++) {
+			for (int xx = 0; xx < pMask->cx; xx ++) {
+				if (pMask->aMask[(size_t)yy * pMask->cx + xx]) {
+					size_t pos = (size_t)(yy + 1) * cx + xx + 1;
+					outline[pos] = 2;
+					outline[pos - 1] |= 1;
+					outline[pos + 1] |= 1;
+					outline[pos - cx] |= 1;
+					outline[pos + cx] |= 1;
+				}
+			}
+		}
+	}
+	MarkDirty(pDc);
+	x --;
+	y --;
+	int x0 = std::max(0, x);
+	int x1 = std::min(pBmp->cx, x + cx);
+	if (x0 < x1) {
+		DWORD dwOutline = ColorToPixel(clOutline);
+		DWORD dwText = ColorToPixel(clText);
+		for (int yy = std::max(0, y); yy < std::min(pBmp->cy, y + cy); yy ++) {
+			const BYTE *pSrc = pMask->aOutline.data() + (size_t)(yy - y) * cx + (x0 - x);
+			DWORD *pDst = (DWORD *)PixelPtr(pBmp, x0, yy);
+			for (int xx = x0; xx < x1; xx ++, pSrc ++, pDst ++) {
+				if (*pSrc) {
+					*pDst = (*pSrc & 2) ? dwText : dwOutline;
+				}
+			}
+		}
+	}
 	return TRUE;
 }
 

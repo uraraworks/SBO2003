@@ -25,6 +25,8 @@
 #include "AdminWindowOld/AdminDlgMapLight.h"
 #include "AdminWindowOld/AdminDlgMapSwap.h"
 #include <math.h>
+#include <algorithm>
+#include <vector>
 #include <bitset>
 
 /* Keep the requirements of the last rendered scene for TimerProc. */
@@ -5038,6 +5040,105 @@ static void DrawMapViewFog(void)
 #define LIGHTITEM_POWER	1.6f								/* 明かりの道具の強さ(1 より大きいと真ん中が全部明るい。1.6 なら半径の 4 割まで) */
 #define LIGHTITEM_WARM	0.15f								/* 明かりの道具の炎の色の強さ(光源の暖色は 1。強いと水・洞窟の青が濁るので弱め) */
 
+/* マスの灯りの定義だけを覚え、部屋の判定・遮光マスク・ゆらぎは描画時に求める。 */
+struct MapLightSource {
+	int mx, my, nRange;
+	BYTE byPower, byFlg;
+};
+
+static const std::vector<MapLightSource> &GetMapLightSources(int nCamX, int nCamY)
+{
+	const int nReachX = DRAW_PARTS_X + 1 + MAPLIGHT_RANGE_MAX;
+	const int nReachY = DRAW_PARTS_Y + 1 + MAPLIGHT_RANGE_MAX;
+	const int x0 = max (0, nCamX - nReachX);
+	const int y0 = max (0, nCamY - nReachY);
+	const int x1 = min (g_pMapInfo->nCX, nCamX + nReachX + 1);
+	const int y1 = min (g_pMapInfo->nCY, nCamY + nReachY + 1);
+	static std::vector<MapLightSource> aSource;
+	static std::vector<WORD> aTiles;
+	static std::vector<WORD> aParts;
+	static std::vector<int> aPartsRange;
+	static MAPLIGHT aLight[MAX_MAPLIGHT];
+	static MAPPARTSLIGHT aOverride[MAX_MAPPARTSLIGHT];
+	static int nLastX0, nLastY0, nLastX1, nLastY1;
+	static int nLastLightCount = -1, nLastOverrideCount = -1;
+	const int nLightCount = min ((int)g_pMapInfo->byLightCount, MAX_MAPLIGHT);
+	const int nOverrideCount = min ((int)g_pMapInfo->byPartsLightCount, MAX_MAPPARTSLIGHT);
+	const bool bTiles = g_pMapInfo->pwMap && x0 < x1 && y0 < y1;
+	const size_t nRow = bTiles ? x1 - x0 : 0;
+	const size_t nTiles = bTiles ? nRow * (y1 - y0) : 0;
+	/* 範囲 0 の有効なパーツにもマップ別の上書きが適用される。無効なパーツは -1 を返す。 */
+	const auto partRange = [](WORD wParts) -> int {
+		return (g_pMapPartsInfo && wParts < g_wCountMapParts) ? g_pMapPartsInfo[wParts].byLight : -1;
+	};
+
+	/* 同じ範囲でも、マップの差し替えや編集中の変更をその場で反映する。 */
+	bool bSame = x0 == nLastX0 && x1 == nLastX1 && y0 == nLastY0 && y1 == nLastY1 &&
+		nTiles == aTiles.size() && aPartsRange.size() == aParts.size() &&
+		nLightCount == nLastLightCount && nOverrideCount == nLastOverrideCount &&
+		memcmp (aLight, g_pMapInfo->aLight, nLightCount * sizeof (MAPLIGHT)) == 0 &&
+		memcmp (aOverride, g_pMapInfo->aPartsLight, nOverrideCount * sizeof (MAPPARTSLIGHT)) == 0;
+	if (bTiles) {
+		for (int y = y0; bSame && y < y1; y ++) {
+			bSame = memcmp (aTiles.data() + (y - y0) * nRow,
+				g_pMapInfo->pwMap + y * g_pMapInfo->nCX + x0, nRow * sizeof (WORD)) == 0;
+		}
+	}
+	for (size_t i = 0; bSame && i < aParts.size(); i ++) {
+		bSame = aPartsRange[i] == partRange(aParts[i]);
+	}
+	if (bSame) {
+		return aSource;
+	}
+
+	nLastX0 = x0;
+	nLastX1 = x1;
+	nLastY0 = y0;
+	nLastY1 = y1;
+	nLastLightCount = nLightCount;
+	nLastOverrideCount = nOverrideCount;
+	memcpy (aLight, g_pMapInfo->aLight, nLightCount * sizeof (MAPLIGHT));
+	memcpy (aOverride, g_pMapInfo->aPartsLight, nOverrideCount * sizeof (MAPPARTSLIGHT));
+	aTiles.resize(nTiles);
+	if (bTiles) {
+		for (int y = y0; y < y1; y ++) {
+			memcpy (aTiles.data() + (y - y0) * nRow,
+				g_pMapInfo->pwMap + y * g_pMapInfo->nCX + x0, nRow * sizeof (WORD));
+		}
+	}
+	aParts = aTiles;
+	std::sort (aParts.begin(), aParts.end());
+	aParts.erase(std::unique (aParts.begin(), aParts.end()), aParts.end());
+	aPartsRange.clear();
+	for (WORD wParts : aParts) {
+		aPartsRange.push_back(partRange(wParts));
+	}
+	aSource.clear();
+	for (int my = y0; my < y1; my ++) {
+		for (int mx = x0; mx < x1; mx ++) {
+			MapLightSource source = {mx, my, 0, 0, 0};
+			source.nRange = GetMapPosLight (mx, my, &source.byPower, &source.byFlg);
+			if (source.nRange) {
+				aSource.push_back(source);
+			}
+		}
+	}
+	return aSource;
+}
+
+/* 座標が整数なので二乗距離を丸めずに、従来の sqrtf の結果を引ける。 */
+struct MapLightDistances {
+	static const int COUNT = 512 * 512;
+	float afDistance[COUNT];
+
+	MapLightDistances()
+	{
+		for (int i = 0; i < COUNT; i ++) {
+			afDistance[i] = sqrtf ((float)i);
+		}
+	}
+};
+
 static void DrawMapLight(const char *pMapDark)
 {
 	int i, x, y, nCount, nLight, nWidth, nHeight, nCX, nCY, nSX, nSY, nMapW;
@@ -5121,53 +5222,31 @@ static void DrawMapLight(const char *pMapDark)
 	}
 
 	/* 光るマップパーツ(たいまつ・かがり火など)も灯りにする */
-	{
-		int mx, my;
-		/* 画面の外にある灯りでも、照らす範囲が画面に入っていれば使う */
-		for (y = -(DRAW_PARTS_Y + 1 + MAPLIGHT_RANGE_MAX); y <= DRAW_PARTS_Y + 1 + MAPLIGHT_RANGE_MAX; y ++) {
-			my = CamTileY () + y;
-			if ((my < 0) || (my >= g_pMapInfo->nCY)) {
+	const int nCamX = CamTileX ();
+	const int nCamY = CamTileY ();
+	if (nLight < MAPLIGHT_MAX) {
+		for (const MapLightSource &source : GetMapLightSources (nCamX, nCamY)) {
+			int mx = source.mx, my = source.my;
+			x = mx - nCamX;
+			y = my - nCamY;
+			int nRange = source.nRange;
+			if (IsLightOtherRoom (mx, my) ||
+				abs (x) > DRAW_PARTS_X + 1 + nRange || abs (y) > DRAW_PARTS_Y + 1 + nRange) {
 				continue;
 			}
-			for (x = -(DRAW_PARTS_X + 1 + MAPLIGHT_RANGE_MAX); x <= DRAW_PARTS_X + 1 + MAPLIGHT_RANGE_MAX; x ++) {
-				float fFlickerParts;
-				int nRange;
-				BYTE byPower, byFlg;
-
-				if (nLight >= MAPLIGHT_MAX) {
-					break;
-				}
-				mx = CamTileX () + x;
-				if ((mx < 0) || (mx >= g_pMapInfo->nCX)) {
-					continue;
-				}
-				/* 光るパーツか、マップの光源 */
-				nRange = GetMapPosLight (mx, my, &byPower, &byFlg);
-				if (nRange == 0) {
-					continue;
-				}
-				if (IsLightOtherRoom (mx, my)) {
-					continue;
-				}
-				/* 灯りが画面に届かない？ */
-				if ((abs (x) > DRAW_PARTS_X + 1 + nRange) || (abs (y) > DRAW_PARTS_Y + 1 + nRange)) {
-					continue;
-				}
-				/* マップのマスは描画用画像の中で動かない(歩き中は見る場所の方がずれる) */
-				anX[nLight] = (DRAW_PARTS_X + 1 + x) * 32 + 16;
-				anY[nLight] = (DRAW_PARTS_Y + 1 + y) * 32 + 16;
-				/* 炎ごとに少しずつ違うゆらめき */
-				fFlickerParts = 1.0f + 0.045f * sinf (fTime * 0.0093f + (mx * 7 + my * 13)) +
-								0.025f * sinf (fTime * 0.0211f + (mx * 3 + my * 5));
-				if (byFlg & MAPLIGHTFLG_NOFLICKER) {
-					fFlickerParts = 1.0f;		/* ゆらめかない光源 */
-				}
-				afPower[nLight] = byPower / 100.0f;
-				apMask[nLight] = GetLightMask (NULL, mx, my);
-				afWarm[nLight] = (byFlg & MAPLIGHTFLG_WARM) ? 1.0f : 0.0f;
-				/* 範囲のマスまで見えて、その少し先で真っ暗になる(RenewMapDarkParts と同じ) */
-				afR[nLight] = (nRange + 1 + 0.2f) * 32.0f * fFlickerParts;
-				nLight ++;
+			anX[nLight] = (DRAW_PARTS_X + 1 + x) * 32 + 16;
+			anY[nLight] = (DRAW_PARTS_Y + 1 + y) * 32 + 16;
+			float fFlickerParts = 1.0f;
+			if (!(source.byFlg & MAPLIGHTFLG_NOFLICKER)) {
+				fFlickerParts += 0.045f * sinf (fTime * 0.0093f + (mx * 7 + my * 13));
+				fFlickerParts += 0.025f * sinf (fTime * 0.0211f + (mx * 3 + my * 5));
+			}
+			afPower[nLight] = source.byPower / 100.0f;
+			apMask[nLight] = GetLightMask (NULL, mx, my);
+			afWarm[nLight] = (source.byFlg & MAPLIGHTFLG_WARM) ? 1.0f : 0.0f;
+			afR[nLight] = (nRange + 1 + 0.2f) * 32.0f * fFlickerParts;
+			if (++ nLight >= MAPLIGHT_MAX) {
+				break;
 			}
 		}
 	}
@@ -5208,6 +5287,7 @@ static void DrawMapLight(const char *pMapDark)
 		anX1[x - nSX] = max (0, min (nTx + 1, nMapW - 1));
 	}
 
+	static const MapLightDistances distances;
 	for (y = nSY; y < nSY + nCY; y ++) {
 		PDWORD pDst;
 		float fTy, fVisY0, fVisY1;
@@ -5290,7 +5370,7 @@ static void DrawMapLight(const char *pMapDark)
 				} else {
 					fVisLight = min (fVis, 1.0f);
 				}
-				fD = sqrtf (fD);
+				fD = fD < MapLightDistances::COUNT ? distances.afDistance[(int)fD] : sqrtf (fD);
 				if (fD < afR[i]) {
 					float fAdd = (1.0f - fD / afR[i]) * afPower[i] * fVisLight;
 					fLight += fAdd;
@@ -5337,6 +5417,18 @@ static void DrawMapLight(const char *pMapDark)
 #define CHARGLOW_RADIUS		22			/* 光の半径(ドット) */
 #define CHARGLOW_BASE		0.34f		/* 光の強さの中心(0〜1) */
 #define CHARGLOW_SWING		0.10f		/* 明滅の振れ幅 */
+
+struct CharGlowRates {
+	float afRate[CHARGLOW_RADIUS * CHARGLOW_RADIUS];
+
+	CharGlowRates()
+	{
+		for (int i = 0; i < CHARGLOW_RADIUS * CHARGLOW_RADIUS; i ++) {
+			float fRate = 1.0f - sqrtf ((float)i) / CHARGLOW_RADIUS;
+			afRate[i] = fRate * fRate;
+		}
+	}
+};
 
 static void DrawCharLightGlow(void)
 {
@@ -5400,13 +5492,13 @@ static void DrawCharLightGlow(void)
 		nX1 = min (nWidth - 1, nCX + CHARGLOW_RADIUS);
 		nY0 = max (0, nCY - CHARGLOW_RADIUS);
 		nY1 = min (nHeight - 1, nCY + CHARGLOW_RADIUS);
+		static const CharGlowRates rates;
 		for (y = nY0; y <= nY1; y ++) {
 			PDWORD pDst = (PDWORD)(pBits + (nWidth * 4) * (nHeight - 1 - y)) + nX0;
 			int nDY = y - nCY;
 			for (x = nX0; x <= nX1; x ++, pDst ++) {
 				int nDX = x - nCX;
 				int nD2 = nDX * nDX + nDY * nDY;
-				float fRate;
 				int nA;
 				DWORD dw, r, g, b;
 
@@ -5414,9 +5506,7 @@ static void DrawCharLightGlow(void)
 					continue;
 				}
 				/* 真ん中が一番強く、端へなめらかに消える */
-				fRate = 1.0f - sqrtf ((float)nD2) / CHARGLOW_RADIUS;
-				fRate *= fRate;
-				nA = (int)(fRate * fBreath * 256.0f);
+				nA = (int)(rates.afRate[nD2] * fBreath * 256.0f);
 				if (nA <= 0) {
 					continue;
 				}
@@ -6427,6 +6517,12 @@ void DrawChar3(void)
 	DWORD dwMyX = CamTileX (),
 		  dwMyY = CamTileY ();
 
+	/* 画面に転送する矩形。文字や吹き出しも入るように余裕を取る。 */
+	const int nViewX = 32 - CamOfsX ();
+	const int nViewY = 32 - CamOfsY ();
+	const int nMarginX = MAX_CHARNAMEBUF * 4 + 64;
+	const int nMarginY = 192;
+
 	hDC = g_pDibDrawMap->Lock ();
 	hFontOld = (HFONT)SelectObject (hDC, g_hFont12);
 	SetBkMode (hDC, TRANSPARENT);
@@ -6451,14 +6547,18 @@ void DrawChar3(void)
 			continue;
 		}
 
-		pDibDrawTmp.FillRect (0, 0, 8 * 20, 14 * 2, RGB (0, 0, 0));
-
 		x = 256;
 		y = 256;
 		x -= (xTmp * 32);		/* 自分も視点（盤の中央に固定中は自分が中央とは限らない）からの位置で描く */
 		y -= (yTmp * 32);
 		x -= (BowOffsetX(pChar));
 		y -= (BowOffsetY(pChar));
+
+		/* キャラ名の幅、大型キャラの中心、吹き出しと浮き上がる文字の範囲を含む。 */
+		if (x < nViewX - nMarginX || x >= nViewX + SCRSIZEX + nMarginX ||
+			y < nViewY - nMarginY || y >= nViewY + SCRSIZEY + nMarginY) {
+			continue;
+		}
 
 		/* ターゲット選択情報 */
 		if (g_pTargetSelectInfo) {
@@ -6473,6 +6573,7 @@ void DrawChar3(void)
 		nameY = y;
 
 		if (pChar->pszSpeech) {
+			pDibDrawTmp.FillRect (0, 0, 8 * 20, 14 * 2, RGB (0, 0, 0));
 			if (pChar->clSpeech) {
 				cl = pChar->clSpeech;
 			}

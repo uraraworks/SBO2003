@@ -166,7 +166,7 @@ Module['sboData'] = (function () {
 	function writeJsonFile(file, obj) {
 		var tmp = file + '.tmp';
 		try {
-			fs.writeFileSync(tmp, JSON.stringify(obj, null, '\t'));
+			fs.writeFileSync(tmp, JSON.stringify(obj));
 			fs.renameSync(tmp, file);
 		} catch (e) {
 			console.error('[data] 保存できません: ' + file + ' ' + e.message);
