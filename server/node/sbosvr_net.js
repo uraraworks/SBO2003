@@ -610,11 +610,27 @@ Module['sboNet'] = (function () {
 						scan(full, prefix + name + '/', depth - 1);
 					}
 				} else if (VER_EXT[path.extname(name).toLowerCase()]) {
+					var key = prefix + name;
 					try {
-						ver[prefix + name] = fileHash(full, st);
+						ver[key] = fileHash(full, st);
 					} catch (e) {
-						// An asset can disappear between stat and read during deployment.
-						if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') {
+						switch (e.code) {
+						case 'ENOENT':
+						case 'ENOTDIR':
+						case 'EISDIR':
+						case 'EBUSY':
+						case 'EPERM':
+						case 'EACCES':
+						case 'EIO':
+						case 'EMFILE':
+						case 'ENFILE':
+							log('配信ファイルの版を更新できません: ' + key + ' (' + e.code + ')');
+							// Keep the last published hash until the next scan can read the file.
+							if (assetVersionCache && Object.prototype.hasOwnProperty.call(assetVersionCache, key)) {
+								ver[key] = assetVersionCache[key];
+							}
+							break;
+						default:
 							throw e;
 						}
 					}
