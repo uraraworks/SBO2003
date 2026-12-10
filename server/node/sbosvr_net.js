@@ -443,7 +443,10 @@ Module['sboNet'] = (function () {
 	 *   リロードしても .wasm / .data / サウンドフォントは問い合わせすら起きない。
 	 *   ビルドし直して中身が変わったら版も変わるので、新しい URL として読み直される。
 	 */
-	var aHashCache = {};		/* フルパス → { mtime, size, hash } */
+	var aHashCache = {};		/* フルパス → { mtime, ctime, ino, size, hash } */
+	var ASSET_VERSIONS_TTL_MS = 2000;
+	var assetVersionCache = null;
+	var assetVersionCacheTime = 0;
 	var VER_EXT = { '.js': 1, '.wasm': 1, '.data': 1, '.sf3': 1, '.css': 1, '.png': 1, '.webp': 1, '.ico': 1, '.m4a': 1, '.ogg': 1 };
 
 	/*
@@ -562,18 +565,30 @@ Module['sboNet'] = (function () {
 	}
 
 	/* ファイルの中身のハッシュ（更新日時と大きさが同じ間は覚えておく） */
-	function fileHash(file, st, data) {
+	function cachedFileHash(file, st) {
 		var c = aHashCache[file];
-		if (c && c.mtime === st.mtimeMs && c.size === st.size) {
+		if (c && c.mtime === st.mtimeMs && c.ctime === st.ctimeMs && c.ino === st.ino && c.size === st.size) {
 			return c.hash;
 		}
-		var hash = crypto.createHash('sha1').update(data || fs.readFileSync(file)).digest('hex').slice(0, 16);
-		aHashCache[file] = { mtime: st.mtimeMs, size: st.size, hash: hash };
+	}
+
+	function fileHash(file, st, data) {
+		var hash = cachedFileHash(file, st);
+		if (hash) {
+			return hash;
+		}
+		hash = crypto.createHash('sha1').update(data || fs.readFileSync(file)).digest('hex').slice(0, 16);
+		aHashCache[file] = { mtime: st.mtimeMs, ctime: st.ctimeMs, ino: st.ino, size: st.size, hash: hash };
 		return hash;
 	}
 
 	/* 配るフォルダの直下と 2 段下まで（bgm/・bgm/audio/ など）のファイルの版の一覧 { "sbocli.wasm": "…", "bgm/GeneralUserGS.sf3": "…", "bgm/audio/x.m4a": "…" } */
 	function assetVersions() {
+		var now = Date.now();
+		if (assetVersionCache && now >= assetVersionCacheTime && now - assetVersionCacheTime < ASSET_VERSIONS_TTL_MS) {
+			return assetVersionCache;
+		}
+		// Recheck files themselves: in-place edits need not update directory mtime.
 		var ver = {};
 		function scan(dir, prefix, depth) {
 			var names;
@@ -595,11 +610,36 @@ Module['sboNet'] = (function () {
 						scan(full, prefix + name + '/', depth - 1);
 					}
 				} else if (VER_EXT[path.extname(name).toLowerCase()]) {
-					ver[prefix + name] = fileHash(full, st);
+					var key = prefix + name;
+					try {
+						ver[key] = fileHash(full, st);
+					} catch (e) {
+						switch (e.code) {
+						case 'ENOENT':
+						case 'ENOTDIR':
+						case 'EISDIR':
+						case 'EBUSY':
+						case 'EPERM':
+						case 'EACCES':
+						case 'EIO':
+						case 'EMFILE':
+						case 'ENFILE':
+							log('配信ファイルの版を更新できません: ' + key + ' (' + e.code + ')');
+							// Keep the last published hash until the next scan can read the file.
+							if (assetVersionCache && Object.prototype.hasOwnProperty.call(assetVersionCache, key)) {
+								ver[key] = assetVersionCache[key];
+							}
+							break;
+						default:
+							throw e;
+						}
+					}
 				}
 			});
 		}
 		scan(strWwwDir, '', 2);
+		assetVersionCache = ver;
+		assetVersionCacheTime = Date.now();
 		return ver;
 	}
 
@@ -753,16 +793,16 @@ Module['sboNet'] = (function () {
 			}
 
 			/* 中身のハッシュは覚えておくので、304 を返すだけならファイルを読まずに済む */
-			var cached = aHashCache[file];
-			if (cached && cached.mtime === st.mtimeMs && cached.size === st.size) {
-				var cc = cacheControl(cached.hash);
-				if (reply304(cached.hash, cc)) {
+			var cached = cachedFileHash(file, st);
+			if (cached) {
+				var cc = cacheControl(cached);
+				if (reply304(cached, cc)) {
 					return;
 				}
 				var zip = aZipCache[file];
 				if (enc === 'br' && st.size >= ZIP_MIN && !RANGE_EXT[ext] &&
-					zip && zip.hash === cached.hash && zip.br) {
-					replyBody(zip.br, 'br', cached.hash, cc);
+					zip && zip.hash === cached && zip.br) {
+					replyBody(zip.br, 'br', cached, cc);
 					return;
 				}
 			}
@@ -860,6 +900,7 @@ Module['sboNet'] = (function () {
 		config: function (port, www) {
 			nHttpPort = port;
 			strWwwDir = www ? path.resolve(www) : '';
+			assetVersionCache = null;
 		},
 		/* 配るフォルダ（sbosvr_mapdesign.js がパーツ図鑑の最初の下書きを、sbosvr_changes.js が更新履歴の最初の中身を読む） */
 		wwwDir: function () {

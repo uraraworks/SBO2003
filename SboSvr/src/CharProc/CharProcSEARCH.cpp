@@ -52,7 +52,7 @@
 #include "SboSvrCharInfoTimerProc.h"
 #include "CharProcSEARCH.h"
 #include "CharProcMERCENARY.h"
-#include <vector>
+#include <algorithm>
 
 /* 判定の間隔(ms)。従来と同じ */
 #define SEARCH_PROCTIME			(500)
@@ -709,9 +709,9 @@ int CCharProcSEARCH::FindPathStep(PCHARINFO pCharTmp, int nX, int nY)
 	PMAPINFO pMap;
 	PDWORD pData;
 	PCHARINFO pCharBlock;
-	std::vector<BYTE> abyBlock, abyGoal;
-	std::vector<short> anPrev;
-	std::vector<int> anQueue;
+	BYTE abyBlock[SEARCH_PATHMAX * SEARCH_PATHMAX], abyGoal[SEARCH_PATHMAX * SEARCH_PATHMAX];
+	short anPrev[SEARCH_PATHMAX * SEARCH_PATHMAX];
+	int anQueue[SEARCH_PATHMAX * SEARCH_PATHMAX];
 
 	nRet = -1;
 	pMap = g_aMapInfo[m_pChar->dwMapID];
@@ -728,7 +728,19 @@ int CCharProcSEARCH::FindPathStep(PCHARINFO pCharTmp, int nX, int nY)
 	}
 
 	/* 通れないマス（地形・イベント・ダメージ床・ほかのキャラ） */
-	abyBlock.assign (nW * nH, 0);
+	std::fill_n (abyBlock, nW * nH, 0);
+	if (!m_bMarch) {
+		// Match CheckEventBlock's default mode: every event type blocks this cell.
+		for (i = 0; i < pMap->nEventCount; i ++) {
+			const EVENTINFO &Event = pMap->pEvent[i];
+			if ((Event.dwX >= (DWORD)nX1) && (Event.dwX <= (DWORD)nX2) &&
+				(Event.dwY >= (DWORD)nY1) && (Event.dwY <= (DWORD)nY2)) {
+				x = (int)Event.dwX - nX1;
+				y = (int)Event.dwY - nY1;
+				abyBlock[x + y * nW] = 1;
+			}
+		}
+	}
 	for (y = 0; y < nH; y ++) {
 		for (x = 0; x < nW; x ++) {
 			if (m_bMarch) {
@@ -737,8 +749,8 @@ int CCharProcSEARCH::FindPathStep(PCHARINFO pCharTmp, int nX, int nY)
 					IsAvoidDamageFloor (m_pChar, pMap, nX1 + x, nY1 + y)) {
 					abyBlock[x + y * nW] = 1;
 				}
-			} else if ((CheckCharBlock (pMap->dwID, (DWORD)(nX1 + x), (DWORD)(nY1 + y)) == FALSE) ||
-				CheckEventBlock (pMap->dwID, (DWORD)(nX1 + x), (DWORD)(nY1 + y)) ||
+			} else if (abyBlock[x + y * nW] ||
+				(CheckCharBlock (pMap->dwID, (DWORD)(nX1 + x), (DWORD)(nY1 + y)) == FALSE) ||
 				IsAvoidDamageFloor (m_pChar, pMap, nX1 + x, nY1 + y)) {
 				abyBlock[x + y * nW] = 1;
 			}
@@ -764,7 +776,7 @@ int CCharProcSEARCH::FindPathStep(PCHARINFO pCharTmp, int nX, int nY)
 	}
 
 	/* 行き先 */
-	abyGoal.assign (nW * nH, 0);
+	std::fill_n (abyGoal, nW * nH, 0);
 	nFound = 0;
 	if (pCharTmp) {
 		for (i = 0; i < 4; i ++) {
@@ -790,8 +802,7 @@ int CCharProcSEARCH::FindPathStep(PCHARINFO pCharTmp, int nX, int nY)
 
 	/* 自分の場所から幅優先でさがす */
 	nStart = ((int)m_pChar->dwX - nX1) + ((int)m_pChar->dwY - nY1) * nW;
-	anPrev.assign (nW * nH, -1);
-	anQueue.assign (nW * nH, 0);
+	std::fill_n (anPrev, nW * nH, -1);
 	anPrev[nStart] = (short)nStart;
 	nHead = nTail = 0;
 	anQueue[nTail ++] = nStart;
