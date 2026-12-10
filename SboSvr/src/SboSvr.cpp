@@ -1125,12 +1125,18 @@ void TimerProc(void)
 		g_nProcSubGame ++;
 		g_nProcSubGame = (g_nProcSubGame >= nCount) ? 0 : g_nProcSubGame;
 	}
-	g_ProcSubGame.Proc ();
-	PuzzleProc ();					/* 落ち物パズルの台（落下を経過時間で進める） */
-	PinballProc ();					/* ピンボールの台（固定ステップを経過時間で進める） */
-	JanProc ();						/* SBOじゃんの卓（CPU の手番・手番の制限時間を経過時間で進める） */
-	MazeProc ();					/* 迷路対戦の台（勝ちの表示・席を離れた人の片付け・近くの人への盤） */
-	SoccerMatchProc ();				/* サッカーの試合（選手の登場・指揮役の判断・得点・退場。人がいなくなったら片付ける） */
+	// Poll by elapsed time so a long character pass cannot slow the games.
+	static DWORD s_dwLastMiniGame = 0;
+	const DWORD dwMiniGameInterval = 10;
+	if ((DWORD)(g_dwTime - s_dwLastMiniGame) >= dwMiniGameInterval) {
+		s_dwLastMiniGame = g_dwTime;
+		g_ProcSubGame.Proc ();
+		PuzzleProc ();					/* 落ち物パズルの台（落下を経過時間で進める） */
+		PinballProc ();					/* ピンボールの台（固定ステップを経過時間で進める） */
+		JanProc ();						/* SBOじゃんの卓（CPU の手番・手番の制限時間を経過時間で進める） */
+		MazeProc ();					/* 迷路対戦の台（勝ちの表示・席を離れた人の片付け・近くの人への盤） */
+		SoccerMatchProc ();				/* サッカーの試合（選手の登場・指揮役の判断・得点・退場。人がいなくなったら片付ける） */
+	}
 }
 
 
