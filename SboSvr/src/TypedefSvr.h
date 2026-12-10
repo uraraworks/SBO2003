@@ -20,6 +20,7 @@ enum {
 #define TIMERID_SAVEINFO		(101)								/* サーバー情報保存タイマー */
 #define TIMER_SAVEINFO			(1000 * 60 * 30)					/* サーバー情報保存周期 */
 #define TIMERID_UPLOAD			(102)								/* サーバー情報アップロードタイマー */
+#define TIMERID_SAVEINFO_REST	(103)
 #define TIMER_UPLOAD			(1000 * 60 * 10)					/* サーバー情報アップロード周期 */
 
 #define SENDINSIDE_ALL			0x00								/* 全員に送信 */
