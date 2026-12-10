@@ -41,6 +41,10 @@ class CCRC;
 #define TIME_KEEPALIVE			60000
 #define TIME_KEEPALIVE_CLI		30000
 
+#ifdef __EMSCRIPTEN__
+#include <vector>
+#endif
+
 /* ウィンドウメッセージ */
 enum {
 	WM_SOCKADDQUE = WM_APP + 200,
@@ -128,7 +132,13 @@ private:
 private:
 	struct CNativeState	*m_pNative;								/* native 実装の状態（web では使わない） */
 	CCRC		*m_pCrc;										/* CRC用オブジェクト */
+#ifdef __EMSCRIPTEN__
+	CmyZlib m_deflater, m_inflater;
+	bool m_deflateReady = false, m_inflateReady = false;
+	std::vector<BYTE> m_compressed, m_frame;
+#else
 	CmyZlib		m_Zlib;											/* 圧縮クラス */
+#endif
 	int			m_nSocket;										/* WebSocket のハンドル（0 なら無し） */
 	HWND		m_hWndParent;									/* 通知先 */
 	BOOL		m_bOpen;										/* WebSocket がつながっている */

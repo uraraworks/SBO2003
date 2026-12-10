@@ -193,17 +193,17 @@ EM_JS(void, W32JsHtmlUpdate, (int nID, double fLeft, double fTop, double fWidth,
 	if (!el) {
 		return;
 	}
-	el.style.left = fLeft + '%';
-	el.style.top = fTop + '%';
-	el.style.width = fWidth + '%';
-	el.style.height = fHeight + '%';
-	el.style.display = bVisible ? '' : 'none';
-	if (el.w32Check) {
-		el.w32Check.disabled = !bEnabled;
-		el.w32Check.checked = !!nCheck;
-	} else {
-		el.disabled = !bEnabled;
-	}
+	var left = fLeft + '%', top = fTop + '%';
+	var width = fWidth + '%', height = fHeight + '%';
+	var display = bVisible ? '' : 'none';
+	if (el.style.left !== left) el.style.left = left;
+	if (el.style.top !== top) el.style.top = top;
+	if (el.style.width !== width) el.style.width = width;
+	if (el.style.height !== height) el.style.height = height;
+	if (el.style.display !== display) el.style.display = display;
+	var control = el.w32Check || el;
+	if (control.disabled !== !bEnabled) control.disabled = !bEnabled;
+	if (el.w32Check && control.checked !== !!nCheck) control.checked = !!nCheck;
 });
 
 EM_JS(void, W32JsHtmlSetText, (int nID, const char *pszUtf8), {

@@ -99,6 +99,9 @@ CUraraSockTCP::~CUraraSockTCP(void)
 
 void CUraraSockTCP::Destroy(void)
 {
+	m_deflater.DeflateEnd();
+	m_inflater.InflateEnd();
+	m_deflateReady = m_inflateReady = false;
 	if (m_nSocket > 0) {
 		int nSocket = m_nSocket;
 		m_nSocket = 0;
@@ -201,19 +204,20 @@ void CUraraSockTCP::SendTo(DWORD, PBYTE pData, DWORD dwSize, DWORD, BYTE)
 
 	/* 圧縮する？（Windows 版と同じ判定・形式） */
 	if (dwSize >= URARASOCK_USEZLIBSIZE) {
-		LPBYTE pTmp = new BYTE[dwSize + 5];
-		ZeroMemory(pTmp, dwSize + 5);
-		m_Zlib.DeflateInit();
-		DWORD dwRet = m_Zlib.Deflate(pData, dwSize, &pTmp[5], dwSize);
-		m_Zlib.DeflateEnd();
-		if (dwRet) {
-			pTmp[0] = 0xFF;
-			CopyMemory(&pTmp[1], &dwSize, 4);
-			SendRaw(pTmp, dwRet + 5);
-			SAFE_DELETE_ARRAY(pTmp);
-			return;
+		if (!m_deflateReady) {
+			m_deflateReady = m_deflater.DeflateInit();
 		}
-		SAFE_DELETE_ARRAY(pTmp);
+		if (m_deflateReady) {
+			m_compressed.resize(dwSize + 5);
+			PBYTE pTmp = m_compressed.data();
+			DWORD dwRet = m_deflater.Deflate(pData, dwSize, &pTmp[5], dwSize);
+			if (dwRet) {
+				pTmp[0] = 0xFF;
+				CopyMemory(&pTmp[1], &dwSize, 4);
+				SendRaw(pTmp, dwRet + 5);
+				return;
+			}
+		}
 	}
 	SendRaw(pData, dwSize);
 }
@@ -224,13 +228,15 @@ void CUraraSockTCP::SendRaw(PBYTE pData, DWORD dwSize)
 		return;
 	}
 	DWORD dwTotal = sizeof(URARASOCK_PACKETINFO) + dwSize;
-	PBYTE pFrame = new BYTE[dwTotal];
-	PURARASOCK_PACKETINFO pInfo = (PURARASOCK_PACKETINFO)pFrame;
-	pInfo->dwSize	= dwSize;
-	pInfo->dwCRC	= m_pCrc->GetCRC(pData, dwSize);
-	CopyMemory(pFrame + sizeof(URARASOCK_PACKETINFO), pData, dwSize);
+	m_frame.resize(dwTotal);
+	PBYTE pFrame = m_frame.data();
+	URARASOCK_PACKETINFO Info;
+	Info.dwSize = dwSize;
+	Info.dwCRC = m_pCrc->GetCRC(pData, dwSize);
+	CopyMemory(pFrame, &Info, sizeof(Info));
+	CopyMemory(pFrame + sizeof(Info), pData, dwSize);
+	/* WebSocket.send はここでバイト列を取り込み、受信通知は別のイベントで届く。 */
 	emscripten_websocket_send_binary(m_nSocket, pFrame, dwTotal);
-	SAFE_DELETE_ARRAY(pFrame);
 
 	m_dwSendDataSize += dwTotal;
 	RenewThrowghPut();
@@ -296,10 +302,15 @@ void CUraraSockTCP::OnWsMessage(const BYTE *pData, DWORD dwSize)
 			/* 圧縮されている：[0xFF][元のサイズ(4)][圧縮データ] */
 			DWORD dwSourceSize;
 			CopyMemory(&dwSourceSize, &pBody[1], 4);
+			if (!m_inflateReady) {
+				m_inflateReady = m_inflater.InflateInit();
+			}
+			if (!m_inflateReady) {
+				continue;
+			}
+			/* PostMessage が遅延配送するため、受信データはパケットごとに所有する。 */
 			pRecv = new BYTE[dwSourceSize];
-			m_Zlib.InflateInit();
-			DWORD dwRet = m_Zlib.Inflate((PBYTE)&pBody[5], Info.dwSize - 5, pRecv, dwSourceSize);
-			m_Zlib.InflateEnd();
+			DWORD dwRet = m_inflater.Inflate((PBYTE)&pBody[5], Info.dwSize - 5, pRecv, dwSourceSize);
 			if (dwRet == 0) {
 				/* 解凍に失敗したので無視する */
 				SAFE_DELETE_ARRAY(pRecv);
