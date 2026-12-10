@@ -212,7 +212,7 @@ EM_JS(void, W32JsPresent, (const unsigned char *pRgba, int cx, int cy, int dx, i
 	}
 	/* 表示側（シェル）が拡大表示用の後処理をしたい時のための呼び出し口 */
 	if (Module['w32OnPresent']) {
-		Module['w32OnPresent']();
+		Module['w32OnPresent'](dx, dy, dw, dh);
 	}
 });
 
@@ -221,7 +221,7 @@ EM_JS(void, W32JsPresent, (const unsigned char *pRgba, int cx, int cy, int dx, i
    シェルが Module['w32Refresh'] を立てた時と、念のため一定時間ごとに 1 を返す */
 EM_JS(int, W32JsRefreshPending, (void), {
 	var now = performance.now();
-	if (Module['w32Refresh'] || !Module['w32LastFull'] || now - Module['w32LastFull'] > 3000) {
+	if (Module['w32Refresh'] || Module['w32LastFull'] === undefined || now - Module['w32LastFull'] > 15000) {
 		Module['w32Refresh'] = false;
 		Module['w32LastFull'] = now;
 		/* 小窓（吹き出しウィンドウなど）の canvas も描き直す */
@@ -265,7 +265,8 @@ void W32PresentScreen(void)
 	}
 	size_t nPixels = (size_t)p->cx * p->cy;
 	BOOL bFull = FALSE;
-	if (s_bForceFull) {
+	// Consume a pending refresh before choosing a dirty transfer.
+	if (s_bForceFull || W32JsRefreshPending()) {
 		s_bForceFull = FALSE;
 		bFull = TRUE;
 	}
@@ -336,6 +337,15 @@ void W32PresentScreen(void)
 	s_bScreenDirty = FALSE;
 	if (dStart) {
 		W32PerfAdd(W32PERF_PRESENT, W32PerfNow() - dStart);
+	}
+}
+
+/* Check even when the game has no pending WM_PAINT. */
+void W32RefreshScreenIfNeeded(void)
+{
+	if (s_hBmpScreen && W32JsRefreshPending()) {
+		s_bForceFull = TRUE;
+		W32PresentScreen();
 	}
 }
 #else
@@ -464,12 +474,6 @@ int ReleaseDC(HWND hWnd, HDC hDC)
 		return 0;
 	}
 	W32Wnd *pWnd = W32GetWnd(hWnd);
-#ifdef W32_BROWSER
-	if (pWnd && pWnd->bScreen && W32JsRefreshPending()) {
-		s_bForceFull = TRUE;
-		s_bScreenDirty = TRUE;
-	}
-#endif
 	if (pWnd && pWnd->bScreen && s_bScreenDirty) {
 		W32PresentScreen();
 	}

@@ -27,6 +27,21 @@
 #include <math.h>
 #include <algorithm>
 #include <vector>
+#include <bitset>
+
+/* Keep the requirements of the last rendered scene for TimerProc. */
+static std::bitset<65536> s_usedMapParts;
+static BOOL s_bPeriodicDraw;
+
+BOOL ScreenUsesMapPart(WORD wPart)
+{
+	return s_usedMapParts[wPart] ? TRUE : FALSE;
+}
+
+BOOL ScreenNeedsPeriodicDraw(void)
+{
+	return s_bPeriodicDraw;
+}
 
 /* ========================================================================= */
 /* 描画の基準点（カメラ）。通常は自分のキャラのマス＋歩きずれ。迷路対戦の席に座っている間は盤の中央・ずれ 0	 */
@@ -362,6 +377,7 @@ static void DrawDefenseDanger(int nX, int nY)
 		return;
 	}
 	/* 2.4 秒で 1 回ゆっくり明るくなって戻る */
+	s_bPeriodicDraw = TRUE;
 	dRate = 0.5 + 0.5 * sin ((double)(dwNow % 2400) * 6.2831853 / 2400.0);
 	nAlpha = 35 + (int)(75.0 * dRate);
 
@@ -381,7 +397,6 @@ static void DrawDefenseDanger(int nX, int nY)
 		}
 	}
 	g_pDibDrawMap->Unlock ();
-	g_bDraw = TRUE;
 }
 
 /* 枠のある帯を描く（半透明の暗い帯＋1 ドットの枠） */
@@ -426,7 +441,6 @@ static void DrawDefenseDot(HDC hDC, int cx, int cy, int r, COLORREF cl)
 /*		 1行目 題（テーマ名）／2行目 残り敵 n/N（敵を数えるモードだけ）／3行目 経過 m:ss／4行目 目標	 */
 /*		 拠点防衛の帯と同じ作り（半透明の暗い帯・枠・影つきの文字）。Tab の表示切替が「なし」の間は隠す	 */
 /* ========================================================================= */
-static int s_nDgPanelSec = -1;		/* 最後に描いた経過秒 */
 static void DrawDungeonPanel(int nX, int nY)
 {
 	const int nWidth = 190;		/* パネルの幅 */
@@ -476,11 +490,8 @@ static void DrawDungeonPanel(int nX, int nY)
 	}
 	SelectObject (hDC, hFontOld);
 	g_pDibDrawMap->Unlock ();
-	/* 経過秒が進むので、秒が変わったら次も描き直す（毎フレームは描かない） */
-	if ((St.byState == DGSTATUS_RUN) && (nSec != s_nDgPanelSec)) {
-		g_bDraw = TRUE;
-	}
-	s_nDgPanelSec = nSec;
+	/* 経過時間の更新と、受信が止まった時のパネル消去に必要。 */
+	s_bPeriodicDraw = TRUE;
 }
 
 /* ========================================================================= */
@@ -793,10 +804,10 @@ static void DrawPuzzleOne(HDC hDC, const CMDPARA_PUZZLESTATE &St, const BYTE *pB
 	if (Rep.bReplay) {
 		/* リプレイ再生中の表示（盤面の右下の隅に枠なし。盤面の横に出すと通路や壁に重なるため） */
 		PuzReplayLabel (hDC, Rep.nRank, (LPSTR)Rep.szName, (LPSTR)Rep.szDate, sx, sy, nW, nH);
-		g_bDraw = TRUE;
+		s_bPeriodicDraw = TRUE;
 	}
 	if (((St.byIdle | Rep.bySeatHint) & PUZZLEIDLE_SEAT) && !bOver) {
-		g_bDraw = TRUE;		/* 点滅のため、出ている間は描き続ける */
+		s_bPeriodicDraw = TRUE;		/* 点滅のため、出ている間は描き続ける */
 		if (((timeGetTime () / 500) & 1) == 0) {
 			BOOL bFree = ((St.byIdle | Rep.bySeatHint) & PUZZLEIDLE_FREE) ? TRUE : FALSE;
 			PuzText (hDC, sx + nW / 2, sy + nH / 2 - 18, (LPSTR)(bFree ? "PUSH START" : "INSERT COIN"), RGB (255, 235, 120), 16, TRUE);
@@ -862,6 +873,10 @@ static void DrawPuzzle(int nX, int nY, BOOL bTop)
 			hDC = g_pDibDrawMap->Lock ();
 			hFontOld = (HFONT)SelectObject (hDC, g_hFont14);
 			SetBkMode (hDC, TRANSPARENT);
+		}
+		/* 入力の先読みの取り消しや GAME OVER 表示の終了も時刻で進む。 */
+		if (!St.byIdle || bOver) {
+			s_bPeriodicDraw = TRUE;
 		}
 		DrawPuzzleOne (hDC, St, pBoard, bOver, Rep, sx, sy, bTop);
 	}
@@ -1438,16 +1453,16 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 		SelectObject (hDC, g_hFont32);
 		PuzText (hDC, sx + nW / 2, sy + nH / 2 - 16, szTmp, RGB (255, 255, 255), 32, TRUE);
 		SelectObject (hDC, g_hFont14);
-		g_bDraw = TRUE;
+		s_bPeriodicDraw = TRUE;
 	}
 	/* 座る場所に立っている時の案内（待機中の台の、本人にだけ） */
 	if (D.bReplay) {
 		/* リプレイ再生中の表示（盤の窓の右下の隅に枠なし。盤の横に出すと通路や壁に重なるため） */
 		PuzReplayLabel (hDC, D.nReplayRank, (LPSTR)D.szReplayName, (LPSTR)D.szReplayDate, sx, sy, nW, nH);
-		g_bDraw = TRUE;
+		s_bPeriodicDraw = TRUE;
 	}
 	if (((St.byIdle | D.bySeatHint) & PINBALLIDLE_SEAT) && !D.bOver) {
-		g_bDraw = TRUE;
+		s_bPeriodicDraw = TRUE;
 		if (((timeGetTime () / 500) & 1) == 0) {
 			BOOL bFree = ((St.byIdle | D.bySeatHint) & PINBALLIDLE_FREE) ? TRUE : FALSE;
 			PuzText (hDC, sx + nW / 2, sy + nH / 2 - 18, (LPSTR)(bFree ? "PUSH START" : "INSERT COIN"), RGB (255, 235, 120), 16, TRUE);
@@ -1518,7 +1533,7 @@ static void DrawPinballOne(HDC hDC, const PINBALLDRAW &D, int sx, int sy, BOOL b
 			PuzText (hDC, cx, ny, szLine, RGB (200, 255, 200), 14, TRUE);
 		}
 		PuzText (hDC, cx, ny + 19, (LPSTR)"←→で選ぶ　Xで決定　ESCでやめる", RGB (200, 220, 255), 14, TRUE);
-		g_bDraw = TRUE;
+		s_bPeriodicDraw = TRUE;
 	}
 }
 
@@ -1546,6 +1561,7 @@ static void DrawPinball(int nX, int nY, BOOL bTop)
 				continue;
 			}
 		}
+		s_bPeriodicDraw = TRUE;
 		s_nPzL = nX;
 		s_nPzT = nY;
 		s_nPzR = nX + SCRSIZEX;
@@ -2498,7 +2514,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 					JanSmallSize (s_anJanSeatRot[s & 3], &nTw, &nTh);
 					JanEdge (hDC, tx - 1, ty - 1, nTw + 2, nTh + 2, bBlink ? RGB (255, 245, 90) : RGB (255, 255, 255));
 					JanEdge (hDC, tx - 2, ty - 2, nTw + 4, nTh + 4, bBlink ? RGB (255, 150, 40) : RGB (255, 245, 90));
-					g_bDraw = TRUE;
+					s_bPeriodicDraw = TRUE;
 				}
 			}
 			for (i = 0; i < nMeld * JANJAN_SET_SIZE; i ++) {
@@ -2537,7 +2553,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 						JanEdge (hDC, tx - 1, ty - 1, JAN_T + 2, JAN_T + 2, bBlink ? RGB (255, 150, 40) : RGB (255, 245, 90));
 						JanEdge (hDC, tx - 2, ty - 2, JAN_T + 4, JAN_T + 4, bBlink ? RGB (255, 245, 90) : RGB (255, 150, 40));
 					}
-					g_bDraw = TRUE;
+					s_bPeriodicDraw = TRUE;
 				}
 			}
 		}
@@ -2606,7 +2622,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 				COLORREF clWin = bBlink ? RGB (255, 225, 60) : RGB (255, 255, 255);
 				JanEdge (hDC, bx - 1, by - 1, JAN_BOX + 2, JAN_HEAD + JAN_RROW * JAN_T + 2, clWin);
 				JanEdge (hDC, bx, by, JAN_BOX, JAN_HEAD + JAN_RROW * JAN_T, clWin);
-				g_bDraw = TRUE;
+				s_bPeriodicDraw = TRUE;
 			}
 		}
 
@@ -2650,7 +2666,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 		   帯に「TICKET」「道具→チケット」（無料の台は「PUSH START」「（Sキー）」）を点滅させ、立っている席の目印も点滅させる */
 		if ((bIdle || bRecruit) && (St.byIdle & JANIDLE_SEAT)) {
 			int nCellX = St.nFieldX / 32 + JANJAN_TABLE_HALF, nCellY = St.nFieldY / 32 + JANJAN_TABLE_HALF;
-			g_bDraw = TRUE;		/* 点滅のため、出ている間は描き続ける */
+			s_bPeriodicDraw = TRUE;		/* 点滅のため、出ている間は描き続ける */
 			for (s = 0; s < JANJAN_SEATS; s ++) {
 				JanjanSeatOffset (s, &nDx, &nDy);
 				if ((nCellX + nDx == nMyX) && (nCellY + nDy == nMyY) && bBlink) {
@@ -2714,7 +2730,7 @@ static void DrawJanOne(HDC hDC, const JANDRAW &D, int sx, int sy, int nMyX, int 
 			if (bRoleRow) {
 				PuzText (hDC, nBandCX, byy + 56, szRoleTxt, RGB (255, 235, 130), 14, TRUE);
 			}
-			g_bDraw = TRUE;
+			s_bPeriodicDraw = TRUE;
 		} else
 		/* 終局：「上がり！」「流局」を卓の上（真ん中）に出す */
 		if (bOver && ((St.byResult == JANJAN_RESULT_WIN) || (St.byResult == JANJAN_RESULT_DRAW))) {
@@ -2954,7 +2970,7 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 			GetTextExtentPoint32 (hDC, "が捨てた", strlen ("が捨てた"), &size);
 			JanTileBig (hDC, bx + nNameW + size.cx + 4, ty, St.byLastTile);
 			JanEdge (hDC, bx + nNameW + size.cx + 4 - 1, ty - 1, JAN_BIG + 2, JAN_BIG_H + 2, bBlink ? RGB (255, 245, 90) : RGB (255, 255, 255));
-			g_bDraw = TRUE;
+			s_bPeriodicDraw = TRUE;
 			bx += nPreW;
 		}
 		for (i = 0; i < D.nOpNum; i ++) {
@@ -3030,7 +3046,7 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 		if (bWinTile) {
 			JanEdge (hDC, nStartX + aHandOff[i] - 2, nTileY - 2, JAN_BIG + 4, JAN_BIG_H + 4, bBlink ? RGB (255, 245, 90) : RGB (255, 255, 255));
 			JanEdge (hDC, nStartX + aHandOff[i] - 3, nTileY - 3, JAN_BIG + 6, JAN_BIG_H + 6, bBlink ? RGB (255, 150, 40) : RGB (255, 245, 90));
-			g_bDraw = TRUE;
+			s_bPeriodicDraw = TRUE;
 		}
 	}
 	for (i = 0; i < nMeld * JANJAN_SET_SIZE; i ++) {
@@ -3053,7 +3069,7 @@ static void DrawJanPanel(HDC hDC, const JANDRAW &D, int nX, int nY)
 				JanTriDown (hDC, cx + JAN_BIG / 2 - 5, nTileY - 8, 11, clCur);
 			}
 			if (D.bCanDiscard) {
-				g_bDraw = TRUE;
+				s_bPeriodicDraw = TRUE;
 			}
 		} else if (bSelArt) {
 			JanArt (JIMG_SEL, cx - 2, nTileY - 2, JAN_NOTINT, 0, 100);
@@ -3228,6 +3244,7 @@ static void DrawJan(int nX, int nY, BOOL bTop)
 		if (bOff && !(bTop && (D.St.byMySeat < JANJAN_SEATS))) {
 			continue;
 		}
+		s_bPeriodicDraw = TRUE;
 		s_nPzL = nX;
 		s_nPzT = nY;
 		s_nPzR = nX + SCRSIZEX;
@@ -3260,7 +3277,7 @@ static void DrawJan(int nX, int nY, BOOL bTop)
 			SetBkMode (hDC, TRANSPARENT);
 		}
 		DrawJanHelp (hDC, nX, nY);
-		g_bDraw = TRUE;
+		s_bPeriodicDraw = TRUE;
 	}
 	if (hDC) {
 		SelectObject (hDC, hFontOld);
@@ -3578,7 +3595,7 @@ static void DrawMazePieces(int nIdx, const CMDPARA_MAZESTATE &St, int sx, int sy
 		}
 	}
 	if (bWalk) {
-		g_bDraw = TRUE;		/* 歩き終わるまで描き続ける */
+		s_bPeriodicDraw = TRUE;		/* 歩き終わるまで描き続ける */
 	}
 	/* 対戦中（2人対戦・CPU対戦）は、立ち止まっていても足踏みの歩行アニメ（立ち・歩きの交互、0/1）を続ける。向きは変えない。歩いている間は歩行補間のアニメのまま */
 	if (St.byState & (MAZESTATE_VS | MAZESTATE_CPU)) {
@@ -3589,7 +3606,7 @@ static void DrawMazePieces(int nIdx, const CMDPARA_MAZESTATE &St, int sx, int sy
 				anAnime[p] = nStep;
 			}
 		}
-		g_bDraw = TRUE;		/* 足踏みを描き続ける */
+		s_bPeriodicDraw = TRUE;		/* 足踏みを描き続ける */
 	}
 
 	s_nPzL = s_nMazeL;
@@ -3689,7 +3706,7 @@ static void DrawMazePieces(int nIdx, const CMDPARA_MAZESTATE &St, int sx, int sy
 		g_pDibDrawMap->Unlock ();
 	}
 	if (St.byState & MAZESTATE_VS) {
-		g_bDraw = TRUE;		/* 点滅・残り秒のために描き続ける */
+		s_bPeriodicDraw = TRUE;		/* 点滅・残り秒のために描き続ける */
 	}
 }
 
@@ -3966,6 +3983,7 @@ static void DrawMaze(int nX, int nY, BOOL bTop)
 			(sy + MAZE_BOARD_DOT + 40 <= nY) || (sy - 42 >= nY + SCRSIZEY)) {
 			continue;
 		}
+		s_bPeriodicDraw = TRUE;
 		s_nMazeL = nX;
 		s_nMazeT = nY;
 		s_nMazeR = nX + SCRSIZEX;
@@ -4091,6 +4109,9 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 	s_nPzR = nX + SCRSIZEX;
 	s_nPzB = nY + SCRSIZEY;
 	nSec = (int)St.wSecLeft - (int)((dwNow - dwRecv) / 1000);
+	if (nSec > 0) {
+		s_bPeriodicDraw = TRUE;
+	}
 	if (nSec < 0) {
 		nSec = 0;
 	}
@@ -4370,7 +4391,7 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 		{
 			static int s_nLandSec = -1;
 			if (!bIdle && ((St.byPhase == LANDPHASE_ROLL) || (St.byPhase == LANDPHASE_BUY)) && (nSec != s_nLandSec)) {
-				g_bDraw = TRUE;
+				s_bPeriodicDraw = TRUE;
 			}
 			s_nLandSec = nSec;
 		}
@@ -4393,7 +4414,7 @@ static void DrawLand(int nX, int nY, BOOL bTop)
 				_snprintf (szTmp, sizeof (szTmp) - 1, "他人の土地は通行料。払えないと脱落。%d周で総資産が多い人の勝ち", (int)St.wMaxLaps);
 				szTmp[sizeof (szTmp) - 1] = 0;
 				PuzText (hDC, x0 + 8, y0 + nHeight + 24, szTmp, RGB (255, 235, 120), 14, FALSE);
-				g_bDraw = TRUE;		/* 時間で消えるので描き直し続ける */
+				s_bPeriodicDraw = TRUE;		/* 時間で消えるので描き直し続ける */
 			}
 		}
 	}
@@ -4454,6 +4475,7 @@ static void DrawDefenseBand(int nX, int nY)
 	if (!bActive || !s_bDefHudShow) {
 		return;
 	}
+	s_bPeriodicDraw = TRUE;
 	nMax = max ((int)St.wBaseMaxHP, 1);
 	nHP = min ((int)St.wBaseHP, nMax);
 	nPct = DefenseHpPercent (&St);
@@ -4575,7 +4597,7 @@ static void DrawDefenseBand(int nX, int nY)
 
 		DrawDefenseFrame (hDC, nWx, nY0 + nHeight + 3, nWarnW, 20, RGB (200, 60, 50), 150);
 		DrawDefenseTextCenter (hDC, nWx + nWarnW / 2, nY0 + nHeight + 6, (LPSTR)"拠点が攻撃されています！", clWarn);
-		g_bDraw = TRUE;
+		s_bPeriodicDraw = TRUE;
 	}
 
 	/* 中央の大見出し（WAVE n/N・勝ち・負け）。スッと開いて、スッと閉じる */
@@ -4620,7 +4642,7 @@ static void DrawDefenseBand(int nX, int nY)
 				}
 				SelectObject (hDC, g_hFont14);
 			}
-			g_bDraw = TRUE;
+			s_bPeriodicDraw = TRUE;
 		}
 	}
 
@@ -4639,6 +4661,8 @@ void DrawScreen(HWND hWnd, HDC hDC)
 		return;
 	}
 
+	s_usedMapParts.reset ();
+	s_bPeriodicDraw = FALSE;
 	BOOL bRet = TRUE;
 	switch (g_byGameState) {
 	case GAMESTATE_LOGO:		DrawScreenLOGO ();			break;
@@ -4949,6 +4973,7 @@ BOOL DrawScreenMOVE(void)
 	DrawMapTimeZone ();		/* 時間帯の色味(灯りの暗幕の前に重ねる) */
 	DrawMapViewFog ();		/* 見えない所のパーツを使うマップは、見えない所を白くかすませる */
 	if (bLight) {
+		s_bPeriodicDraw = TRUE;
 		DrawMapLight (aMapDark);	/* 丸くゆらめく灯りで暗くする */
 		CopyMemory (g_pMapDarkTmp, aMapDark, SCRMARTSSIZE);
 	}
@@ -5458,6 +5483,7 @@ static void DrawCharLightGlow(void)
 				continue;
 			}
 		}
+		s_bPeriodicDraw = TRUE;
 		/* 体の中心(キャラ描画と同じ座標。絵は 32 ドット角で 8 ドット上にずらして描く) */
 		nCX = 256 + 16 - xTmp * 32 - BowOffsetX (pChar);
 		nCY = 256 - 8 + 16 - yTmp * 32 - BowOffsetY (pChar);
@@ -5645,6 +5671,7 @@ void DrawMapLine(int nLine, int nType)
 		DWORD dwNo, dwBackNo;
 		BOOL bDrawBack = TRUE, bDrawMain = TRUE;
 		pParts = &g_pMapPartsInfo[wMap];
+		s_usedMapParts.set (wMap);
 
 		if (nType >= 0) {
 			switch (nType) {
@@ -6602,6 +6629,7 @@ void DrawChar3(void)
 				}
 				BYTE byLevel = 0;
 				if (g_bSpeechView) {
+					s_bPeriodicDraw = TRUE;
 					DWORD dwTmp = (timeGetTime () - pChar->dwLastSpeech);
 					if (dwTmp >= 5000) {
 						byLevel = (BYTE)((dwTmp - 5000) / 50);
@@ -6630,6 +6658,7 @@ void DrawChar3(void)
 				}
 				BYTE byLevel = 0;
 				if (g_bSpeechView) {
+					s_bPeriodicDraw = TRUE;
 					DWORD dwTmp = (timeGetTime () - pChar->dwLastSpeech);
 					if (dwTmp >= 5000) {
 						byLevel = (BYTE)((dwTmp - 5000) / 50);
@@ -6816,7 +6845,7 @@ static void DrawDropEffects(void)
 		if ((p->dwMapID != pMy->dwMapID) || (p->dwItemNo > 0xFFFF) || !ItemIDValid ((WORD)p->dwItemNo)) {
 			continue;
 		}
-		g_bDraw = TRUE;
+		s_bPeriodicDraw = TRUE;
 
 		/* 敵がいた場所の画面位置(絵の真ん中と足元の高さ) */
 		int x = 256 + p->nWorldX - CamTileX () * 32 + 16;
@@ -7072,7 +7101,7 @@ void DrawETC(void)
 		for (int i = 0; i < TURNGAGE_LAPMAX; i ++) {
 			g_pDibDrawMap->FillRect (x + 3 + i * 7, y + 9, 5, 2, (i < nLap) ? aclLap[i] : RGB (80, 80, 80));
 		}
-		g_bDraw = TRUE;
+		s_bPeriodicDraw = TRUE;
 	}
 
 	/* 構えている間：ゲージの横に盾マーク(吹き出しが消えた後も構えているのが分かるように)。
@@ -7088,7 +7117,7 @@ void DrawETC(void)
 			DrawFrameRect (x - 1, y - 1, 40, 14, RGB (90, 180, 255));
 		}
 		DrawGuardMark (x + 38, y - 4);
-		g_bDraw = TRUE;
+		s_bPeriodicDraw = TRUE;
 	}
 }
 
@@ -7138,9 +7167,9 @@ static void DrawBuffIcons(int x, int y, DWORD dwTblID)
 		if (dwRest == 0) {
 			continue;
 		}
-		/* 切れそうな時は点滅(点滅の間は描き直し続ける) */
+		/* 点滅の開始と効果終了も、ほかの描画要求がなくても反映する。 */
+		s_bPeriodicDraw = TRUE;
 		if (dwRest < 15000) {
-			g_bDraw = TRUE;
 			if ((timeGetTime () / 250) % 2) {
 				x += 16;
 				continue;
@@ -7815,6 +7844,7 @@ static void DrawSnowFall(void)
 	if (pBits == NULL) {
 		return;
 	}
+	s_bPeriodicDraw = TRUE;
 	if (s_bSnowInit == FALSE) {
 		InitSnowFall ();
 	}
@@ -7957,6 +7987,7 @@ static void DrawRainFall(void)
 	if (pBits == NULL) {
 		return;
 	}
+	s_bPeriodicDraw = TRUE;
 	if (s_bRainInit == FALSE) {
 		InitRainFall ();
 	}
@@ -8150,6 +8181,7 @@ void DrawWeather(void)
 			DWORD dwNo, dwBackNo;
 			BOOL bDrawBack = TRUE, bDrawMain = TRUE;
 			pParts = &g_pMapPartsInfo[wMap];
+			s_usedMapParts.set (wMap);
 			int no, xx, yy;
 			DWORD dwID;
 			BYTE byLevelParts = 0;
