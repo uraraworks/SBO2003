@@ -11,6 +11,11 @@ web.listen = tcp.listen = () => {};
 let onTcp;
 const nativeNet = require('node:net');
 let nextSlot = 0;
+let nextPtr = 1;
+const heap = new Uint8Array(256 * 1024);
+const allocated = [];
+const freed = [];
+const received = [];
 const context = vm.createContext({
 	Module: {},
 	require(name) {
@@ -30,6 +35,15 @@ const context = vm.createContext({
 	setInterval,
 	console: { log() {} },
 	_SboSockOnAccept: () => nextSlot++,
+	HEAPU8: heap,
+	_malloc(size) {
+		const ptr = nextPtr;
+		nextPtr += size;
+		allocated.push(ptr);
+		return ptr;
+	},
+	_free(ptr) { freed.push(ptr); },
+	_SboSockOnData(slot, ptr, size) { received.push(Buffer.from(heap.subarray(ptr, ptr + size))); },
 	_SboSockOnClose() {}
 });
 for (const name of ['account', 'net']) {
@@ -112,3 +126,13 @@ for (const addr of ['127.0.0.2', '::1']) {
 	assert.equal(sboNet.count(), 0);
 }
 console.log('PASS: TCP 127.* and ::1 loopbacks remain exempt');
+
+// Back-to-back short chunks reuse the scratch buffer; a larger chunk uses its own allocation.
+const stream = makeSocket('127.0.0.1');
+onTcp(stream);
+const chunks = [Buffer.from([1, 2, 3]), Buffer.from([4]), Buffer.alloc(64 * 1024 + 1, 5), Buffer.from([6, 7])];
+for (const chunk of chunks) stream.emit('data', chunk);
+assert.deepEqual(received, chunks);
+assert.equal(allocated.length, 2);
+assert.deepEqual(freed, [allocated[1]]);
+stream.destroy();

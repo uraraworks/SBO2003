@@ -238,16 +238,30 @@ Module['sboNet'] = (function () {
 	}
 	setInterval(watchdog, 1000).unref();
 
+	/* The C++ receive handler consumes the bytes synchronously. Keep one
+	   bounded scratch buffer and use temporary storage for larger or nested calls. */
+	var RECV_SCRATCH_SIZE = 64 * 1024;
+	var pRecvScratch = 0;
+	var bRecvScratchInUse = false;
+
 	function onData(conn, buf) {
 		if (conn.slot < 0 || conn.closing || buf.length === 0) {
 			return;
 		}
-		var p = _malloc(buf.length);
-		HEAPU8.set(buf, p);
+		var bScratch = buf.length <= RECV_SCRATCH_SIZE && !bRecvScratchInUse;
+		var p = bScratch ? (pRecvScratch || (pRecvScratch = _malloc(RECV_SCRATCH_SIZE))) : _malloc(buf.length);
+		if (bScratch) {
+			bRecvScratchInUse = true;
+		}
 		try {
+			HEAPU8.set(buf, p);
 			_SboSockOnData(conn.slot, p, buf.length);
 		} finally {
-			_free(p);
+			if (bScratch) {
+				bRecvScratchInUse = false;
+			} else {
+				_free(p);
+			}
 		}
 	}
 

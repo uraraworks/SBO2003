@@ -47,14 +47,27 @@ static void *BrainAlloc(void *ud, void *ptr, size_t nOld, size_t nNew)
 	if (nNew == 0) {
 		if (ptr != NULL) {
 			pBrain->m_nMemUsed -= nOldSize;
-			free (ptr);
+			const size_t nClass = nOldSize / sizeof (void *);
+			if (nClass > 0 && nClass <= SoccerBrain::ALLOC_CACHE_CLASSES &&
+				nOldSize % sizeof (void *) == 0 &&
+				pBrain->m_anAllocCached[nClass - 1] < SoccerBrain::ALLOC_CACHE_SLOTS) {
+				pBrain->m_aapAllocCache[nClass - 1][pBrain->m_anAllocCached[nClass - 1]++] = ptr;
+			} else {
+				free (ptr);
+			}
 		}
 		return NULL;
 	}
 	if ((nNew > nOldSize) && (pBrain->m_nMemUsed - nOldSize + nNew > pBrain->m_nMemLimit)) {
 		return NULL;												/* 上限超え。Lua が「メモリ不足」のエラーにする（縮める時は必ず通す） */
 	}
-	pNew = realloc (ptr, nNew);
+	const size_t nClass = nNew / sizeof (void *);
+	if (ptr == NULL && nClass > 0 && nClass <= SoccerBrain::ALLOC_CACHE_CLASSES &&
+		nNew % sizeof (void *) == 0 && pBrain->m_anAllocCached[nClass - 1] > 0) {
+		pNew = pBrain->m_aapAllocCache[nClass - 1][--pBrain->m_anAllocCached[nClass - 1]];
+	} else {
+		pNew = realloc (ptr, nNew);
+	}
 	if (pNew == NULL) {
 		return NULL;
 	}
@@ -212,7 +225,7 @@ static int OpenSandbox(lua_State *L)
 
 SoccerBrain::SoccerBrain()
 	: m_pObs (NULL), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (SOCCERBRAIN_MEM_MAX), m_nMemMax (0),
-	  m_pL (NULL), m_dwSeed (1), m_nRule (-1), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
+	  m_anAllocCached (), m_pL (NULL), m_dwSeed (1), m_nRule (-1), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
 
@@ -226,6 +239,11 @@ void SoccerBrain::Close(void)
 	if (m_pL) {
 		lua_close (m_pL);
 		m_pL = NULL;
+	}
+	for (int i = 0; i < ALLOC_CACHE_CLASSES; i ++) {
+		while (m_anAllocCached[i] > 0) {
+			free (m_aapAllocCache[i][--m_anAllocCached[i]]);
+		}
 	}
 }
 
@@ -346,7 +364,8 @@ bool SoccerBrain::Load(const std::string &strScript, std::string &strErr)
 	return true;
 }
 
-/* 観測の表を作ってスタックの先頭に置く */
+/* スクリプトは観測を保持・変更できるので、毎回独立した表を渡す。
+   BrainAlloc が Lua の回収済み領域を再利用する。 */
 static void PushObs(lua_State *L, const SOCCERBRAINOBS &O)
 {
 	const SOCCERCTX &C = *O.pCtx;

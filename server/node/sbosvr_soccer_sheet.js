@@ -96,7 +96,7 @@ Module['sboSoccerSheet'] = (function () {
 	function save() {
 		var tmp = strStorePath + '.tmp';
 		try {
-			fs.writeFileSync(tmp, JSON.stringify(store, null, '\t'));
+			fs.writeFileSync(tmp, JSON.stringify(store));
 			fs.renameSync(tmp, strStorePath);
 			return true;
 		} catch (e) {
@@ -833,7 +833,7 @@ Module['sboSoccerSheet'] = (function () {
 	function labSave() {
 		var tmp = labPath() + '.tmp';
 		try {
-			fs.writeFileSync(tmp, JSON.stringify({ version: 1, limits: labCfg }, null, '\t'));
+			fs.writeFileSync(tmp, JSON.stringify({ version: 1, limits: labCfg }));
 			fs.renameSync(tmp, labPath());
 			return true;
 		} catch (e) {
