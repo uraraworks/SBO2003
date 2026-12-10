@@ -91,7 +91,7 @@ Module['sboPinballLab'] = (function () {
 	function save() {
 		var tmp = strStorePath + '.tmp';
 		try {
-			fs.writeFileSync(tmp, JSON.stringify(store, null, '\t'));
+			fs.writeFileSync(tmp, JSON.stringify(store));
 			fs.renameSync(tmp, strStorePath);
 		} catch (e) {
 			console.error('[pinball-lab] 保存できません: ' + e.message);

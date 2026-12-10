@@ -94,6 +94,10 @@ public:
 	long					m_nInsn, m_nInsnLimit;
 	size_t					m_nMemUsed, m_nMemLimit;
 	size_t					m_nMemMax;
+	/* 同じサイズの回収済み領域を少数だけ保持する。Lua の使用量には含めない。 */
+	enum { ALLOC_CACHE_CLASSES = 128, ALLOC_CACHE_SLOTS = 4 };
+	void					*m_aapAllocCache[ALLOC_CACHE_CLASSES][ALLOC_CACHE_SLOTS];
+	unsigned char			m_anAllocCached[ALLOC_CACHE_CLASSES];
 	void					AddLog(const std::string &str);
 
 	/* ログ用：作戦の名前（エラーのログに付ける）と、ログを出さない指定（試せるページの試合。本番のログに混ぜない） */

@@ -48,6 +48,8 @@ Module['sboStats'] = (function () {
 	var store = null;
 	var strStorePath = '';
 	var bDirty = false;
+	var bWriting = false;
+	var bSuperseded = false;
 	var timer = null;
 
 	function acc() {
@@ -177,7 +179,7 @@ Module['sboStats'] = (function () {
 		}
 		prune(Date.now());
 		if (!timer) {
-			timer = setInterval(flush, SAVE_MS);
+			timer = setInterval(flushPeriodic, SAVE_MS);
 			timer.unref();
 		}
 		return store;
@@ -185,7 +187,7 @@ Module['sboStats'] = (function () {
 
 	/* 書きかけで落ちても壊れないよう、別名で書いてから置き換える */
 	function flush() {
-		if (!store || !bDirty) {
+		if (!store || (!bDirty && (!bWriting || bSuperseded))) {
 			return;
 		}
 		var tmp = strStorePath + '.tmp';
@@ -193,9 +195,38 @@ Module['sboStats'] = (function () {
 			fs.writeFileSync(tmp, JSON.stringify(store));
 			fs.renameSync(tmp, strStorePath);
 			bDirty = false;
+			bSuperseded = true;	/* 明示保存で置き換えた後は、古いスナップショットを公開しない */
 		} catch (e) {
 			console.error('[stats] 保存できません: ' + e.message);
 		}
+	}
+
+	/* 定期保存だけ、スナップショットの書き込みをイベントループの外で行う。
+	   明示保存・終了時とは一時ファイルを分け、置き換えはこのスレッドで行う。 */
+	function flushPeriodic() {
+		if (!bDirty || bWriting) {
+			return;
+		}
+		var tmp = strStorePath + '.periodic.tmp';
+		var json = JSON.stringify(store);
+		bDirty = false;
+		bWriting = true;
+		bSuperseded = false;
+		fs.writeFile(tmp, json, function (err) {
+			bWriting = false;
+			if (bSuperseded) {
+				return;
+			}
+			try {
+				if (err) {
+					throw err;
+				}
+				fs.renameSync(tmp, strStorePath);
+			} catch (e) {
+				bDirty = true;
+				console.error('[stats] 保存できません: ' + e.message);
+			}
+		});
 	}
 
 	/* 90 日より古い日は、アカウントの部分を捨てて「日付 × 環境」の回数だけ old に残す */
