@@ -27,12 +27,13 @@
 #include <list>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <algorithm>
 
 /* ------------------------------------------------------------------------- */
 /* オブジェクト管理															 */
 /* ------------------------------------------------------------------------- */
-static std::vector<W32Dc *>		s_apDc;
+static std::unordered_set<W32Dc *>		s_apDc;
 static std::vector<W32GdiObj *>	s_apGdi;
 static HBITMAP					s_hBmpScreen;
 static BOOL						s_bScreenDirty;
@@ -41,16 +42,9 @@ static std::vector<HWND>	s_ahWndDirtySurface;
 
 W32Dc *W32GetDc(HDC hDC)
 {
+	/* 無効なハンドルを参照せず、登録済みの DC だけを返す。 */
 	W32Dc *p = (W32Dc *)hDC;
-	if (p == NULL) {
-		return NULL;
-	}
-	for (size_t i = 0; i < s_apDc.size(); i ++) {
-		if (s_apDc[i] == p) {
-			return p;
-		}
-	}
-	return NULL;
+	return s_apDc.find(p) != s_apDc.end() ? p : NULL;
 }
 
 W32GdiObj *W32GetGdi(HGDIOBJ hObj)
@@ -372,7 +366,7 @@ static W32Dc *NewDc(HWND hWnd)
 	p->clText		= RGB(0, 0, 0);
 	p->clBk			= RGB(255, 255, 255);
 	p->nBkMode		= OPAQUE;
-	s_apDc.push_back(p);
+	s_apDc.insert(p);
 	return p;
 }
 
@@ -521,7 +515,7 @@ BOOL DeleteDC(HDC hDC)
 	if (p == NULL) {
 		return FALSE;
 	}
-	s_apDc.erase(std::remove(s_apDc.begin(), s_apDc.end(), p), s_apDc.end());
+	s_apDc.erase(p);
 	DeleteObject(p->hBmpDefault);
 	p->dwMagic = 0;
 	delete p;
@@ -634,10 +628,10 @@ int StretchDIBits(HDC hDC, int xDest, int yDest, int wDest, int hDest, int xSrc,
 	memset(&dc, 0, sizeof(dc));
 	dc.dwMagic = W32DC_MAGIC;
 	dc.hBmp = (HBITMAP)&tmp;
-	s_apDc.push_back(&dc);
+	s_apDc.insert(&dc);
 	s_apGdi.push_back(&tmp);
 	StretchBlt(hDC, xDest, yDest, wDest, hDest, (HDC)&dc, xSrc, ySrc, wSrc, hSrc, dwRop);
-	s_apDc.erase(std::remove(s_apDc.begin(), s_apDc.end(), &dc), s_apDc.end());
+	s_apDc.erase(&dc);
 	s_apGdi.erase(std::remove(s_apGdi.begin(), s_apGdi.end(), &tmp), s_apGdi.end());
 	tmp.dwMagic = 0;
 	return hDest;
@@ -681,9 +675,9 @@ BOOL DeleteObject(HGDIOBJ hObj)
 		return FALSE;
 	}
 	/* DC で選択中のものは外しておく（Win32 では未定義動作だが落ちないように） */
-	for (size_t i = 0; i < s_apDc.size(); i ++) {
-		if (s_apDc[i]->hBmp == hObj) {
-			s_apDc[i]->hBmp = s_apDc[i]->hBmpDefault;
+	for (W32Dc *pDc : s_apDc) {
+		if (pDc->hBmp == hObj) {
+			pDc->hBmp = pDc->hBmpDefault;
 		}
 	}
 	if (p->nType == W32GDI_BITMAP && p->bOwnBits) {
@@ -1028,17 +1022,26 @@ BOOL LineTo(HDC hDC, int x, int y)
 		return FALSE;
 	}
 	W32GdiObj *pPen = W32GetGdi(pDc->hPen);
-	if (pPen && !pPen->bNull) {
+	W32GdiObj *pBmp = DcBitmap(pDc);
+	if (pPen && !pPen->bNull && pBmp) {
 		/* ブレゼンハム（終点は描かない） */
 		int x0 = pDc->ptPen.x, y0 = pDc->ptPen.y;
 		int dx = abs(x - x0), sx = (x0 < x) ? 1 : -1;
 		int dy = -abs(y - y0), sy = (y0 < y) ? 1 : -1;
 		int err = dx + dy;
+		DWORD dwPixel = ColorToPixel(pPen->cl);
+		BOOL bDrawn = FALSE;
 		while (x0 != x || y0 != y) {
-			SetPixel(hDC, x0, y0, pPen->cl);
+			if (x0 >= 0 && y0 >= 0 && x0 < pBmp->cx && y0 < pBmp->cy) {
+				*(DWORD *)PixelPtr(pBmp, x0, y0) = dwPixel;
+				bDrawn = TRUE;
+			}
 			int e2 = 2 * err;
 			if (e2 >= dy) { err += dy; x0 += sx; }
 			if (e2 <= dx) { err += dx; y0 += sy; }
+		}
+		if (bDrawn) {
+			MarkDirty(pDc);
 		}
 	}
 	pDc->ptPen.x = x;

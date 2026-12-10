@@ -1121,7 +1121,14 @@ void OnPaint(HWND hWnd)
 	dwTmp	= timeGetTime ();
 	hDC		= BeginPaint (hWnd, &ps);
 
+#ifdef __EMSCRIPTEN__
+	/* 画面内の点滅やアニメは描画開始時の時刻に揃える。計測は区間外。 */
+	W32BeginTimeCache ();
+#endif
 	DrawScreen (hWnd, hDC);
+#ifdef __EMSCRIPTEN__
+	W32EndTimeCache ();
+#endif
 	EndPaint (hWnd, &ps);
 
 	g_dwTimeDrawTime = timeGetTime () - dwTmp;
@@ -1365,6 +1372,18 @@ void ChgState(int nState)
 }
 
 
+/* メイン面は色変換されるので、復元用の Back 面は独立したバッファに複製する。 */
+static void ReadGrpDataWithBack(LPSTR pszName, CImg32 **pDib, CImg32 **pDibBack)
+{
+	ReadGrpData2 (pszName, pDib, 2);
+	CImg32 *pSrc = *pDib;
+	CImg32 *pBack = new CImg32;
+	*pDibBack = pBack;
+	if (pSrc->GetBits () && pBack->CreateWithoutGdi (pSrc->Width (), pSrc->Height ())) {
+		CopyMemory (pBack->GetBits (), pSrc->GetBits (), pSrc->GetImageSize ());
+	}
+}
+
 /* ========================================================================= */
 /* 関数名：	ReadData														 */
 /* 内容：	各データの読み込み												 */
@@ -1428,8 +1447,7 @@ BOOL ReadData(void)
 
 	for (i = 0; i < g_wCountMapPartsGrp; i ++) {
 		wsprintf (szBuf, "IDP_MAP%02d", i + 1);
-		ReadGrpData2 (szBuf, &g_apDibMap[i], 2);
-		ReadGrpData2 (szBuf, &g_apDibMapBack[i], 2);
+		ReadGrpDataWithBack (szBuf, &g_apDibMap[i], &g_apDibMapBack[i]);
 	}
 
 	/* キャラグラフィックの読み込み */
@@ -1439,8 +1457,7 @@ BOOL ReadData(void)
 
 	for (i = 0; i < g_wCountCharGrp; i ++) {
 		wsprintf (szBuf, "IDP_CHAR%02d", i + 1);
-		ReadGrpData2 (szBuf, &g_apDibChar[i], 2);
-		ReadGrpData2 (szBuf, &g_apDibCharBack[i], 2);
+		ReadGrpDataWithBack (szBuf, &g_apDibChar[i], &g_apDibCharBack[i]);
 	}
 
 	/* キャラグラフィック(16x32)の読み込み */
@@ -1450,8 +1467,7 @@ BOOL ReadData(void)
 
 	for (i = 0; i < g_wCountCharGrp1632; i ++) {
 		wsprintf (szBuf, "IDP_CHAR1632_%02d", i + 1);
-		ReadGrpData2 (szBuf, &g_apDibChar1632[i], 2);
-		ReadGrpData2 (szBuf, &g_apDibChar1632Back[i], 2);
+		ReadGrpDataWithBack (szBuf, &g_apDibChar1632[i], &g_apDibChar1632Back[i]);
 	}
 
 	/* キャラグラフィック(32x32)の読み込み */
@@ -1461,8 +1477,7 @@ BOOL ReadData(void)
 
 	for (i = 0; i < g_wCountCharGrp3232; i ++) {
 		wsprintf (szBuf, "IDP_CHAR3232_%02d", i + 1);
-		ReadGrpData2 (szBuf, &g_apDibChar3232[i], 2);
-		ReadGrpData2 (szBuf, &g_apDibChar3232Back[i], 2);
+		ReadGrpDataWithBack (szBuf, &g_apDibChar3232[i], &g_apDibChar3232Back[i]);
 	}
 
 	/* キャラグラフィック(48x48)の読み込み */
@@ -1472,8 +1487,7 @@ BOOL ReadData(void)
 
 	for (i = 0; i < g_wCountCharGrp4848; i ++) {
 		wsprintf (szBuf, "IDP_CHAR4848_%02d", i + 1);
-		ReadGrpData2 (szBuf, &g_apDibChar4848[i], 2);
-		ReadGrpData2 (szBuf, &g_apDibChar4848Back[i], 2);
+		ReadGrpDataWithBack (szBuf, &g_apDibChar4848[i], &g_apDibChar4848Back[i]);
 	}
 
 	/* エフェクトグラフィックの読み込み */
