@@ -10,6 +10,8 @@
 /* 関数プロトタイプ宣言														 */
 /* ========================================================================= */
 extern void TextOut2	(HDC, int, int, char *, COLORREF);			/* 黒縁取りで文字描画 */
+BOOL ScreenUsesMapPart(WORD wPart);
+BOOL ScreenNeedsPeriodicDraw(void);
 extern void DrawScreen	(HWND, HDC);								/* 画面の描画 */
 extern int GetSysMsgBottomOfs	(void);										/* 戦闘ログを上へ持ち上げる量(特技の帯が出ている間) */
 extern void AddSysMsg	(LPSTR, COLORREF);							/* システムメッセージの追加 */
