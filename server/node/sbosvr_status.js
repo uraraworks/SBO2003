@@ -59,9 +59,9 @@ Module['sboStatus'] = (function () {
 	}
 
 	/* C 側の値（失敗したら null） */
-	function svrStatus() {
+	function svrStatus(onlineOnly) {
 		try {
-			return JSON.parse(UTF8ToString(_SboSvrStatusJson()));
+			return JSON.parse(UTF8ToString(onlineOnly ? _SboSvrOnlineStatusJson() : _SboSvrStatusJson()));
 		} catch (e) {
 			return null;
 		}
@@ -98,7 +98,7 @@ Module['sboStatus'] = (function () {
 	}
 
 	function tick() {
-		var st = svrStatus();
+		var st = svrStatus(true);
 		if (st) {
 			sample(st);
 		}
@@ -160,7 +160,7 @@ Module['sboStatus'] = (function () {
 			reply(res, 405, { error: 'method' }, req.method);
 			return true;
 		}
-		var st = svrStatus();
+		var st = svrStatus(url === '/health');
 		if (!st) {
 			reply(res, 503, { status: 'starting' }, req.method);
 			return true;

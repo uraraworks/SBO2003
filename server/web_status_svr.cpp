@@ -42,6 +42,14 @@ static std::string HourArrayJson(const DWORD *pdw)
  *   hourRecord      時間帯ごとの最大人数の記録（SboSvr.ini の [OnlineCount]。サーバーの時刻で 0〜23 時）
  *   hourSinceStart  今回起動してからの時間帯ごとの人数（毎時 0 分の時点の値。Windows 版と同じ数え方）
  */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboSvrOnlineStatusJson(void)
+{
+	static char sz[64];
+	snprintf(sz, sizeof(sz), "{\"online\":%u,\"bots\":%u}",
+			(unsigned)g_dwOnline, (unsigned)g_dwBotOnline);
+	return sz;
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboSvrStatusJson(void)
 {
 	int i, nCount = g_aCharInfo.GetSize(), nPlayer = 0;

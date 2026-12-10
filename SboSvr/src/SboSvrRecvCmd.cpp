@@ -8,6 +8,8 @@
 
 #include "include.h"
 #include "Glbldata.h"
+#include <stddef.h>
+#include <stdint.h>
 #include "common/BowFlight.h"
 #include "common/PinballInfo.h"
 #include "common/Janjan.h"
@@ -3024,6 +3026,9 @@ DWORD CheckCharBlockPC(DWORD dwMapID, DWORD dwX, DWORD dwY, DWORD dwSpaceID)
 			break;
 		}
 		PCHARINFO pCharTmp = g_aCharInfo[pData[i]];
+		if (pCharTmp->dwY != dwY) {
+			continue;
+		}
 		if (pCharTmp->wHP == 0) {
 			continue;
 		}
@@ -3036,7 +3041,7 @@ DWORD CheckCharBlockPC(DWORD dwMapID, DWORD dwX, DWORD dwY, DWORD dwSpaceID)
 			continue;
 		}
 		/* キャラと重なる？ */
-		if (CheckCharX (pCharTmp, pCharTmp->dwX, dwX) && (pCharTmp->dwY == dwY)) {
+		if (CheckCharX (pCharTmp, pCharTmp->dwX, dwX)) {
 			return pCharTmp->dwTblID;
 		}
 	}
@@ -3058,13 +3063,16 @@ DWORD CheckCharBlockNPC(DWORD dwMapID, DWORD dwX, DWORD dwY, DWORD dwSpaceID, PC
 			break;
 		}
 		PCHARINFO pCharTmp = g_aCharInfo[pData[i]];
+		if (pCharTmp->dwY != dwY) {
+			continue;
+		}
 		/* 依頼の見えるNPC・別の空間にいるキャラは、ぶつからない（すり抜けられる）。
 		   動く本人（pViewer）に見えない条件付きNPCも、居ないのと同じでぶつからない */
 		if (IsQuestNpc (pCharTmp) || (pCharTmp->dwSpaceID != dwSpaceID) || ((pViewer != NULL) && !IsCharSeenBy (pCharTmp, pViewer))) {
 			continue;
 		}
 		/* キャラと重なる？ */
-		if (CheckCharX (pCharTmp, pCharTmp->dwX, dwX) && (pCharTmp->dwY == dwY)) {
+		if (CheckCharX (pCharTmp, pCharTmp->dwX, dwX)) {
 			if ((pCharTmp->byNpcType == NPCTYPE_PUT) ||
 				(pCharTmp->byNpcType == NPCTYPE_USEMAGIC) ||
 				(pCharTmp->byNpcType == NPCTYPE_ATACK) ||
@@ -3093,6 +3101,9 @@ DWORD CheckCharBlockNPC2(DWORD dwTblID, DWORD dwMapID, DWORD dwX, DWORD dwY, DWO
 			break;
 		}
 		PCHARINFO pCharTmp = g_aCharInfo[pData[i]];
+		if (pCharTmp->dwY != dwY) {
+			continue;
+		}
 		if (dwTblID == pCharTmp->dwTblID) {
 			continue;
 		}
@@ -3102,7 +3113,7 @@ DWORD CheckCharBlockNPC2(DWORD dwTblID, DWORD dwMapID, DWORD dwX, DWORD dwY, DWO
 			continue;
 		}
 		/* キャラと重なる？ */
-		if (CheckCharX (pCharTmp, pCharTmp->dwX, dwX) && (pCharTmp->dwY == dwY)) {
+		if (CheckCharX (pCharTmp, pCharTmp->dwX, dwX)) {
 			if (pCharTmp->byNpcType == NPCTYPE_PUT) {
 
 				continue;
@@ -3121,10 +3132,17 @@ DWORD CheckCharBlockNPC2(DWORD dwTblID, DWORD dwMapID, DWORD dwX, DWORD dwY, DWO
 BOOL CheckEventBlock(DWORD dwMapID, DWORD dwX, DWORD dwY, BYTE byMode)
 {
 	PMAPINFO pMap = g_aMapInfo[dwMapID];
-	PEVENTINFO pEvent = pMap->pEvent;
+	const DWORD adwPosition[] = { dwX, dwY };
+	uint64_t position;
+	static_assert (sizeof (adwPosition) == sizeof (position) &&
+			offsetof(EVENTINFO, dwX) == 0 && offsetof(EVENTINFO, dwY) == sizeof(DWORD),
+			"event coordinates must be adjacent");
+	memcpy (&position, adwPosition, sizeof (position));
 	for (int i = 0; i < pMap->nEventCount; i ++) {
-		pEvent = &pMap->pEvent[i];
-		if ((pEvent->dwX == dwX) && (pEvent->dwY == dwY)) {
+		const EVENTINFO *pEvent = &pMap->pEvent[i];
+		uint64_t eventPosition;
+		memcpy (&eventPosition, pEvent, sizeof (eventPosition));
+		if (eventPosition == position) {
 			if (byMode != 0xFF) {
 				if (pEvent->byType == byMode) {
 					continue;
