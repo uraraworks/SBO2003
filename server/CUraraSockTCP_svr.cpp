@@ -96,6 +96,10 @@ EM_JS(int, W32JsSockListen, (int nPort), {
 EM_JS(void, W32JsSockSend, (int nConn, const BYTE *pData, int nSize), {
 	Module['sboNet'].send(nConn, HEAPU8.slice(pData, pData + nSize));
 });
+EM_JS(void, W32JsSockSendMulti, (const int *pConns, int nCount, const BYTE *pData, int nSize), {
+	Module['sboNet'].sendMulti(HEAP32.subarray(pConns >> 2, (pConns >> 2) + nCount),
+		HEAPU8.slice(pData, pData + nSize));
+});
 EM_JS(void, W32JsSockClose, (int nConn), {
 	Module['sboNet'].close(nConn);
 });
@@ -356,7 +360,7 @@ void CUraraSockTCP::SendTo(DWORD dwID, PBYTE pData, DWORD dwSize, DWORD dwTimeOu
 /* 宛先を 1 つずつ SendTo した時と同じ結果になる（宛先の順に積み、すぐ渡す）。
    圧縮・CRC・パケットの組み立ては 1 回だけ行って、全員で使い回す。
    単一宛先は ID からスロットを直接引き、全員宛て（URARASOCK_SENDALL）だけ全スロットを見る */
-void CUraraSockTCP::SendToMulti(const DWORD *pIDs, DWORD dwCount, PBYTE pData, DWORD dwSize, DWORD, BYTE byPriority)
+void CUraraSockTCP::SendToMulti(const DWORD *pIDs, DWORD dwCount, PBYTE pData, DWORD dwSize, DWORD, BYTE)
 {
 	if (dwCount == 0) {
 		return;
@@ -409,16 +413,26 @@ void CUraraSockTCP::SendToMulti(const DWORD *pIDs, DWORD dwCount, PBYTE pData, D
 	CopyMemory(&aPacket[sizeof(Info)], pSend, dwSendSize);
 	SAFE_DELETE_ARRAY(pSend);
 
-	for (size_t k = 0; k < aDst.size(); k ++) {
-		size_t i = aDst[k];
+	std::vector<int> aConns;
+	aConns.reserve(aDst.size());
+	for (size_t i : aDst) {
 		CNativeSlot &Slot = m_pNative->aSlot[i];
-		if (byPriority == URARASOCK_SENDPRIORITY_HIGH && Slot.aSend.empty()) {
-			Slot.aSend.insert(Slot.aSend.begin(), aPacket.begin(), aPacket.end());
-		} else {
+		if (!Slot.aSend.empty()) {
+			/* Keep the original write boundary for a slot with queued data. */
+			if (!aConns.empty()) {
+				W32JsSockSendMulti(aConns.data(), (int)aConns.size(), aPacket.data(), (int)aPacket.size());
+				aConns.clear();
+			}
 			Slot.aSend.insert(Slot.aSend.end(), aPacket.begin(), aPacket.end());
+			FlushSlot((int)i);
+		} else {
+			aConns.push_back(Slot.nFd);
+			Slot.dwSendSize += (DWORD)aPacket.size();
+			RenewSlotThrowghPut(Slot);
 		}
-		/* Node.js が送信を溜めてくれるので、すぐ渡す */
-		FlushSlot((int)i);
+	}
+	if (!aConns.empty()) {
+		W32JsSockSendMulti(aConns.data(), (int)aConns.size(), aPacket.data(), (int)aPacket.size());
 	}
 }
 
