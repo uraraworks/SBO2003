@@ -25,6 +25,7 @@
 #include "AdminWindowOld/AdminDlgMapLight.h"
 #include "AdminWindowOld/AdminDlgMapSwap.h"
 #include <math.h>
+#include <unordered_set>
 #include <algorithm>
 #include <vector>
 #include <bitset>
@@ -63,7 +64,8 @@ void DrawScreenTITLE	(void);										/* タイトル画面の描画 */
 void DrawScreenLOGIN	(void);										/* ログイン画面の描画 */
 BOOL DrawScreenMOVE		(void);										/* 歩き中画面の描画 */
 void DrawMapLine		(int, int);									/* 指定ラインの背景描画 */
-void DrawCharLine		(int);										/* 指定ラインのキャラ描画 */
+struct BombBlockTiles;
+static void DrawCharLine(int, BombBlockTiles &);										/* 指定ラインのキャラ描画 */
 void DrawChar2			(void);										/* キャラのエフェクトの描画 */
 void DrawChar3			(void);										/* キャラの名前等の描画 */
 static void DrawDropEffects	(void);									/* アイテムドロップ演出の描画 */
@@ -87,6 +89,31 @@ void MapSeasonRenew		(void);										/* 季節のパーツ置き換え表の作
 static void DrawMapLight	(const char *pMapDark);						/* 丸くゆらめく灯りの描画 */
 static void DrawMapViewFog	(void);										/* 見える範囲の外に白い霧をかける */
 static void DrawCharLightGlow	(void);									/* 明かりを使っている人の体をぼんやり光らせる */
+
+/* 画面外や寸劇のキャラも、従来どおり炎の遮蔽物に含める。 */
+struct BombBlockTiles {
+	std::unordered_set<DWORDLONG> tiles;
+	bool ready = false;
+
+	bool Contains(DWORD x, DWORD y)
+	{
+		if (!ready) {
+			for (int i = 0; i < g_aCharInfo.GetSize (); i ++) {
+				PCHARINFO pChar = g_aCharInfo[i];
+				if (pChar->byNpcType == NPCTYPE_BOMBBLOCK) {
+					tiles.insert (Key (pChar->dwX, pChar->dwY));
+				}
+			}
+			ready = true;
+		}
+		return tiles.find (Key (x, y)) != tiles.end ();
+	}
+
+	static DWORDLONG Key(DWORD x, DWORD y)
+	{
+		return ((DWORDLONG)y << 32) | x;
+	}
+};
 
 static BOOL s_bDrawCharBridgeUpper = FALSE;							/* TRUE なら橋の上を渡っている人だけ描く */
 static BYTE s_abyBridgeCol[DRAW_PARTS_X * 2 + 3];						/* 橋を重ねる列(NULL でない時だけ見る) */
@@ -4946,8 +4973,9 @@ BOOL DrawScreenMOVE(void)
 	/* 土地取りすごろくの各マスの上の重ね描き（短い土地名・値段・持ち主の色枠）。キャラの下 */
 	DrawLand (32 - CamOfsX (), 32 - CamOfsY (), FALSE);
 	}
+	BombBlockTiles bombBlocks;
 	for (i = 0; i < DRAW_PARTS_Y * 2 + 3; i ++) {
-		DrawCharLine (i);
+		DrawCharLine (i, bombBlocks);
 		DrawMapLine (i, PARTSHIT_BRIDGEV);	/* 橋の下をくぐる人に橋を重ねる */
 		DrawBridgeOverHead (i);				/* 上の行にはみ出した頭にも */
 		DrawMapLine (i, PARTSHIT_HIDE3);
@@ -4966,7 +4994,7 @@ BOOL DrawScreenMOVE(void)
 	/* 橋の上を渡っている人は橋より手前に描き直す */
 	s_bDrawCharBridgeUpper = TRUE;
 	for (i = 0; i < DRAW_PARTS_Y * 2 + 3; i ++) {
-		DrawCharLine (i);
+		DrawCharLine (i, bombBlocks);
 	}
 	s_bDrawCharBridgeUpper = FALSE;
 	DrawWeather ();
@@ -5816,14 +5844,14 @@ static BOOL IsHideNpcPut(PCHARINFO pChar)
 /* 日付：	2003/05/11														 */
 /* ========================================================================= */
 
-void DrawCharLine(int nLine)
+static void DrawCharLine(int nLine, BombBlockTiles &bombBlocks)
 {
 	RECT rc;
 	BYTE byMapGrpCountX, byMapGrpCountY;
 	DWORD dwMapID, dwMyX, dwMyY, wGrpID, wGrpMain, wGrpSub;
 	PCHARINFO pChar, pCharMyChar;
 	PMAPINFO pMapInfo;
-	int i, no, x, y, xx, yy, xTmp, yTmp, nCountLine, nCount, nGrpSizeX, nGrpSizeY;
+	int i, no, x, y, xx, yy, xTmp, yTmp, nCountLine, nGrpSizeX, nGrpSizeY;
 
 	if (g_nMyCharID < 0) {
 		return;
@@ -5836,7 +5864,6 @@ void DrawCharLine(int nLine)
 	pMapInfo	= g_pMapInfo;
 	byMapGrpCountX = g_byMapGrpCountX;
 	byMapGrpCountY = g_byMapGrpCountY;
-	nCount = g_aCharInfo.GetSize ();
 
 	nCountLine = g_aCharPos[nLine].GetSize ();
 	if (nCountLine <= 0) {
@@ -5975,13 +6002,8 @@ void DrawCharLine(int nLine)
 								yTmp2 = yTmp - j;
 								yTmp2 = max (0, yTmp2);
 
-								for (int k = 0; k < nCount; k ++) {
-									PCHARINFO pCharTmp = g_aCharInfo[k];
-									if (pCharTmp->byNpcType == NPCTYPE_BOMBBLOCK) {
-										if ((pCharTmp->dwX == (DWORD)xTmp2) && (pCharTmp->dwY == (DWORD)yTmp2)) {
-											bUp = FALSE;
-										}
-									}
+								if (bombBlocks.Contains ((DWORD)xTmp2, (DWORD)yTmp2)) {
+									bUp = FALSE;
 								}
 
 								if (bUp) {
@@ -6000,13 +6022,8 @@ void DrawCharLine(int nLine)
 								yTmp2 = yTmp + j;
 								yTmp2 = min (g_pMapInfo->nCY - 1, yTmp2);
 
-								for (int k = 0; k < nCount; k ++) {
-									PCHARINFO pCharTmp = g_aCharInfo[k];
-									if (pCharTmp->byNpcType == NPCTYPE_BOMBBLOCK) {
-										if ((pCharTmp->dwX == (DWORD)xTmp2) && (pCharTmp->dwY == (DWORD)yTmp2)) {
-											bDown = FALSE;
-										}
-									}
+								if (bombBlocks.Contains ((DWORD)xTmp2, (DWORD)yTmp2)) {
+									bDown = FALSE;
 								}
 
 								if (bDown) {
@@ -6026,13 +6043,8 @@ void DrawCharLine(int nLine)
 								xTmp2 = xTmp - j;
 								xTmp2 = max (0, xTmp2);
 
-								for (int k = 0; k < nCount; k ++) {
-									PCHARINFO pCharTmp = g_aCharInfo[k];
-									if (pCharTmp->byNpcType == NPCTYPE_BOMBBLOCK) {
-										if ((pCharTmp->dwX == (DWORD)xTmp2) && (pCharTmp->dwY == (DWORD)yTmp2)) {
-											bLeft = FALSE;
-										}
-									}
+								if (bombBlocks.Contains ((DWORD)xTmp2, (DWORD)yTmp2)) {
+									bLeft = FALSE;
 								}
 
 								if (bLeft) {
@@ -6051,13 +6063,8 @@ void DrawCharLine(int nLine)
 								xTmp2 = xTmp + j;
 								xTmp2 = min (g_pMapInfo->nCX - 1, xTmp2);
 
-								for (int k = 0; k < nCount; k ++) {
-									PCHARINFO pCharTmp = g_aCharInfo[k];
-									if (pCharTmp->byNpcType == NPCTYPE_BOMBBLOCK) {
-										if ((pCharTmp->dwX == (DWORD)xTmp2) && (pCharTmp->dwY == (DWORD)yTmp2)) {
-											bRight = FALSE;
-										}
-									}
+								if (bombBlocks.Contains ((DWORD)xTmp2, (DWORD)yTmp2)) {
+									bRight = FALSE;
 								}
 
 								if (bRight) {
@@ -6084,13 +6091,8 @@ void DrawCharLine(int nLine)
 								yTmp2 = yTmp - j;
 								yTmp2 = max (0, yTmp2);
 
-								for (int k = 0; k < nCount; k ++) {
-									PCHARINFO pCharTmp = g_aCharInfo[k];
-									if (pCharTmp->byNpcType == NPCTYPE_BOMBBLOCK) {
-										if ((pCharTmp->dwX == (DWORD)xTmp2) && (pCharTmp->dwY == (DWORD)yTmp2)) {
-											bUp = FALSE;
-										}
-									}
+								if (bombBlocks.Contains ((DWORD)xTmp2, (DWORD)yTmp2)) {
+									bUp = FALSE;
 								}
 
 								if (bUp) {
@@ -6109,13 +6111,8 @@ void DrawCharLine(int nLine)
 								yTmp2 = yTmp + j;
 								yTmp2 = min (g_pMapInfo->nCY - 1, yTmp2);
 
-								for (int k = 0; k < nCount; k ++) {
-									PCHARINFO pCharTmp = g_aCharInfo[k];
-									if (pCharTmp->byNpcType == NPCTYPE_BOMBBLOCK) {
-										if ((pCharTmp->dwX == (DWORD)xTmp2) && (pCharTmp->dwY == (DWORD)yTmp2)) {
-											bDown = FALSE;
-										}
-									}
+								if (bombBlocks.Contains ((DWORD)xTmp2, (DWORD)yTmp2)) {
+									bDown = FALSE;
 								}
 
 								if (bDown) {
@@ -6135,13 +6132,8 @@ void DrawCharLine(int nLine)
 								xTmp2 = xTmp - j;
 								xTmp2 = max (0, xTmp2);
 
-								for (int k = 0; k < nCount; k ++) {
-									PCHARINFO pCharTmp = g_aCharInfo[k];
-									if (pCharTmp->byNpcType == NPCTYPE_BOMBBLOCK) {
-										if ((pCharTmp->dwX == (DWORD)xTmp2) && (pCharTmp->dwY == (DWORD)yTmp2)) {
-											bLeft = FALSE;
-										}
-									}
+								if (bombBlocks.Contains ((DWORD)xTmp2, (DWORD)yTmp2)) {
+									bLeft = FALSE;
 								}
 
 								if (bLeft) {
@@ -6160,13 +6152,8 @@ void DrawCharLine(int nLine)
 								xTmp2 = xTmp + j;
 								xTmp2 = min (g_pMapInfo->nCX - 1, xTmp2);
 
-								for (int k = 0; k < nCount; k ++) {
-									PCHARINFO pCharTmp = g_aCharInfo[k];
-									if (pCharTmp->byNpcType == NPCTYPE_BOMBBLOCK) {
-										if ((pCharTmp->dwX == (DWORD)xTmp2) && (pCharTmp->dwY == (DWORD)yTmp2)) {
-											bRight = FALSE;
-										}
-									}
+								if (bombBlocks.Contains ((DWORD)xTmp2, (DWORD)yTmp2)) {
+									bRight = FALSE;
 								}
 
 								if (bRight) {

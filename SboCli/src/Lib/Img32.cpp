@@ -391,6 +391,9 @@ void CImg32::ChgColor(
 	dwLineDst	= BYTES_PER_LINE(Width ());
 	tChg.ARGB = ColorrefToDword (clChg);
 
+	/* 除算、乗算、BYTE への切り捨ては元の式のまま、必要な輝度だけ計算する。 */
+	TARGB aTint[256];
+	bool aTintReady[256] = {};
 	x *= BYTES_PER_PIXEL;
 	y = Height () - 1 - y;
 
@@ -403,9 +406,15 @@ void CImg32::ChgColor(
 			tTmp.ARGB = *dst;
 			byTmp = (BYTE)(0.30 * tTmp.B + 0.59 * tTmp.G + 0.11 * tTmp.R);
 
-			tTmp.R = (BYTE)(double)(((double)byTmp / 255) * tChg.R);
-			tTmp.G = (BYTE)(double)(((double)byTmp / 255) * tChg.G);
-			tTmp.B = (BYTE)(double)(((double)byTmp / 255) * tChg.B);
+			if (!aTintReady[byTmp]) {
+				aTint[byTmp].R = (BYTE)(double)(((double)byTmp / 255) * tChg.R);
+				aTint[byTmp].G = (BYTE)(double)(((double)byTmp / 255) * tChg.G);
+				aTint[byTmp].B = (BYTE)(double)(((double)byTmp / 255) * tChg.B);
+				aTintReady[byTmp] = true;
+			}
+			tTmp.R = aTint[byTmp].R;
+			tTmp.G = aTint[byTmp].G;
+			tTmp.B = aTint[byTmp].B;
 			*dst = tTmp.ARGB;
 			dst ++;
 		}
@@ -526,7 +535,9 @@ void CImg32::BltLevel(
 			pbyDst = pBitsDst + dwLineDst * (dy - j) + dx;
 			pbySrc = pBitsSrc + dwLineSrc * (sy - j) + sx;
 			for (i = 0; i < cx; i ++) {
-				if (memcmp (&dwKey, pbySrc, BYTES_PER_PIXEL)) {
+				DWORD dwSrc;
+				CopyMemory (&dwSrc, pbySrc, BYTES_PER_PIXEL);
+				if (dwKey != dwSrc) {
 					pbyDst[2] = pbySrc[2] + ((int)(-pbySrc[2]) * (byLevel + 1) >> 8);
 					pbyDst[0] = pbySrc[0] + ((int)(-pbySrc[0]) * (byLevel + 1) >> 8);
 					pbyDst[1] = pbySrc[1] + ((int)(-pbySrc[1]) * (byLevel + 1) >> 8);
@@ -598,7 +609,9 @@ void CImg32::BltAlpha(
 			pbyDst = pBitsDst + dwLineDst * (dy - j) + dx;
 			pbySrc = pBitsSrc + dwLineSrc * (sy - j) + sx;
 			for (i = 0; i < cx; i ++) {
-				if (memcmp (&dwKey, pbySrc, BYTES_PER_PIXEL)) {
+				DWORD dwSrc;
+				CopyMemory (&dwSrc, pbySrc, BYTES_PER_PIXEL);
+				if (dwKey != dwSrc) {
 					pbyDst[2] = pbyDst[2] + ((int)(pbySrc[2] - pbyDst[2]) * (byLevel + 1) >> 8);
 					pbyDst[0] = pbyDst[0] + ((int)(pbySrc[0] - pbyDst[0]) * (byLevel + 1) >> 8);
 					pbyDst[1] = pbyDst[1] + ((int)(pbySrc[1] - pbyDst[1]) * (byLevel + 1) >> 8);
@@ -670,7 +683,9 @@ void CImg32::BltAlpha2(
 			pbyDst = pBitsDst + dwLineDst * (dy - j) + dx;
 			pbySrc = pBitsSrc + dwLineSrc * (sy - j) + sx;
 			for (i = 0; i < cx; i ++) {
-				if (memcmp (&dwKey, pbySrc, BYTES_PER_PIXEL) == 0) {
+				DWORD dwSrc;
+				CopyMemory (&dwSrc, pbySrc, BYTES_PER_PIXEL);
+				if (dwKey == dwSrc) {
 					pbyDst[2] = pbyDst[2] + ((int)(pbySrc[2] - pbyDst[2]) * (byLevelAlpha + 1) >> 8);
 					pbyDst[0] = pbyDst[0] + ((int)(pbySrc[0] - pbyDst[0]) * (byLevelAlpha + 1) >> 8);
 					pbyDst[1] = pbyDst[1] + ((int)(pbySrc[1] - pbyDst[1]) * (byLevelAlpha + 1) >> 8);

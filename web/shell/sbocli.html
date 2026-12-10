@@ -3716,8 +3716,45 @@
 		Module['_W32JsOnKey'](vk, 0, 0);
 	});
 
-	function mousePos(ev) {
-		var r = canvas.getBoundingClientRect();
+	/* レイアウトが変わった次の入力でだけ読み直す。サイズが同じままの
+	   ゲーム画面の移動やログイン時の配置変更も、祖先の style / class で拾う。 */
+	var mouseRect = null;
+	var mouseScrollX, mouseScrollY;
+	function invalidateMouseRect() {
+		mouseRect = null;
+	}
+	var mouseLayoutObserver = new MutationObserver(invalidateMouseRect);
+	var mouseResizeObserver = window.ResizeObserver && new ResizeObserver(invalidateMouseRect);
+	for (var layout = canvas; layout; layout = layout.parentElement) {
+		mouseLayoutObserver.observe(layout, {
+			attributes: true, attributeFilter: ['style', 'class', 'width', 'height'], childList: true
+		});
+		if (mouseResizeObserver) mouseResizeObserver.observe(layout);
+	}
+	if (mouseResizeObserver) {
+		document.querySelectorAll('.site-header, .site-footer').forEach(function (el) {
+			mouseResizeObserver.observe(el);
+		});
+	}
+	window.addEventListener('resize', invalidateMouseRect);
+	window.addEventListener('scroll', invalidateMouseRect, true);
+	window.addEventListener('pageshow', invalidateMouseRect);
+	if (window.visualViewport) {
+		window.visualViewport.addEventListener('resize', invalidateMouseRect);
+		window.visualViewport.addEventListener('scroll', invalidateMouseRect);
+	}
+	if (document.fonts) document.fonts.addEventListener('loadingdone', invalidateMouseRect);
+	canvas.addEventListener('mouseenter', invalidateMouseRect);
+
+	function mousePos(ev, cached) {
+		/* クリックとタッチの座標は、そのイベントで取り直す。 */
+		if (!cached || mouseLayoutObserver.takeRecords().length || !mouseRect ||
+				mouseScrollX !== window.scrollX || mouseScrollY !== window.scrollY) {
+			mouseRect = canvas.getBoundingClientRect();
+			mouseScrollX = window.scrollX;
+			mouseScrollY = window.scrollY;
+		}
+		var r = mouseRect;
 		return [Math.floor((ev.clientX - r.left) * canvas.width / r.width),
 			Math.floor((ev.clientY - r.top) * canvas.height / r.height)];
 	}
@@ -3726,7 +3763,7 @@
 			if (!sboReady) {
 				return;
 			}
-			var p = mousePos(ev);
+			var p = mousePos(ev, type === 0);
 			if (type === 1) {
 				canvas.focus();
 				ev.preventDefault();
@@ -5692,6 +5729,7 @@
 		for (var i = 0; i < tabs.length; i++) {
 			tabs[i].classList.toggle('sbo-on', tabs[i].getAttribute('data-sheet-tab') === tab);
 		}
+		updateSheetPolling();
 		if (tab === 'balloon') {
 			renderBalloons();
 			/* 吹き出しを選ぶ時はキーボードを出さない */
@@ -5859,6 +5897,7 @@
 	}
 	function closeSheet() {
 		sheet.classList.remove('sbo-open');
+		updateSheetPolling();
 		resetSheetPos();
 		sheetInput.blur();
 		canvas.focus();
@@ -5890,6 +5929,7 @@
 	}
 	sheetInput.addEventListener('focus', sheetStickBottom);
 	window.addEventListener('resize', sheetStickBottom);
+	var updateSheetPolling = function () {};
 	if (window.visualViewport) {
 		var vv = window.visualViewport;
 		var sheetPosKey = '';
@@ -5914,7 +5954,16 @@
 		vv.addEventListener('resize', sheetStickBottom);
 		vv.addEventListener('scroll', adjustSheet);
 		window.addEventListener('resize', adjustSheet);
-		setInterval(adjustSheet, 150);
+		var sheetTimer = 0;
+		updateSheetPolling = function () {
+			var active = sheet.classList.contains('sbo-open') && sheetTab !== 'balloon';
+			if (active && !sheetTimer) {
+				sheetTimer = setInterval(adjustSheet, 150);
+			} else if (!active && sheetTimer) {
+				clearInterval(sheetTimer);
+				sheetTimer = 0;
+			}
+		};
 	}
 
 	/* マップにいる間だけチャット欄を使えるようにする。
@@ -5968,22 +6017,46 @@
 		this.disabled = true;
 		location.reload();
 	});
-	setInterval(function () {
-		if (sboReady && Module['_SboWebGetGameState']) {
-			var st = Module['_SboWebGetGameState']();
-			/* 切断されたらゲーム画面に「つなぎ直す」ボタンを出す */
-			document.body.classList.toggle('sbo-conn-lost', st === GAMESTATE_CONNECTLOST);
-			if (st === GAMESTATE_CONNECTLOST) {
-				/* マップで遊んでいた時の切断だけログを残して出しておく */
-				if (document.body.classList.contains('sbo-on-map')) {
-					setLost(true);
-				}
-				return;
-			}
-			setLost(false);
-			setOnMap(st >= GAMESTATE_MOVE);
+	var gameState = 0;
+	function updateGameState(st, login) {
+		if (gameState !== st) {
+			gameState = st;
+			updatePadPolling();
 		}
-	}, 500);
+		window.dispatchEvent(new CustomEvent('sbo-login-state', { detail: login }));
+		/* 切断されたらゲーム画面に「つなぎ直す」ボタンを出す */
+		document.body.classList.toggle('sbo-conn-lost', st === GAMESTATE_CONNECTLOST);
+		if (st === GAMESTATE_CONNECTLOST) {
+			/* マップで遊んでいた時の切断だけログを残して出しておく */
+			if (document.body.classList.contains('sbo-on-map')) {
+				setLost(true);
+			}
+			return;
+		}
+		setLost(false);
+		setOnMap(st >= GAMESTATE_MOVE);
+	}
+
+	var pollPad, pollMagic;
+	var padTimer = 0;
+	function updatePadPolling() {
+		var visible = usePad && sboReady && !document.hidden;
+		if (visible) {
+			refreshPad();
+		}
+		var active = visible && gameState >= GAMESTATE_MOVE;
+		if (active && !padTimer) {
+			padTimer = setInterval(refreshPad, 100);
+		} else if (!active && padTimer) {
+			clearInterval(padTimer);
+			padTimer = 0;
+		}
+	}
+	function refreshPad() {
+		pollPad();
+		if (pollMagic) pollMagic();
+	}
+	document.addEventListener('visibilitychange', updatePadPolling);
 
 	/* 仮想パッドの「調べる」「表示」「戦闘」を、今押して効く時だけ出す。
 	   効くかどうかはゲーム側（SboCliKeyProc.cpp の SboWebGetPadState）が
@@ -6009,10 +6082,7 @@
 		var zLabel = document.getElementById('sbo-pad-z-label');
 		var zBtn = zLabel ? zLabel.parentNode : null;
 		var lastState = -1;
-		setInterval(function () {
-			if (!document.body.classList.contains('sbo-pad')) {
-				return;
-			}
+		pollPad = function () {
 			var state = 7;	/* 準備前や古いゲーム本体の時は全部出しておく */
 			if (sboReady && Module['_SboWebGetPadState']) {
 				state = Module['_SboWebGetPadState']();
@@ -6049,7 +6119,7 @@
 			if (zLabel) {
 				zLabel.textContent = (state & 1024) ? ((state & 2048) ? '向き' : 'キャンセル') : (battle ? '構え(長押し)' : ((state & 4096) ? '席を立つ' : (state & 256) ? '左（フリッパー）' : (state & 512) ? '席を立つ' : (state & 128) ? '左回し' : ((state & 32) ? '名前' : 'キャンセル')));
 			}
-		}, 100);
+		};
 	})();
 
 	/* ---- 特技ショートカットのボタン（スマホ） ----
@@ -6153,10 +6223,7 @@
 				area.scrollTop = area.scrollHeight;
 			}
 		}
-		function poll() {
-			if (!document.body.classList.contains('sbo-pad')) {
-				return;
-			}
+		pollMagic = function () {
 			var json = '';
 			if (sboReady && Module['_SboWebGetMagicKeyState'] && Module['UTF8ToString']) {
 				json = Module['UTF8ToString'](Module['_SboWebGetMagicKeyState']());
@@ -6173,8 +6240,7 @@
 				state = {fire: 0, reg: 0, slots: []};
 			}
 			apply();
-		}
-		setInterval(poll, 100);
+		};
 
 		/* ---- 横持ち：「特技 C」長押しで開く扇 ---- */
 		/* up が true なら縦持ちの中央ボタンから上へ開く弧（左から 1〜5）、false なら横持ちの左向きの弧 */
@@ -7147,6 +7213,7 @@
 		w32KeyToVk: keyToVk,
 		/* ゲーム画面を描くたびに呼ばれる（ドットのにじみ対策） */
 		w32OnPresent: drawSharp,
+		sboOnGameState: updateGameState,
 		/* 接続先: ?ws= → サーバー（Node.js 版）が配ったページなら同じ場所の /ws → INI の設定 */
 		/* 接続先にはこのページの版（sbocli.wasm のハッシュ）を付ける。サーバーの版と違えば
 		   （デプロイ前から開いたままのタブ）、サーバーが読み込み直しの合図を返す */
@@ -7196,12 +7263,10 @@
 			canvas.focus();
 			/* 画面サイズが決まった後に拡大率を合わせる */
 			setTimeout(fitScale, 0);
-			setInterval(function () {
-				if (canvas.dataset.w32Width !== String(canvas.width)) {
-					canvas.dataset.w32Width = String(canvas.width);
-					fitScale();
-				}
-			}, 500);
+			new MutationObserver(fitScale).observe(canvas, {
+				attributes: true, attributeFilter: ['width', 'height']
+			});
+			updatePadPolling();
 		},
 	};
 	fitScale();
@@ -7445,8 +7510,8 @@
 			endQuickFade();
 		}
 	});
-	function watchQuick() {
-		var state = loginState();
+	function watchQuick(state) {
+		if (state === undefined) state = loginState();
 		if (state !== 0) {
 			bBoot = false;
 		}
@@ -7492,8 +7557,20 @@
 		document.body.classList.toggle('sbo-loginscr', state === 1 || bFading || bBoot);
 		document.body.classList.toggle('sbo-booting', bBoot);
 	}
-	watchQuick();
-	setInterval(watchQuick, 250);
+	var quickTimer = 0;
+	function updateQuickPolling(ev) {
+		var state = ev ? ev.detail : loginState();
+		watchQuick(state);
+		var active = bBoot || state === 1;
+		if (active && !quickTimer) {
+			quickTimer = setInterval(watchQuick, 250);
+		} else if (!active && quickTimer) {
+			clearInterval(quickTimer);
+			quickTimer = 0;
+		}
+	}
+	window.addEventListener('sbo-login-state', updateQuickPolling);
+	updateQuickPolling();
 
 	function focusCanvas() {
 		var cv = document.getElementById('canvas');

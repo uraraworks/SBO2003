@@ -335,6 +335,14 @@ static EM_BOOL OnVisibilityChangeWeb(int, const EmscriptenVisibilityChangeEvent 
 /* 内容：	ブラウザ版のメインループ（描画フレームごとに呼ばれる）			 */
 /* ========================================================================= */
 
+extern "C" int SboWebLoginState(void);
+
+EM_JS(void, SboJsOnGameState, (int nGameState, int nLoginState), {
+	if (Module['sboOnGameState']) {
+		Module['sboOnGameState'](nGameState, nLoginState);
+	}
+});
+
 static void MainLoopWeb(void)
 {
 	int i, nRet;
@@ -362,6 +370,16 @@ static void MainLoopWeb(void)
 	FlushCharPosInfo ();
 	UpdateWindow (g_hWndMain);
 	W32RefreshScreenIfNeeded ();
+
+	/* チャットと簡易ログインの表示へ、状態が変わったフレームだけ通知する。 */
+	static int nLastGameState = -1, nLastLoginState = -1;
+	int nGameState = g_byGameState;
+	int nLoginState = SboWebLoginState ();
+	if (nGameState != nLastGameState || nLoginState != nLastLoginState) {
+		nLastGameState = nGameState;
+		nLastLoginState = nLoginState;
+		SboJsOnGameState (nGameState, nLoginState);
+	}
 
 	W32PerfEndFrame ();
 }
