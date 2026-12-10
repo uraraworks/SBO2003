@@ -1503,6 +1503,7 @@ enum {
 BOOL		W32PerfEnabled(void);
 double		W32PerfNow(void);					/* 無効の時は 0 */
 void		W32PerfAdd(int nKind, double dMs);
+void		W32RefreshScreenIfNeeded(void);
 void		W32PerfBeginFrame(void);
 void		W32PerfEndFrame(void);				/* 1 秒ごとにまとめて表示する */
 #endif
