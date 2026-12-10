@@ -10,6 +10,7 @@
 #include "../CharProc/IncludeCharProc.h"
 #include "SboSvrRecvCmd.h"
 #include <set>
+#include <vector>
 
 /* ========================================================================= */
 /* 定数定義																	 */
@@ -364,7 +365,7 @@ static BOOL SaveCharInfoMain(void)
 	HANDLE hFile;
 	char szFileName[MAX_PATH + 1];
 	BYTE byTmp;
-	DWORD i, j, dwCount, dwColumnCount, dwDataCount, dwDataCountSave, dwHeaderSize,
+	DWORD i, j, dwCount, dwColumnCount, dwDataCountSave, dwHeaderSize,
 			dwDataSize, dwOffset, dwBytes;
 	CmyArray<HEADERINFO, HEADERINFO>aHeaderInfo;
 
@@ -389,9 +390,8 @@ static BOOL SaveCharInfoMain(void)
 	pData = NULL;
 	hFile = INVALID_HANDLE_VALUE;
 	dwColumnCount = DATACOUNTCOLUMN;
-	dwDataCount = (DWORD)g_aCharInfo.GetSize ();
-
-	dwDataCountSave = 0;
+	const DWORD dwDataCount = (DWORD)g_aCharInfo.GetSize ();
+	std::vector<PCHARINFO> aSaveChars;
 	for (j = 0; j < dwDataCount; j ++) {
 		PCHARINFO pInfo;
 		BOOL bResult;
@@ -407,8 +407,9 @@ static BOOL SaveCharInfoMain(void)
 		if ((pInfo->byNpcType == 0) && pInfo->pID) {
 			UpdatePlayTime (pInfo);
 		}
-		dwDataCountSave ++;
+		aSaveChars.push_back (pInfo);
 	}
+	dwDataCountSave = (DWORD)aSaveChars.size ();
 
 
 	/***********************
@@ -447,15 +448,7 @@ static BOOL SaveCharInfoMain(void)
 			aHeaderInfo[i].dwOffset = dwDataSize;
 		}
 		dwDataSizeTmp = 0;
-		for (j = 0; j < dwDataCount; j ++) {
-			PCHARINFO pInfo;
-			BOOL bResult;
-
-			pInfo = g_aCharInfo[j];
-			bResult = CheckSaveChar (pInfo);
-			if (bResult == FALSE) {
-				continue;
-			}
+		for (PCHARINFO pInfo : aSaveChars) {
 			switch (i) {
 			case 0:		dwDataSizeTmp += sizeof (pInfo->byAdminLV);				break;	/* 管理権限レベル */
 			case 1:		dwDataSizeTmp += sizeof (pInfo->byCharState);			break;	/* キャラ状態 */
@@ -613,15 +606,7 @@ static BOOL SaveCharInfoMain(void)
 
 	/* データ部分を作成 */
 	for (i = 0; i < dwColumnCount; i ++) {
-		for (j = 0; j < dwDataCount; j ++) {
-			PCHARINFO pInfo;
-			BOOL bResult;
-
-			pInfo = g_aCharInfo[j];
-			bResult = CheckSaveChar (pInfo);
-			if (bResult == FALSE) {
-				continue;
-			}
+		for (PCHARINFO pInfo : aSaveChars) {
 			switch (i) {
 			case 0:		/* 管理権限レベル */
 				CopyMemory (&pData[dwOffset], &pInfo->byAdminLV, sizeof (pInfo->byAdminLV));
