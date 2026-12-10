@@ -41,7 +41,7 @@ class CCRC;
 #define TIME_KEEPALIVE			60000
 #define TIME_KEEPALIVE_CLI		30000
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && !defined(W32_HEADLESS)
 #include <vector>
 #endif
 
@@ -132,7 +132,7 @@ private:
 private:
 	struct CNativeState	*m_pNative;								/* native 実装の状態（web では使わない） */
 	CCRC		*m_pCrc;										/* CRC用オブジェクト */
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && !defined(W32_HEADLESS)
 	CmyZlib m_deflater, m_inflater;
 	bool m_deflateReady = false, m_inflateReady = false;
 	std::vector<BYTE> m_compressed, m_frame;

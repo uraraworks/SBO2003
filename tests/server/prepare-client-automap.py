@@ -50,7 +50,9 @@ public:
     HWND m_hWndParent = (HWND)1;
     CCRC crc;
     CCRC *m_pCrc = &crc;
-    CmyZlib m_Zlib;
+    CmyZlib m_inflater;
+    bool m_inflateReady = false;
+    ~CUraraSockTCP() { m_inflater.InflateEnd(); }
     void RenewThrowghPut() {}
     void Destroy() { abort(); }
     void Send(PBYTE, DWORD) { abort(); }
