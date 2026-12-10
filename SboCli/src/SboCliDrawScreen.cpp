@@ -5042,14 +5042,15 @@ static const std::vector<MapLightSource> &GetMapLightSources(int nCamX, int nCam
 	const bool bTiles = g_pMapInfo->pwMap && x0 < x1 && y0 < y1;
 	const size_t nRow = bTiles ? x1 - x0 : 0;
 	const size_t nTiles = bTiles ? nRow * (y1 - y0) : 0;
-	/* ?? 0 ???????????????????????? */
+	/* 範囲 0 の有効なパーツにもマップ別の上書きが適用される。無効なパーツは -1 を返す。 */
 	const auto partRange = [](WORD wParts) -> int {
 		return (g_pMapPartsInfo && wParts < g_wCountMapParts) ? g_pMapPartsInfo[wParts].byLight : -1;
 	};
 
 	/* 同じ範囲でも、マップの差し替えや編集中の変更をその場で反映する。 */
 	bool bSame = x0 == nLastX0 && x1 == nLastX1 && y0 == nLastY0 && y1 == nLastY1 &&
-		nTiles == aTiles.size() && nLightCount == nLastLightCount && nOverrideCount == nLastOverrideCount &&
+		nTiles == aTiles.size() && aPartsRange.size() == aParts.size() &&
+		nLightCount == nLastLightCount && nOverrideCount == nLastOverrideCount &&
 		memcmp (aLight, g_pMapInfo->aLight, nLightCount * sizeof (MAPLIGHT)) == 0 &&
 		memcmp (aOverride, g_pMapInfo->aPartsLight, nOverrideCount * sizeof (MAPPARTSLIGHT)) == 0;
 	if (bTiles) {
@@ -5059,10 +5060,7 @@ static const std::vector<MapLightSource> &GetMapLightSources(int nCamX, int nCam
 		}
 	}
 	for (size_t i = 0; bSame && i < aParts.size(); i ++) {
-		/* 範囲 0 の有効なパーツにもマップ別の上書きが適用される。 */
-		const WORD wParts = aParts[i];
-		const bool bValid = g_pMapPartsInfo && wParts < g_wCountMapParts;
-		bSame = aPartsRange[i * 2] == bValid && aPartsRange[i * 2 + 1] == partRange(wParts);
+		bSame = aPartsRange[i] == partRange(aParts[i]);
 	}
 	if (bSame) {
 		return aSource;
