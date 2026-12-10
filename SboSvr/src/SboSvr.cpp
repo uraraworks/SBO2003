@@ -293,7 +293,9 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 					}
 				}
 			}
+#ifndef W32_HEADLESS
 			InvalidateRect (hWnd, NULL, TRUE);
+#endif
 
 		/* 定期保存 */
 		} else if (wParam == TIMERID_SAVEINFO) {
@@ -346,7 +348,11 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			HDC hDC;
 
 			hDC = BeginPaint (hWnd, &ps);
+#ifndef W32_HEADLESS
 			DrawWindow (hDC);
+#else
+			(void)hDC;
+#endif
 			EndPaint (hWnd, &ps);
 		}
 		break;

@@ -8,6 +8,7 @@
 
 #include <windows.h>
 #include <stdio.h>
+#include <string>
 #include "TextOutput.h"
 
 
@@ -19,6 +20,9 @@
 CTextOutput::CTextOutput()
 {
 	m_pszFileName = NULL;
+#if defined(__EMSCRIPTEN__) && !defined(W32_BROWSER)
+	m_hAppend = INVALID_HANDLE_VALUE;
+#endif
 	m_bHeader = FALSE;
 	m_bReturn = TRUE;
 }
@@ -76,11 +80,14 @@ Exit:
 void CTextOutput::Destroy(void)
 {
 	if (m_pszFileName) {
+#if defined(__EMSCRIPTEN__) && !defined(W32_BROWSER)
+		CloseHandle (m_hAppend);
+		m_hAppend = INVALID_HANDLE_VALUE;
+#endif
 		delete [] m_pszFileName;
 		m_pszFileName = NULL;
+		DeleteCriticalSection (&m_csWrite);
 	}
-
-	DeleteCriticalSection (&m_csWrite);
 }
 
 
@@ -121,24 +128,30 @@ void CTextOutput::WriteProc(
 {
 	HANDLE hFile;
 	DWORD dwBytes;
+	std::string strLine;
 	char szTmp[128];
 	SYSTEMTIME stSysTime;
 
 	/* 排他開始 */
+	if (!m_pszFileName || !pszText) {
+		return;
+	}
 	EnterCriticalSection (&m_csWrite);
 
-	if ((m_pszFileName == NULL) || (pszText == NULL)) {
-		goto Exit;
-	}
-
 	/* ファイルを開く */
+#if defined(__EMSCRIPTEN__) && !defined(W32_BROWSER)
+	hFile = m_hAppend = ReopenAppendFile (m_pszFileName, m_hAppend);
+#else
 	hFile = CreateFile (m_pszFileName, GENERIC_WRITE | GENERIC_READ, 0, 0,
 					OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+#endif
 	if (hFile == INVALID_HANDLE_VALUE) {
 		goto Exit;
 	}
 	/* ファイルポインタを終端に移動 */
+#if !defined(__EMSCRIPTEN__) || defined(W32_BROWSER)
 	SetFilePointer (hFile, 0, 0, FILE_END);
+#endif
 
 	/* ヘッダを書き込む？ */
 	if (m_bHeader) {
@@ -147,19 +160,26 @@ void CTextOutput::WriteProc(
 				stSysTime.wYear, stSysTime.wMonth,  stSysTime.wDay,
 				stSysTime.wHour, stSysTime.wMinute, stSysTime.wSecond,
 				stSysTime.wMilliseconds);
-		WriteFile (hFile, szTmp, strlen (szTmp), &dwBytes, NULL);
+		strLine = szTmp;
 	}
 
 	/* 本文を書き込む */
-	WriteFile (hFile, pszText, strlen (pszText), &dwBytes, NULL);
+	strLine += pszText;
 
 	/* 改行コードを書き込む？ */
 	if (m_bReturn) {
-		strcpy (szTmp, "\r\n");
-		WriteFile (hFile, szTmp, strlen (szTmp), &dwBytes, NULL);
+		strLine += "\r\n";
 	}
 
+#if defined(__EMSCRIPTEN__) && !defined(W32_BROWSER)
+	if (!WriteFile (hFile, strLine.data (), strLine.size (), &dwBytes, NULL)) {
+		CloseHandle (hFile);
+		m_hAppend = INVALID_HANDLE_VALUE;
+	}
+#else
+	WriteFile (hFile, strLine.data (), strLine.size (), &dwBytes, NULL);
 	CloseHandle (hFile);
+#endif
 
 Exit:
 	/* 排他終了 */

@@ -1395,6 +1395,9 @@ DWORD		SetFilePointer(HANDLE hFile, LONG lDistance, PLONG plDistanceHigh, DWORD 
 DWORD		GetFileSize(HANDLE hFile, LPDWORD pdwHigh);
 BOOL		SetEndOfFile(HANDLE hFile);
 BOOL		FlushFileBuffers(HANDLE hFile);
+#ifndef W32_BROWSER
+HANDLE		ReopenAppendFile(LPCSTR pszName, HANDLE hFile);
+#endif
 BOOL		DeleteFile(LPCSTR pszName);
 BOOL		CopyFile(LPCSTR pszSrc, LPCSTR pszDst, BOOL bFailIfExists);
 BOOL		MoveFile(LPCSTR pszSrc, LPCSTR pszDst);

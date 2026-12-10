@@ -486,6 +486,30 @@ HANDLE CreateFile(LPCSTR pszName, DWORD dwAccess, DWORD, LPSECURITY_ATTRIBUTES,
 	return (HANDLE)pFile;
 }
 
+#ifndef W32_BROWSER
+/* Keep appending to the named file, including after rename or replacement. */
+HANDLE ReopenAppendFile(LPCSTR pszName, HANDLE hFile)
+{
+	const std::string strPath = NormPath(pszName);
+	W32File *pFile = CheckFile(hFile);
+	if (pFile != NULL) {
+		struct stat stOpen, stPath;
+		if (fstat(fileno(pFile->fp), &stOpen) == 0 && stat(strPath.c_str(), &stPath) == 0 &&
+				stOpen.st_dev == stPath.st_dev && stOpen.st_ino == stPath.st_ino) {
+			return hFile;
+		}
+		CloseHandle(hFile);
+	}
+	FILE *fp = fopen(strPath.c_str(), "a+b");
+	if (fp == NULL) {
+		return INVALID_HANDLE_VALUE;
+	}
+	/* Each line reaches the OS before WriteFile returns, as with fclose per line. */
+	setvbuf(fp, NULL, _IONBF, 0);
+	return (HANDLE)new W32File{W32FILE_MAGIC, fp, TRUE};
+}
+#endif
+
 BOOL ReadFile(HANDLE hFile, LPVOID pBuffer, DWORD dwSize, LPDWORD pdwRead, LPOVERLAPPED)
 {
 	W32File *pFile = CheckFile(hFile);
