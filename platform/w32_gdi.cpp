@@ -264,7 +264,8 @@ void W32PresentScreen(void)
 	}
 	size_t nPixels = (size_t)p->cx * p->cy;
 	BOOL bFull = FALSE;
-	if (s_bForceFull) {
+	// Consume a pending refresh before choosing a dirty transfer.
+	if (s_bForceFull || W32JsRefreshPending()) {
 		s_bForceFull = FALSE;
 		bFull = TRUE;
 	}

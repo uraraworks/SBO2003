@@ -7126,6 +7126,11 @@
 		}
 	});
 	window.addEventListener('focus', requestFullRepaint);
+	window.addEventListener('pageshow', function (event) {
+		if (event.persisted) {
+			requestFullRepaint();
+		}
+	});
 	var Module = window.Module = {
 		canvas: canvas,
 		/* 「ゲームで試す」の絵を読み終わるまで main を待たせる（読めなくてもゲームは普通に動かす） */
