@@ -3507,6 +3507,7 @@ PWNDINFO MakeWindowSTATUSMAGIC(void)
 	pWnd->nCx		= max (pWnd->nCx, 16 * 22);
 	pWnd->nCx		= min (pWnd->nCx, SCRSIZEX - pWnd->nX);
 	pWnd->nCy		= STATUSMAGIC_LIST_CY (nCount) + STATUSMAGIC_EXPLAIN_CY;
+	pWnd->nY		= min (pWnd->nY, SCRSIZEY - pWnd->nCy);
 	pWnd->nType		= WNDTYPE_STATUSMAGIC;
 	pWnd->pDib		= new CImg32;
 	pWnd->pDib->Create (pWnd->nCx, pWnd->nCy);

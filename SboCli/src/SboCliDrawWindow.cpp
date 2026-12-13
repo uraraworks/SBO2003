@@ -4788,6 +4788,41 @@ static LPCSTR GetEquTypeLabel(BYTE byEquType)
 	return "効果：";
 }
 
+/* 守備力の装備と、元から魔法防御を持つ装備を区別する */
+static BYTE GetItemDefenseType(PITEMINFO pItem)
+{
+	if (!pItem->pData) {
+		return EQUTYPE_NONE;
+	}
+	switch (pItem->byType) {
+	case ITEMTYPE_ARMOR:
+	case ITEMTYPE_SHILD:
+	case ITEMTYPE_HELMET:
+	case ITEMTYPE_EQU_HAND:
+	case ITEMTYPE_EQU_LEG:
+		return EQUTYPE_DF;
+	case ITEMTYPE_EQU_ACC1: return ((PITEMINFO_EQU_ACC1)pItem->pData)->byEquType;
+	case ITEMTYPE_EQU_ACC2: return ((PITEMINFO_EQU_ACC2)pItem->pData)->byEquType;
+	case ITEMTYPE_EQU_ACC3: return ((PITEMINFO_EQU_ACC3)pItem->pData)->byEquType;
+	}
+	return EQUTYPE_NONE;
+}
+
+/* 長い説明でも詠唱中の移動の扱いが切れないよう、末尾の1行を確保する */
+static int MakeMagicExplainLines(PMAGICINFO pMagic, int nCx, char aszLines[][128], int nMaxLine)
+{
+	char szExplain[MAX_MAGICEXPLAIN + 64];
+	BOOL bCast = pMagic && pMagic->byTime;
+	GetMagicExplain (pMagic, szExplain, sizeof (szExplain));
+	/* 左右の枠と「。」のぶら下げ分を引いた幅で折り返す */
+	int nLine = SplitMagicExplain (szExplain, (nCx - 32 - 16) / 8, aszLines, nMaxLine - (bCast ? 1 : 0));
+	if (bCast) {
+		strcpy (aszLines[nLine++], pMagic->byCancelCastOnMove == 1 ?
+			"移動で詠唱が中断します。" : "移動中は詠唱が半分の速さになります。");
+	}
+	return nLine;
+}
+
 /* 回復量の説明を作る（固定幅は「30〜50」、割合は「最大HPの30%」） */
 static void MakeHealText(char *pszDst, size_t nSize, const char *pszName, BYTE byRate, WORD wMin, WORD wMax)
 {
@@ -4895,14 +4930,9 @@ void DrawWindowITEMINFO(PWNDINFO pWnd)
 	if (((pItem->byType == ITEMTYPE_MAGIC) || (pItem->byType == ITEMTYPE_USEMAGIC)) && pItem->pData) {
 		BYTE byMagicID = ((PITEMINFO_MAGIC)pItem->pData)->byID;
 		if (byMagicID < g_aMagicInfo.GetSize ()) {
-			char szExplain[MAX_MAGICEXPLAIN + 64];
-
 			pMagic = g_aMagicInfo[byMagicID];
-			GetMagicExplain (pMagic, szExplain, sizeof (szExplain));
 			nCxNew = ITEMINFO_MAGIC_CX;
-			/* 16ドットの字は半角8ドット・全角16ドット。左右の枠と、「。」をぶら下げる */
-			/* 全角1文字分を引いた幅で折り返す */
-			nExplainLine = SplitMagicExplain (szExplain, (nCxNew - 32 - 16) / 8, aszExplain, ITEMINFO_EXPLAIN_MAXLINE);
+			nExplainLine = MakeMagicExplainLines (pMagic, nCxNew, aszExplain, ITEMINFO_EXPLAIN_MAXLINE);
 			/* 枠の絵は16ドット単位なので高さも16の倍数にする */
 			nCyNew = 16 * 2 + ITEMINFO_LINE * (3 + nExplainLine);
 			nCyNew = (nCyNew + 15) / 16 * 16;
@@ -4924,7 +4954,8 @@ void DrawWindowITEMINFO(PWNDINFO pWnd)
 	}
 	/* 付与付きの装備（派生アイテム）は「付与：」の行を足す（鑑定済みは付与の名前、未鑑定は「未鑑定」） */
 	BOOL bAffixLine = FALSE, bAffixBad = FALSE, bAffixUnknown = FALSE;
-	int nAffixRow = 0;
+	int nAffixRow = 0, nDFMagic = 0;
+	BYTE byDefense = GetItemDefenseType (pItem);
 	char szAffix[128];
 	szAffix[0] = 0;
 	if (ItemDeriveGet ((WORD)pWnd->nData1)) {
@@ -4937,10 +4968,13 @@ void DrawWindowITEMINFO(PWNDINFO pWnd)
 			bAffixUnknown = TRUE;
 			strcpy (szAffix, "未鑑定（効果は鑑定後）");
 		} else {
-			int nDFMagic = ItemAffixDFMagic ((WORD)pWnd->nData1);
+			nDFMagic = ItemAffixDFMagic ((WORD)pWnd->nData1);
 
 			snprintf (szAffix, sizeof (szAffix), "%s%s%s", pPre ? pPre->szName : "", (pPre && pSuf) ? "・" : "", pSuf ? pSuf->szName : "");
-			if (nDFMagic) {
+			if (nDFMagic && (byDefense == EQUTYPE_DF)) {
+				nAffixRow ++;
+				nCyNew += ITEMINFO_LINE;
+			} else if (nDFMagic && (byDefense != EQUTYPE_DFMAGIC)) {
 				snprintf (szAffix + strlen (szAffix), sizeof (szAffix) - strlen (szAffix), "（魔防%+d）", nDFMagic);
 			}
 			bAffixBad = ((pPre && pPre->byBad) || (pSuf && pSuf->byBad)) ? TRUE : FALSE;
@@ -5144,19 +5178,19 @@ void DrawWindowITEMINFO(PWNDINFO pWnd)
 	case ITEMTYPE_EQU_ACC1:		/* 装備(首飾り) */
 		if (pItem->pData) {
 			wEqu = ((PITEMINFO_EQU_ACC1)pItem->pData)->wEqu;
-			strcpy (szTmp, GetEquTypeLabel (((PITEMINFO_EQU_ACC1)pItem->pData)->byEquType));
+			strcpy (szTmp, GetEquTypeLabel (byDefense));
 		}
 		break;
 	case ITEMTYPE_EQU_ACC2:		/* 装備(指輪1) */
 		if (pItem->pData) {
 			wEqu = ((PITEMINFO_EQU_ACC2)pItem->pData)->wEqu;
-			strcpy (szTmp, GetEquTypeLabel (((PITEMINFO_EQU_ACC2)pItem->pData)->byEquType));
+			strcpy (szTmp, GetEquTypeLabel (byDefense));
 		}
 		break;
 	case ITEMTYPE_EQU_ACC3:		/* 装備(指輪2) */
 		if (pItem->pData) {
 			wEqu = ((PITEMINFO_EQU_ACC3)pItem->pData)->wEqu;
-			strcpy (szTmp, GetEquTypeLabel (((PITEMINFO_EQU_ACC3)pItem->pData)->byEquType));
+			strcpy (szTmp, GetEquTypeLabel (byDefense));
 		}
 		break;
 	}
@@ -5166,25 +5200,55 @@ void DrawWindowITEMINFO(PWNDINFO pWnd)
 		TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * 2, szTmp, RGB (200, 200, 200));
 		/* 鑑定済みの付与付きは「12（+2）」のように付与分も出す */
 		if (ItemIsAppraised ((WORD)pWnd->nData1)) {
-			wsprintf (szTmp, "%d（%+d）", ItemValueOf ((WORD)pWnd->nData1), ItemValueOf ((WORD)pWnd->nData1) - (int)pItem->byData);
+			int nValue = ItemValueOf ((WORD)pWnd->nData1);
+			if (byDefense == EQUTYPE_DFMAGIC) {
+				nValue += nDFMagic;
+			}
+			wsprintf (szTmp, "%d（%+d）", nValue, nValue - (int)pItem->byData);
 		} else {
 			wsprintf (szTmp, "%d", pItem->byData);
 		}
 		TextOut2 (hDC, 16 + ITEMINFO_LINE * nLen, 16 + ITEMINFO_LINE * 2, szTmp, RGB (150, 255, 200));
-		TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * 3, "装備：", RGB (200, 200, 200));
+		int nEquipRow = 3;
+		if (nDFMagic && (byDefense == EQUTYPE_DF)) {
+			TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * nEquipRow, "魔法防御：", RGB (200, 200, 200));
+			wsprintf (szTmp, "%d", nDFMagic);
+			TextOut2 (hDC, 16 + ITEMINFO_LINE * 5, 16 + ITEMINFO_LINE * nEquipRow, szTmp, RGB (150, 255, 200));
+			nEquipRow ++;
+		}
+		TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * nEquipRow, "装備：", RGB (200, 200, 200));
 		wsprintf (szTmp, "%s", g_aEquUserInfo[wEqu]);
 		/* 今の職業で装備できない時は赤（転職すれば使えるので注意だけ） */
 		BOOL bJobOk = (pCharSex == NULL) || (wEqu >= g_aEquUserInfo.GetSize ()) || CheckEquUserInfo (wEqu, pCharSex->byJOB);
-		TextOut2 (hDC, 16 + ITEMINFO_LINE * 3, 16 + ITEMINFO_LINE * 3, szTmp,
+		TextOut2 (hDC, 16 + ITEMINFO_LINE * 3, 16 + ITEMINFO_LINE * nEquipRow, szTmp,
 			bJobOk ? RGB (150, 255, 200) : RGB (255, 130, 130));
 		/* 性別限定：装備できる時は他の値と同じ色、できない時は赤 */
 		if (bSexLine) {
 			BOOL bOk = CheckItemSexDistinction (pItem, pCharSex);
-			TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * 4, "性別：", RGB (200, 200, 200));
+			TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * (nEquipRow + 1), "性別：", RGB (200, 200, 200));
 			strcpy (szTmp, (pItem->bySexDistinction == SEXDISTINCTION_FEMALE) ? "女性のみ" : "男性のみ");
-			TextOut2 (hDC, 16 + ITEMINFO_LINE * 3, 16 + ITEMINFO_LINE * 4, szTmp,
+			TextOut2 (hDC, 16 + ITEMINFO_LINE * 3, 16 + ITEMINFO_LINE * (nEquipRow + 1), szTmp,
 				bOk ? RGB (150, 255, 200) : RGB (255, 130, 130));
 		}
+	}
+
+	if ((pItem->byType == ITEMTYPE_LIGHT) && pItem->pData) {
+		PITEMINFO_LIGHT pLight = (PITEMINFO_LIGHT)pItem->pData;
+		int nSec = pLight->wTime;
+		TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * 2, "明るさ：", RGB (200, 200, 200));
+		wsprintf (szTmp, "%d", pLight->byLevel);
+		TextOut2 (hDC, 16 + ITEMINFO_LINE * 4, 16 + ITEMINFO_LINE * 2, szTmp, RGB (150, 255, 200));
+		TextOut2 (hDC, 16, 16 + ITEMINFO_LINE * 3, "維持時間：", RGB (200, 200, 200));
+		if (!nSec) {
+			strcpy (szTmp, "マップ移動まで");
+		} else if (nSec < 60) {
+			wsprintf (szTmp, "%d秒", nSec);
+		} else if (nSec % 60 == 0) {
+			wsprintf (szTmp, "%d分", nSec / 60);
+		} else {
+			wsprintf (szTmp, "%d分%d秒", nSec / 60, nSec % 60);
+		}
+		TextOut2 (hDC, 16 + ITEMINFO_LINE * 5, 16 + ITEMINFO_LINE * 3, szTmp, RGB (150, 255, 200));
 	}
 
 	/* 回復の道具：回復量（HP・Mana。固定幅か最大値に対する割合） */
@@ -5404,14 +5468,11 @@ void DrawWindowSTATUSMAGIC(PWNDINFO pWnd)
 
 	/* カーソルのある特技の説明（16ドットの字） */
 	if (pSelect) {
-		char szExplain[MAX_MAGICEXPLAIN + 64];
 		char aszExplain[STATUSMAGIC_EXPLAIN_LINE][128];
 		int nLine;
 
 		SelectObject (hDC, g_hFontBasic);
-		GetMagicExplain (pSelect, szExplain, sizeof (szExplain));
-		/* 16ドットの字は半角8ドット。左右の枠と「。」のぶら下げ分を引いた幅で折り返す */
-		nLine = SplitMagicExplain (szExplain, (pWnd->nCx - 32 - 16) / 8, aszExplain, STATUSMAGIC_EXPLAIN_LINE);
+		nLine = MakeMagicExplainLines (pSelect, pWnd->nCx, aszExplain, STATUSMAGIC_EXPLAIN_LINE);
 		for (i = 0; i < nLine; i ++) {
 			TextOut2 (hDC, 16, nListCy + 16 + 16 * i, aszExplain[i], RGB (255, 255, 255));
 		}

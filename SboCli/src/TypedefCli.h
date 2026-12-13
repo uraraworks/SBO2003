@@ -22,7 +22,7 @@
 #define ITEMINFO_CX					(16 * 14)					/* アイテム情報ウィンドウの幅（全角12字の名前が入る） */
 #define ITEMINFO_CY					(16 * 2 + ITEMINFO_LINE * 4)	/* アイテム情報ウィンドウの高さ */
 #define ITEMINFO_MAGIC_CX			(16 * 22)					/* アイテム情報ウィンドウの幅（特技の書の時） */
-#define ITEMINFO_EXPLAIN_MAXLINE	(10)							/* アイテム情報ウィンドウに出す特技説明の最大行数 */
+#define ITEMINFO_EXPLAIN_MAXLINE	(11)							/* アイテム情報ウィンドウに出す特技説明の最大行数 */
 #define ITEMINFOPOS_LIST			(1)							/* アイテム情報ウィンドウ(nType2)：一覧ウィンドウの横に置く */
 
 #define IDC_CONNECT		100										/* 接続ボタン */
@@ -255,7 +255,7 @@ enum {
 #define MAKER_WAITMAX				(5000)										/* 作成要求の返事を待つ最長時間(ms) */
 
 /* 強さ：覚えている特技ウィンドウ(WNDTYPE_STATUSMAGIC)の大きさ */
-#define STATUSMAGIC_EXPLAIN_LINE	(4)											/* 説明欄の行数（16ドットの字） */
+#define STATUSMAGIC_EXPLAIN_LINE	(5)											/* 説明欄の行数（16ドットの字） */
 #define STATUSMAGIC_EXPLAIN_CY		(16 * 2 + 16 * STATUSMAGIC_EXPLAIN_LINE)	/* 説明欄の高さ */
 #define STATUSMAGIC_LIST_CY(n)		(16 * (2 + max (1, (n))))					/* 一覧の高さ（特技が無くても1行分） */
 
