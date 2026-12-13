@@ -74,6 +74,7 @@ extern DWORD	CheckCharBlockNPC			(DWORD, DWORD, DWORD, DWORD dwSpaceID = 0, PCHA
 extern DWORD	CheckCharBlockNPC2			(DWORD, DWORD, DWORD, DWORD, DWORD dwSpaceID = 0, PCHARINFO pViewer = NULL);	/* キャラのキャラとのぶつかり判定2(NPC。同上) */
 extern BOOL		CharPushByChar				(PCHARINFO pChar, PCHARINFO pCharPush);		/* キャラが押せるキャラを1マス押す(プレイヤーの押す動作・サーバー内NPC共通。押せたら TRUE) */
 extern BOOL		CheckEventBlock				(DWORD, DWORD, DWORD, BYTE bCheck = 0xFF);		/* 指定座標にイベントがあるか判定 */
+extern WORD		GetMercenaryBaseDFMagic		(PCHARINFO);
 extern void		RenewATDF					(DWORD);										/* 攻撃力・守備力の更新 */
 extern BOOL		CheckMagicUserInfo			(BYTE, BYTE);									/* 魔法利用者情報にあるか判定 */
 extern void		SubProcMapMove				(PCHARINFO, DWORD, DWORD, DWORD, BOOL bEndSpectating = FALSE);				/* マップ移動処理 */

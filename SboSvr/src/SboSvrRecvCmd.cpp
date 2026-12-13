@@ -3378,6 +3378,85 @@ void CheckCharEqu(PCHARINFO pChar)
 	RenewATDF (pChar->dwTblID);
 }
 
+struct EquipmentDefense {
+	WORD wDF;
+	WORD wDFMagic;
+	int nAffixDFMagic;
+};
+
+/* 魔法防御の付与分は、雇い主から傭兵へ引き継がないよう別に集計する。 */
+static EquipmentDefense CalcEquipmentDefense(PCHARINFO pChar)
+{
+	EquipmentDefense def = {};
+	def.wDF = pChar->byST / 2;
+	for (int i = 0; i < MAX_EQUTYPE; i ++) {
+		if (pChar->waEqu[i] != 0xFFFF) {
+			WORD wEquItem = pChar->waItem[pChar->waEqu[i]];
+			int nValue = ItemValueOf (wEquItem);
+			PITEMINFO pItem = g_aItemInfo[wEquItem];
+			def.nAffixDFMagic += ItemAffixDFMagic (wEquItem);
+			switch (pItem->byType) {
+//			case ITEMTYPE_WEAPON:		/* 武器 */
+//				break;
+			case ITEMTYPE_ARMOR:		/* 鎧 */
+			case ITEMTYPE_SHILD:		/* 盾 */
+			case ITEMTYPE_HELMET:		/* 兜 */
+			case ITEMTYPE_SEED:			/* 種 */
+			case ITEMTYPE_EQU_HAND:		/* 装備(小手) */
+			case ITEMTYPE_EQU_LEG:		/* 装備(靴) */
+				def.wDF += nValue;
+				break;
+			case ITEMTYPE_EQU_ACC1:		/* 装備(首飾り) */
+				{
+					PITEMINFO_EQU_ACC1 pInfo = (PITEMINFO_EQU_ACC1)pItem->pData;
+					switch (pInfo->byEquType) {
+					case EQUTYPE_DF:
+						def.wDF += nValue;
+						break;
+					case EQUTYPE_DFMAGIC:
+						def.wDFMagic += nValue;
+						break;
+					}
+				}
+				break;
+			case ITEMTYPE_EQU_ACC2:		/* 装備(指輪1) */
+				{
+					PITEMINFO_EQU_ACC2 pInfo = (PITEMINFO_EQU_ACC2)pItem->pData;
+					switch (pInfo->byEquType) {
+					case EQUTYPE_DF:
+						def.wDF += nValue;
+						break;
+					case EQUTYPE_DFMAGIC:
+						def.wDFMagic += nValue;
+						break;
+					}
+				}
+				break;
+			case ITEMTYPE_EQU_ACC3:		/* 装備(指輪2) */
+				{
+					PITEMINFO_EQU_ACC3 pInfo = (PITEMINFO_EQU_ACC3)pItem->pData;
+					switch (pInfo->byEquType) {
+					case EQUTYPE_DF:
+						def.wDF += nValue;
+						break;
+					case EQUTYPE_DFMAGIC:
+						def.wDFMagic += nValue;
+						break;
+					}
+				}
+				break;
+			}
+		}
+	}
+
+	return def;
+}
+
+WORD GetMercenaryBaseDFMagic(PCHARINFO pOwner)
+{
+	return CalcEquipmentDefense (pOwner).wDFMagic;
+}
+
 /* ========================================================================= */
 /* 関数名：RenewATDF														 */
 /* 内容：攻撃力・守備力の更新												 */
@@ -3386,9 +3465,7 @@ void CheckCharEqu(PCHARINFO pChar)
 void RenewATDF(DWORD dwTblID)
 {
 	PCHARINFO pChar = g_aCharInfo[dwTblID];
-	PITEMINFO pItem;
 	BOOL bResult;
-	int nAffixDFMagic;
 
 	/* 攻撃力 */
 	pChar->wAT = pChar->byPW;
@@ -3400,76 +3477,16 @@ void RenewATDF(DWORD dwTblID)
 		pChar->wAT += ItemValueOf (pChar->waItem[pChar->waEqu[0]]);
 	}
 
+	/* 守備力・魔法防御（付与による魔法防御の加算はプレイヤーだけ） */
+	EquipmentDefense def = CalcEquipmentDefense (pChar);
+	pChar->wDF = def.wDF;
 	if (pChar->byNpcType == 0) {
-		/* 魔法防御値を初期化 */
-		pChar->wDFMagic = 0;
+		pChar->wDFMagic = (WORD)max (0, min (65535, (int)def.wDFMagic + def.nAffixDFMagic));
+	} else {
+		pChar->wDFMagic += def.wDFMagic;
 	}
 
-
-	/* 守備力 */
-	pChar->wDF = pChar->byST / 2;
-	nAffixDFMagic = 0;
-
-	for (int i = 0; i < MAX_EQUTYPE; i ++) {
-		if (pChar->waEqu[i] != 0xFFFF) {
-			WORD wEquItem = pChar->waItem[pChar->waEqu[i]];
-			int nValue = ItemValueOf (wEquItem);
-			pItem = g_aItemInfo[wEquItem];
-			nAffixDFMagic += ItemAffixDFMagic (wEquItem);
-			switch (pItem->byType) {
-//			case ITEMTYPE_WEAPON:		/* 武器 */
-//				break;
-			case ITEMTYPE_ARMOR:		/* 鎧 */
-			case ITEMTYPE_SHILD:		/* 盾 */
-			case ITEMTYPE_HELMET:		/* 兜 */
-			case ITEMTYPE_SEED:			/* 種 */
-			case ITEMTYPE_EQU_HAND:		/* 装備(小手) */
-			case ITEMTYPE_EQU_LEG:		/* 装備(靴) */
-				pChar->wDF += nValue;
-				break;
-			case ITEMTYPE_EQU_ACC1:		/* 装備(首飾り) */
-				{
-					PITEMINFO_EQU_ACC1 pInfo = (PITEMINFO_EQU_ACC1)pItem->pData;
-					switch (pInfo->byEquType) {
-					case EQUTYPE_DF:
-						pChar->wDF += nValue;
-						break;
-					case EQUTYPE_DFMAGIC:
-						pChar->wDFMagic += nValue;
-						break;
-					}
-				}
-				break;
-			case ITEMTYPE_EQU_ACC2:		/* 装備(指輪1) */
-				{
-					PITEMINFO_EQU_ACC2 pInfo = (PITEMINFO_EQU_ACC2)pItem->pData;
-					switch (pInfo->byEquType) {
-					case EQUTYPE_DF:
-						pChar->wDF += nValue;
-						break;
-					case EQUTYPE_DFMAGIC:
-						pChar->wDFMagic += nValue;
-						break;
-					}
-				}
-				break;
-			case ITEMTYPE_EQU_ACC3:		/* 装備(指輪2) */
-				{
-					PITEMINFO_EQU_ACC3 pInfo = (PITEMINFO_EQU_ACC3)pItem->pData;
-					switch (pInfo->byEquType) {
-					case EQUTYPE_DF:
-						pChar->wDF += nValue;
-						break;
-					case EQUTYPE_DFMAGIC:
-						pChar->wDFMagic += nValue;
-						break;
-					}
-				}
-				break;
-			}
-		}
-	}
-/* 攻撃力・守備力アップ(僧侶の補助特技など) */
+	/* 攻撃力・守備力アップ(僧侶の補助特技など) */
 	if (pChar->byNpcType == NPCTYPE_INIT) {
 		pChar->wAT = (WORD)min (65535, (int)pChar->wAT + GetStatusUpBonus (pChar, CHARINFOTIMEREVENT_ATUP, (int)pChar->wAT));
 		pChar->wDF = (WORD)min (65535, (int)pChar->wDF + GetStatusUpBonus (pChar, CHARINFOTIMEREVENT_DFUP, (int)pChar->wDF));
