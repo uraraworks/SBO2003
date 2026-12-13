@@ -20831,10 +20831,66 @@ static void TestMapLayer(const std::vector<int> &aLogin)
 
 #include "bow.inc"
 
+/* 公開版のテスト実行ファイルだけで、付与と装備本来の魔防を検証する。 */
+static int TestAffixDFMagicOnly()
+{
+	ITEMINFO empty = {}, shield = {}, neck = {};
+	ITEMINFO_EQU_ACC1 acc = {};
+	shield.byType = ITEMTYPE_SHILD;
+	neck.byType = ITEMTYPE_EQU_ACC1;
+	neck.byData = 7;
+	neck.pData = &acc;
+	acc.byEquType = EQUTYPE_DFMAGIC;
+	g_aItemInfo.Add(&empty);
+	g_aItemInfo.Add(&shield);
+	g_aItemInfo.Add(&neck);
+	ITEMAFFIXINFO pre = {}, suf = {};
+	pre.wID = 1; pre.wEquMask = AFFIXEQU_SHILD; pre.chDFMagic = 4;
+	suf.wID = 2; suf.wEquMask = AFFIXEQU_SHILD; suf.chDFMagic = 2;
+	g_aAffixInfo.Add(&pre);
+	g_aAffixInfo.Add(&suf);
+	ITEMDERIVEINFO derived = {1, 1, 2, 1};
+	g_aItemDerive.Add(&derived);
+
+	CHARINFO pc = {};
+	pc.dwTblID = g_aCharInfo.GetSize();
+	g_aCharInfo.Add(&pc);
+	for (int i = 0; i < MAX_EQUTYPE; i ++) pc.waEqu[i] = 0xFFFF;
+	pc.waEqu[2] = 0; pc.waItem[0] = ITEMID_DERIVE_BASE;
+	pc.waEqu[6] = 1; pc.waItem[1] = 2;
+	auto Check = [&](const char *label, int expected) {
+		RenewATDF(pc.dwTblID);
+		if (pc.wDFMagic != expected) {
+			fprintf(stderr, "%s: expected %d, got %u\n", label, expected, pc.wDFMagic);
+			exit(1);
+		}
+		printf("%s: %u\n", label, pc.wDFMagic);
+	};
+	Check("unappraised", 7);
+	derived.byUnknown = 0;
+	Check("appraised", 13);
+	Check("renewed", 13);
+	if (GetMercenaryBaseDFMagic(&pc) != 7) {
+		fprintf(stderr, "mercenary must inherit only base magic defense\n");
+		return 1;
+	}
+	pre.chDFMagic = -12;
+	Check("negative clamped", 0);
+	pre.chDFMagic = 4;
+	pc.waEqu[6] = 0xFFFF;
+	pc.wDFMagic = 17;
+	pc.byNpcType = NPCTYPE_MERCENARY;
+	Check("mercenary", 17);
+	pc.byNpcType = NPCTYPE_MOVERAND;
+	Check("npc", 17);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	if (getcwd(g_szStartDir, sizeof(g_szStartDir)) == NULL) g_szStartDir[0] = '\0';
+	if (argc == 2 && strcmp(argv[1], "--affix-dfmagic") == 0) return TestAffixDFMagicOnly();
 	const char *pszData = (argc >= 2) ? argv[1] : NULL;
 	if (pszData && chdir(pszData) != 0) {
 		fprintf(stderr, "chdir failed\n");

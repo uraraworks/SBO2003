@@ -1488,7 +1488,7 @@ void MercenaryTalk(PCHARINFO pChar, PCHARINFO pCharNpc)
 		pCharNew->byLK			= pChar->byLK;
 		pCharNew->wMaxHP		= pChar->wMaxHP;
 		pCharNew->wMaxMana		= pChar->wMaxMana;
-		pCharNew->wDFMagic		= pChar->wDFMagic;
+		pCharNew->wDFMagic		= GetMercenaryBaseDFMagic (pChar);
 	}
 	pCharNew->wHP	= pCharNew->wMaxHP = max (pCharNew->wMaxHP, (WORD)1);
 	pCharNew->wMana	= pCharNew->wMaxMana;
