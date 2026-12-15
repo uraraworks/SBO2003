@@ -9,6 +9,7 @@
 #include "../../Common/Info/InfoJob.h"
 #include "Glbldata.h"
 #include "SboCliMain.h"
+#include "common/ItemUseRules.h"
 #include "SboCliMakeWindow.h"
 #include "SboCliDrawWindow.h"
 #include "SboCliSendCmd.h"
@@ -2363,6 +2364,33 @@ void KeyProcIMPORTANT(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 	}
 }
 
+/* 移動・帰還と特技の道具のみ。回復や装備の操作は妨げない。 */
+static BOOL RejectTailingItem(PCHARINFO pChar, PITEMINFO pItem)
+{
+	if (pItem->byType == ITEMTYPE_USEMAGIC) {
+		return RejectTailingMagic (pChar);
+	}
+	if (ItemUseMovesUser (pItem) && (pChar->dwTailTblID != (DWORD)-1)) {
+		AddSysMsg ("ついていく中は移動・帰還の道具を使えません。", RGB (255, 255, 255));
+		return TRUE;
+	}
+	return FALSE;
+}
+
+/* 道具一覧を開いた後に持ち物が更新されていることもある。 */
+static BOOL CanUseCommandItem(PCHARINFO pChar, int nNo)
+{
+	if ((nNo < 0) || (nNo >= MAX_MYITEM)) {
+		return FALSE;
+	}
+	WORD wID = pChar->waItem[nNo];
+	if (!wID || !ItemIDValid (wID)) {
+		return FALSE;
+	}
+	PITEMINFO pItem = g_aItemInfo[wID];
+	return pItem && !RejectTailingItem (pChar, pItem);
+}
+
 /* ========================================================================= */
 /* 関数名：KeyProcCOMMANDITEMBATTLE											 */
 /* 内容：キー入力処理(道具コマンド(戦闘マップ))								 */
@@ -2382,13 +2410,17 @@ void KeyProcCOMMANDITEMBATTLE(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);
 
 	} else if ((byEvent == KEY_UP) && (byCode == 'A') && (g_bEnableMove)) {
+		PCHARINFO pChar = g_aCharInfo[g_nMyCharID];
+		BYTE byNo = pWnd->byData1 + pWnd->nData1;
+		if (!CanUseCommandItem (pChar, byNo)) {
+			return;
+		}
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
 		pWnd->byAnime = 1;
 		pWnd->dwTimeDrawStart = 0;
 		g_bDraw = TRUE;
 
 		int i;
-		PCHARINFO pChar = g_aCharInfo[g_nMyCharID];
 		DWORD dwX = pChar->dwX + anPosAddTblX[pChar->byDirection],
 			  dwY = pChar->dwY + anPosAddTblY[pChar->byDirection];
 		for (i = 0; i < g_aCharInfo.GetSize (); i ++) {
@@ -2414,13 +2446,6 @@ void KeyProcCOMMANDITEMBATTLE(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 			g_dwActiveMsgID = pWndNew->dwID;
 
 		} else {
-			PWNDINFO pWndParent = (PWNDINFO)pWnd->pParent;
-			BYTE byNo = pWnd->byData1 + pWnd->nData1;
-			PITEMINFO pItem = g_aItemInfo[pChar->waItem[byNo]];
-
-			if ((pItem->byType == ITEMTYPE_USEMAGIC) && RejectTailingMagic (pChar)) {
-				return;
-			}
 			SendCmdUSEITEM (byNo, pChar->dwTblID);
 			/* コマンドウィンドウを閉じる */
 			int nNo = GetWindowID (g_dwMsgIDCommand);
@@ -2479,6 +2504,15 @@ void KeyProcCOMMANDITEMPROC(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);
 
 	} else if ((byEvent == KEY_UP) && (byCode == 'A') && (g_bEnableMove)) {
+		/* 使う時だけ。捨てる・並べ替えるなどの操作はそのまま。 */
+		if (pWnd->nData1 == 0) {
+			PCHARINFO pChar = g_aCharInfo[g_nMyCharID];
+			PWNDINFO pWndParent = (PWNDINFO)pWnd->pParent;
+			BYTE byNo = pWndParent->byData1 + pWndParent->nData1;
+			if (!CanUseCommandItem (pChar, byNo)) {
+				return;
+			}
+		}
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
 		pWnd->dwTimeDrawStart = 0;
 		pWnd->byAnime = 1;
@@ -2519,11 +2553,6 @@ void KeyProcCOMMANDITEMPROC(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 
 				PWNDINFO pWndParent = (PWNDINFO)pWnd->pParent;
 				BYTE byNo = pWndParent->byData1 + pWndParent->nData1;
-				PITEMINFO pItem = g_aItemInfo[pChar->waItem[byNo]];
-
-				if ((pItem->byType == ITEMTYPE_USEMAGIC) && RejectTailingMagic (pChar)) {
-					return;
-				}
 				SendCmdUSEITEM (byNo, pChar->dwTblID);
 				/* コマンドウィンドウを閉じる */
 				int nNo = GetWindowID (g_dwMsgIDCommand);
@@ -2770,10 +2799,6 @@ void KeyProcCOMMANDITEMCHAR(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);
 
 	} else if ((byEvent == KEY_UP) && (byCode == 'A') && (g_bEnableMove)) {
-		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
-		pWnd->dwTimeDrawStart = 0;
-		pWnd->byAnime = 1;
-		g_bDraw = TRUE;
 		PWNDINFO pWndParent = (PWNDINFO)pWnd->pParent;
 
 		PCHARINFO pChar = g_aCharInfo[g_nMyCharID];
@@ -2781,11 +2806,13 @@ void KeyProcCOMMANDITEMCHAR(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		if (pWndParent->nType == WNDTYPE_COMMANDITEMBATTLE) {
 			byNo = (BYTE)(pWndParent->byData1 + pWndParent->nData1);
 		}
-		PITEMINFO pItem = g_aItemInfo[pChar->waItem[byNo]];
-
-		if ((pItem->byType == ITEMTYPE_USEMAGIC) && RejectTailingMagic (pChar)) {
+		if (!CanUseCommandItem (pChar, byNo)) {
 			return;
 		}
+		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
+		pWnd->dwTimeDrawStart = 0;
+		pWnd->byAnime = 1;
+		g_bDraw = TRUE;
 		SendCmdUSEITEM (byNo, g_aUseCharInfo[pWnd->nData1]->dwTblID);
 		CancelTurnGage (pChar);
 
@@ -11453,7 +11480,8 @@ BOOL GetMagicKeySlotLabel(PCHARINFO pChar, int nNo, LPSTR pszName, int nSize, in
 		pszName[nLen] = 0;
 		*pnKind = (nEqu >= 0) ? 3 : 4;
 		*pbDark = (FindItemInHand (pChar, wItemID) < 0);
-		if ((pItem->byType == ITEMTYPE_USEMAGIC) && (pChar->dwTailTblID != (DWORD)-1)) {
+		if (((pItem->byType == ITEMTYPE_USEMAGIC) || ItemUseMovesUser (pItem)) &&
+			(pChar->dwTailTblID != (DWORD)-1)) {
 			*pbDark = TRUE;
 		}
 		if ((nEqu >= 0) && !CanEquipItem (pChar, pItem)) {
@@ -11939,7 +11967,7 @@ void UseItemKey(PCHARINFO pChar, int nNo)
 				}
 			}
 		}
-		if ((pItem->byType == ITEMTYPE_USEMAGIC) && RejectTailingMagic (pChar)) {
+		if (RejectTailingItem (pChar, pItem)) {
 			return;
 		}
 		SendCmdUSEITEM ((BYTE)nHand, dwTarget);

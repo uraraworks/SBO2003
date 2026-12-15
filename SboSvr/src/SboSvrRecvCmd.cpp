@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "common/BowFlight.h"
+#include "common/ItemUseRules.h"
 #include "common/PinballInfo.h"
 #include "common/Janjan.h"
 #include "CharProc/CharProcBase.h"
@@ -9329,12 +9330,12 @@ static BOOL IsSubGameItemMagicLocked(PCHARINFO pChar)
 
 /* ========================================================================= */
 /* 後ろに人がいるだけの先頭は対象外。列に戻る追跡中も前の人についていく。 */
-static BOOL RejectTailingMagic(PCHARINFO pChar)
+static BOOL RejectTailingAction(PCHARINFO pChar, LPCSTR pszMsg)
 {
 	if ((pChar->dwTailTblID == (DWORD)-1) && !TailChaseIsActive (pChar)) {
 		return FALSE;
 	}
-	SendCmdSYSMSG (pChar->pID, "ついていく中は特技を使えません。", SPEECHCMD_BATTLE1);
+	SendCmdSYSMSG (pChar->pID, pszMsg, SPEECHCMD_BATTLE1);
 	return TRUE;
 }
 
@@ -9364,8 +9365,14 @@ void RecvDataProcUSEITEM(PBYTE pData, DWORD dwDataSize)
 	if ((wItem == 0) || !ItemIDValid (wItem)) {
 		return;
 	}
-	if ((g_aItemInfo[wItem]->byType == ITEMTYPE_USEMAGIC) &&
-		RejectTailingMagic (g_aCharInfo[pPara->dwTblID])) {
+	PITEMINFO pItem = g_aItemInfo[wItem];
+	LPCSTR pszTailMsg = NULL;
+	if (pItem->byType == ITEMTYPE_USEMAGIC) {
+		pszTailMsg = "ついていく中は特技を使えません。";
+	} else if (ItemUseMovesUser (pItem)) {
+		pszTailMsg = "ついていく中は移動・帰還の道具を使えません。";
+	}
+	if (pszTailMsg && RejectTailingAction (g_aCharInfo[pPara->dwTblID], pszTailMsg)) {
 		return;
 	}
 	ItemProc (pPara->dwTblID, pPara->byData, pPara->dwData);
@@ -11300,7 +11307,7 @@ void RecvDataProcUSEMAGIC(PBYTE pData, DWORD dwDataSize)
 	if ((BYTE)pPara->dwData1 == 0) {
 		return;
 	}
-	if (RejectTailingMagic (pChar)) {
+	if (RejectTailingAction (pChar, "ついていく中は特技を使えません。")) {
 		return;
 	}
 	/* 対象と使う間隔は、クライアントの申告を信じずにサーバーで確かめる */

@@ -20916,6 +20916,82 @@ static int TestTailMagicOnly()
 	Check(pc->wMana == 24 && CountPortals(pc) == 2, "can place a portal immediately after unlink");
 	TestRecv(pc, &use, sizeof(use));
 	Check(pc->waItem[0] == 0 && CountPortals(pc) == 3, "can place a portal via item after unlink");
+
+	/* 移動の翼・帰還の巻物と同じ RURA の道具。実データではなく公開マップ内に合成する。 */
+	g_aMapInfo[0]->byFlg &= ~MAPFLG_MOVE;
+	ITEMINFO travel = {}, potion = {};
+	ITEMINFO_RURA dest = {};
+	ITEMINFO_HPUP hpup = {};
+	dest.dwX = 1; dest.dwY = 1;
+	travel.byType = ITEMTYPE_RURA;
+	travel.byFlg = ITEMFLG_LOST;
+	travel.pData = &dest;
+	WORD travelID = (WORD)g_aItemInfo.GetSize();
+	g_aItemInfo.Add(&travel);
+	hpup.wMin = hpup.wMax = 5;
+	potion.byType = ITEMTYPE_HPUP;
+	potion.byFlg = ITEMFLG_LOST;
+	potion.pData = &hpup;
+	WORD potionID = (WORD)g_aItemInfo.GetSize();
+	g_aItemInfo.Add(&potion);
+
+	pc->waItem[0] = travelID;
+	DWORD prevX = pc->dwX, prevY = pc->dwY, prevMap = pc->dwMapID;
+	TailOn(pc, leader);
+	SvrSendCaptureBegin();
+	TestRecv(pc, &use, sizeof(use));
+	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG &&
+		pc->waItem[0] == travelID && pc->dwMapID == prevMap &&
+		pc->dwX == prevX && pc->dwY == prevY && pc->dwTailTblID == leader->dwTblID,
+		"follower gets a message with no move, consumption or unlink");
+	pc->waItem[1] = potionID;
+	pc->wHP = 20;
+	use.byData = 1;
+	TestRecv(pc, &use, sizeof(use));
+	Check(pc->wHP == 25 && pc->waItem[1] == 0 && pc->dwTailTblID == leader->dwTblID,
+		"follower can still use a recovery item");
+
+	/* 先頭は道具を使え、後ろの人は今までどおり列ごと移動する。 */
+	leader->waItem[0] = travelID;
+	CMDPARA_DATA4 leaderUse = use;
+	leaderUse.byData = 0; leaderUse.pID = leader->pID;
+	leaderUse.dwTblID = leaderUse.dwData = leader->dwTblID;
+	TestRecv(leader, &leaderUse, sizeof(leaderUse));
+	Check(leader->waItem[0] == 0 && leader->dwX == 1 && leader->dwY == 1 &&
+		pc->dwX == 1 && pc->dwY == 1 && pc->dwTailTblID == leader->dwTblID,
+		"leader can move the entire queue with the item");
+
+	TailOff(pc);
+	dest.dwX = 2; dest.dwY = 2;
+	use.byData = 0;
+	TestRecv(pc, &use, sizeof(use));
+	Check(pc->waItem[0] == 0 && pc->dwX == 2 && pc->dwY == 2 &&
+		leader->dwX == 1 && leader->dwY == 1, "unlinked player can use the move item alone");
+
+	/* 爆弾ゲームの参加道具も受付 (2,2) から開始地点 (3,3) へ移す。 */
+	SUBGAME_BOMBINFO arena = {};
+	arena.dwX = 2; arena.dwY = 2; arena.dwStartX = 3; arena.dwStartY = 3;
+	arena.dwTblIDGameMaster = (DWORD)-1;
+	SUBGAMEINFO sub = {};
+	sub.byType = SUBGAMEID_BOMB; sub.pInfo = &arena;
+	g_aSubaGameInfo.Add(&sub);
+	ITEMINFO entry = {};
+	ITEMINFO_SUBGAME entryData = {};
+	entryData.byType = SUBGAMEID_BOMB;
+	entry.byType = ITEMTYPE_SUBGAME; entry.byFlg = ITEMFLG_LOST; entry.pData = &entryData;
+	WORD entryID = (WORD)g_aItemInfo.GetSize();
+	g_aItemInfo.Add(&entry);
+	pc->waItem[0] = entryID;
+	TailOn(pc, leader);
+	SvrSendCaptureBegin();
+	TestRecv(pc, &use, sizeof(use));
+	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG && pc->waItem[0] == entryID &&
+		pc->dwX == 2 && pc->dwY == 2 && pc->abySubStatus[0] == 0 &&
+		pc->dwTailTblID == leader->dwTblID, "follower cannot enter bomb-game via item");
+	TailOff(pc);
+	TestRecv(pc, &use, sizeof(use));
+	Check(pc->dwX == 3 && pc->dwY == 3 && pc->abySubStatus[0] == SUBGAMEID_BOMB &&
+		pc->waItem[0] == 0, "bomb-game entry item still works after unlink");
 	return 0;
 }
 
