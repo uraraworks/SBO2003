@@ -20832,7 +20832,7 @@ static void TestMapLayer(const std::vector<int> &aLogin)
 #include "bow.inc"
 #include "ProcFunc/ProcFuncChar.h"
 
-/* 公開の最小マップに加速の特技と消耗品を合成し、実際の受信経路を通す。 */
+/* 公開の最小マップに町転送の特技と消耗品を合成し、実際の受信経路を通す。 */
 static int TestTailMagicOnly()
 {
 	WNDCLASS wc = {};
@@ -20846,13 +20846,17 @@ static int TestTailMagicOnly()
 	Check(g_aMapInfo.GetSize() > 0, "public map loaded");
 	g_aMapInfo[0]->byFlg &= ~MAPFLG_MAGIC;
 	MAGICINFO magic = {};
-	magic.byType = MAGICTYPE_HASTE;
+	MAGICINFO arrival = {};
+	arrival.byType = MAGICTYPE_RETURN;
+	magic.byType = MAGICTYPE_PUT;
 	magic.byTargetType = MAGICTARGETTYPE_SELF;
 	magic.byTarget = MAGICTARGET_PC;
 	magic.wMana = 3;
-	magic.wData1 = 25; magic.wData2 = 10;
+	magic.wData2 = 10000;
 	if (!g_aMagicInfo.GetSize()) g_aMagicInfo.Add(&magic);
-	Check(g_aMagicInfo.GetSize() < 256, "free skill slot");
+	Check(g_aMagicInfo.GetSize() < 255, "free skill slots");
+	magic.wData1 = (WORD)g_aMagicInfo.GetSize();
+	g_aMagicInfo.Add(&arrival);
 	BYTE skill = (BYTE)g_aMagicInfo.GetSize();
 	g_aMagicInfo.Add(&magic);
 	ITEMINFO item = {};
@@ -20881,27 +20885,37 @@ static int TestTailMagicOnly()
 	CMDPARA_DATA4 use = {};
 	use.byCmd = CMD_USEITEM; use.pID = pc->pID; use.dwTblID = use.dwData = pc->dwTblID;
 
+	auto CountPortals = [](PCHARINFO owner) {
+		int n = 0;
+		for (int i = 0; i < g_aCharInfo.GetSize(); i ++) {
+			PCHARINFO c = g_aCharInfo[i];
+			if (c && c->byNpcType == NPCTYPE_USEMAGIC && c->byTownWarpDest &&
+			    c->dwParentTblID == owner->dwTblID) n++;
+		}
+		return n;
+	};
+
 	Cast(pc);
-	Check(pc->wMana == 27, "normal cast");
+	Check(pc->wMana == 27 && CountPortals(pc) == 1, "normal cast creates a portal");
 	s_dwFakeNow += 3000;
 	TailOn(pc, leader);
 	Cast(leader);
-	Check(leader->wMana == 27, "leader may cast");
+	Check(leader->wMana == 27 && CountPortals(leader) == 1, "leader may place a portal");
 	std::vector<BYTE> packet;
 	SvrSendCaptureBegin();
 	Cast(pc);
-	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG && pc->wMana == 27,
-		"follower gets a message, no mana cost");
+	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG &&
+		pc->wMana == 27 && CountPortals(pc) == 1, "follower gets a message without mana cost or new portal");
 	SvrSendCaptureBegin();
 	TestRecv(pc, &use, sizeof(use));
-	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG && pc->waItem[0] == itemID,
-		"follower cannot trigger an item spell");
+	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG &&
+		pc->waItem[0] == itemID && CountPortals(pc) == 1, "follower cannot place a portal via item");
 	TailOff(pc);
 	/* 拒否時に使用間隔が更新されていないことも確認するため、時計を進めない。 */
 	Cast(pc);
-	Check(pc->wMana == 24, "cast immediately after unlink");
+	Check(pc->wMana == 24 && CountPortals(pc) == 2, "can place a portal immediately after unlink");
 	TestRecv(pc, &use, sizeof(use));
-	Check(pc->waItem[0] == 0, "item spell after unlink");
+	Check(pc->waItem[0] == 0 && CountPortals(pc) == 3, "can place a portal via item after unlink");
 	return 0;
 }
 

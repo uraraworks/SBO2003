@@ -1133,6 +1133,16 @@ void KeyProcMoveNext(void)
 	KeyProcMove (KEY_DOWN, byCode);
 }
 
+/* X（スマホの決定/攻撃ボタンも同じ）でコマンドを開く時だけ抑止する。 */
+static PWNDINFO OpenXCommandMenu(PCHARINFO pChar, BOOL bBattle)
+{
+	if (pChar->dwTailTblID != (DWORD)-1) {
+		AddSysMsg ("ついていく中はコマンドを開けません。", RGB (255, 255, 255));
+		return NULL;
+	}
+	return bBattle ? MakeWindowBATTLE_COMMAND () : MakeWindowCOMMAND ();
+}
+
 /* ========================================================================= */
 /* 関数名：KeyProcMove														 */
 /* 内容：キー入力処理(歩き中)												 */
@@ -1330,13 +1340,13 @@ void KeyProcMove(BYTE byEvent, BYTE byCode)
 		PWNDINFO pWnd = NULL;
 		/* 爆弾ゲームに参加中？ */
 		if (pChar->byGhost == CHARGHOST_DEFSPECTATOR) {
-			pWnd = MakeWindowCOMMAND ();
+			pWnd = OpenXCommandMenu (pChar, FALSE);
 		} else if (pChar->abySubStatus[0] == SUBGAMEID_BOMB) {
 			PSUBSTATUS_BOMB pSubStatus = (PSUBSTATUS_BOMB)pChar->abySubStatus;
 			/* 試合中ではない？ */
 			if (!pSubStatus->byFlgEntry) {
-				DXAudio.PlaySecoundary (&aSoundTbl[SOUND_CURSOR08]);
-				pWnd = MakeWindowCOMMAND ();
+				pWnd = OpenXCommandMenu (pChar, FALSE);
+				if (pWnd) DXAudio.PlaySecoundary (&aSoundTbl[SOUND_CURSOR08]);
 			/* 試合中 */
 			} else {
 				/* リモコン中？ */
@@ -1427,13 +1437,13 @@ void KeyProcMove(BYTE byEvent, BYTE byCode)
 							min ((DWORD)TURNGAGE_LATETIME, GetTurnGageTime (pChar) / TURNGAGE_LAPMAX / 2))) {
 					} else {
 						/* ゲージ1周目の途中なら戦闘コマンドを開く(連続攻撃中に特技・道具を選べるように) */
-						pWnd = MakeWindowBATTLE_COMMAND ();
+						pWnd = OpenXCommandMenu (pChar, TRUE);
 					}
 				} else {
-					pWnd = MakeWindowCOMMAND ();
+					pWnd = OpenXCommandMenu (pChar, FALSE);
 				}
 			} else {
-				pWnd = MakeWindowCOMMAND ();
+				pWnd = OpenXCommandMenu (pChar, FALSE);
 			}
 			/* コマンドを開いた時だけ決定音(ゲージで殴った時は攻撃音とかぶるので鳴らさない) */
 			if (pWnd) {
