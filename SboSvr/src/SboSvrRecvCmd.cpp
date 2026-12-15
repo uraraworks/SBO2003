@@ -9328,6 +9328,16 @@ static BOOL IsSubGameItemMagicLocked(PCHARINFO pChar)
 }
 
 /* ========================================================================= */
+/* 後ろに人がいるだけの先頭は対象外。列に戻る追跡中も前の人についていく。 */
+static BOOL RejectTailingMagic(PCHARINFO pChar)
+{
+	if ((pChar->dwTailTblID == (DWORD)-1) && !TailChaseIsActive (pChar)) {
+		return FALSE;
+	}
+	SendCmdSYSMSG (pChar->pID, "ついていく中は特技を使えません。", SPEECHCMD_BATTLE1);
+	return TRUE;
+}
+
 void RecvDataProcUSEITEM(PBYTE pData, DWORD dwDataSize)
 {
 	PCMDPARA_DATA4 pPara = (PCMDPARA_DATA4)pData;
@@ -9352,6 +9362,10 @@ void RecvDataProcUSEITEM(PBYTE pData, DWORD dwDataSize)
 	}
 	WORD wItem = g_aCharInfo[pPara->dwTblID]->waItem[pPara->byData];
 	if ((wItem == 0) || !ItemIDValid (wItem)) {
+		return;
+	}
+	if ((g_aItemInfo[wItem]->byType == ITEMTYPE_USEMAGIC) &&
+		RejectTailingMagic (g_aCharInfo[pPara->dwTblID])) {
 		return;
 	}
 	ItemProc (pPara->dwTblID, pPara->byData, pPara->dwData);
@@ -11284,6 +11298,9 @@ void RecvDataProcUSEMAGIC(PBYTE pData, DWORD dwDataSize)
 	}
 	/* 空き枠(0)は特技ではない */
 	if ((BYTE)pPara->dwData1 == 0) {
+		return;
+	}
+	if (RejectTailingMagic (pChar)) {
 		return;
 	}
 	/* 対象と使う間隔は、クライアントの申告を信じずにサーバーで確かめる */

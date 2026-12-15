@@ -20830,6 +20830,80 @@ static void TestMapLayer(const std::vector<int> &aLogin)
 }
 
 #include "bow.inc"
+#include "ProcFunc/ProcFuncChar.h"
+
+/* 公開の最小マップに加速の特技と消耗品を合成し、実際の受信経路を通す。 */
+static int TestTailMagicOnly()
+{
+	WNDCLASS wc = {};
+	wc.lpszClassName = "TAILTEST"; wc.lpfnWndProc = (WNDPROC)WndProc;
+	RegisterClass(&wc);
+	CreateWindow("TAILTEST", "t", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL, NULL, NULL);
+	auto Check = [](bool ok, const char *label) {
+		if (!ok) { fprintf(stderr, "tail-magic FAILED: %s\n", label); exit(1); }
+		printf("tail-magic OK: %s\n", label);
+	};
+	Check(g_aMapInfo.GetSize() > 0, "public map loaded");
+	g_aMapInfo[0]->byFlg &= ~MAPFLG_MAGIC;
+	MAGICINFO magic = {};
+	magic.byType = MAGICTYPE_HASTE;
+	magic.byTargetType = MAGICTARGETTYPE_SELF;
+	magic.byTarget = MAGICTARGET_PC;
+	magic.wMana = 3;
+	magic.wData1 = 25; magic.wData2 = 10;
+	if (!g_aMagicInfo.GetSize()) g_aMagicInfo.Add(&magic);
+	Check(g_aMagicInfo.GetSize() < 256, "free skill slot");
+	BYTE skill = (BYTE)g_aMagicInfo.GetSize();
+	g_aMagicInfo.Add(&magic);
+	ITEMINFO item = {};
+	ITEMINFO_MAGIC data = {};
+	data.byID = skill;
+	item.byType = ITEMTYPE_USEMAGIC;
+	item.byFlg = ITEMFLG_LOST;
+	item.pData = &data;
+	if (!g_aItemInfo.GetSize()) g_aItemInfo.Add(&item);
+	WORD itemID = (WORD)g_aItemInfo.GetSize();
+	g_aItemInfo.Add(&item);
+
+	PCHARINFO pc = BowTestChar(NPCTYPE_INIT, 2, 2);
+	pc->pID = URARASOCK_IDBASE + Connect(1000, TRUE);
+	PCHARINFO leader = BowTestChar(NPCTYPE_INIT, 2, 3);
+	leader->pID = URARASOCK_IDBASE + Connect(1001, TRUE);
+	auto Cast = [&](PCHARINFO c) {
+		CMDPARA_DATA5 req = {};
+		req.byCmd = CMD_USEMAGIC; req.pID = c->pID; req.dwTblID = c->dwTblID;
+		req.dwData1 = skill; req.dwData2 = c->dwTblID;
+		TestRecv(c, &req, sizeof(req));
+	};
+	pc->abyMagic[0] = leader->abyMagic[0] = skill;
+	pc->wMana = leader->wMana = 30;
+	pc->waItem[0] = itemID;
+	CMDPARA_DATA4 use = {};
+	use.byCmd = CMD_USEITEM; use.pID = pc->pID; use.dwTblID = use.dwData = pc->dwTblID;
+
+	Cast(pc);
+	Check(pc->wMana == 27, "normal cast");
+	s_dwFakeNow += 3000;
+	TailOn(pc, leader);
+	Cast(leader);
+	Check(leader->wMana == 27, "leader may cast");
+	std::vector<BYTE> packet;
+	SvrSendCaptureBegin();
+	Cast(pc);
+	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG && pc->wMana == 27,
+		"follower gets a message, no mana cost");
+	SvrSendCaptureBegin();
+	TestRecv(pc, &use, sizeof(use));
+	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG && pc->waItem[0] == itemID,
+		"follower cannot trigger an item spell");
+	TailOff(pc);
+	/* 拒否時に使用間隔が更新されていないことも確認するため、時計を進めない。 */
+	Cast(pc);
+	Check(pc->wMana == 24, "cast immediately after unlink");
+	TestRecv(pc, &use, sizeof(use));
+	Check(pc->waItem[0] == 0, "item spell after unlink");
+	return 0;
+}
 
 /* 公開版のテスト実行ファイルだけで、付与と装備本来の魔防を検証する。 */
 static int TestAffixDFMagicOnly()
@@ -20896,6 +20970,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "chdir failed\n");
 		return 1;
 	}
+	if (argc >= 3 && strcmp(argv[2], "--tail-magic") == 0) return TestTailMagicOnly();
 	if (argc >= 3 && strcmp(argv[2], "--bow") == 0) return TestBowOnly();
 	TestMapNo();
 	TestCharNo();

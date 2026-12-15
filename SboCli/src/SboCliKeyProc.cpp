@@ -2408,6 +2408,9 @@ void KeyProcCOMMANDITEMBATTLE(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 			BYTE byNo = pWnd->byData1 + pWnd->nData1;
 			PITEMINFO pItem = g_aItemInfo[pChar->waItem[byNo]];
 
+			if ((pItem->byType == ITEMTYPE_USEMAGIC) && RejectTailingMagic (pChar)) {
+				return;
+			}
 			SendCmdUSEITEM (byNo, pChar->dwTblID);
 			/* コマンドウィンドウを閉じる */
 			int nNo = GetWindowID (g_dwMsgIDCommand);
@@ -2508,6 +2511,9 @@ void KeyProcCOMMANDITEMPROC(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 				BYTE byNo = pWndParent->byData1 + pWndParent->nData1;
 				PITEMINFO pItem = g_aItemInfo[pChar->waItem[byNo]];
 
+				if ((pItem->byType == ITEMTYPE_USEMAGIC) && RejectTailingMagic (pChar)) {
+					return;
+				}
 				SendCmdUSEITEM (byNo, pChar->dwTblID);
 				/* コマンドウィンドウを閉じる */
 				int nNo = GetWindowID (g_dwMsgIDCommand);
@@ -2767,6 +2773,9 @@ void KeyProcCOMMANDITEMCHAR(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		}
 		PITEMINFO pItem = g_aItemInfo[pChar->waItem[byNo]];
 
+		if ((pItem->byType == ITEMTYPE_USEMAGIC) && RejectTailingMagic (pChar)) {
+			return;
+		}
 		SendCmdUSEITEM (byNo, g_aUseCharInfo[pWnd->nData1]->dwTblID);
 		CancelTurnGage (pChar);
 
@@ -6711,6 +6720,9 @@ void KeyProcCOMMANDMAGIC(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 
 		pWndTmp = NULL;
 		pChar = g_aCharInfo[g_nMyCharID];
+		if (RejectTailingMagic (pChar)) {
+			return;
+		}
 		pInfo = g_aMagicInfo[g_aMagicInfoWalk[nData1]];
 
 		switch (pInfo->byTypeInfoID) {
@@ -6852,6 +6864,9 @@ void KeyProcCOMMANDMAGICBATTLE(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
 		pWndTmp = NULL;
 		pChar = g_aCharInfo[g_nMyCharID];
+		if (RejectTailingMagic (pChar)) {
+			return;
+		}
 		pInfo = g_aMagicInfo[g_aMagicInfoBattle[nData1]];
 
 		switch (pInfo->byTypeInfoID) {
@@ -8465,6 +8480,9 @@ void KeyProcBATTLE_TARGET(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 					(pWndTmp->nType == WNDTYPE_COMMANDMAGIC)) {
 			PMAGICINFO pMagicInfo;
 
+			if (RejectTailingMagic (pChar)) {
+				return;
+			}
 			/* 詠唱開始 */
 			g_byTownWarpSel = 0;
 			switch (pWndTmp->nType) {
@@ -8755,6 +8773,9 @@ void KeyProcTOWNWARP(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		pWndTmp = (PWNDINFO)pWnd->pParent;
 		pChar = g_aCharInfo[g_nMyCharID];
 
+		if (RejectTailingMagic (pChar)) {
+			return;
+		}
 		/* 親ウィンドウは魔法選択？ */
 		if (pWndTmp) {
 			switch (pWndTmp->nType) {
@@ -11349,6 +11370,9 @@ BOOL IsMagicKeyUsable(PCHARINFO pChar, BYTE byMagicID)
 {
 	PMAGICINFO pInfo;
 
+	if (pChar->dwTailTblID != (DWORD)-1) {
+		return FALSE;
+	}
 	if ((byMagicID == 0) || (byMagicID >= g_aMagicInfo.GetSize ()) || !IsMagicLearned (pChar, byMagicID)) {
 		return FALSE;
 	}
@@ -11419,6 +11443,9 @@ BOOL GetMagicKeySlotLabel(PCHARINFO pChar, int nNo, LPSTR pszName, int nSize, in
 		pszName[nLen] = 0;
 		*pnKind = (nEqu >= 0) ? 3 : 4;
 		*pbDark = (FindItemInHand (pChar, wItemID) < 0);
+		if ((pItem->byType == ITEMTYPE_USEMAGIC) && (pChar->dwTailTblID != (DWORD)-1)) {
+			*pbDark = TRUE;
+		}
 		if ((nEqu >= 0) && !CanEquipItem (pChar, pItem)) {
 			*pbDark = TRUE;
 		}
@@ -11489,6 +11516,9 @@ void UseMagicKey(PCHARINFO pChar, int nNo)
 		_snprintf (szMsg, sizeof (szMsg) - 1, "%d には特技が登録されていません。", nNo + 1);
 		szMsg[sizeof (szMsg) - 1] = 0;
 		AddSysMsg (szMsg, RGB (255, 255, 255));
+		return;
+	}
+	if (RejectTailingMagic (pChar)) {
 		return;
 	}
 	pInfo = g_aMagicInfo[byMagicID];
@@ -11898,6 +11928,9 @@ void UseItemKey(PCHARINFO pChar, int nNo)
 					break;
 				}
 			}
+		}
+		if ((pItem->byType == ITEMTYPE_USEMAGIC) && RejectTailingMagic (pChar)) {
+			return;
 		}
 		SendCmdUSEITEM ((BYTE)nHand, dwTarget);
 		/* 戦闘マップでは、道具コマンド(戦闘)と同じくターンゲージを取り消す */

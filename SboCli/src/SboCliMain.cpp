@@ -3504,6 +3504,16 @@ void AccumulateMagicCast(PCHARINFO pChar, DWORD dwNow)
 	pChar->dwLastTurnMagicLV = dwNow;
 }
 
+/* CHAR_TAIL_CHASE 中もクライアントでは前の人の番号が入る。 */
+BOOL RejectTailingMagic(PCHARINFO pChar)
+{
+	if (pChar->dwTailTblID == (DWORD)-1) {
+		return FALSE;
+	}
+	AddSysMsg ("ついていく中は特技を使えません。", RGB (255, 255, 255));
+	return TRUE;
+}
+
 void TimerProcCharMagicLV(PCHARINFO pChar)
 {
 	PMAGICINFO pInfo;
@@ -3517,6 +3527,15 @@ void TimerProcCharMagicLV(PCHARINFO pChar)
 		ResetMagicCast (pChar, FALSE);
 		CancelTurnGage (pChar);
 		SAFE_DELETE (g_pTargetSelectInfo);
+		return;
+	}
+	/* 詠唱開始後に列へ戻った場合も発動させない。 */
+	if (RejectTailingMagic (pChar)) {
+		ResetMagicCast (pChar, FALSE);
+		CancelTurnGage (pChar);
+		SendCmdEFECTCHG (0, TRUE);
+		SAFE_DELETE (g_pTargetSelectInfo);
+		g_bDraw = TRUE;
 		return;
 	}
 
