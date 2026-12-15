@@ -19,5 +19,6 @@ extern void SaveVolumeOption(BOOL bMusic);
 
 /* SendCmdCHARPOS がローカルに返す歩行通知だけに付ける。通信には載せない。 */
 #define FLGCHARPOS_LOCAL_WALK 0x10
+BOOL RejectTailingMagic(PCHARINFO pChar);
 void ResetMagicCast(PCHARINFO pChar, BOOL bStart);
 void AccumulateMagicCast(PCHARINFO pChar, DWORD dwNow);

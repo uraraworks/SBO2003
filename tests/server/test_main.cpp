@@ -20830,6 +20830,170 @@ static void TestMapLayer(const std::vector<int> &aLogin)
 }
 
 #include "bow.inc"
+#include "ProcFunc/ProcFuncChar.h"
+
+/* 公開の最小マップに町転送の特技と消耗品を合成し、実際の受信経路を通す。 */
+static int TestTailMagicOnly()
+{
+	WNDCLASS wc = {};
+	wc.lpszClassName = "TAILTEST"; wc.lpfnWndProc = (WNDPROC)WndProc;
+	RegisterClass(&wc);
+	CreateWindow("TAILTEST", "t", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL, NULL, NULL);
+	auto Check = [](bool ok, const char *label) {
+		if (!ok) { fprintf(stderr, "tail-magic FAILED: %s\n", label); exit(1); }
+		printf("tail-magic OK: %s\n", label);
+	};
+	Check(g_aMapInfo.GetSize() > 0, "public map loaded");
+	g_aMapInfo[0]->byFlg &= ~MAPFLG_MAGIC;
+	MAGICINFO magic = {};
+	MAGICINFO arrival = {};
+	arrival.byType = MAGICTYPE_RETURN;
+	magic.byType = MAGICTYPE_PUT;
+	magic.byTargetType = MAGICTARGETTYPE_SELF;
+	magic.byTarget = MAGICTARGET_PC;
+	magic.wMana = 3;
+	magic.wData2 = 10000;
+	if (!g_aMagicInfo.GetSize()) g_aMagicInfo.Add(&magic);
+	Check(g_aMagicInfo.GetSize() < 255, "free skill slots");
+	magic.wData1 = (WORD)g_aMagicInfo.GetSize();
+	g_aMagicInfo.Add(&arrival);
+	BYTE skill = (BYTE)g_aMagicInfo.GetSize();
+	g_aMagicInfo.Add(&magic);
+	ITEMINFO item = {};
+	ITEMINFO_MAGIC data = {};
+	data.byID = skill;
+	item.byType = ITEMTYPE_USEMAGIC;
+	item.byFlg = ITEMFLG_LOST;
+	item.pData = &data;
+	if (!g_aItemInfo.GetSize()) g_aItemInfo.Add(&item);
+	WORD itemID = (WORD)g_aItemInfo.GetSize();
+	g_aItemInfo.Add(&item);
+
+	PCHARINFO pc = BowTestChar(NPCTYPE_INIT, 2, 2);
+	pc->pID = URARASOCK_IDBASE + Connect(1000, TRUE);
+	PCHARINFO leader = BowTestChar(NPCTYPE_INIT, 2, 3);
+	leader->pID = URARASOCK_IDBASE + Connect(1001, TRUE);
+	auto Cast = [&](PCHARINFO c) {
+		CMDPARA_DATA5 req = {};
+		req.byCmd = CMD_USEMAGIC; req.pID = c->pID; req.dwTblID = c->dwTblID;
+		req.dwData1 = skill; req.dwData2 = c->dwTblID;
+		TestRecv(c, &req, sizeof(req));
+	};
+	pc->abyMagic[0] = leader->abyMagic[0] = skill;
+	pc->wMana = leader->wMana = 30;
+	pc->waItem[0] = itemID;
+	CMDPARA_DATA4 use = {};
+	use.byCmd = CMD_USEITEM; use.pID = pc->pID; use.dwTblID = use.dwData = pc->dwTblID;
+
+	auto CountPortals = [](PCHARINFO owner) {
+		int n = 0;
+		for (int i = 0; i < g_aCharInfo.GetSize(); i ++) {
+			PCHARINFO c = g_aCharInfo[i];
+			if (c && c->byNpcType == NPCTYPE_USEMAGIC && c->byTownWarpDest &&
+			    c->dwParentTblID == owner->dwTblID) n++;
+		}
+		return n;
+	};
+
+	Cast(pc);
+	Check(pc->wMana == 27 && CountPortals(pc) == 1, "normal cast creates a portal");
+	s_dwFakeNow += 3000;
+	TailOn(pc, leader);
+	Cast(leader);
+	Check(leader->wMana == 27 && CountPortals(leader) == 1, "leader may place a portal");
+	std::vector<BYTE> packet;
+	SvrSendCaptureBegin();
+	Cast(pc);
+	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG &&
+		pc->wMana == 27 && CountPortals(pc) == 1, "follower gets a message without mana cost or new portal");
+	SvrSendCaptureBegin();
+	TestRecv(pc, &use, sizeof(use));
+	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG &&
+		pc->waItem[0] == itemID && CountPortals(pc) == 1, "follower cannot place a portal via item");
+	TailOff(pc);
+	/* 拒否時に使用間隔が更新されていないことも確認するため、時計を進めない。 */
+	Cast(pc);
+	Check(pc->wMana == 24 && CountPortals(pc) == 2, "can place a portal immediately after unlink");
+	TestRecv(pc, &use, sizeof(use));
+	Check(pc->waItem[0] == 0 && CountPortals(pc) == 3, "can place a portal via item after unlink");
+
+	/* 移動の翼・帰還の巻物と同じ RURA の道具。実データではなく公開マップ内に合成する。 */
+	g_aMapInfo[0]->byFlg &= ~MAPFLG_MOVE;
+	ITEMINFO travel = {}, potion = {};
+	ITEMINFO_RURA dest = {};
+	ITEMINFO_HPUP hpup = {};
+	dest.dwX = 1; dest.dwY = 1;
+	travel.byType = ITEMTYPE_RURA;
+	travel.byFlg = ITEMFLG_LOST;
+	travel.pData = &dest;
+	WORD travelID = (WORD)g_aItemInfo.GetSize();
+	g_aItemInfo.Add(&travel);
+	hpup.wMin = hpup.wMax = 5;
+	potion.byType = ITEMTYPE_HPUP;
+	potion.byFlg = ITEMFLG_LOST;
+	potion.pData = &hpup;
+	WORD potionID = (WORD)g_aItemInfo.GetSize();
+	g_aItemInfo.Add(&potion);
+
+	pc->waItem[0] = travelID;
+	DWORD prevX = pc->dwX, prevY = pc->dwY, prevMap = pc->dwMapID;
+	TailOn(pc, leader);
+	SvrSendCaptureBegin();
+	TestRecv(pc, &use, sizeof(use));
+	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG &&
+		pc->waItem[0] == travelID && pc->dwMapID == prevMap &&
+		pc->dwX == prevX && pc->dwY == prevY && pc->dwTailTblID == leader->dwTblID,
+		"follower gets a message with no move, consumption or unlink");
+	pc->waItem[1] = potionID;
+	pc->wHP = 20;
+	use.byData = 1;
+	TestRecv(pc, &use, sizeof(use));
+	Check(pc->wHP == 25 && pc->waItem[1] == 0 && pc->dwTailTblID == leader->dwTblID,
+		"follower can still use a recovery item");
+
+	/* 先頭は道具を使え、後ろの人は今までどおり列ごと移動する。 */
+	leader->waItem[0] = travelID;
+	CMDPARA_DATA4 leaderUse = use;
+	leaderUse.byData = 0; leaderUse.pID = leader->pID;
+	leaderUse.dwTblID = leaderUse.dwData = leader->dwTblID;
+	TestRecv(leader, &leaderUse, sizeof(leaderUse));
+	Check(leader->waItem[0] == 0 && leader->dwX == 1 && leader->dwY == 1 &&
+		pc->dwX == 1 && pc->dwY == 1 && pc->dwTailTblID == leader->dwTblID,
+		"leader can move the entire queue with the item");
+
+	TailOff(pc);
+	dest.dwX = 2; dest.dwY = 2;
+	use.byData = 0;
+	TestRecv(pc, &use, sizeof(use));
+	Check(pc->waItem[0] == 0 && pc->dwX == 2 && pc->dwY == 2 &&
+		leader->dwX == 1 && leader->dwY == 1, "unlinked player can use the move item alone");
+
+	/* 爆弾ゲームの参加道具も受付 (2,2) から開始地点 (3,3) へ移す。 */
+	SUBGAME_BOMBINFO arena = {};
+	arena.dwX = 2; arena.dwY = 2; arena.dwStartX = 3; arena.dwStartY = 3;
+	arena.dwTblIDGameMaster = (DWORD)-1;
+	SUBGAMEINFO sub = {};
+	sub.byType = SUBGAMEID_BOMB; sub.pInfo = &arena;
+	g_aSubaGameInfo.Add(&sub);
+	ITEMINFO entry = {};
+	ITEMINFO_SUBGAME entryData = {};
+	entryData.byType = SUBGAMEID_BOMB;
+	entry.byType = ITEMTYPE_SUBGAME; entry.byFlg = ITEMFLG_LOST; entry.pData = &entryData;
+	WORD entryID = (WORD)g_aItemInfo.GetSize();
+	g_aItemInfo.Add(&entry);
+	pc->waItem[0] = entryID;
+	TailOn(pc, leader);
+	SvrSendCaptureBegin();
+	TestRecv(pc, &use, sizeof(use));
+	Check(SvrSendCaptureEnd(packet) && packet[0] == CMD_SYSMSG && pc->waItem[0] == entryID &&
+		pc->dwX == 2 && pc->dwY == 2 && pc->abySubStatus[0] == 0 &&
+		pc->dwTailTblID == leader->dwTblID, "follower cannot enter bomb-game via item");
+	TailOff(pc);
+	TestRecv(pc, &use, sizeof(use));
+	Check(pc->dwX == 3 && pc->dwY == 3 && pc->abySubStatus[0] == SUBGAMEID_BOMB &&
+		pc->waItem[0] == 0, "bomb-game entry item still works after unlink");
+	return 0;
+}
 
 /* 公開版のテスト実行ファイルだけで、付与と装備本来の魔防を検証する。 */
 static int TestAffixDFMagicOnly()
@@ -20896,6 +21060,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "chdir failed\n");
 		return 1;
 	}
+	if (argc >= 3 && strcmp(argv[2], "--tail-magic") == 0) return TestTailMagicOnly();
 	if (argc >= 3 && strcmp(argv[2], "--bow") == 0) return TestBowOnly();
 	TestMapNo();
 	TestCharNo();

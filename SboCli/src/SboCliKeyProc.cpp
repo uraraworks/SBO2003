@@ -9,6 +9,7 @@
 #include "../../Common/Info/InfoJob.h"
 #include "Glbldata.h"
 #include "SboCliMain.h"
+#include "common/ItemUseRules.h"
 #include "SboCliMakeWindow.h"
 #include "SboCliDrawWindow.h"
 #include "SboCliSendCmd.h"
@@ -1133,6 +1134,16 @@ void KeyProcMoveNext(void)
 	KeyProcMove (KEY_DOWN, byCode);
 }
 
+/* X（スマホの決定/攻撃ボタンも同じ）でコマンドを開く時だけ抑止する。 */
+static PWNDINFO OpenXCommandMenu(PCHARINFO pChar, BOOL bBattle)
+{
+	if (pChar->dwTailTblID != (DWORD)-1) {
+		AddSysMsg ("ついていく中はコマンドを開けません。", RGB (255, 255, 255));
+		return NULL;
+	}
+	return bBattle ? MakeWindowBATTLE_COMMAND () : MakeWindowCOMMAND ();
+}
+
 /* ========================================================================= */
 /* 関数名：KeyProcMove														 */
 /* 内容：キー入力処理(歩き中)												 */
@@ -1330,13 +1341,13 @@ void KeyProcMove(BYTE byEvent, BYTE byCode)
 		PWNDINFO pWnd = NULL;
 		/* 爆弾ゲームに参加中？ */
 		if (pChar->byGhost == CHARGHOST_DEFSPECTATOR) {
-			pWnd = MakeWindowCOMMAND ();
+			pWnd = OpenXCommandMenu (pChar, FALSE);
 		} else if (pChar->abySubStatus[0] == SUBGAMEID_BOMB) {
 			PSUBSTATUS_BOMB pSubStatus = (PSUBSTATUS_BOMB)pChar->abySubStatus;
 			/* 試合中ではない？ */
 			if (!pSubStatus->byFlgEntry) {
-				DXAudio.PlaySecoundary (&aSoundTbl[SOUND_CURSOR08]);
-				pWnd = MakeWindowCOMMAND ();
+				pWnd = OpenXCommandMenu (pChar, FALSE);
+				if (pWnd) DXAudio.PlaySecoundary (&aSoundTbl[SOUND_CURSOR08]);
 			/* 試合中 */
 			} else {
 				/* リモコン中？ */
@@ -1427,13 +1438,13 @@ void KeyProcMove(BYTE byEvent, BYTE byCode)
 							min ((DWORD)TURNGAGE_LATETIME, GetTurnGageTime (pChar) / TURNGAGE_LAPMAX / 2))) {
 					} else {
 						/* ゲージ1周目の途中なら戦闘コマンドを開く(連続攻撃中に特技・道具を選べるように) */
-						pWnd = MakeWindowBATTLE_COMMAND ();
+						pWnd = OpenXCommandMenu (pChar, TRUE);
 					}
 				} else {
-					pWnd = MakeWindowCOMMAND ();
+					pWnd = OpenXCommandMenu (pChar, FALSE);
 				}
 			} else {
-				pWnd = MakeWindowCOMMAND ();
+				pWnd = OpenXCommandMenu (pChar, FALSE);
 			}
 			/* コマンドを開いた時だけ決定音(ゲージで殴った時は攻撃音とかぶるので鳴らさない) */
 			if (pWnd) {
@@ -2353,6 +2364,33 @@ void KeyProcIMPORTANT(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 	}
 }
 
+/* 移動・帰還と特技の道具のみ。回復や装備の操作は妨げない。 */
+static BOOL RejectTailingItem(PCHARINFO pChar, PITEMINFO pItem)
+{
+	if (pItem->byType == ITEMTYPE_USEMAGIC) {
+		return RejectTailingMagic (pChar);
+	}
+	if (ItemUseMovesUser (pItem) && (pChar->dwTailTblID != (DWORD)-1)) {
+		AddSysMsg ("ついていく中は移動・帰還の道具を使えません。", RGB (255, 255, 255));
+		return TRUE;
+	}
+	return FALSE;
+}
+
+/* 道具一覧を開いた後に持ち物が更新されていることもある。 */
+static BOOL CanUseCommandItem(PCHARINFO pChar, int nNo)
+{
+	if ((nNo < 0) || (nNo >= MAX_MYITEM)) {
+		return FALSE;
+	}
+	WORD wID = pChar->waItem[nNo];
+	if (!wID || !ItemIDValid (wID)) {
+		return FALSE;
+	}
+	PITEMINFO pItem = g_aItemInfo[wID];
+	return pItem && !RejectTailingItem (pChar, pItem);
+}
+
 /* ========================================================================= */
 /* 関数名：KeyProcCOMMANDITEMBATTLE											 */
 /* 内容：キー入力処理(道具コマンド(戦闘マップ))								 */
@@ -2372,13 +2410,17 @@ void KeyProcCOMMANDITEMBATTLE(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);
 
 	} else if ((byEvent == KEY_UP) && (byCode == 'A') && (g_bEnableMove)) {
+		PCHARINFO pChar = g_aCharInfo[g_nMyCharID];
+		BYTE byNo = pWnd->byData1 + pWnd->nData1;
+		if (!CanUseCommandItem (pChar, byNo)) {
+			return;
+		}
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
 		pWnd->byAnime = 1;
 		pWnd->dwTimeDrawStart = 0;
 		g_bDraw = TRUE;
 
 		int i;
-		PCHARINFO pChar = g_aCharInfo[g_nMyCharID];
 		DWORD dwX = pChar->dwX + anPosAddTblX[pChar->byDirection],
 			  dwY = pChar->dwY + anPosAddTblY[pChar->byDirection];
 		for (i = 0; i < g_aCharInfo.GetSize (); i ++) {
@@ -2404,10 +2446,6 @@ void KeyProcCOMMANDITEMBATTLE(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 			g_dwActiveMsgID = pWndNew->dwID;
 
 		} else {
-			PWNDINFO pWndParent = (PWNDINFO)pWnd->pParent;
-			BYTE byNo = pWnd->byData1 + pWnd->nData1;
-			PITEMINFO pItem = g_aItemInfo[pChar->waItem[byNo]];
-
 			SendCmdUSEITEM (byNo, pChar->dwTblID);
 			/* コマンドウィンドウを閉じる */
 			int nNo = GetWindowID (g_dwMsgIDCommand);
@@ -2466,6 +2504,15 @@ void KeyProcCOMMANDITEMPROC(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);
 
 	} else if ((byEvent == KEY_UP) && (byCode == 'A') && (g_bEnableMove)) {
+		/* 使う時だけ。捨てる・並べ替えるなどの操作はそのまま。 */
+		if (pWnd->nData1 == 0) {
+			PCHARINFO pChar = g_aCharInfo[g_nMyCharID];
+			PWNDINFO pWndParent = (PWNDINFO)pWnd->pParent;
+			BYTE byNo = pWndParent->byData1 + pWndParent->nData1;
+			if (!CanUseCommandItem (pChar, byNo)) {
+				return;
+			}
+		}
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
 		pWnd->dwTimeDrawStart = 0;
 		pWnd->byAnime = 1;
@@ -2506,8 +2553,6 @@ void KeyProcCOMMANDITEMPROC(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 
 				PWNDINFO pWndParent = (PWNDINFO)pWnd->pParent;
 				BYTE byNo = pWndParent->byData1 + pWndParent->nData1;
-				PITEMINFO pItem = g_aItemInfo[pChar->waItem[byNo]];
-
 				SendCmdUSEITEM (byNo, pChar->dwTblID);
 				/* コマンドウィンドウを閉じる */
 				int nNo = GetWindowID (g_dwMsgIDCommand);
@@ -2754,10 +2799,6 @@ void KeyProcCOMMANDITEMCHAR(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);
 
 	} else if ((byEvent == KEY_UP) && (byCode == 'A') && (g_bEnableMove)) {
-		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
-		pWnd->dwTimeDrawStart = 0;
-		pWnd->byAnime = 1;
-		g_bDraw = TRUE;
 		PWNDINFO pWndParent = (PWNDINFO)pWnd->pParent;
 
 		PCHARINFO pChar = g_aCharInfo[g_nMyCharID];
@@ -2765,8 +2806,13 @@ void KeyProcCOMMANDITEMCHAR(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		if (pWndParent->nType == WNDTYPE_COMMANDITEMBATTLE) {
 			byNo = (BYTE)(pWndParent->byData1 + pWndParent->nData1);
 		}
-		PITEMINFO pItem = g_aItemInfo[pChar->waItem[byNo]];
-
+		if (!CanUseCommandItem (pChar, byNo)) {
+			return;
+		}
+		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
+		pWnd->dwTimeDrawStart = 0;
+		pWnd->byAnime = 1;
+		g_bDraw = TRUE;
 		SendCmdUSEITEM (byNo, g_aUseCharInfo[pWnd->nData1]->dwTblID);
 		CancelTurnGage (pChar);
 
@@ -6711,6 +6757,9 @@ void KeyProcCOMMANDMAGIC(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 
 		pWndTmp = NULL;
 		pChar = g_aCharInfo[g_nMyCharID];
+		if (RejectTailingMagic (pChar)) {
+			return;
+		}
 		pInfo = g_aMagicInfo[g_aMagicInfoWalk[nData1]];
 
 		switch (pInfo->byTypeInfoID) {
@@ -6852,6 +6901,9 @@ void KeyProcCOMMANDMAGICBATTLE(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_OK]);
 		pWndTmp = NULL;
 		pChar = g_aCharInfo[g_nMyCharID];
+		if (RejectTailingMagic (pChar)) {
+			return;
+		}
 		pInfo = g_aMagicInfo[g_aMagicInfoBattle[nData1]];
 
 		switch (pInfo->byTypeInfoID) {
@@ -8465,6 +8517,9 @@ void KeyProcBATTLE_TARGET(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 					(pWndTmp->nType == WNDTYPE_COMMANDMAGIC)) {
 			PMAGICINFO pMagicInfo;
 
+			if (RejectTailingMagic (pChar)) {
+				return;
+			}
 			/* 詠唱開始 */
 			g_byTownWarpSel = 0;
 			switch (pWndTmp->nType) {
@@ -8755,6 +8810,9 @@ void KeyProcTOWNWARP(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 		pWndTmp = (PWNDINFO)pWnd->pParent;
 		pChar = g_aCharInfo[g_nMyCharID];
 
+		if (RejectTailingMagic (pChar)) {
+			return;
+		}
 		/* 親ウィンドウは魔法選択？ */
 		if (pWndTmp) {
 			switch (pWndTmp->nType) {
@@ -11349,6 +11407,9 @@ BOOL IsMagicKeyUsable(PCHARINFO pChar, BYTE byMagicID)
 {
 	PMAGICINFO pInfo;
 
+	if (pChar->dwTailTblID != (DWORD)-1) {
+		return FALSE;
+	}
 	if ((byMagicID == 0) || (byMagicID >= g_aMagicInfo.GetSize ()) || !IsMagicLearned (pChar, byMagicID)) {
 		return FALSE;
 	}
@@ -11419,6 +11480,10 @@ BOOL GetMagicKeySlotLabel(PCHARINFO pChar, int nNo, LPSTR pszName, int nSize, in
 		pszName[nLen] = 0;
 		*pnKind = (nEqu >= 0) ? 3 : 4;
 		*pbDark = (FindItemInHand (pChar, wItemID) < 0);
+		if (((pItem->byType == ITEMTYPE_USEMAGIC) || ItemUseMovesUser (pItem)) &&
+			(pChar->dwTailTblID != (DWORD)-1)) {
+			*pbDark = TRUE;
+		}
 		if ((nEqu >= 0) && !CanEquipItem (pChar, pItem)) {
 			*pbDark = TRUE;
 		}
@@ -11489,6 +11554,9 @@ void UseMagicKey(PCHARINFO pChar, int nNo)
 		_snprintf (szMsg, sizeof (szMsg) - 1, "%d には特技が登録されていません。", nNo + 1);
 		szMsg[sizeof (szMsg) - 1] = 0;
 		AddSysMsg (szMsg, RGB (255, 255, 255));
+		return;
+	}
+	if (RejectTailingMagic (pChar)) {
 		return;
 	}
 	pInfo = g_aMagicInfo[byMagicID];
@@ -11898,6 +11966,9 @@ void UseItemKey(PCHARINFO pChar, int nNo)
 					break;
 				}
 			}
+		}
+		if (RejectTailingItem (pChar, pItem)) {
+			return;
 		}
 		SendCmdUSEITEM ((BYTE)nHand, dwTarget);
 		/* 戦闘マップでは、道具コマンド(戦闘)と同じくターンゲージを取り消す */
