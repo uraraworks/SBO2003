@@ -36,6 +36,7 @@ BOOL MagicProc(DWORD dwTblID, BYTE byID, DWORD dwTblIDTarget);			/* 魔法処理
 BOOL MagicProcItem(DWORD dwTblID, BYTE byID, DWORD dwTblIDTarget);		/* 魔法処理(アイテムから発動) */
 BOOL IsTownWarpMagic(BYTE byID);										/* 町転送の特技か */
 static BOOL IsTownWarpMagicInfo(PMAGICINFO pInfo);						/* 町転送の特技か(魔法情報) */
+static BOOL IsTownWarpPutBlocked(PCHARINFO pChar, DWORD dwX, DWORD dwY);	/* 町転送の床を置けないマスか(キャラがいる) */
 static void TownWarpGetDest(PCHARINFO pChar, BYTE bySel, PDWORD pdwMapID, PDWORD pdwX, PDWORD pdwY);	/* 選んだ行き先を取り出す */
 int  TownWarpMakeList(PCHARINFO pChar, PDWORD padwMapID, PDWORD padwX, PDWORD padwY);	/* 町転送の行き先一覧を作る */
 void TownWarpRecord(PCHARINFO pChar, DWORD dwMapID, DWORD dwX, DWORD dwY, int nForgetMapID);	/* 教会で復活位置を記録し、行き先帳に書く */
@@ -209,6 +210,24 @@ static BOOL MagicProcSub(DWORD dwTblID, BYTE byID, DWORD dwTblIDTarget, BOOL bIt
 	/*********************
 		マップチェック
 	*********************/
+
+	/* 町転送の床は、キャラ（プレイヤー・NPC問わず）がいるマスには置けない
+	   (戦闘中の相手を飛ばせてしまうため)。置けるマスが1つも無ければ使えない(Manaも減らさない) */
+	if (IsTownWarpMagicInfo (pInfo) && (pChar->byNpcType != NPCTYPE_USEMAGIC) && (pChar->byNpcType != NPCTYPE_USEMAGICPARENT)) {
+		CmyArray<POSINFO, POSINFO> aTblPut;
+		int nPut;
+
+		MakePosTbl (&aTblPut, pChar, pInfo);
+		for (nPut = 0; nPut < aTblPut.GetSize (); nPut ++) {
+			if (!IsTownWarpPutBlocked (pChar, aTblPut[nPut].dwX, aTblPut[nPut].dwY)) {
+				break;
+			}
+		}
+		if (nPut >= aTblPut.GetSize ()) {
+			SendCmdSYSMSG2 (pChar->pID, SYSMSG_NOUSE, pChar->pID, 0);
+			goto Exit;
+		}
+	}
 
 	pMap = g_aMapInfo[pChar->dwMapID];
 	if (pMap->byFlg & MAPFLG_MAGIC) {
@@ -1759,6 +1778,10 @@ BOOL MagicProcUse_PUT(PMAGICINFO pInfo, PCHARINFO pChar, PCHARINFO pCharTarget)
 		POSINFO Pos;
 
 		Pos = aTblTarget[i];
+		/* 町転送の床は、キャラがいるマスには置かない */
+		if (IsTownWarpMagicInfo (pInfo) && IsTownWarpPutBlocked (pChar, Pos.dwX, Pos.dwY)) {
+			continue;
+		}
 		pCharNew = new CHARINFO;
 		ZeroMemory ((PBYTE)pCharNew, sizeof (CHARINFO));
 		pCharNew->byNpcType		= NPCTYPE_USEMAGIC;
@@ -2417,6 +2440,33 @@ static BOOL IsTownWarpMagicInfo(PMAGICINFO pInfo)
 		return FALSE;
 	}
 	return TRUE;
+}
+
+/* ========================================================================= */
+/* 関数名：IsTownWarpPutBlocked												 */
+/* 内容：町転送の床（横2マス幅）を置けないマスか。PC・NPCのキャラが重なる	 */
+/*       マスには置けない（置いた人自身は数えない）。置かれた魔法の床・炎	 */
+/*       などは数えない（CheckCharBlockNPC と同じ）							 */
+/* ========================================================================= */
+static BOOL IsTownWarpPutBlocked(PCHARINFO pChar, DWORD dwX, DWORD dwY)
+{
+	DWORD dwTbl;
+	int i;
+
+	if (pChar->dwMapID >= (DWORD)g_aMapInfo.GetSize ()) {
+		return FALSE;
+	}
+	for (i = 0; i < 2; i ++) {
+		dwTbl = CheckCharBlockPC (pChar->dwMapID, dwX + i, dwY, pChar->dwSpaceID);
+		if ((dwTbl != (DWORD)-1) && (dwTbl != pChar->dwTblID)) {
+			return TRUE;
+		}
+		dwTbl = CheckCharBlockNPC (pChar->dwMapID, dwX + i, dwY, pChar->dwSpaceID);
+		if ((dwTbl != (DWORD)-1) && (dwTbl != pChar->dwTblID)) {
+			return TRUE;
+		}
+	}
+	return FALSE;
 }
 
 /* ========================================================================= */
