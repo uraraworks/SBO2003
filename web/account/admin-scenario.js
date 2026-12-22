@@ -327,7 +327,7 @@
 			det.appendChild(el('summary', null, '会話' + pad3(t.wID) + ' ' + (t.szName || '') + '　使う NPC：' + (use.length ? use.join('、') : '（なし）')));
 			var tbl = el('table', 'sc-tbl');
 			var hd = el('tr');
-			['順位', '条件', '台詞', '話した後'].forEach(function (h) { hd.appendChild(el('th', null, h)); });
+			['順位', '条件', '台詞', '話した後', ''].forEach(function (h) { hd.appendChild(el('th', null, h)); });
 			tbl.appendChild(hd);
 			arr(t.lines).slice().map(function (L, i) { return { L: L, i: i }; }).sort(function (a, b) {
 				return (a.L.byRank || 0) - (b.L.byRank || 0) || a.i - b.i;
@@ -337,12 +337,110 @@
 				tr.appendChild(el('td', null, condText(L)));
 				tr.appendChild(el('td', null, clip(L.szSpeech, 60)));
 				tr.appendChild(el('td', null, actText(L)));
+				var tdE = el('td');
+				var bE = el('button', null, '編集');
+				bE.type = 'button';
+				bE.addEventListener('click', function () { openEdit(t, o.i, tbl, tr); });
+				tdE.appendChild(bE);
+				tr.appendChild(tdE);
 				tbl.appendChild(tr);
 			});
 			det.appendChild(tbl);
 			box.appendChild(det);
 		});
 		if (!talks.length) box.appendChild(el('div', 'sc-none', '該当する会話セットはありません。'));
+	}
+
+	/* 印番号のカンマ区切り ⇔ 配列 */
+	function nums(a) {
+		return fl(a).join(',');
+	}
+	function parseNums(s) {
+		var out = [];
+		String(s).split(/[,、\s]+/).forEach(function (x) {
+			if (x === '') return;
+			var n = Number(x);
+			if (!isFinite(n) || Math.floor(n) !== n || n < 0 || n >= NOBIT) throw new Error('印の番号が正しくありません：' + x);
+			out.push(n);
+		});
+		return out;
+	}
+	function lineText(L) {
+		return ['順位 ' + (L.byRank || 0), '条件 ' + condText(L), '台詞 ' + (L.szSpeech || ''), '話した後 ' + actText(L)].join('\n');
+	}
+
+	/* 行の編集フォーム（元の行を複製して、フォームにある項目だけ上書きする） */
+	function openEdit(t, idx, tbl, trAfter) {
+		var old = tbl.querySelector('tr.sc-edit');
+		if (old) old.remove();
+		var L0 = t.lines[idx];
+		var tr = el('tr', 'sc-edit'), td = el('td');
+		td.colSpan = 5;
+		var f = {};
+		function field(key, label, tag, val) {
+			var lb = el('label', 'sc-fld', label + ' ');
+			var i = el(tag);
+			if (tag === 'input') i.type = 'text';
+			i.value = val;
+			lb.appendChild(i);
+			td.appendChild(lb);
+			f[key] = i;
+		}
+		field('rank', '順位', 'input', String(L0.byRank || 0));
+		field('speech', '台詞', 'textarea', L0.szSpeech || '');
+		field('need', '条件・印あり（番号をカンマ区切り）', 'input', nums(L0.awNeed));
+		field('not', '条件・印なし', 'input', nums(L0.awNot));
+		field('on', '話した後・印を立てる', 'input', nums(L0.awSetOn));
+		field('off', '話した後・印を消す', 'input', nums(L0.awSetOff));
+		var m = el('div', 'msg'), pre = el('pre', 'sc-diff');
+		var bView = el('button', null, '下見'), bOk = el('button', null, '確認して保存'), bNo = el('button', null, '閉じる');
+		[bView, bOk, bNo].forEach(function (b) { b.type = 'button'; });
+		bOk.style.display = 'none';
+		var newLines = null;
+		function field2() {
+			var L = JSON.parse(JSON.stringify(L0));
+			var rank = Number(f.rank.value);
+			if (!isFinite(rank) || Math.floor(rank) !== rank || rank < 0 || rank > 255) throw new Error('順位は 0〜255 の整数にしてください');
+			L.byRank = rank;
+			L.szSpeech = f.speech.value;
+			L.awNeed = parseNums(f.need.value);
+			L.awNot = parseNums(f.not.value);
+			L.awSetOn = parseNums(f.on.value);
+			L.awSetOff = parseNums(f.off.value);
+			return L;
+		}
+		bView.addEventListener('click', function () {
+			bOk.style.display = 'none';
+			try {
+				var L = field2();
+				newLines = t.lines.map(function (x, i) { return i === idx ? L : x; });
+				var a = lineText(L0), b = lineText(L);
+				pre.textContent = a === b && JSON.stringify(L0) === JSON.stringify(L) ? '変更はありません。' : '【変更前】\n' + a + '\n\n【変更後】\n' + b;
+				bOk.style.display = pre.textContent === '変更はありません。' ? 'none' : '';
+				setMsg(m, '内容を確かめて、よければ「確認して保存」を押してください。', true);
+			} catch (e) {
+				pre.textContent = '';
+				setMsg(m, e.message);
+			}
+		});
+		bOk.addEventListener('click', function () {
+			bOk.disabled = true;
+			api('/api/admin/talk/save', { id: t.id, lines: newLines, note: 'シナリオ確認：会話' + pad3(t.wID) + ' 行' + (idx + 1) }).then(function () {
+				setMsg($('sc-msg'), '会話' + pad3(t.wID) + ' の行' + (idx + 1) + 'を保存しました。', true);
+				return load();
+			}).catch(function (e) {
+				setMsg(m, '保存できませんでした：' + (e && e.message ? e.message : e));
+				bOk.disabled = false;
+			});
+		});
+		bNo.addEventListener('click', function () { tr.remove(); });
+		var bar = el('div');
+		[bView, bOk, bNo].forEach(function (b) { bar.appendChild(b); });
+		td.appendChild(bar);
+		td.appendChild(m);
+		td.appendChild(pre);
+		tr.appendChild(td);
+		trAfter.parentNode.insertBefore(tr, trAfter.nextSibling);
 	}
 
 	function fl(a) {
