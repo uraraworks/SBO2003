@@ -31,13 +31,13 @@
 | パス | `/ws`（HTTP と同じポート） | `server/node/sbosvr_net.js:9`, `:852`（ログ文言 `ws://localhost:<port>/ws`）, `:608`（`SBO_DEFAULT_WS = origin に ws 置換 + "/ws"`） |
 | 既定ポート | HTTP 8080（`--http-port` で変更）。本番はサーバー自身は 127.0.0.1:18090 で、手前の IIS が 80/443 を受けて逆プロキシする | `server/server_main.cpp:62,70`, `deploy/production/README.md:6-12`, `deploy/production/sbo2003.env.example`（`SBO2003_HTTP_PORT=18090`） |
 | wss の経路 | 本番 URL の想定は `https://sbo2003.urara-works.jp/`。TLS は IIS が終端し、`/ws` を含むすべてを 127.0.0.1:18090 へ中継する。つまり BOT は `wss://sbo2003.urara-works.jp/ws` につなぐ | `deploy/production/README.md:5-12,20`, `deploy/production/web.config:4-5` |
-| ブラウザ版の組み立て方 | `https:` のページなら `wss`、それ以外は `ws`。ただしサーバーが配ったページでは `SBO_DEFAULT_WS`（同じ origin の `/ws`）を使う | `web/replace/CUraraSockTCP_web.cpp:28-35`, `server/node/sbosvr_net.js:602-609` |
+| ブラウザ版の組み立て方 | `https:` のページなら `wss`、それ以外は `ws`。ただしサーバーが配ったページでは `SBO_DEFAULT_WS`（同じ origin の `/ws`）を使う | `web/client_impl/CUraraSockTCP_web.cpp:28-35`, `server/node/sbosvr_net.js:602-609` |
 | フレーム種別 | **バイナリ（opcode 2）**。サーバーは 1 つの `send` を 1 フレーム（FIN=1）で送る | `server/node/sbosvr_net.js:289-302,353` |
 | 受信側（サーバー）の対応 | opcode 0/1/2（連結・テキストも中身はバイト列として扱う）、8=close、9=ping→pong を返す。マスク有り・無しどちらも解く（RFC 通りクライアントはマスクが必要） | `server/node/sbosvr_net.js:361-424` |
 | サブプロトコル | 必須ではない。ブラウザが `Sec-WebSocket-Protocol` を出したら、その先頭を同じに返すだけ | `server/node/sbosvr_net.js:318-322` |
 | Origin 検査 | `onUpgrade` に Origin を調べる処理は見当たらない（読んだ範囲では未実装）。ただし手前の IIS 側の設定は未確認 | `server/node/sbosvr_net.js:305-428` |
 | permessage-deflate | サーバーは拡張を返さない（`Sec-WebSocket-Extensions` を出す処理が無い）。ライブラリが提案しても使われない見込み（実機は未確認） | `server/node/sbosvr_net.js:309-323` |
-| 1 メッセージに複数パケット | **サーバーは受け取ったバイト列を 1 本のストリームとして切り出す**（メッセージ境界を見ない）ので、BOT→サーバーは 1 メッセージに複数パケットを連結してよいし、1 パケットを複数メッセージに分けてもよい。サーバー→BOT は、読んだ範囲では 1 メッセージ 1 パケットだが、公式クライアントも「念のため続けて読む」実装なので、BOT も**ストリームとして**切り出すこと | `server/CUraraSockTCP_svr.cpp:533-540`（`aRecv` に溜めて `ParseRecv`）, `web/replace/CUraraSockTCP_web.cpp:250-251`, `server/CUraraSockTCP_svr.cpp:399-420,448-462`（`SendToMulti`→`FlushSlot` で 1 回 1 パケット） |
+| 1 メッセージに複数パケット | **サーバーは受け取ったバイト列を 1 本のストリームとして切り出す**（メッセージ境界を見ない）ので、BOT→サーバーは 1 メッセージに複数パケットを連結してよいし、1 パケットを複数メッセージに分けてもよい。サーバー→BOT は、読んだ範囲では 1 メッセージ 1 パケットだが、公式クライアントも「念のため続けて読む」実装なので、BOT も**ストリームとして**切り出すこと | `server/CUraraSockTCP_svr.cpp:533-540`（`aRecv` に溜めて `ParseRecv`）, `web/client_impl/CUraraSockTCP_web.cpp:250-251`, `server/CUraraSockTCP_svr.cpp:399-420,448-462`（`SendToMulti`→`FlushSlot` で 1 回 1 パケット） |
 | メッセージ上限 | BOT→サーバー: 1 メッセージ 4MiB+1024 バイト、断片は 4096 個まで。超えると切断 | `server/node/sbosvr_net.js:34,375-416` |
 | Python クライアント側の注意（確認済み） | `websockets` 15 以降は `http_proxy` 等の環境変数があると `ws://localhost` でもプロキシ経由で接続しようとして**無言でハングする**。`websockets.connect(url, proxy=None)` を指定すること。`max_size=None` も付ける（MAPINFO は展開後 4 万バイト弱、圧縮前でも 1 メッセージが大きい）。`permessage-deflate` を提案されても接続は成功した（確認済み） | 実機 |
 | TCP（参考） | 同じバイト列を TCP（既定 2004）でも受ける。本番では外に開けていない | `server/node/sbosvr_net.js:6-11,836`, `deploy/production/README.md:22` |
@@ -100,9 +100,9 @@ offset 8  本体 dwSize バイト
   [0xFF][元の長さ u32 LE][zlib 形式の圧縮データ]
   ```
   `dwSize` と CRC は**この 0xFF から始まる本体全体**について付ける。
-  根拠: `server/CUraraSockTCP_svr.cpp:299-326`（サーバーの送信）, `web/replace/CUraraSockTCP_web.cpp:196-219`（クライアントの送信）, `common/CUraraSockTCP.h:38`（`URARASOCK_USEZLIBSIZE (128)`）。
+  根拠: `server/CUraraSockTCP_svr.cpp:299-326`（サーバーの送信）, `web/client_impl/CUraraSockTCP_web.cpp:196-219`（クライアントの送信）, `common/CUraraSockTCP.h:38`（`URARASOCK_USEZLIBSIZE (128)`）。
 - 受信側の判定: **本体の先頭が 0xFF で、かつ長さが 5 以上なら圧縮**。そうでなければ無圧縮。コマンド番号は最大 194 なので、無圧縮の本体が 0xFF から始まることはない。
-  根拠: `server/CUraraSockTCP_svr.cpp:591-619`, `web/replace/CUraraSockTCP_web.cpp:286-310`。
+  根拠: `server/CUraraSockTCP_svr.cpp:591-619`, `web/client_impl/CUraraSockTCP_web.cpp:286-310`。
 - zlib の形式: `deflateInit`/`inflateInit` の既定（zlib ヘッダ付き）。Python の `zlib.compress` / `zlib.decompress` でそのまま扱える。サーバーは展開後の長さが 0 または 4MiB 超だと切断する。
   根拠: `common/myZlib/myZlib.cpp:44-70,134-160`（`deflateInit`/`inflateInit` を既定で呼ぶ。`wbits` 指定なし）, `server/CUraraSockTCP_svr.cpp:594-601`。
 - **BOT→サーバーは常に無圧縮で送ってよい**（サーバーは 0xFF で始まらない本体を無圧縮とみなし、長さ制限は 4MiB のみ）。実装を簡単にするため推奨。サーバー→BOT は 128 バイト以上のものがほぼ圧縮で来るので、展開は必須。
@@ -116,7 +116,7 @@ offset 8  本体 dwSize バイト
    ```
    answer = ((key & 0x12BE46AC) * 0x12BE46AC) & 0xFFFFFFFF   # u32 LE で 4 バイト
    ```
-   根拠: `server/CUraraSockTCP_svr.cpp:564-572`（`dwKey &= PRECHECK; dwKey *= PRECHECK;` を比較）, `web/replace/CUraraSockTCP_web.cpp:268-276`（クライアントの計算）, `common/CUraraSockTCP.h:36`, `tools/server/check_tcp.py:46-48`（同じ式の Python 参考実装）。
+   根拠: `server/CUraraSockTCP_svr.cpp:564-572`（`dwKey &= PRECHECK; dwKey *= PRECHECK;` を比較）, `web/client_impl/CUraraSockTCP_web.cpp:268-276`（クライアントの計算）, `common/CUraraSockTCP.h:36`, `tools/server/check_tcp.py:46-48`（同じ式の Python 参考実装）。
 3. 一致すればサーバーが通常処理に移り、`CMD_CONNECT` を送ってくる（§3.1）。不一致は即切断。
 4. これは**暗号や鍵交換ではない**。以降のデータは暗号化も署名もされず、圧縮と CRC だけ。
 

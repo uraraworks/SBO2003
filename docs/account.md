@@ -153,7 +153,7 @@
 | --- | --- |
 | `server/node/sbosvr_account.js` | 端末トークンの保存・HTTP の API（`/api/device/*`・`/api/recover*`・`/api/admin/*`）・試行回数の制限 |
 | `server/web_account_svr.cpp` | キャラ情報を見る部分（照合・パスワード変更・キャラ名の変更と検索・管理者の確認）。パスワードは JS へ出さない |
-| `web/replace/SboCliWebAccount_web.cpp` | クライアント側（トークンでの接続・ページとのやり取り） |
+| `web/client_impl/SboCliWebAccount_web.cpp` | クライアント側（トークンでの接続・ページとのやり取り） |
 | `web/shell/sbocli.html` | ログイン画面のボタンと復旧の画面 |
 | `web/account/admin.html` | 管理ページ（`/admin`。キャラ検索・キャラ名の変更・復旧の承認・ご意見箱・試し場の制限・AI連携（[ai-data.md](ai-data.md)）・マップ資料） |
 | `web/account/admin-mapdoc.js` | 管理ページの「マップ資料」（資料の Markdown・全体図・zip を作る） |
