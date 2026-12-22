@@ -7320,6 +7320,7 @@ static void TestDungeonDaily(const std::vector<int> &aLogin);
 static void TestDungeonDefense(const std::vector<int> &aLogin);
 static void TestDungeonDefenseMarch(const std::vector<int> &aLogin);
 static void TestDungeonDefenseInside(const std::vector<int> &aLogin);
+static void TestDungeonQuest(const std::vector<int> &aLogin);
 extern void SubGameProc(DWORD);
 extern BOOL DungeonDailyRebuildNow(int, std::string &);
 extern "C" const char *SboWebDataDungeonRecords(int nID, int nVerNo, int bTheme);
@@ -7995,6 +7996,8 @@ static void TestWorld(void)
 	TestDungeonDefenseMarch(aLogin);
 	/* AS. 番外編ダンジョン（固定の形の中の開始位置。AR の後ろ） */
 	TestDungeonDefenseInside(aLogin);
+	/* AS2. 討伐チャレンジ（ダンジョン）（依頼の入口からダンジョンの組へ入る。AS の後ろ） */
+	TestDungeonQuest(aLogin);
 	/* L3. 戦闘でばらけた列は、マップ移動後も戻り先を覚えている */
 	TestTailBattleMapMove(aLogin);
 	/* L4. 戦闘で列を離れて戻る途中に空間が変わっても、追いかけが残らない */
@@ -24755,6 +24758,178 @@ static void TestDungeonDefenseInside(const std::vector<int> &aLogin)
 	MockTrace(0);
 	s_dwFakeNow = dwNowBack + 400000;
 	printf("dungeoninside end runs=%d sel=%d\n", DungeonRunCount(), DungeonSelCount());
+}
+
+/* ------------------------------------------------------------------------- */
+/* AS2. 討伐チャレンジ（ダンジョン）										 */
+/*      依頼の入口（byChallenge 3）の行き先が番外編ダンジョンの範囲なら、	 */
+/*      乗った人と近くの仲間が貸し出しセットでその組の空間へ入る。			 */
+/*      パーティを抜けると中断して依頼も取り消される						 */
+/* ------------------------------------------------------------------------- */
+static void TestDungeonQuest(const std::vector<int> &aLogin)
+{
+	printf("== AS2. Dungeon quest challenge ==\n");
+	if (aLogin.size() < 2) {
+		return;
+	}
+	int nMapNo = -1;
+	for (int i = 0; i < g_aMapInfo.GetSize(); i ++) {
+		if (g_aMapInfo[i] && g_aMapInfo[i]->nCX >= 60 && g_aMapInfo[i]->nCY >= 60 && g_aMapInfo[i]->pwMap) {
+			nMapNo = i;
+			break;
+		}
+	}
+	if (nMapNo < 0) {
+		printf("dungeonquest no map\n");
+		return;
+	}
+	PMAPINFO pMap = g_aMapInfo[nMapNo];
+	std::vector<WORD> aMapBack(pMap->pwMap, pMap->pwMap + pMap->nCX * pMap->nCY);
+	PEVENTINFO pEventBack = pMap->pEvent;
+	int nEventBack = pMap->nEventCount;
+	pMap->pEvent = NULL;
+	pMap->nEventCount = 0;
+	DWORD dwNowBack = s_dwFakeNow;
+	for (int y = 2; y <= 13; y ++) {
+		for (int x = 2; x <= 23; x ++) pMap->pwMap[x + y * pMap->nCX] = 1;
+	}
+	PCHARINFO pA = g_aCharInfo[aLogin[0]];
+	PCHARINFO pB = g_aCharInfo[aLogin[1]];
+	CHARINFO aBack, aBackB;
+	TestCharBackup(&aBack, pA);
+	TestCharBackup(&aBackB, pB);
+	pA->byAdminLV = ADMINLV_USER; pB->byAdminLV = ADMINLV_USER;
+	pA->dwPartyID = 0; pB->dwPartyID = 0;
+	pA->dwSpaceID = SPACE_NORMAL; pB->dwSpaceID = SPACE_NORMAL;
+	pA->dwTargetTblID = (DWORD)-1; pB->dwTargetTblID = (DWORD)-1;
+	pA->wQuestID = 0; pA->byQuestStep = 0; pA->wQuestFlg = 0;
+	pB->wQuestID = 0; pB->byQuestStep = 0; pB->wQuestFlg = 0;
+	pA->wHP = pA->wMaxHP = 500; pB->wHP = pB->wMaxHP = 500;
+
+	int nSt1 = g_aStTmpInfo.GetSize();
+	{
+		PSTATUSTEMPLATEINFO t = new STATUSTEMPLATEINFO;
+		ZeroMemory(t, sizeof(*t));
+		strcpy(t->szName, "貸し出しの姿");
+		t->byLevel = 7; t->byPW = 11; t->byDEX = 12; t->byST = 13; t->byIT = 14; t->byLK = 15;
+		t->wMaxHP = 60; t->wMaxMana = 50;
+		g_aStTmpInfo.Add(t);
+	}
+	SUBGAME_DUNGEONINFO Info;
+	ZeroMemory(&Info, sizeof(Info));
+	Info.dwMapID = pMap->dwID;
+	Info.byX1 = 9; Info.byY1 = 3; Info.byX2 = 22; Info.byY2 = 12;
+	Info.byStartX = 10; Info.byStartY = 6;
+	Info.byGoalX = 20; Info.byGoalY = 8;
+	Info.dwTblID = (DWORD)-1;
+	Info.byTmplCount = 1;
+	Info.wTmplID[0] = (WORD)nSt1; strcpy(Info.szTmplName[0], "姿");
+	Info.byRebuildMode = DGREBUILD_FIXED;
+	SUBGAMEINFO Sub;
+	ZeroMemory(&Sub, sizeof(Sub));
+	Sub.byType = SUBGAMEID_DUNGEON;
+	Sub.pInfo = &Info;
+	g_aSubaGameInfo.Add(&Sub);
+	BYTE byID = (BYTE)(g_aSubaGameInfo.GetSize() - 1);
+	printf("dungeonquest area id-ok=%d outside=%d\n", (int)(QuestChallengeDungeonID(pMap->dwID, 12, 8) == (int)byID), QuestChallengeDungeonID(pMap->dwID, 5, 8));
+
+	/* 依頼 31：入口(6,10) → 行き先 (12,8)（ダンジョンの範囲の中） */
+	g_aQuestInfo.RemoveAll();
+	{
+		PQUESTINFO p = new QUESTINFO;
+		ZeroMemory(p, sizeof(*p));
+		p->wNeedFlag = p->wNotFlag = FLAG_NOBIT;
+		p->wID = 31; p->byState = QUESTSTATE_ON; p->byGuild = 0; p->byStepCount = 2;
+		strcpy(p->szName, "ダンジョン討伐");
+		p->byChallenge = QUESTCHALLENGE_DUNGEON; p->wLoanStTmp = (WORD)nSt1; p->byMemberMin = 2;
+		for (int k = 0; k < MAX_QUESTNPC; k ++) { p->aNpc[k].byStepMax = QUESTNPC_NOSTEP; p->aNpc[k].byNextStep = QUESTNPC_NOSTEP; }
+		p->aNpc[0].dwMapID = pMap->dwID; p->aNpc[0].byX = 6; p->aNpc[0].byY = 10;
+		p->aNpc[0].byKind = QUESTNPCKIND_GATE; p->aNpc[0].wGrpID = 4; strcpy(p->aNpc[0].szName, "入口");
+		p->aNpc[0].dwDestMapID = pMap->dwID; p->aNpc[0].byDestX = 12; p->aNpc[0].byDestY = 8;
+		g_aQuestInfo.Add(p);
+	}
+	PCHARINFO pGuild = new CHARINFO;
+	ZeroMemory((PBYTE)pGuild, sizeof(CHARINFO));
+	pGuild->byNpcType = NPCTYPE_NOMOVE;
+	SetInitCharData(pGuild);
+	pGuild->byGameState = GAMESTATE_NPC;
+	pGuild->byCharState = CHARSTATE_MOVE;
+	pGuild->dwMapID = nMapNo;
+	pGuild->dwX = pGuild->dwXBack = pGuild->dwStartX = 4;
+	pGuild->dwY = pGuild->dwYBack = pGuild->dwStartY = 10;
+	strcpy(pGuild->szName, "ギルド受付");
+	pGuild->pszNpcSpeech = new char[8];
+	strcpy(pGuild->pszNpcSpeech, "@g0");
+	pGuild = AddChar(pGuild);
+	pGuild->pID = pGuild->dwTblID + 1;
+	{
+		CCharProcBase CharProcBase;
+		CharProcBase.SetProc(pGuild);
+	}
+	DWORD dwGuild = pGuild->dwTblID;
+	QuestMovePC(pA, nMapNo, 5, 10);
+	QuestMovePC(pB, nMapNo, 5, 11);
+	QuestSendParty(pA, pB, CMDPARTY_JOIN);
+	QuestSendParty(pB, pA, CMDPARTY_JOINOK);
+	QuestSendCmd(pA, QUESTCMD_ACCEPT, 31, dwGuild);
+	printf("dungeonquest accept a=%u b=%u\n", pA->wQuestID, pB->wQuestID);
+
+	QuestSyncAll();
+	PCHARINFO pGate = QuestFindCopy(pA, 4);
+	printf("dungeonquest gate found=%d\n", (int)(pGate != NULL));
+	if (pGate) {
+		QuestSendTalk(pA, pGate->dwTblID);
+		printf("dungeonquest enter a-in=%d b-in=%d runs=%d a-space=%d same-space=%d a-quest=%u pos=%lu,%lu\n", (int)QuestInDungeon(pA), (int)QuestInDungeon(pB),
+			DungeonRunCount(), (int)(pA->dwSpaceID != SPACE_NORMAL), (int)(pA->dwSpaceID == pB->dwSpaceID), pA->wQuestID,
+			(unsigned long)pA->dwX, (unsigned long)pA->dwY);
+		printf("dungeonquest loan lv=%u maxhp=%u\n", pA->byLevel, pA->wMaxHP);
+
+		/* パーティを抜けると中断して元の姿に戻り、依頼も取り消される */
+		QuestSendParty(pB, pB, CMDPARTY_BREAK);
+		s_dwFakeNow += 1000;
+		DungeonProcNow(s_dwFakeNow);
+		printf("dungeonquest party-leave b-in=%d b-quest=%u b-lv-back=%d a-in=%d\n", (int)QuestInDungeon(pB), pB->wQuestID, (int)(pB->byLevel == aBackB.byLevel), (int)QuestInDungeon(pA));
+	}
+
+	/* 後始末 */
+	DungeonProcNow(s_dwFakeNow + 1000);
+	s_dwFakeNow += 1000;
+	QuestSendParty(pA, pA, CMDPARTY_BREAKUP);
+	DungeonProcNow(s_dwFakeNow + 1000);
+	s_dwFakeNow += 1000;
+	for (int i = 0; i < g_aCharInfo.GetSize(); i ++) {
+		PCHARINFO p = g_aCharInfo[i];
+		if (p && p->byGameState == GAMESTATE_NPC && p->byNpcType != NPCTYPE_INIT && p->dwSpaceID != SPACE_NORMAL) DeleteChar(p->dwTblID);
+	}
+	SpaceSet(pA, SPACE_NORMAL);
+	SpaceSet(pB, SPACE_NORMAL);
+	pA->dwSpaceID = SPACE_NORMAL; pB->dwSpaceID = SPACE_NORMAL;
+	pA->dwPartyID = 0; pB->dwPartyID = 0;
+	pA->wQuestID = 0; pB->wQuestID = 0;
+	pA->byLevel = aBack.byLevel; pA->wMaxHP = aBack.wMaxHP; pA->wHP = aBack.wHP; pA->byCharState = aBack.byCharState; pA->byAdminLV = aBack.byAdminLV;
+	pB->byLevel = aBackB.byLevel; pB->wMaxHP = aBackB.wMaxHP; pB->wHP = aBackB.wHP; pB->byCharState = aBackB.byCharState; pB->byAdminLV = aBackB.byAdminLV;
+	QuestMovePC(pB, (int)aBackB.dwMapID, (int)aBackB.dwX, (int)aBackB.dwY);
+	QuestMovePC(pA, (int)aBack.dwMapID, (int)aBack.dwX, (int)aBack.dwY);
+	QuestSyncAll();
+	DeleteChar(dwGuild);
+	g_aQuestInfo.RemoveAll();
+	for (int i = g_aStTmpInfo.GetSize() - 1; i >= nSt1; i --) {
+		delete g_aStTmpInfo[i];
+		g_aStTmpInfo.RemoveAt(i);
+	}
+	for (int i = 0; i < pMap->nEventCount; i ++) {
+		SAFE_DELETE_ARRAY(pMap->pEvent[i].pData);
+	}
+	SAFE_DELETE_ARRAY(pMap->pEvent);
+	pMap->pEvent = pEventBack;
+	pMap->nEventCount = nEventBack;
+	pMap->nProcEvent = 0;
+	g_nProcMap = 0;
+	memcpy(pMap->pwMap, &aMapBack[0], sizeof(WORD) * aMapBack.size());
+	g_aSubaGameInfo.RemoveAt(byID);
+	g_nProcSubGame = 0;
+	s_dwFakeNow = dwNowBack + 400000;
+	printf("dungeonquest end runs=%d\n", DungeonRunCount());
 }
 
 /* ------------------------------------------------------------------------- */

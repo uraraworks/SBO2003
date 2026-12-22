@@ -3121,6 +3121,14 @@ dungeoninside enter sent mapinfo=1 charinfo=1
 dungeoninside late-member runs=1->1 sel=0 b-space=0 b-in=0
 dungeoninside leave-ask asked=1 stay-no=1 asked-again=1 out=1 space=0 pos=4,5 runs=0
 dungeoninside end runs=0 sel=0
+== AS2. Dungeon quest challenge ==
+dungeonquest area id-ok=1 outside=-1
+dungeonquest accept a=31 b=31
+dungeonquest gate found=1
+dungeonquest enter a-in=1 b-in=1 runs=1 a-space=1 same-space=1 a-quest=31 pos=10,6
+dungeonquest loan lv=7 maxhp=60
+dungeonquest party-leave b-in=0 b-quest=0 b-lv-back=1 a-in=0
+dungeonquest end runs=0
 == L3. Tail battle mapmove ==
 tailbattlemap setup=1
 tailbattlemap battle preserved=1 wait=1
