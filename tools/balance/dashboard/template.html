@@ -60,6 +60,11 @@ td.cell small { display:block; font-size:11px; color:var(--sub); }
 </section>
 
 <section>
+  <h2>直す候補リスト <span class="sub">（外れ幅 × 段階の重みの順。序盤ほど重い）</span></h2>
+  <div class="scroll" id="cands"></div>
+</section>
+
+<section>
   <h2>1. 雑魚1体を1人で倒せるか <span class="sub">（勝率の最低／平均。表の枠をクリックで中身）</span></h2>
   <div class="scroll" id="z-table"></div>
   <div id="detail"></div>
@@ -78,7 +83,7 @@ td.cell small { display:block; font-size:11px; color:var(--sub); }
 
 <section>
   <h2>いまの変更 <span class="sub">（元のデータは書き換えません。本番に反映する時の覚え書きになります）</span></h2>
-  <div class="row"><button id="copyedits">変更をテキストでコピー</button><span id="msg"></span></div>
+  <div class="row"><button id="copyedits">変更をテキストでコピー</button><button id="copyjson">変更をJSONでコピー</button><span id="msg"></span></div>
   <ul class="edits" id="edits"></ul>
 </section>
 </main>
@@ -281,7 +286,18 @@ function renderBoss() {
   });
   $('boss').innerHTML = h;
 }
-function renderResults() { renderSummary(); renderZ(); renderBoss(); }
+function renderCands() {
+  const w = cur.w, sw = sk => GOAL.stage_weight[String(Math.min(w.stage[sk].order, 6))] || 1, L = [];
+  GOAL.stages.filter(k => cur.z[k]).forEach(sk => w.jobs.forEach(j => { const c = cur.z[sk][j];
+    if (c.nbad) { const wo = c.list.reduce((a, x) => x.r.win < a.r.win ? x : a); const gap = cur.th1 - c.min;
+      L.push({ wt: gap * 100 * sw(sk), k: '目標1', what: w.chk[sk].label + '×' + j + ': 雑魚の最低 ' + pct(c.min) + '（' + wo.e + '）。' + c.nbad + '/' + c.list.length + '種が未達', gap: '%pt 不足'.replace('%', Math.round(gap * 100)) }); } }));
+  cur.boss.forEach(b => { const lab = w.chk[b.sk].label + ' ' + b.e.name;
+    Object.keys(b.med).forEach(n => { if (b.med[n] < cur.thp) { const gap = cur.thp - b.med[n]; L.push({ wt: gap * 100 * sw(b.sk), k: '目標3', what: lab + ': ' + n + '人の中央値 ' + pct(b.med[n]), gap: Math.round(gap * 100) + 'pt 不足' }); } });
+    if (b.checkSolo) Object.keys(b.solo).forEach(j => { if (b.solo[j].win > cur.ths) { const gap = b.solo[j].win - cur.ths; L.push({ wt: gap * 100 * sw(b.sk), k: '目標3', what: lab + ': ' + j + ' が1人で勝率 ' + pct(b.solo[j].win) + '（簡単すぎ）', gap: Math.round(gap * 100) + 'pt 超過' }); } }); });
+  L.sort((a, b) => b.wt - a.wt);
+  $('cands').innerHTML = L.length ? '<table><tr><th>順</th><th>目標</th><th>重さ</th><th>外れている所</th><th>外れ幅</th></tr>' + L.map((x, i) => '<tr><td class="n">' + (i + 1) + '</td><td>' + x.k + '</td><td class="n">' + Math.round(x.wt) + '</td><td>' + esc(x.what) + '</td><td>' + x.gap + '</td></tr>').join('') + '</table>' : '<span class="ok">外れている所はありません。</span>';
+}
+function renderResults() { renderSummary(); renderCands(); renderZ(); renderBoss(); }
 
 /* ================= 編集 ================= */
 function setEdit(key, label, from, to, apply) {
@@ -374,6 +390,7 @@ $('meta').textContent = 'データ: 本番 ' + D0.at + ' 時点（読み取り�
 $('runs').onchange = () => { cache.clear(); base = null; recompute(); };
 $('reset').onclick = () => { edits.clear(); renderEdits(); renderPanel(); schedule(); };
 $('copyedits').onclick = () => { const t = [...edits.values()].map(e => e.label + ': ' + e.from + ' → ' + e.to).join('\n') || '（変更なし）'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => $('msg').textContent = 'コピーしました', () => { $('msg').textContent = '下の一覧を選んでコピーしてください'; }); };
+$('copyjson').onclick = () => { const t = JSON.stringify([...edits].map(([k, e]) => { const a = k.split('|'); return { kind: { job: '職業表', eq: '装備', en: '敵', mg: '特技' }[a[0]], key: a.slice(1).join('|'), label: e.label, from: e.from, to: e.to }; }), null, 1); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => $('msg').textContent = 'JSONをコピーしました', () => { $('msg').textContent = 'コピーできませんでした'; }); };
 renderEdits(); renderPanel();
 SboSim().then(m => { wasm = m; recompute(); });
 </script>
