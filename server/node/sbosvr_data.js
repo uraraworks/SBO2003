@@ -108,6 +108,8 @@ Module['sboData'] = (function () {
 		trialRoom: 'SboDataTrialRoom.dat',
 		/* 寸劇（画面だけの演出。ファイルが無い時は 0 件。初めて保存した時に作られる） */
 		scene: 'SboDataSceneInfo.dat',
+		/* NPC の動きのスクリプト（Lua。ファイルが無い時は 0 件。初めて保存した時に作られる） */
+		npcScript: 'SboDataNpcScript.dat',
 		/* ギルドの仕事依頼（ファイルが無い時は 0 件。初めて保存した時に作られる） */
 		quest: 'SboDataQuestInfo.dat',
 		/* キャラのフラグの名前表と会話データ（どちらもファイルが無い時は 0 件。初めて保存した時に作られる） */
@@ -774,8 +776,8 @@ Module['sboData'] = (function () {
 
 	/* 追加した記録を「消す」変更。消せない種類は null */
 	function eraseChanges(kind) {
-		if (kind === 'maker' || kind === 'recipe' || kind === 'quest' || kind === 'flag' || kind === 'talk' || kind === 'story' || kind === 'flagGroup' || kind === 'trialRoom' || kind === 'scene') {
-			return { byState: 0 };		/* 寸劇の 0 は「使わない」。依頼・思い出の本のシナリオは削除が無いので、追加したものは「止める」（0）にする。名前表・会話データの 0 は「削除済み」。お試し個室は 0=閉じる */
+		if (kind === 'maker' || kind === 'recipe' || kind === 'quest' || kind === 'flag' || kind === 'talk' || kind === 'story' || kind === 'flagGroup' || kind === 'trialRoom' || kind === 'scene' || kind === 'npcScript') {
+			return { byState: 0 };		/* NPC の動きのスクリプトの 0 は「使わない」（指している NPC は今までの動きに戻る）。寸劇の 0 は「使わない」。依頼・思い出の本のシナリオは削除が無いので、追加したものは「止める」（0）にする。名前表・会話データの 0 は「削除済み」。お試し個室は 0=閉じる */
 		}
 
 		if (kind === 'char') {
