@@ -2216,6 +2216,14 @@ Module['sboData'] = (function () {
 		'/api/admin/recipe/save': apiAdminRecipeSave,
 		/* NPC の巡回ルートを決める（管理ページの「NPCの巡回」） */
 		'/api/admin/npcroute/set': apiAdminNpcRouteSet,
+		/* NPC の動きのスクリプトのエディタ（/npc-script。docs/npc-brain.md「管理画面のエディタ」） */
+		'/api/admin/npcscript/list': apiAdminNpcScriptList,
+		'/api/admin/npcscript/get': apiAdminNpcScriptGet,
+		'/api/admin/npcscript/check': apiAdminNpcScriptCheck,
+		'/api/admin/npcscript/save': apiAdminNpcScriptSave,
+		'/api/admin/npcscript/villagers': apiAdminNpcScriptVillagers,
+		'/api/admin/npcscript/assign': apiAdminNpcScriptAssign,
+		'/api/admin/npcscript/status': apiAdminNpcScriptStatus,
 		/* マップ確認の編集モード（反映・下書き） */
 		'/api/admin/mapedit/apply': apiAdminMapEditApply,
 		'/api/admin/mapedit/swaps/save': apiAdminMapSwapsSave,
@@ -2307,6 +2315,224 @@ Module['sboData'] = (function () {
 			fail(400, 'route', r.error);
 		}
 		log('管理ページが キャラ ' + id + ' の巡回を' + (pts.length ? '設定（' + pts.length + ' 点・' + (mode ? '一周' : '折り返す') + '・' + wait + ' 秒）' : 'やめた'));
+		return r;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* NPC の動きのスクリプトのエディタ（/npc-script。npc-script.html・npc-script.js）							 */
+	/*   一覧・読む・検査（保存しない）・保存・村人の絞り込み・割り当て・動きの記録。管理ページのログイン（Cookie）が要る。	 */
+	/*   保存・割り当ては、管理ページのレシピの保存（apiAdminRecipeSave）と同じ手順＝検査（下見）→ 反映 → 変更履歴 1 件（元に戻せる）	 */
+	/* ------------------------------------------------------------------ */
+	var NPCSCRIPT_BODY_MAX = 16384;
+	var NPCSCRIPT_ASSIGN_MAX = 200;
+	var NPCTYPE_MOVERAND = 2;
+
+	/* C 側の検査の理由（"szScript が使えません: npc:3: …"）から、行番号と理由を取り出す */
+	function npcScriptErrInfo(strErr) {
+		var m = /npc:(\d+):\s*([\s\S]*)$/.exec(String(strErr || ''));
+		return m ? { line: Number(m[1]), reason: m[2] } : { line: 0, reason: String(strErr || '').replace(/^szScript が使えません:\s*/, '') };
+	}
+
+	/* 村人（ランダム移動の NPC）を全部集める。使っている村人の数もここで数える */
+	function npcScriptVillagers() {
+		var n = count('char'), a = [];
+		for (var i = 0; i < n; i++) {
+			var r = getRecord('char', i);
+			if (r && r.byNpcType === NPCTYPE_MOVERAND && !r.isPlayer && r.npcId) {
+				a.push({ id: r.id, npcId: r.npcId, name: r.szName || '', speech: String(r.szNpcSpeech || '').replace(/[\r\n]+/g, ' ').slice(0, 30), mapId: r.dwMapID, x: r.dwX, y: r.dwY, scriptId: r.dwNpcScriptID | 0 });
+			}
+		}
+		return a;
+	}
+
+	function npcScriptId(v) {
+		var id = Number(v);
+		if (!isFinite(id) || Math.floor(id) !== id || id < 1 || id > count('npcScript')) {
+			fail(404, 'not_found', 'スクリプト ' + v + ' 番はありません');
+		}
+		return id;
+	}
+
+	function apiAdminNpcScriptList(body) {
+		adminWho(body);
+		var users = {}, nAll = 0;
+		npcScriptVillagers().forEach(function (v) {
+			nAll++;
+			if (v.scriptId) { users[v.scriptId] = (users[v.scriptId] || 0) + 1; }
+		});
+		var n = count('npcScript'), a = [];
+		for (var i = 0; i < n; i++) {
+			var r = getRecord('npcScript', i);
+			if (r) {
+				a.push({ id: r.wID, name: r.szName || '', byState: r.byState, bytes: Buffer.byteLength(r.szScript || ''), users: users[r.wID] || 0 });
+			}
+		}
+		var info = kindInfo('npcScript');
+		return { ok: true, scripts: a, villagers: nAll, maxCount: info ? info.maxCount : 256, scriptMax: NPCSCRIPT_BODY_MAX };
+	}
+
+	function apiAdminNpcScriptGet(body) {
+		adminWho(body);
+		var id = npcScriptId(body.id);
+		var r = getRecord('npcScript', id - 1);
+		return { ok: true, id: r.wID, name: r.szName || '', byState: r.byState, script: r.szScript || '' };
+	}
+
+	/* 検査だけ（保存しない）。保存と同じ検査（長さ・制御文字・構文・最上位の実行・decide の有無）。書き間違いも ok:false で返す */
+	function apiAdminNpcScriptCheck(body) {
+		adminWho(body);
+		if (typeof body.script !== 'string') {
+			fail(400, 'invalid', 'script（Lua のスクリプトの文字列）を指定してください');
+		}
+		var bytes = Buffer.byteLength(body.script);
+		var n = count('npcScript');
+		/* 下見だけ（反映しない）。枠があれば先頭の枠の更新として、無ければ足す形で確かめる */
+		var r = n > 0 ? applyC('npcScript', 0, { byState: 1, szScript: body.script }, false)
+				: applyC('npcScript', 0, { szName: '検査', byState: 1, szScript: body.script }, false);
+		if (r.ok) {
+			return { ok: true, bytes: bytes, limit: NPCSCRIPT_BODY_MAX };
+		}
+		var e = npcScriptErrInfo(r.error);
+		return { ok: false, error: r.error, line: e.line, reason: e.reason, bytes: bytes, limit: NPCSCRIPT_BODY_MAX };
+	}
+
+	/* 保存：id を省くと足す。{id?, name?, script?, byState?, note?, expect?}。expect（読んだ時のスクリプト）が今と違えば 409 */
+	function apiAdminNpcScriptSave(body) {
+		var who = adminWho(body);
+		var added = (body.id == null);
+		var id = added ? count('npcScript') : npcScriptId(body.id) - 1;
+		var changes = {};
+		if (body.name != null) {
+			if (typeof body.name !== 'string' || !body.name.trim()) {
+				fail(400, 'invalid', '名前を入れてください');
+			}
+			changes.szName = body.name.trim();
+		} else if (added) {
+			fail(400, 'invalid', '新しいスクリプトには名前が要ります');
+		}
+		if (body.script != null) {
+			if (typeof body.script !== 'string') {
+				fail(400, 'invalid', 'script は Lua のスクリプトの文字列で指定してください');
+			}
+			changes.szScript = body.script;
+		}
+		if (body.byState != null) {
+			if (body.byState !== 0 && body.byState !== 1) {
+				fail(400, 'invalid', 'byState は 0（使わない）か 1（使う）で指定してください');
+			}
+			changes.byState = body.byState;
+		}
+		if (added && changes.szScript == null) {
+			fail(400, 'invalid', '新しいスクリプトには script（Lua）が要ります');
+		}
+		var before = added ? null : getRecord('npcScript', id);
+		if (!added && typeof body.expect === 'string' && (before.szScript || '') !== body.expect) {
+			fail(409, 'conflict', 'このスクリプトは、あなたが読み込んだ後で別の人が更新しています。読み込み直してから、もう一度保存してください（履歴は /admin の「AI連携」で見られます）');
+		}
+		if (added && id >= kindInfo('npcScript').maxCount) {
+			fail(400, 'too_many', 'スクリプトは ' + kindInfo('npcScript').maxCount + ' 本までです');
+		}
+		var r = applyC('npcScript', id, changes, false);
+		if (!r.ok) {
+			var e = npcScriptErrInfo(r.error);
+			fail(400, 'invalid', r.error, { line: e.line, reason: e.reason });
+		}
+		var aDone = applyAll('npcScript', [{ id: id, changes: changes, added: added }], who);
+		var strNote = String(body.note == null ? '' : body.note).slice(0, 200).replace(/[\r\n]+/g, ' ');
+		var strWhat = 'NPC スクリプト：' + (added ? '足した' : (changes.byState === 0 ? '使わなくした' : '更新')) + (strNote ? '／' + strNote : '');
+		var ent = addHistory({ op: added ? 'add' : 'update', kind: 'npcScript', by: '管理ページ（NPCスクリプトのエディタ）', note: strWhat, items: aDone });
+		var rec = aDone[0].after;
+		log('管理ページが npcScript の ' + rec.wID + ' 番「' + rec.szName + '」を' + (added ? '追加' : '更新') + '（履歴 ' + ent.historyId + '）');
+		return { ok: true, id: rec.wID, added: added, historyId: ent.historyId };
+	}
+
+	/* 村人の絞り込み一覧：{mapId?, q?（名前か台詞の一部。名前が空の村人が多いので台詞の頭 30 文字（speech）も見る）, scriptId?（-1=割り当て済みすべて・0=なし・n=その番号）, offset?, limit?}。maps は村人のいるマップの一覧 */
+	function apiAdminNpcScriptVillagers(body) {
+		adminWho(body);
+		var all = npcScriptVillagers();
+		var mapName = {}, mapCount = {};
+		for (var i = 0, nMap = count('map'); i < nMap; i++) {
+			var m = getRecord('map', i);
+			if (m) { mapName[m.dwID] = m.szName || ''; }
+		}
+		all.forEach(function (v) { mapCount[v.mapId] = (mapCount[v.mapId] || 0) + 1; });
+		var q = body.q != null ? String(body.q).slice(0, 64) : '';
+		var hasMap = body.mapId != null && body.mapId !== '', mapId = Number(body.mapId);
+		var sid = body.scriptId == null || body.scriptId === '' ? null : Number(body.scriptId);
+		var a = all.filter(function (v) {
+			if (hasMap && v.mapId !== mapId) { return false; }
+			if (q && v.name.indexOf(q) < 0 && v.speech.indexOf(q) < 0) { return false; }
+			if (sid === -1) { return v.scriptId !== 0; }
+			if (sid !== null && v.scriptId !== sid) { return false; }
+			return true;
+		});
+		var offset = Math.max(0, Math.floor(Number(body.offset) || 0));
+		var limit = Math.min(500, Math.max(1, Math.floor(Number(body.limit) || 100)));
+		var maps = Object.keys(mapCount).map(function (k) { return { id: Number(k), name: mapName[k] || '', count: mapCount[k] }; }).sort(function (x, y) { return x.id - y.id; });
+		return {
+			ok: true, total: a.length, offset: offset, maps: maps,
+			villagers: a.slice(offset, offset + limit).map(function (v) { v.mapName = mapName[v.mapId] || ''; return v; })
+		};
+	}
+
+	/* 割り当て・解除：{scriptId（0=解除）, npcs:[{id, npcId}], note?}。キャラの更新（dwNpcScriptID）を 1 つの履歴にまとめる（元に戻せる） */
+	function apiAdminNpcScriptAssign(body) {
+		var who = adminWho(body);
+		var sid = Number(body.scriptId);
+		if (!isFinite(sid) || Math.floor(sid) !== sid || sid < 0) {
+			fail(400, 'invalid', 'scriptId はスクリプトの番号か 0（解除）で指定してください');
+		}
+		var script = null;
+		if (sid > 0) {
+			script = getRecord('npcScript', npcScriptId(sid) - 1);
+			if (script.byState !== 1) {
+				fail(400, 'invalid', 'スクリプト ' + sid + ' 番は「使わない」になっています。使う状態にしてから割り当ててください');
+			}
+		}
+		if (!Array.isArray(body.npcs) || !body.npcs.length) {
+			fail(400, 'invalid', '村人を 1 体以上選んでください');
+		}
+		if (body.npcs.length > NPCSCRIPT_ASSIGN_MAX) {
+			fail(400, 'too_many', '一度に変えられるのは ' + NPCSCRIPT_ASSIGN_MAX + ' 体までです');
+		}
+		var ops = [], seen = {};
+		body.npcs.forEach(function (o) {
+			var id = checkId(o && o.id), r = getRecord('char', id);
+			if (!r || !o.npcId || r.npcId !== o.npcId) {
+				fail(409, 'conflict', '村人の番号が変わっています（サーバーが再起動したかもしれません）。一覧を読み込み直してください');
+			}
+			if (r.byNpcType !== NPCTYPE_MOVERAND || r.isPlayer) {
+				fail(400, 'invalid', '「' + (r.szName || '') + '」はランダム移動の村人ではありません');
+			}
+			if (seen[id]) { return; }
+			seen[id] = true;
+			if ((r.dwNpcScriptID | 0) !== sid) {
+				ops.push({ id: id, changes: { dwNpcScriptID: sid } });
+			}
+		});
+		if (!ops.length) {
+			return { ok: true, unchanged: true, changed: 0 };
+		}
+		ops.forEach(function (op) {
+			var c = applyC('char', op.id, op.changes, false);
+			if (!c.ok) { fail(400, 'invalid', c.error); }
+		});
+		var aDone = applyAll('char', ops, who);
+		var strNote = String(body.note == null ? '' : body.note).slice(0, 200).replace(/[\r\n]+/g, ' ');
+		var strWhat = 'NPC スクリプト：' + (sid ? '「' + (script.szName || '') + '」（' + sid + '番）を ' : '') + ops.length + ' 体' + (sid ? 'に割り当て' : 'から解除') + (strNote ? '／' + strNote : '');
+		var ent = addHistory({ op: 'update', kind: 'char', by: '管理ページ（NPCスクリプトのエディタ）', note: strWhat, items: aDone });
+		log('管理ページが ' + strWhat + '（履歴 ' + ent.historyId + '）');
+		return { ok: true, changed: ops.length, historyId: ent.historyId };
+	}
+
+	/* 動きの記録（[npc-brain] の失敗と log() の控え）。まだ一度も使われていないスクリプトは出ない */
+	function apiAdminNpcScriptStatus(body) {
+		adminWho(body);
+		if (typeof _SboWebNpcBrainStatus !== 'function') {
+			return { ok: true, scripts: [], note: 'このサーバーには動きの記録がありません' };
+		}
+		var r = JSON.parse(UTF8ToString(callC(_SboWebNpcBrainStatus, [])));
+		r.ok = true;
 		return r;
 	}
 

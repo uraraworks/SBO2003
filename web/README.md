@@ -147,6 +147,10 @@ Windows 版のメッセージログウィンドウは、ブラウザ版ではペ
 使い方：盤は空から始まり、右側（狭い画面では盤の下）の部品パレット（選択・バンパー・ターゲット・狙い的・ランプ）で種類を選んで盤をクリックすると置けます（置いたあとは「選択」に戻る。続けて置くなら「続けて置く」か Shift）。「サンプルを読み込む」で標準の配置を出せ、盤の下のカードは見出しの ▼ でひらきます。部品ゼロの盤は提案できません。
 構成・API・提案の仕組み・確かめ方（wasm と C++ の比較 `node tools/pinball-lab/compare.js`、提案 API の `node tools/pinball-lab/test-api.js`）は `docs/pinball-lab.md` を見てください。ページへのリンクはまだどこにも張っていません（URL を直接開く）。
 
+## NPC（村人）の動きの Lua エディタ（/npc-script）
+
+ランダム移動の村人の動きのスクリプト（Lua）を、管理者が編集・保存し、村人に割り当てる・解除するページです（管理者専用。`web/account/npc-script.html`・`npc-script.js`。`/admin` にログインしてから開きます。サーバーは `server/node/sbosvr_data.js` の `/api/admin/npcscript/*`）。作りと見た目はサッカーの頭脳エディタ（`/soccer-brain`）と同じです。「見本を挿入」の見本は `docs/npc-brain-*.lua`（`tools/web/build.sh` が配ります）。使い方・仕組みは `docs/npc-brain.md` の「管理画面のエディタ」。
+
 ## ドット絵エディタ（/dot）
 
 ゲームの画像（`SboGrpData/grp` の PNG）を描き直す管理者用のページです（`web/account/dot.html`・`dot-*.js`。管理ページの「ドット絵」タブから開く）。

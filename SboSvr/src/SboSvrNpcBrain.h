@@ -153,3 +153,6 @@ extern void NpcBrainClearAll(void);
 
 /* NPC の記憶を全部の頭脳から捨てる（NPC が消えた時） */
 extern void NpcBrainForgetChar(unsigned long dwKey);
+
+/* スクリプト番号の頭脳の記録（まだ一度も使われていなければ NULL。管理画面の「動きの記録」用） */
+extern const NPCBRAINSTAT *NpcBrainStatOf(unsigned long dwScriptID);

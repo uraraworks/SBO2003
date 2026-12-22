@@ -572,3 +572,11 @@ void NpcBrainForgetChar(unsigned long dwKey)
 		it->second->Forget (dwKey);
 	}
 }
+
+const NPCBRAINSTAT *NpcBrainStatOf(unsigned long dwScriptID)
+{
+	std::map<unsigned long, std::shared_ptr<NpcBrain> >::iterator it;
+
+	it = s_mapBrain.find (dwScriptID);
+	return (it == s_mapBrain.end ()) ? NULL : &it->second->Stat ();
+}

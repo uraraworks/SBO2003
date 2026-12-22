@@ -2914,6 +2914,33 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerBrainStatus(void)
 	return s_strResult.c_str();
 }
 
+/* NPC の動きのスクリプトの稼働状況（管理画面のエディタの「動きの記録」用）。
+   {"scripts":[{"id":wID,"calls","errors","disabled","lastError","log":["…"]}]}（まだ一度も使われていないスクリプトは出さない） */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebNpcBrainStatus(void)
+{
+	std::string out = "{\"scripts\":[";
+	int nOut = 0;
+
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) {
+		const NPCBRAINSTAT *pStat = NpcBrainStatOf((unsigned long)i + 1);
+		if (pStat == NULL) {
+			continue;
+		}
+		out += (nOut ++ ? "," : "");
+		out += "{\"id\":" + JsonNum(i + 1) + ",\"calls\":" + JsonNum(pStat->nCalls) + ",\"errors\":" + JsonNum(pStat->nErrors) +
+				",\"insnMax\":" + JsonNum(pStat->nInsnMax) + ",\"disabled\":" + (pStat->bDisabled ? "true" : "false") +
+				",\"lastError\":" + JsonStr(pStat->strLastError.c_str()) + ",\"log\":[";
+		for (size_t j = 0; j < pStat->aLog.size(); j ++) {
+			out += (j ? "," : "");
+			out += JsonStr(pStat->aLog[j].c_str());
+		}
+		out += "]}";
+	}
+	out += "]}";
+	s_strResult = out;
+	return s_strResult.c_str();
+}
+
 /* 基本の作戦（番号 nID、0 以下なら名前）の元のスクリプト。{"ok":true,"id","name","script"} か {"ok":false,"error"}（ログイン不要の試し場用） */
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerBaseScript(int nID, const char *pszName)
 {
