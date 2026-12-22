@@ -299,6 +299,10 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
 		/* 定期保存 */
 		} else if (wParam == TIMERID_SAVEINFO) {
+			/* 通信量の計測（環境変数 SBO_NETSTAT があるときだけ） */
+			if (getenv ("SBO_NETSTAT")) {
+				svrSock.DumpSendStats ();
+			}
 			SendCmdSYSMSG (URARASOCK_SENDALL, "SYSTEM:サーバー情報を保存します。");
 			SaveCharInfo ();
 			SaveMapPartsInfo ();

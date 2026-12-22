@@ -2880,6 +2880,10 @@ void SendCmdCHARSTATUS(DWORD pIDSend, DWORD dwID)
 			}
 
 			pCharTmp = g_aCharInfo[pPartyInfo->adwTblID[i]];
+			/* 本人・全員宛てにはすでに送っているので重ねて送らない */
+			if ((pIDSend == URARASOCK_SENDALL) || (pCharTmp->pID == pIDSend)) {
+				continue;
+			}
 			svrSock.SendTo (pCharTmp->pID, (PBYTE)pSend, sizeof (CMDPARA_CHARSTATUS), SENDTIMEOUT);
 		}
 	}
