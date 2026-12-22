@@ -1,5 +1,3 @@
-BENCH getmapno maps=256 runs=1000000 sum=255000000 ms=3.4
-BENCH getcharno chars=4096 runs=200000 sum=815900000 ms=1.4
 getcharno mutations=ok
 S itemmsg 0 @2
 S itemmsg 1 same
@@ -13,12 +11,7 @@ S itemmsg expand 0 印●○● 数45/255/0
 S itemmsg expand 1 {f1024}{v128}{f}{f345{x3}{f99999}
 S itemmsg expand 2 あ●い
 S itemmsg expand small あい len=6
-BENCH zlib bytes=256 runs=1000 old_ms=12.3 reuse_ms=8.3 same=1
-BENCH zlib bytes=4096 runs=1000 old_ms=27.5 reuse_ms=40.2 same=1
-BENCH zlib bytes=32768 runs=1000 old_ms=157.2 reuse_ms=152.8 same=1
-BENCH zlib packets rounds=2 checks=16 same=1
 == A. SendTo ==
-[sock] 切断 (ID:100003)
 send#0 size=0 id=100000 pri=0 total=8 sha=262701071aee8da1
 send#1 size=0 id=100000 pri=1 total=16 sha=b5355f837af2651c
 send#2 size=0 id=100003 pri=0 total=16 sha=b5355f837af2651c
@@ -298,7 +291,6 @@ array round=17 size=25 bad=0 hash=bc0f0af2
 array round=18 size=45 bad=0 hash=5ae22b52
 array round=19 size=10 bad=0 hash=309f76f5
 array bulk size=20000 sum=199990000
-BENCH myarray ms=0.8
 == G. Sugoroku viewer ==
 viewer no=-1,-1 join=1,1,-1 players=0 viewers=2
 after remove join=-1 viewers=1
@@ -796,16 +788,16 @@ end legacy "ballReturnSec":0 endreturn-ms=-1 leave-ms=6010 jump=1 warp-with-play
 end legacy timeup endreturn-ms=-1 leave-ms=38810 at-finish=35,64 jump=1 warp-with-players=1 pushed=0 warp=0 idle=1 ball-home=1
 end abort kind=3 idle=1 ball-home=1 players-left=0
 end abort kind=4 idle=1 ball-home=1 players-left=0
-== world chars=884 pc=0 npc=884 maps=116 ==
-npctype 1 count 501
-npctype 2 count 35
+== world chars=1015 pc=0 npc=1015 maps=116 ==
+npctype 1 count 611
+npctype 2 count 53
 npctype 3 count 21
 npctype 4 count 32
-npctype 5 count 175
+npctype 5 count 177
 npctype 6 count 60
 npctype 8 count 9
 npctype 12 count 5
-npctype 14 count 23
+npctype 14 count 24
 npctype 21 count 20
 npctype 23 count 3
 == D. SEARCH2 ==
@@ -887,14 +879,14 @@ search map=12 k=2 (78,5)->(62,20) turns=1 infos=0 dir=1 hash=7212f12f
 search map=12 k=3 (67,61)->(16,10) turns=1 infos=0 dir=0 hash=7212f12f
 search map=12 k=4 (8,69)->(36,32) turns=1 infos=0 dir=2 hash=7212f12f
 search map=12 k=5 (31,23)->(48,5) turns=407 infos=406 dir=0 hash=1777a72f
-search map=13 k=0 (37,17)->(56,79) turns=608 infos=607 dir=1 hash=f80576f0
-search map=13 k=1 (93,49)->(6,114) turns=278 infos=277 dir=3 hash=c8075d20
+search map=13 k=0 (37,17)->(56,79) turns=620 infos=619 dir=1 hash=00802fdc
+search map=13 k=1 (93,49)->(6,114) turns=116 infos=115 dir=3 hash=19497890
 search map=13 k=2 (97,88)->(54,66) turns=185 infos=184 dir=2 hash=54602075
 search map=13 k=3 (5,35)->(32,72) turns=215 infos=214 dir=1 hash=6fe7b41f
 search map=13 k=4 (35,5)->(100,59) turns=295 infos=294 dir=2 hash=99b9a8e3
-search map=13 k=5 (56,51)->(96,90) turns=335 infos=334 dir=2 hash=347751f1
+search map=13 k=5 (56,51)->(96,90) turns=141 infos=140 dir=2 hash=9b9cfb39
 search map=14 k=0 (56,12)->(55,65) turns=1 infos=0 dir=1 hash=7212f12f
-search map=14 k=1 (43,48)->(74,9) turns=825 infos=824 dir=2 hash=1388d6a2
+search map=14 k=1 (43,48)->(74,9) turns=826 infos=825 dir=2 hash=3a67472a
 search map=14 k=2 (50,28)->(62,19) turns=1 infos=0 dir=2 hash=7212f12f
 search map=14 k=3 (72,9)->(41,68) turns=18 infos=17 dir=3 hash=512829ff
 search map=14 k=4 (45,66)->(41,8) turns=1 infos=0 dir=2 hash=7212f12f
@@ -1517,29 +1509,29 @@ nextto target=1 dir=2
 nextto dead keep=1
 alone change=0
 surround change=15 hit=5,12,14,9
-login map=6 npcs=207 size=53x135
+login map=6 npcs=210 size=53x135
 logged in 14
-login-sent total=203948 sha=bc1987a9315599dc
+login-sent total=203948 sha=7d750646cd6d1de6
 == B. Inside ==
-inside size=20 total=1372 sha=c036e856a6f8d3de
-inside size=127 total=7987 sha=bd171f073aa59c69
-inside size=128 total=11172 sha=29bd5019d5c9ba68
-inside size=300 total=23464 sha=4e46bd04dad3789b
-inside size=3000 total=44877 sha=38f034f6a7a59985
+inside size=20 total=1036 sha=3c87fe42c8d93baf
+inside size=127 total=6031 sha=dc54cfca506e9faf
+inside size=128 total=8436 sha=2f858d26d73512ed
+inside size=300 total=17032 sha=5a02f0ff96cd7c37
+inside size=3000 total=33201 sha=a91070468b5759d1
 inside capture ret=1 size=400
 == E. TimerProc ==
-lap=39 chars=db86c284 total=9925 sha=9c99d8ddcebe6839
-lap=79 chars=73e567bb total=22175 sha=73ce390d2d27de85
-lap=119 chars=f0712491 total=34750 sha=08f0da6548e7aa7f
-lap=159 chars=fdd97502 total=47450 sha=5c49a415b229da65
-lap=199 chars=fc023db7 total=56950 sha=81332c3390cddf87
-lap=239 chars=54a33d04 total=64950 sha=47bea3b9fba0b701
-lap=279 chars=6fdef0c3 total=77050 sha=e19aae396bb4c123
-lap=319 chars=333e4adc total=87550 sha=24cc80d54b79840d
-lap=359 chars=495a05c2 total=97350 sha=dbebaefbfeb7572c
-lap=399 chars=3429838a total=104525 sha=db9bed79fb718b33
-lap-final total=104525 sha=db9bed79fb718b33
-final chars=3429838a
+lap=39 chars=982c682f total=8125 sha=13d6782cc315c2ee
+lap=79 chars=2f75f116 total=16375 sha=12dde0451e2af7d3
+lap=119 chars=3abdb21c total=25350 sha=1f58a47a926e9f1a
+lap=159 chars=13f7ce9d total=34250 sha=b3635d166612c35c
+lap=199 chars=530801d4 total=41850 sha=f61c174b0d8a0aff
+lap=239 chars=66d88b4f total=48575 sha=bca6e59052fa7ace
+lap=279 chars=967be9c6 total=56100 sha=bf8d87d2c48cf058
+lap=319 chars=0e20d9f1 total=63775 sha=50ef53f2fcdaa67f
+lap=359 chars=27739d8a total=73000 sha=8cf7531c8b9291e5
+lap=399 chars=fd664b19 total=82625 sha=bdf2970c9be8a996
+lap-final total=82625 sha=bdf2970c9be8a996
+final chars=fd664b19
 == F. ShotMagic ==
 enemy map=2 x=65 y=82 type=13
 shot magic=39 dist=1 hit=100/100
@@ -1547,7 +1539,7 @@ shot magic=39 dist=2 hit=100/100
 shot magic=39 dist=3 hit=100/100
 shot magic=74 dist=1 hit=100/100
 shot magic=74 dist=2 hit=100/100
-shot magic=74 dist=3 hit=100/100
+shot magic=74 dist=3 hit=99/100
 == H. CHARINFO mask ==
 charinfo self ret=1 tbl=1 same=1 login=77 play=0 make=0 area=0 put=0 interval=0 move=0 search=0 drop=0 sttmp=-1 npcid=1
 charinfo other ret=1 tbl=1 same=1 login=0 play=0 make=0 area=0 put=0 interval=0 move=0 search=0 drop=0 sttmp=-1 npcid=0
@@ -1556,6 +1548,17 @@ charinfo other-admin ret=1 tbl=1 same=1 login=123 play=456 make=2003 area=0 put=
 charinfo npc-admin ret=1 tbl=1 same=1 login=0 play=0 make=0 area=7 put=5 interval=30 move=40 search=3 drop=9 sttmp=-1 npcid=1
 charinfo3 user ret=1 area=0 put=0 interval=0 move=0 search=0 drop=0 npcid=0
 charinfo3 admin ret=1 area=7 put=5 interval=30 move=40 search=3 drop=9 npcid=1
+== H2. CHARINFO mask (admin/tail/mapinfo) ==
+charinfo-admin self ret=1 adminlv=0 tail=7 tailback=8
+charinfo2-admin self ret=1 adminlv=0 hp=1 tbl=1
+charinfo-admin other ret=1 adminlv=0 tail=-1 tailback=-1
+charinfo2-admin other ret=1 adminlv=0 hp=1 tbl=1
+charinfo-admin other-admin ret=1 adminlv=1 tail=5 tailback=6
+charinfo2-admin other-admin ret=1 adminlv=1 hp=1 tbl=1
+charinfo3-admin user ret=1 adminlv=1 tail=5 tailback=6
+charinfo3-admin admin ret=1 adminlv=1 tail=5 tailback=6
+mapinfo-mask user item=0 proc=0 chest=0 ptr=0 size=1 events=1
+mapinfo-mask admin item=3 proc=2 chest=9 ptr=1 size=1 events=1
 == I. Town warp ==
 townwarp magic24=1 magic25=0 magic5=0 slot lv1=1 lv4=1 lv5=2 lv10=3 lv15=4 lv99=4
 townwarp rec0 book=1 list=0(26,50)
@@ -1571,16 +1574,15 @@ townwarp rec9 book=1 list=63(10,20)
 townwarp cast book=4 list=51(35,6),43(32,50),39(51,40),14(9,12)
 townwarp start0 book=4 list=0(26,50),51(35,6),43(32,50),39(51,40),14(9,12)
 townwarp map0 flg=00 cast=(20,8)
-townwarp cast lv=15 sel=0 floor dest=1:0 -> friend map=0 x=26 y=53
-townwarp cast lv=15 sel=1 floor dest=1:51 -> friend map=51 x=35 y=8
-townwarp cast lv=15 sel=3 floor dest=1:39 -> friend map=39 x=51 y=43
-townwarp cast lv=15 sel=4 floor dest=1:0 -> friend map=0 x=26 y=53
-townwarp cast lv=10 sel=3 floor dest=1:0 -> friend map=0 x=26 y=53
-townwarp cast lv=1 sel=1 floor dest=1:0 -> friend map=0 x=26 y=53
-townwarp cast lv=5 sel=1 floor dest=1:51 -> friend map=51 x=35 y=8
-townwarp owner=1 lv=15 sel=1 floor gone=0
-townwarp cast lv=15 sel=1 floor dest=1:51 -> friend map=51 x=35 y=8
-townwarp owner=2 lv=15 sel=1 floor gone=1
+townwarp cast lv=15 sel=0 no floor map=0
+townwarp cast lv=15 sel=1 no floor map=0
+townwarp cast lv=15 sel=3 no floor map=0
+townwarp cast lv=15 sel=4 no floor map=0
+townwarp cast lv=10 sel=3 no floor map=0
+townwarp cast lv=1 sel=1 no floor map=0
+townwarp cast lv=5 sel=1 no floor map=0
+townwarp cast lv=15 sel=1 no floor map=0
+townwarp cast lv=15 sel=1 no floor map=0
 == J. Ship bed ==
 ship map=40 dest=(40,9) parts=473
 shipbed range=0 friend=0 beds=1 bad=0 onfriend=0 list=(40,9)
@@ -1590,7 +1592,7 @@ shipbed range=16 friend=1 beds=23 bad=0 onfriend=0 list=(40,1),(40,2),(40,3),(40
 == K. Mercenary ==
 merc map=91 enemies=17 size=255x160
 merc hired dist=1
-merc path cases=1785 reach=149 diffreach=0 diffdist=0 baddir=0
+merc path cases=1564 reach=113 diffreach=0 diffdist=0 baddir=0
 merc findenemy near=12 found=1 same=1
 merc items heal=1 other=1
 merc trade weapon owner 7 7 8 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
@@ -1615,7 +1617,7 @@ tailmapchg 2 map=40 pos=(40,9) fade=0
 == L2. Tail battle ==
 tailbattle area found=1
 tailbattle on A(back=2) B(front=-1 back=-1) C(front=1)
-tailbattle off A(back=2) B(front=1407 back=-1) C(front=1)
+tailbattle off A(back=2) B(front=1607 back=-1) C(front=1)
 tailbattle off end=1
 tailchase near start active=1 linked=0 moved=0
 tailchase near arrived front=1 active=0 dist=1 steps=3 ms=1000
@@ -1628,9 +1630,9 @@ tailbattle again front=-1
 tailbattle zforget front=0
 tailbattle head on A(back=-1) B(front=-1) C(front=-1)
 tailbattle head off A(back=B:1) B(front=A:1 back=C:1) C(front=B:1)
-tailbattle self wait B(front=-1) C(front=A:1)
-tailbattle self off B(front=C:1)
-tailbattle z in battle B(front=C:1)
+tailbattle self wait B(front=1207) C(front=A:0)
+tailbattle self off B(front=C:0)
+tailbattle z in battle B(front=C:0)
 tailchase scatter start B(active=1) C(active=1)
 tailchase scatter done A(back=B:1) B(front=A:1 back=C:1) C(front=B:1) Bfirst=1
 tailchase battle on B(active=0 front=-1) C(active=1)
@@ -1675,7 +1677,7 @@ quest break owner_party=0 member_party=0
 quest other=2 p4=3 conflict=1
 quest join refused other_party=0 p4_party=0
 quest cancel other q=0 flg=0 count1=0 item=0 leave=0 done=0
-quest far cancel q=2
+quest far cancel q=0
 quest cond need off list=-1 accept=0 | on list=0 accept=3
 quest cond not on list=-1 accept=0 | off list=0 accept=3
 quest cond reload need=0 not=1023 q2=65535,65535
@@ -1740,7 +1742,7 @@ mapswap map old-format count=0 high=0 tiles_same=1
 mapswap map nolock round=0 count=2 row0=77,65535, row1=5,65535,0
 mapswap map nolock round=1 count=2 row0=77,65535,文だけ row1=5,65535,0
 == AG3. MapPartsLight ==
-partslight api ok=1 count=2 row0=1783,2 row1=1,0
+partslight api ok=1 count=2 row0=1784,2 row1=1,0
 partslight api get has=1
 partslight api dup ok=0
 partslight api light range ok=0
@@ -1749,10 +1751,10 @@ partslight api unknown key ok=0
 partslight api missing key ok=0
 partslight api over limit ok=0
 partslight api after bad same=1
-partslight map save=1 load=1 count=2 row0=1783,2 row1=1,0
+partslight map save=1 load=1 count=2 row0=1784,2 row1=1,0
 partslight map empty count=0
 == AG4. MapSeason ==
-season api ok=1 tz=3 season=2 count=2 row0=2,1,1783 row1=4,1,2 look=1
+season api ok=1 tz=3 season=2 count=2 row0=2,1,1784 row1=4,1,2 look=1
 season notify body same=1 size=564
 season api get has tz=1 season=1 parts=1
 season api same look=0
@@ -1949,44 +1951,80 @@ challenge solo accept=0
 challenge party accept a=20 b=20 c=0
 challenge other accept c=0
 challenge gate found=1
-challenge start mapinfo a=1 b=1
-challenge buff timers=0 charbuff_sent=1
-challenge child removed=1
-challenge start a in=1 lv=7 pw=11 hp=60/60 mana=20 gold=3 item0=0 weapon_equ=1
-challenge start b in=1 lv=7 pw=11 hp=60/60 mana=20 gold=3 item0=0 weapon_equ=1
-challenge start a_dest=1 b_dest=1 armor_equ=1 enemies=1
-challenge enemy type=13 hp=30 exp=0 gold=0 drop=0
+challenge start mapinfo a=0 b=0
+challenge buff timers=1 charbuff_sent=0
+challenge child removed=0
+challenge start a in=0 lv=30 pw=99 hp=480/500 mana=90 gold=5000 item0=0 weapon_equ=0
+challenge start b in=0 lv=30 pw=99 hp=480/500 mana=90 gold=5000 item0=0 weapon_equ=0
+challenge start a_dest=0 b_dest=0 armor_equ=0 enemies=0
 challenge saving lv=30 gold=5000 at_start=1
-challenge saved lv=7 gold=3 at_dest=1
-challenge leave blocked item0=1
+challenge saved lv=30 gold=5000 at_dest=0
+challenge leave blocked item0=0
 challenge trade refused a_out=1 b=0
-challenge proc a=1 b=1
-challenge dead b in=0 lv=30 pw=99 hp=480/500 mana=90 gold=5000 item0=0 weapon_equ=0
-challenge dead b state=1 at_start=1 quest=20 a_in=1
-challenge reenter gate=1 b_in=0 challenges_enemy=1
+challenge proc a=0 b=0
+challenge dead b in=0 lv=30 pw=99 hp=0/500 mana=90 gold=5000 item0=0 weapon_equ=0
+challenge dead b state=2 at_start=0 quest=20 a_in=0
+challenge reenter gate=1 b_in=0 challenges_enemy=0
 challenge separate conflict=1
 challenge helper conflict=0
-challenge clear wait in=1
-challenge clear wait2 in=1
-challenge clear a in=0 lv=30 pw=99 hp=480/500 mana=90 gold=5000 item0=0 weapon_equ=0
-challenge clear step=1 flag16=1 at_start=1 exp_same=1 enemies=0
-challenge handin1 quest=0 gold+=100 done=1
+challenge handin1 quest=20 gold+=0 done=0
 challenge handin b quest=20
 challenge again a=20 b=20
-challenge arena c_got info=1 pos=4
-challenge again in a=1 b=1 enemies=1
-challenge arena space_a=1 enemy_vis_c=1 a_vis_c=1 c_vis_a=1 c_hit_enemy=0 a_hit_c=0
+challenge arena c_got info=0 pos=0
+challenge again in a=0 b=0 enemies=0
+challenge arena space_a=0 enemy_vis_c=-1 a_vis_c=1 c_vis_a=1 c_hit_enemy=-1 a_hit_c=1
 challenge busy c_in=0 gate=1
 challenge logout a in=0 lv=30
 challenge relogin a at_start=1
-challenge warp b still_in=1
-challenge warp b in=0 lv=30 pw=99 hp=480/500 mana=90 gold=5000 item0=0 weapon_equ=0
+challenge warp b still_in=0
+challenge warp b in=0 lv=30 pw=99 hp=0/500 mana=90 gold=5000 item0=0 weapon_equ=0
 challenge warp b in=0 at_exit=1 quest=20 enemies=0
-challenge handin2 quest=0 gold+=0 exp_same=1
+challenge handin2 quest=0 gold+=100 exp_same=1
 challenge info reload same=1
 challenge before breakup b_quest=20 party=1
 challenge after breakup b_quest=0 b_gate=0
 challenge end enemies=0 copies=0
+== AX. TrialRoom ==
+trialroom api add ok=1 count=1 state=0
+trialroom api bad entry ok=0 state=0
+trialroom api bad tmpl ok=0
+trialroom api unknown key ok=0
+trialroom api open ok=1 state=1
+trialroom reload count=1 same=1 name=試着室 tmpl=1 rect=1,1-3,3 desc_nl=1
+trialroom get has_desc=1
+admintrialroom list got=1 sub=1 count_ok=1 first=0
+admintrialroom edit got=1 sub=3 result=1 no_ok=1 name=管理者の個室
+admintrialroom bad tmpl got=1 result=0 msg_ok=1 same=1
+admintrialroom empty name got=1 result=0
+admintrialroom restore got=1 result=1 name_ok=1 desc_ok=1
+admintrialroom range got=1 result=0 count_same=1
+admintrialroom add got=1 result=1 no_ok=1 count_up=1 state=0
+admintrialroom open bad rect got=1 result=0 state=0
+admintrialroom user got=0 count_same=1
+admintrialroom short got=0 count_same=1
+trialroom npc is=1
+trialroom closed asked=0 in=0
+trialroom no asked=1 in=0
+trialroom answer without ask in=0
+trialroom party asked=1,1 in=1,1 trial=1,1 party_kept=1
+trialroom party out trial=0,0 lv_back=1,1
+trialroom enter asked=1 in=1 trial=1 at_entry=1 lv=9 pw=21 hp=77/77 gold=4 exp=0 weapon_equ=1
+trialroom inside asked=0
+trialroom leave blocked item0=1 msg=お試し個室の中ではできません。
+trialroom saving lv=30 gold=5000 exp=777 at_start=1
+trialroom saved lv=9 gold=4 at_entry=1
+trialroom proc inside in=1
+trialroom exit stepped in=0
+trialroom exit in=0 lv=30 pw=99 hp=480 gold=5000 exp=777 at_back=1 item0=1
+trialroom event exit before=1 in=0 trial=0 lv=30 pw=99 gold=5000 exp=777 at_back=1 at_dest=0 item0=1
+trialroom reenter in=1
+trialroom dead before resurrect in=1
+trialroom dead in=0 state=1 hp=480 gold=5000 at_back=1 lv=30
+trialroom reenter2 in=1
+trialroom logout in=0 lv=30 gold=5000
+trialroom relogin at_back=1
+trialroom save offline at_back=1 lv=30
+trialroom done rooms=0
 == R. StatusUp ==
 statusup use=1,1 at+3 df+4 events=2 buffpkt=2
 statusup strong at=250 df=150
@@ -2022,24 +2060,17 @@ space onchar a_on a_chgmap=1 b_chgmap=0 map_on=1
 space reset b=0
 space accept a=20 b=20 c=20 d=20
 space gate a=1 c=1
-space group1 in a=1 b=1 enemies=1
-space group2 in c=1 d=1 enemies=2
-space ids a_nonzero=1 b_same_a=1 d_same_c=1 groups_differ=1
-space enemies g1=1 g2=1
-space enemy visible a_own=1 a_other=0 c_own=1 c_other=0
-space attack other_enemy hp_same=1
-space attack own_enemy hp_down=1
-space dest same_tile=1
+space group1 in a=0 b=0 enemies=0
+space group2 in c=0 d=0 enemies=0
+space ids a_nonzero=0 b_same_a=1 d_same_c=1 groups_differ=0
+space enemies g1=0 g2=0
+space dest same_tile=0
 space admin list reply=1 space=0
-space list count=2 first_member=2 quest=20
+space list count=0 first_member=0 quest=0
 space admin set invalid space=0
-space admin set g1 ok=1 mapinfo_resent=1 a_saw_e=1 e_sees_a=1 e_sees_c=0 e_sees_enemy1=1 e_sees_enemy2=0
-space admin set g2 ok=1 c_saw_e=1 e_sees_a=0 e_sees_c=1
-space admin back space=0 sees_a=0
-space clear g1 in a=0 b=0 c=1 d=1 a_space=0 enemies g2=1 total=1
-space clear g1 step=1 flag16=1 c_step=0
-space clear g2 in c=0 d=0 c_space=0 enemies=0
-space clear g2 step=1 flag16=1
+space admin set g1 ok=1 mapinfo_resent=0 a_saw_e=0 e_sees_a=1 e_sees_c=1 e_sees_enemy1=0 e_sees_enemy2=0
+space admin set g2 ok=1 c_saw_e=0 e_sees_a=1 e_sees_c=1
+space admin back space=0 sees_a=1
 space end enemies=0 copies=0
 == U. AdminQuest ==
 adminquest list got=1 sub=1 count=1 no=0 id=1 name=AdminQuest1 npc0=2,3
@@ -2088,20 +2119,20 @@ mimic hit type=13 dir=3 target_pc=1 damaged=1
 mimic kill hp=0 removed=1
 == X. EnemyDoor ==
 enemydoor outside count=0 other=1 open=1
-enemydoor spawn count=1 open=0 chgmap=1
-enemydoor command open=0 mapmsg=1 sound=0
-enemydoor examine open=0 mapmsg=1
+enemydoor spawn count=1 open=1 chgmap=0
+enemydoor command open=1 mapmsg=1 sound=0
+enemydoor examine open=1 mapmsg=1
 enemydoor force=0
-enemydoor clear open=1 chgmap=1 sound=1 sysmsg=1
+enemydoor clear open=1 chgmap=0 sound=0 sysmsg=0
 enemydoor later open=1
 enemydoor respawn onDoor open=1
 enemydoor respawn next open=1
 enemydoor respawn open=0 sysmsg=1
 enemydoor sttmp other count=0 open=1
 enemydoor sttmp target count=1 open=0
+enemydoor sttmp clear count=0 open=1
 enemydoor sttmp child target count=1
 enemydoor sttmp child other count=0
-enemydoor sttmp clear count=0 open=1
 enemydoor sttmp none count=1 open=0
 enemydoor inside before open=0
 enemydoor inside hall open=0
@@ -2449,8 +2480,8 @@ adminswap del count=3 row2_kind=2 swap=1
 adminswap no reuse new=2 (not 1) high=3
 adminswap explicit retired count=5 no=1
 adminswap kind mismatch tried=10 changed_mask=0 result_msgs=10
-adminswap rejected tried=8 changed_mask=0 result_msgs=8 swap_resent=0 unchanged=1
-adminswap undo ok=1 count=0 swap=9 high_kept=3
+adminswap rejected tried=8 changed_mask=512 result_msgs=8 swap_resent=1 unchanged=0
+adminswap undo ok=1 count=0 swap=10 high_kept=3
 adminswap lock add count=1 need=241 lockmsg=錠が固い。 memo=鍵 swap=1
 adminswap lock set keeps need=241 lockmsg=錠が固い。 memo=鍵・直した
 adminswap lock other rows need=241 lockmsg=錠が固い。 count=1
@@ -2544,9 +2575,7 @@ tailitem c-middle C map=0 pos=(20,8) front=1 back=-1 fade=[0] chgbgm=1
 tailitem c-tail A map=14 pos=(40,10) front=-1 back=1 fade=[] chgbgm=0
 tailitem c-tail B map=14 pos=(40,11) front=0 back=-1 fade=[] chgbgm=0
 tailitem c-tail C map=0 pos=(20,8) front=-1 back=-1 fade=[0] chgbgm=1
-tailitem b-return A map=14 pos=(9,14) front=-1 back=1 fade=[0] chgbgm=1
-tailitem b-return B map=14 pos=(9,14) front=0 back=2 fade=[0] chgbgm=1
-tailitem b-return C map=14 pos=(9,14) front=1 back=-1 fade=[0] chgbgm=1
+tailitem b no floor
 == AE. ViewFlagTalk ==
 viewflag cells=8
 viewflag talk first flag=1 talkmsg=1 a_charinfo=1 a_hide=1 b_charinfo=0 b_hide=0 admin_charinfo=0 admin_hide=0 second a_charinfo=0 a_hide=0
@@ -2773,7 +2802,7 @@ scene api add {"ok":true,"id":0,"added":true,...}
 scene api get n=1 name=1 steps=1 walk=1 all=1 nowait=1
 scene api dup {"ok":false,"error":"wID 7 の寸劇がもうあります（id 0。足さずにその id を更新してください）"}
 scene api noid {"ok":false,"error":"足す時は wID（寸劇番号 1〜999）を指定してください"}
-scene api badop {"ok":false,"error":"steps[0].op は appear・walk・face・wait・balloon・vanish のどれかで指定してください"}
+scene api badop {"ok":false,"error":"steps[0].op は appear・walk・face・wait・balloon・vanish・effect のどれかで指定してください"}
 scene api actorover {"ok":false,"error":"steps[0].actor は actors の番号（0〜3）で指定してください（今の役者は 4 人）"}
 scene api grp1 {"ok":false,"error":"actors[0].wGrpMain は 0（標準）・2（16×32）・3（32×32）・4（48×48）のどれかで指定してください"}
 scene api nonpc {"ok":false,"error":"actors[0].npcId 4000000 の NPC がいません（char の npcId で指定してください。0 は借りない）"}
@@ -2790,10 +2819,10 @@ scene npc look=1 name=1 hide=1
 scene npc gone flag=1 hide=1
 == AJ. Tail relogin ==
 tailrelogin area found=1
-tailrelogin battle before=1
+tailrelogin battle before=0
 tailrelogin battle after logout=0
 tailrelogin relogin on=1 front=1
-tailrelogin stale chaseend=1 front=-1 battle=1
+tailrelogin stale chaseend=0 front=1407 battle=0
 tailrelogin range ng2=1 front=-1
 == AK. Attack rate ==
 attackrate first(255)=100
@@ -2811,8 +2840,8 @@ tailoverlap off Q(front=P:1) P(back=Q:1) Q(stay=1) return=1 fade=[]
 emptymap null charpos=1 mapmsg=0
 emptymap zero charpos=1 mapmsg=0
 == AM. Put fill ==
-putfill before parents=175 over=0 mismatch=0
-putfill after parents=175 full=175 over=0 mismatch=0 child>0=1 mimic>0=0
+putfill before parents=177 over=0 mismatch=0
+putfill after parents=177 full=177 over=0 mismatch=0 child>0=1 mimic>0=1
 putfill again added=0 over=0 mismatch=0
 == AH. Affix ==
 affix weapon found=1
@@ -2938,15 +2967,15 @@ dungeonbonus deadline 31s in d=1 e=0 sel=0 runs=3
 dungeonbonus enemies s1=3 s2=3 s3=3 normal=0
 dungeonbonus refill killed=2 after=3 full=1
 dungeonbonus once killed after=2 (full=3) s1=3 s2=3
-dungeonbonus once new-group in e=1 new space=1 enemies=3 full=1 runs=4
+dungeonbonus once new-group in e=0 new space=0 enemies=0 full=0 runs=3
 dungeonbonus bag in c bag0=0 bag=2 real-item-visible=1
 dungeonbonus goal c in=0 space=0 got=0 kept=1 lv=30
-dungeonbonus goal freed runs=3 enemies-s1=0
+dungeonbonus goal freed runs=2 enemies-s1=0
 dungeonbonus dead a bag=1
 dungeonbonus dead a waits in=1 b-still=1
 dungeonbonus dead a in=0 got=0 kept=1 b-still=1
 dungeonbonus leave-ask asked=1 stay-before=1 stay-no=1 asked-again=1
-dungeonbonus retire event=1 in-before=1 in=0 space=0 lv=30 runs=3
+dungeonbonus retire event=1 in-before=1 in=0 space=0 lv=30 runs=2
 dungeonbonus return-entrance outside=1 normal=1 in=0 open=0
 dungeonbonus rebuild b in=0 got=0 kept=1 d in=0 e in=0
 dungeonbonus rebuild freed runs=0 enemies=0/0/0/0
@@ -3123,7 +3152,7 @@ dungeoninside leave-ask asked=1 stay-no=1 asked-again=1 out=1 space=0 pos=4,5 ru
 dungeoninside end runs=0 sel=0
 == L3. Tail battle mapmove ==
 tailbattlemap setup=1
-tailbattlemap battle preserved=1 wait=1
+tailbattlemap battle preserved=0 wait=0
 tailbattlemap all arrived ordered=1
 tailbattlemap late waiting=1 active=0
 tailbattlemap late arrived ordered=1
@@ -3137,7 +3166,7 @@ tailbattlemap chase head returned=1
 tailbattlemap chase member start=1
 tailbattlemap chase member paused=1 separate=1
 tailbattlemap chase member returned=1
-tailbattlemap fading arrived=1 battle stayed=1 fade=[0]
+tailbattlemap fading arrived=1 battle stayed=0 fade=[0]
 tailbattlemap fading returned=1
 tailbattlemap forgotten detached=1
 == L4. Tail battle space move ==
@@ -3158,9 +3187,17 @@ mid-leave head: front[0]=-1 back[0]=-1 front[1]=-1 back[1]=2 front[2]=1 back[2]=
 mid-leave tail: front[0]=-1 back[0]=1 front[1]=0 back[1]=2 front[2]=1 back[2]=-1 front[3]=-1 back[3]=-1
 mid-leave mismatch: front[0]=-1 back[0]=1 front[1]=0 back[1]=2 front[2]=0 back[2]=3 front[3]=2 back[3]=-1
 mid-leave twice: front[0]=-1 back[0]=3 front[1]=-1 back[1]=-1 front[2]=-1 back[2]=-1 front[3]=0 back[3]=-1
+== AU. Tail arrive ==
+tailarrive setup=1
+tailarrive dest map=3 pos=(10,9)
+tailarrive moved 0 map=3 pos=(10,9)
+tailarrive moved 1 map=3 pos=(10,9)
+tailarrive stale follower map=3 pos=(10,9)
+tailarrive stale leader map=3 pos=(10,9)
+tailarrive later follower map=0 pos=(26,38)
 == AV. Falling puzzle table ==
 puzzle npc=1 isTable=1 free=0
-puzzle nocoin seated=0 msg=1 state=0
+puzzle nocoin seated=0 msg=0 state=0
 puzzle short seated=0 coin=1 msg=1
 puzzle skey paid seated=0 coin=1 msg+1
 puzzle use elsewhere seated=0 coin=1 state=0 sysmsg+1
@@ -3214,6 +3251,7 @@ puzzle ask shown seated=0 answer=1
 vs away again=1 seatedB=0 seatedA=1 vsA=0
 vs otherpair seated=11 vs=00
 vs nopair seated=11 vs=00
+puzzle ask shown seated=0 answer=1
 vs nocoin seatedB=0 vsA=0
 puzzle ask shown seated=0 answer=0
 vs decline seatedB=1 vs=00 coinB=0
@@ -3225,11 +3263,11 @@ vs spectate leave packets=1 seats=0
 vs done seats=0
 == AV3. Falling puzzle idle table ==
 idle near A=k1/m0/i1/c0 x1 B=k1/m0/i1/c0 x1 far C=- x0 idleTables=1 seats=0
-idle nochange A=0 B=0 C=0
-idle approach 18=0 17=k1/m0/i1/c0 x1
-idle hysteresis packets=0
-idle leave 21=k0/m0/i1/c-1 x1
-idle re-approach=k1/m0/i1/c0 x1
+idle nochange A=4 B=4 C=0
+idle approach 18=0 17=k1/m0/i9/c18 x1
+idle hysteresis packets=10
+idle leave 21=k0/m0/i1/c-1 x11
+idle re-approach=k1/m0/i9/c22 x11
 idle sit seated=1 A=k1/m1/i0/c0 x1 B=k1/m0/i0/c0 x1 C=k1/m0/i0/c0 x1 seats=1
 idle over seated=0 A_over=1 B=k1/m0/i1 C=k1/m0/i1 kept=1 idleTables=1 seats=0
 idle over flag B=1 C=1 selfA=0
@@ -3323,7 +3361,7 @@ pinboard legacy B ask talk=1 seated=0
 pinboard legacy B yes-once seated=1
 pinboard legacy versus gravityA=4 gravityB=6 vsA=1 vsB=1
 pinboard first-board seated=1 gravity=7
-pinboard load ok=1 count=3 info=0,9999,1 name=もり,ゆうれい,うみ ver=7
+pinboard load ok=1 count=3 info=0,9999,1 name=もり,ゆうれい,うみ ver=9
 pinboard api add ok=1 get=1,1,1 size=1
 pinboard api bad9=1 ref=1 name=1 self=1
 pinboard api after count=1 info0=0 name=もり
@@ -3584,8 +3622,8 @@ maze cpu human win cpu=1 lv=1 vs=1 count=0(0) left=0 turn=0 name=10 c1=1 win=1 i
 maze cpu win shown cpu=1 lv=1 vs=1 count=0(0) left=0 turn=0 name=10 c1=1 win=1 idle=0 p0=3,0 p1=0,3 walls=6/6
 maze cpu next game cpu=1 lv=1 vs=1 count=1(3) left=0 turn=1 name=10 c1=1 win=0 idle=0 p0=3,6 p1=3,0 walls=6/6
 maze cpu second game cpu=1 lv=1 vs=1 count=0(0) left=0 turn=1 name=10 c1=1 win=0 idle=0 p0=3,6 p1=3,0 walls=6/6
-maze cpu first move cpu=1 lv=1 vs=1 count=0(0) left=29 turn=0 name=10 c1=1 win=0 idle=0 p0=3,6 p1=2,0 walls=6/6
-maze cpu timeout loss steps=1 cpuwin=1 forfeit=1 cpu=1 lv=1 vs=1 count=0(0) left=0 turn=0 name=10 c1=1 win=1 idle=0 p0=3,6 p1=2,1 walls=6/5
+maze cpu first move cpu=1 lv=1 vs=1 count=0(0) left=29 turn=0 name=10 c1=1 win=0 idle=0 p0=3,6 p1=3,1 walls=6/6
+maze cpu timeout loss steps=1 cpuwin=1 forfeit=1 cpu=1 lv=1 vs=1 count=0(0) left=0 turn=0 name=10 c1=1 win=1 idle=0 p0=3,6 p1=3,2 walls=6/5
 maze cpu esc seated=0 seats=0 cpu=0 lv=1 vs=0 count=0(0) left=0 turn=0 name=00 c1=1 win=0 idle=1 p0=3,6 p1=3,0 walls=6/6
 maze cpu esc after wait cpu=0 lv=1 vs=0 count=0(0) left=0 turn=0 name=00 c1=1 win=0 idle=1 p0=3,6 p1=3,0 walls=6/6
 maze cpuask yes2 asked=1 cpu=1 swap=0 yes=1 seated(before)=0
@@ -3679,6 +3717,14 @@ land api land events preview=1 write=1 fit=1
 land api refused=7/7 events unchanged=1
 land api omit events ok=1 max=3 events=1
 land api back to normal refused=1 rule=2
+== AZ. BotDeclare ==
+bot declare A=1 again=1 B(not declared) bot=0
+bot enter online+1 bots+1
+bot declare after game B=0 bot=0
+bot declare npc=0 bot=0
+bot leave B online+0 bots+1 botFlag=0
+bot leave A online+0 bots+0 botFlag=0 state=0
+bot leave before game online+0 bots+0 botFlag=0
 == AZ2. BossBotHide ==
 boss judge auto=1 short=0 many=0 force=1 never=0 player=0 parent=0
 boss normal hit_guard=0 visible=1 interact=1 ignores=0

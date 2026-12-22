@@ -1,0 +1,12 @@
+{
+  "name": "sbo2003-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "実サーバー＋ブラウザ版クライアントの通しテスト",
+  "scripts": {
+    "test": "node run.js"
+  },
+  "dependencies": {
+    "playwright": "^1.65.0"
+  }
+}
