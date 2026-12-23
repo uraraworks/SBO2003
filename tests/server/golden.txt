@@ -3783,7 +3783,7 @@ npcscript char set ok=1 id=1
 npcscript char json has id=1
 npcscript char bad id ok=0 id=1
 npcscript char clear ok=1 id=0
-npcscript char enemy ok=0
+npcscript char enemy ok=1
 npcbrain walk x=8 y=8 dir=3 steps=6 mingap_ok=1 errors=0
 npcbrain area x=6 y=8
 npcbrain still x=4 y=4
@@ -3827,7 +3827,7 @@ enemy plain bad id same=1
 enemy decide-only script same=1
 enemyscript api pick only ok=1/1/1 no hook ok=0 both ok=1
 enemyscript char battle2 ok=1
-enemyscript char battle1 ok=0
+enemyscript char battle1 ok=1
 enemyscript char nomove ok=0
 enemyscript hooks default decide=0 pick=1 both decide=1 pick=1
 enemypick default==FindTarget boards=400 ok=400 same=400 targeted=1 none=1
@@ -3855,8 +3855,8 @@ enemypick pick-only on villager moved=1 calls=0 errors=0
 enemyput child battle2 type=13 script_same=1
 enemyput renew child script_changed=1
 enemyput renew to none child=0
-enemyput template battle1 type=11 child=0
-enemyput no template type=11 child=0
+enemyput template battle1 type=11 child=19
+enemyput no template type=11 child=19
 enemypick dt load=1 logs=p0,d0,p0,d300,p750,p0,p512
 enemypick dt after_fail ok=0 tail=12,p0
 enemypick bench decisions=1600
@@ -3964,4 +3964,53 @@ magic out_of_scope villager calls=0 same=1
 magic out_of_scope pc calls=0 same=1
 magic battle2 calls>0=1
 magic save only=1 nohook=0
+== BF. NpcBrainBattle1 ==
+bf plain hash=185351629 ends=6 proc_true=68
+bf same noscript=1 nohook=1 nil=1 default_sample=1 rand_same=1
+bf default calls>0=1 errors=0
+bf nohook calls=0
+bf flee low_hp plain_end=-1 script_end<2s=1
+bf flee hp_30pct_stays plain_end=-1 script_end=-1
+bf flee apart plain_end=-1 script_end_3to4s=1
+bf flee adjacent_stays plain_end=-1 script_end=-1
+bf flee errors=0
+bf action end_ms<2s=1 continue keeps dir=1 end=-1 face_up dir=0 end=-1 plain dir=3 end=-1
+bf action continue_far end_ms=60000..69999 plain_end_ms=10000..19999
+bf action target_dead end<2s=1 calls=0
+bf obs adjacent_face tid=1 adj=true dx=1 dy=0 lost=0 hp=60 thp=50 def=face/3 x=8 y=8 dir=1 dt=0 mc=1|tid=1 adj=true dx=1 dy=0 lost=0 hp=60 thp=50 def=continue/-1 x=8 y=8 dir=3 dt=500 mc=2|tid=1 adj=true dx=1 dy=0 lost=0 hp=60 thp=50 def=continue/-1 x=8 y=8 dir=3 dt=500 mc=3|
+bf obs adjacent_same tid=1 adj=true dx=0 dy=1 lost=0 hp=100 thp=50 def=continue/-1 x=8 y=8 dir=1 dt=0 mc=1|tid=1 adj=true dx=0 dy=1 lost=0 hp=100 thp=50 def=continue/-1 x=8 y=8 dir=1 dt=500 mc=2|tid=1 adj=true dx=0 dy=1 lost=0 hp=100 thp=50 def=continue/-1 x=8 y=8 dir=1 dt=500 mc=3|
+bf obs near tid=1 adj=false dx=2 dy=1 lost=0 hp=100 thp=50 def=continue/-1 x=8 y=8 dir=1 dt=0 mc=1|tid=1 adj=false dx=2 dy=1 lost=0 hp=100 thp=50 def=continue/-1 x=8 y=8 dir=1 dt=500 mc=2|tid=1 adj=false dx=2 dy=1 lost=0 hp=100 thp=50 def=continue/-1 x=8 y=8 dir=1 dt=500 mc=3|
+bf obs far tid=1 adj=false dx=-7 dy=0 lost=0 hp=100 thp=50 def=continue/-1 x=8 y=8 dir=1 dt=0 mc=1|tid=1 adj=false dx=-7 dy=0 lost=500 hp=100 thp=50 def=continue/-1 x=8 y=8 dir=1 dt=500 mc=2|tid=1 adj=false dx=-7 dy=0 lost=1000 hp=100 thp=50 def=continue/-1 x=8 y=8 dir=1 dt=500 mc=3|
+bf bad step命令: saved=1 same_as_none=1 errors>0=1
+bf bad wait命令: saved=1 same_as_none=1 errors>0=1
+bf bad WAIT: saved=1 same_as_none=1 errors>0=1
+bf bad NONE: saved=1 same_as_none=1 errors>0=1
+bf bad 数: saved=1 same_as_none=1 errors>0=1
+bf bad 文字列: saved=1 same_as_none=1 errors>0=1
+bf bad 真偽値: saved=1 same_as_none=1 errors>0=1
+bf bad 表: saved=1 same_as_none=1 errors>0=1
+bf bad 知らない命令: saved=1 same_as_none=1 errors>0=1
+bf bad 向きが範囲外: saved=1 same_as_none=1 errors>0=1
+bf bad 向きが小数: saved=1 same_as_none=1 errors>0=1
+bf bad 向きなし: saved=1 same_as_none=1 errors>0=1
+bf bad エラー: saved=1 same_as_none=1 errors>0=1
+bf bad 無い関数: saved=1 same_as_none=1 errors>0=1
+bf bad 無限ループ: saved=1 same_as_none=1 errors>0=1
+bf bad 末尾呼び出しの無限ループ: saved=1 same_as_none=1 errors>0=1
+bf bad メモリ: saved=1 same_as_none=1 errors>0=1
+bf bad total same=17 errors=17 of 17
+bf bad off_after_20 calls=20
+bf save only=1 nohook=0
+bf api type=11 ok=1
+bf api type=13 ok=1
+bf api type=2 ok=1
+bf api type=5 ok=1
+bf api type=1 ok=0
+bf api type=3 ok=0
+bf put template type=11 child_type=11 script_same=1 script0=0
+bf put template type=13 child_type=13 script_same=1 script0=0
+bf put template type=2 child_type=2 script_same=0 script0=1
+bf put renew to none child=0
+bf out_of_scope villager same=1 battle2 same=1 calls=0
+bf battle1 decide_only calls=0 dir=3
 == done ==

@@ -2357,6 +2357,7 @@ Module['sboData'] = (function () {
 	var NPCSCRIPT_BODY_MAX = 16384;
 	var NPCSCRIPT_ASSIGN_MAX = 200;
 	var NPCTYPE_MOVERAND = 2;
+	var NPCTYPE_BATTLE1 = 11;
 	var NPCTYPE_BATTLE2 = 13;
 	var NPCTYPE_PUT = 5;
 
@@ -2366,12 +2367,12 @@ Module['sboData'] = (function () {
 		return m ? { line: Number(m[1]), reason: m[2] } : { line: 0, reason: String(strErr || '').replace(/^szScript が使えません:\s*/, '') };
 	}
 
-	/* スクリプトを持てる NPC を全部集める（村人＝ランダム移動 byNpcType=2、敵＝戦闘2 byNpcType=13。nType で片方に絞れる）。使っている数もここで数える */
+	/* スクリプトを持てる NPC を全部集める（村人＝ランダム移動 byNpcType=2、敵＝戦闘1 byNpcType=11・戦闘2 byNpcType=13・NPC発生 byNpcType=5。nType で片方に絞れる）。使っている数もここで数える */
 	function npcScriptVillagers(nType) {
 		var n = count('char'), a = [];
 		for (var i = 0; i < n; i++) {
 			var r = getRecord('char', i);
-			if (r && (r.byNpcType === NPCTYPE_MOVERAND || r.byNpcType === NPCTYPE_BATTLE2 || r.byNpcType === NPCTYPE_PUT) && (nType == null || r.byNpcType === nType) && !r.isPlayer && r.npcId) {
+			if (r && (r.byNpcType === NPCTYPE_MOVERAND || r.byNpcType === NPCTYPE_BATTLE1 || r.byNpcType === NPCTYPE_BATTLE2 || r.byNpcType === NPCTYPE_PUT) && (nType == null || r.byNpcType === nType) && !r.isPlayer && r.npcId) {
 				a.push({ id: r.id, type: r.byNpcType, npcId: r.npcId, name: r.szName || '', speech: String(r.szNpcSpeech || '').replace(/[\r\n]+/g, ' ').slice(0, 30), mapId: r.dwMapID, x: r.dwX, y: r.dwY, scriptId: r.dwNpcScriptID | 0 });
 			}
 		}
@@ -2388,9 +2389,9 @@ Module['sboData'] = (function () {
 
 	function apiAdminNpcScriptList(body) {
 		adminWho(body);
-		var users = {}, nAll = 0, nEnemy = 0;
+		var users = {}, nAll = 0, nEnemy = 0, nBattle1 = 0;
 		npcScriptVillagers().forEach(function (v) {
-			if (v.type === NPCTYPE_BATTLE2 || v.type === NPCTYPE_PUT) { nEnemy++; } else { nAll++; }
+			if (v.type === NPCTYPE_BATTLE1) { nBattle1++; } else if (v.type === NPCTYPE_BATTLE2 || v.type === NPCTYPE_PUT) { nEnemy++; } else { nAll++; }
 			if (v.scriptId) { users[v.scriptId] = (users[v.scriptId] || 0) + 1; }
 		});
 		var n = count('npcScript'), a = [];
@@ -2401,7 +2402,7 @@ Module['sboData'] = (function () {
 			}
 		}
 		var info = kindInfo('npcScript');
-		return { ok: true, scripts: a, villagers: nAll, enemies: nEnemy, maxCount: info ? info.maxCount : 256, scriptMax: NPCSCRIPT_BODY_MAX };
+		return { ok: true, scripts: a, villagers: nAll, enemies: nEnemy, battle1: nBattle1, maxCount: info ? info.maxCount : 256, scriptMax: NPCSCRIPT_BODY_MAX };
 	}
 
 	function apiAdminNpcScriptGet(body) {
@@ -2479,12 +2480,12 @@ Module['sboData'] = (function () {
 		return { ok: true, id: rec.wID, added: added, historyId: ent.historyId };
 	}
 
-	/* 村人・敵の絞り込み一覧：{npcType?（2=ランダム移動の村人（既定）・13=戦闘2の敵）, mapId?, q?（名前か台詞の一部。名前が空の村人が多いので台詞の頭 30 文字（speech）も見る）, scriptId?（-1=割り当て済みすべて・0=なし・n=その番号）, offset?, limit?}。maps は村人のいるマップの一覧 */
+	/* 村人・敵の絞り込み一覧：{npcType?（2=ランダム移動の村人（既定）・11=戦闘1の敵・13=戦闘2の敵）, mapId?, q?（名前か台詞の一部。名前が空の村人が多いので台詞の頭 30 文字（speech）も見る）, scriptId?（-1=割り当て済みすべて・0=なし・n=その番号）, offset?, limit?}。maps は村人のいるマップの一覧 */
 	function apiAdminNpcScriptVillagers(body) {
 		adminWho(body);
 		var nType = body.npcType == null || body.npcType === '' ? NPCTYPE_MOVERAND : Number(body.npcType);
-		if (nType !== NPCTYPE_MOVERAND && nType !== NPCTYPE_BATTLE2 && nType !== NPCTYPE_PUT) {
-			fail(400, 'invalid', 'npcType は 2（ランダム移動の村人）・13（戦闘2の敵）・5（NPC発生）で指定してください');
+		if (nType !== NPCTYPE_MOVERAND && nType !== NPCTYPE_BATTLE1 && nType !== NPCTYPE_BATTLE2 && nType !== NPCTYPE_PUT) {
+			fail(400, 'invalid', 'npcType は 2（ランダム移動の村人）・11（戦闘1の敵）・13（戦闘2の敵）・5（NPC発生）で指定してください');
 		}
 		var all = npcScriptVillagers(nType);
 		var mapName = {}, mapCount = {};
@@ -2538,8 +2539,8 @@ Module['sboData'] = (function () {
 			if (!r || !o.npcId || r.npcId !== o.npcId) {
 				fail(409, 'conflict', '村人の番号が変わっています（サーバーが再起動したかもしれません）。一覧を読み込み直してください');
 			}
-			if ((r.byNpcType !== NPCTYPE_MOVERAND && r.byNpcType !== NPCTYPE_BATTLE2 && r.byNpcType !== NPCTYPE_PUT) || r.isPlayer) {
-				fail(400, 'invalid', '「' + (r.szName || '') + '」はランダム移動の村人でも戦闘2の敵でもありません');
+			if ((r.byNpcType !== NPCTYPE_MOVERAND && r.byNpcType !== NPCTYPE_BATTLE1 && r.byNpcType !== NPCTYPE_BATTLE2 && r.byNpcType !== NPCTYPE_PUT) || r.isPlayer) {
+				fail(400, 'invalid', '「' + (r.szName || '') + '」はランダム移動の村人でも戦闘1・戦闘2の敵でもありません');
 			}
 			if (seen[id]) { return; }
 			seen[id] = true;

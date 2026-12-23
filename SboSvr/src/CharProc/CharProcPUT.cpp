@@ -98,8 +98,8 @@ void PutCharSetStatus(PCHARINFO pParent, PCHARINFO pChar)
 		CopyMemory (pChar->abyMagic,	pTmp->abyMagic,	sizeof (pChar->abyMagic));
 	}
 
-	/* 動きのスクリプト（Lua。docs/npc-brain.md）は発生元のものを引き継ぐ。戦闘2の敵だけ（テンプレートで種別が変わっても合わせる） */
-	pChar->dwNpcScriptID = (pChar->byNpcType == NPCTYPE_BATTLE2) ? pParent->dwNpcScriptID : 0;
+	/* 動きのスクリプト（Lua。docs/npc-brain.md）は発生元のものを引き継ぐ。戦闘1・戦闘2の敵だけ（テンプレートで種別が変わっても合わせる） */
+	pChar->dwNpcScriptID = ((pChar->byNpcType == NPCTYPE_BATTLE1) || (pChar->byNpcType == NPCTYPE_BATTLE2)) ? pParent->dwNpcScriptID : 0;
 }
 
 

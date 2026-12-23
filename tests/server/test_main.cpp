@@ -7326,6 +7326,7 @@ static void TestNpcBrainEnemy(const std::vector<int> &aLogin);
 static void TestNpcBrainGiveUp(const std::vector<int> &aLogin);
 static void TestNpcBrainMove(const std::vector<int> &aLogin);
 static void TestNpcBrainMagic(const std::vector<int> &aLogin);
+static void TestNpcBrainBattle1(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -8068,6 +8069,8 @@ static void TestWorld(void)
 	TestNpcBrainMove(aLogin);
 	/* BE. 敵（戦闘 2）の特技の枠選びの Lua フック（段階 2d） */
 	TestNpcBrainMagic(aLogin);
+	/* BF. 戦闘 1 の敵の戦い方の Lua フック（段階 2e） */
+	TestNpcBrainBattle1(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -32042,7 +32045,7 @@ static void TestNpcBrainEnemy(const std::vector<int> &aLogin)
 	std::string strDefault = TestScriptReadFile("docs/npc-brain-pick-target-default.lua");
 	std::string strLowHp = TestScriptReadFile("docs/npc-brain-pick-target-lowest-hp.lua");
 
-	/* ② データ API：pick_target だけのスクリプトも保存できる（decide が無くてもよい）・どちらも無いものは断る・戦闘 2 の敵に入れられる／戦闘 1 は断る */
+	/* ② データ API：pick_target だけのスクリプトも保存できる（decide が無くてもよい）・どちらも無いものは断る・戦闘 2・戦闘 1（段階 2e から）の敵に入れられる／動かない NPC は断る */
 	DWORD dwDefault = AddScript("今まで", strDefault, "1");
 	DWORD dwNoMiss = AddScript("見逃しなし", Replace(strDefault, "local MISS = 30", "local MISS = 0"), "1");
 	DWORD dwLow = AddScript("最低HP", strLowHp, "1");
@@ -32228,7 +32231,7 @@ static void TestNpcBrainEnemy(const std::vector<int> &aLogin)
 		pEnemy->byNpcType = NPCTYPE_BATTLE2;
 	}
 
-	/* ⑥b NPC 発生（byNpcType=5）の発生元の dwNpcScriptID は、出てくる戦闘 2 の敵が引き継ぐ（それ以外の種別は 0）。
+	/* ⑥b NPC 発生（byNpcType=5）の発生元の dwNpcScriptID は、出てくる戦闘 2 の敵が引き継ぐ（戦闘 1 は段階 2e から引き継ぐ。BF 節。村人などは 0）。
 	      発生元を変えて RenewPutChildChar を呼ぶと、出ている子も変わる */
 	{
 		PCHARINFO pPut = apPC[2], pKid = apPC[3];
@@ -32981,6 +32984,388 @@ static void TestNpcBrainMagic(const std::vector<int> &aLogin)
 	pEnemy->dwNpcScriptID = 0;
 	g_aMagicInfo.RemoveAt(nMagicBase, 3);
 	g_aCharInfo.RemoveAt(nChar, 3);
+	g_aMapInfo.RemoveAt(nMap);
+	delete [] aChar;
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+}
+
+/* ========================================================================= */
+/* 関数名：	TestNpcBrainBattle1											 */
+/* 内容：	BF. 戦闘 1 の敵の戦い方の Lua フック battle_decide（docs/npc-brain.md「敵のフック（段階 2e）」） */
+/* ========================================================================= */
+
+static void TestNpcBrainBattle1(const std::vector<int> &aLogin)
+{
+	(void)aLogin;
+	printf("== BF. NpcBrainBattle1 ==\n");
+	const DWORD dwTimeBack = g_dwTime;
+	MAPINFO Map = {};
+	WORD awMap[16 * 16];
+	DWORD adwPC[1], adwNPC[1];
+	CHARINFO *aChar = new CHARINFO[4]();
+	int nMap = g_aMapInfo.GetSize(), nChar = g_aCharInfo.GetSize();
+	WORD wFloor = 0;
+	for (int i = 0; i < g_wCountMapParts; i ++) {
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE) wFloor = (WORD)i;
+	}
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+	std::fill(awMap, awMap + 16 * 16, wFloor);
+	Map.dwID = nMap;
+	Map.nCX = Map.nCY = 16;
+	Map.pwMap = awMap;
+	Map.paTblNoPC = adwPC;
+	Map.dwCountTblNoPC = 1;
+	Map.paTblNoNPC = adwNPC;
+	Map.dwCountTblNoNPC = 1;
+	g_aMapInfo.Add(&Map);
+	for (int i = 0; i < 4; i ++) {
+		PCHARINFO p = &aChar[i];
+		p->dwTblID = nChar + i; p->dwMapID = nMap;
+		p->wHP = p->wMaxHP = 10; p->byGameState = GAMESTATE_MOVE;
+		p->wGrpMain = CHARGRP_MAIN_NORMAL;
+		p->dwTargetTblID = (DWORD)-1;
+		g_aCharInfo.Add(p);
+	}
+	PCHARINFO pEnemy = &aChar[0], pPC = &aChar[1], pPut = &aChar[2], pKid = &aChar[3];
+	adwPC[0] = pPC->dwTblID;
+	adwNPC[0] = pEnemy->dwTblID;
+
+	auto AddScript = [&](const char *pszName, const std::string &strLua) -> DWORD {
+		int nNo = g_aNpcScriptInfo.GetSize();
+		std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":1,\"szScript\":\"";
+		for (size_t i = 0; i < strLua.size(); i ++) {
+			char c = strLua[i];
+			if (c == '\n') strJson += "\\n";
+			else if (c == '"') strJson += "\\\"";
+			else if (c == '\\') strJson += "\\\\";
+			else strJson += c;
+		}
+		strJson += "\"}";
+		const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+		return (psz && strstr(psz, "\"ok\":true")) ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+	};
+	std::string strDefault = TestScriptReadFile("docs/npc-brain-battle1-default.lua");
+	std::string strFlee = TestScriptReadFile("docs/npc-brain-battle1-flee-low-hp.lua");
+
+	/* 敵（戦闘 1）を (8,8) に置いて戦闘中にし、相手を (pcx,pcy) に置く */
+	auto Setup = [&](DWORD dwScript, int nType, int nDir, int nHp, int pcx, int pcy) {
+		std::fill(awMap, awMap + 16 * 16, wFloor);
+		pEnemy->byNpcType = (BYTE)nType;
+		pEnemy->dwX = pEnemy->dwStartX = 8; pEnemy->dwY = pEnemy->dwStartY = 8; pEnemy->dwStartMapID = nMap;
+		pEnemy->bySearchCx = pEnemy->bySearchCy = 3;
+		pEnemy->byMoveProbabilityX = pEnemy->byMoveProbabilityY = 50;
+		pEnemy->byAreaX = pEnemy->byAreaY = 2;
+		pEnemy->byDirection = (BYTE)nDir; pEnemy->dwLastDotMove = 0;
+		pEnemy->wMaxHP = 10; pEnemy->wHP = (WORD)nHp;
+		pEnemy->dwNpcScriptID = dwScript;
+		pEnemy->dwLastBattle = 1;
+		pEnemy->dwTargetTblID = pPC->dwTblID;
+		pPC->wMaxHP = 10; pPC->wHP = 10;
+		pPC->dwX = pcx; pPC->dwY = pcy; pPC->byDirection = 1;
+	};
+
+	/* (1)(2) 場面の列（数百ステップ）：相手がとなり（右・上→左へ回る・下）／近いが離れている／遠い（見失い）／倒れる／遠くへ行って戻る。スクリプトなし・存在しない番号・フックなし・nil・再現見本は同じ軌跡と乱数の流れ */
+	struct Result { unsigned long dwHash; int nEnds; unsigned long dwRand; int nProcTrue; };
+	DWORD dwBase = 6000000;
+	auto Scenario = [&](DWORD dwScript) -> Result {
+		Result R = {};
+		unsigned long h = 2166136261UL;
+		sgenrand(5151);
+		Setup(dwScript, NPCTYPE_BATTLE1, 1, 10, 9, 8);
+		CCharProcMOVERAND Proc;
+		Proc.Create(pEnemy);
+		DWORD dwNow = dwBase;
+		bool bPrev = true;
+		for (int t = 0; t < 1800; t ++) {
+			int c = (t / 100) % 6, k = t % 100;
+			if (k == 0) {
+				int pcx = 9, pcy = 8;
+				pEnemy->dwX = 8; pEnemy->dwY = 8; pEnemy->byDirection = 1; pEnemy->dwLastDotMove = 0;
+				pEnemy->dwLastBattle = 1; pEnemy->dwTargetTblID = pPC->dwTblID;
+				pPC->wHP = 10;
+				switch (c) {
+				case 1: pcx = 8; pcy = 7; break;
+				case 2: pcx = 11; pcy = 8; break;
+				case 3: pcx = 1; pcy = 8; break;
+				case 4: pcx = 8; pcy = 9; break;
+				case 5: pcx = 8; pcy = 9; break;
+				}
+				pPC->dwX = pcx; pPC->dwY = pcy;
+			}
+			if ((c == 1) && (k == 30)) { pPC->dwX = 7; pPC->dwY = 8; }
+			if ((c == 4) && (k == 40)) pPC->wHP = 0;
+			if ((c == 5) && (k == 50)) { pPC->dwX = 1; pPC->dwY = 8; }
+			if ((c == 5) && (k == 60)) { pPC->dwX = 8; pPC->dwY = 9; }
+			dwNow += 200;
+			g_dwTime = dwNow;
+			BOOL bRet = Proc.Proc(dwNow);
+			bool bNow = (pEnemy->dwLastBattle != 0);
+			if (bPrev && !bNow) R.nEnds ++;
+			bPrev = bNow;
+			R.nProcTrue += bRet ? 1 : 0;
+			h = NbHash(h, bNow ? 1 : 0); h = NbHash(h, (int)pEnemy->dwTargetTblID); h = NbHash(h, (int)pEnemy->byDirection);
+			h = NbHash(h, (int)pEnemy->dwX); h = NbHash(h, (int)pEnemy->dwY); h = NbHash(h, bRet ? 1 : 0);
+		}
+		dwBase += 1000000;
+		R.dwHash = h;
+		R.dwRand = (unsigned long)genrand();
+		return R;
+	};
+	DWORD dwDefault = AddScript("既定の再現", strDefault);
+	DWORD dwNoHook = AddScript("村人だけ", "function decide(obs) return wait(1000) end");
+	DWORD dwNil = AddScript("nil", "function battle_decide(obs) return nil end");
+	{
+		Result Plain = Scenario(0), Bad = Scenario(999), NoHook = Scenario(dwNoHook), Nil = Scenario(dwNil), Def = Scenario(dwDefault);
+		printf("bf plain hash=%lu ends=%d proc_true=%d\n", Plain.dwHash, Plain.nEnds, Plain.nProcTrue);
+		printf("bf same noscript=%d nohook=%d nil=%d default_sample=%d rand_same=%d\n", (int)(Plain.dwHash == Bad.dwHash), (int)(Plain.dwHash == NoHook.dwHash), (int)(Plain.dwHash == Nil.dwHash),
+			(int)(Plain.dwHash == Def.dwHash), (int)(Plain.dwRand == Def.dwRand && Plain.dwRand == Nil.dwRand && Plain.dwRand == Bad.dwRand && Plain.dwRand == NoHook.dwRand));
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwDefault);
+		printf("bf default calls>0=%d errors=%d\n", (int)(pSt && pSt->nCalls > 0), pSt ? pSt->nErrors : -1);
+		const NPCBRAINSTAT *pSn = NpcBrainStatOf(dwNoHook);
+		printf("bf nohook calls=%d\n", pSn ? pSn->nCalls : -1);
+	}
+
+	/* 戦いを 1 本流す：nMs（100ms ごと）。終えた時刻（ms。終えなければ -1）・最後の向き・呼ばれた数を返す */
+	struct Fight { int nEndMs; int nDir; int nCalls; };
+	auto Fighting = [&](DWORD dwScript, int nDir, int nHp, int pcx, int pcy, int nMs, int nPcHp = 10) -> Fight {
+		Fight F = { -1, 0, 0 };
+		Setup(dwScript, NPCTYPE_BATTLE1, nDir, nHp, pcx, pcy);
+		pPC->wHP = (WORD)nPcHp;
+		sgenrand(77);
+		CCharProcMOVERAND Proc;
+		Proc.Create(pEnemy);
+		DWORD dwNow = dwBase;
+		const NPCBRAINSTAT *pSt0 = dwScript ? NpcBrainStatOf(dwScript) : NULL;
+		int nCalls0 = pSt0 ? pSt0->nCalls : 0;
+		for (int t = 100; t <= nMs; t += 100) {
+			g_dwTime = dwNow + t;
+			Proc.Proc(dwNow + t);
+			if ((F.nEndMs < 0) && (pEnemy->dwLastBattle == 0)) F.nEndMs = t;
+			if (pEnemy->dwLastBattle == 0) break;
+		}
+		dwBase += 1000000;
+		F.nDir = (int)pEnemy->byDirection;
+		const NPCBRAINSTAT *pSt = dwScript ? NpcBrainStatOf(dwScript) : NULL;
+		F.nCalls = (pSt ? pSt->nCalls : 0) - nCalls0;
+		return F;
+	};
+
+	/* (3) 独自見本（HP が 3 割を切ったら終える／となりにいない状態が 3 秒続いたら終える）：なしの敵は戦い続ける／ある敵は終える */
+	{
+		DWORD dwFlee = AddScript("HP低下で終える", strFlee);
+		Fight Pl, Fl;
+		Pl = Fighting(0, 1, 2, 9, 8, 10000);
+		Fl = Fighting(dwFlee, 1, 2, 9, 8, 10000);
+		printf("bf flee low_hp plain_end=%d script_end<2s=%d\n", Pl.nEndMs, (int)(Fl.nEndMs >= 0 && Fl.nEndMs <= 2000));
+		Pl = Fighting(0, 1, 3, 9, 8, 10000);
+		Fl = Fighting(dwFlee, 1, 3, 9, 8, 10000);
+		printf("bf flee hp_30pct_stays plain_end=%d script_end=%d\n", Pl.nEndMs, Fl.nEndMs);
+		Pl = Fighting(0, 1, 10, 10, 8, 10000);
+		Fl = Fighting(dwFlee, 1, 10, 10, 8, 10000);
+		printf("bf flee apart plain_end=%d script_end_3to4s=%d\n", Pl.nEndMs, (int)(Fl.nEndMs >= 3000 && Fl.nEndMs <= 4000));
+		Pl = Fighting(0, 1, 10, 9, 8, 10000);
+		Fl = Fighting(dwFlee, 1, 10, 9, 8, 10000);
+		printf("bf flee adjacent_stays plain_end=%d script_end=%d\n", Pl.nEndMs, Fl.nEndMs);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwFlee);
+		printf("bf flee errors=%d\n", pSt ? pSt->nErrors : -1);
+	}
+
+	/* END・CONTINUE・face(dir)・nil の効き方（相手は右のとなり。敵は下を向いている）。既定の判断は face(右=3) */
+	{
+		DWORD dwEnd = AddScript("END", "function battle_decide(obs) return END end");
+		DWORD dwCont = AddScript("CONTINUE", "function battle_decide(obs) return CONTINUE end");
+		DWORD dwFaceUp = AddScript("上を向く", "function battle_decide(obs) return face(DIR.UP) end");
+		Fight A = Fighting(dwEnd, 1, 10, 9, 8, 3000);
+		Fight B = Fighting(dwCont, 1, 10, 9, 8, 3000);
+		Fight C = Fighting(dwFaceUp, 1, 10, 9, 8, 3000);
+		Fight D = Fighting(0, 1, 10, 9, 8, 3000);
+		printf("bf action end_ms<2s=%d continue keeps dir=%d end=%d face_up dir=%d end=%d plain dir=%d end=%d\n", (int)(A.nEndMs > 0 && A.nEndMs <= 2000), B.nDir, B.nEndMs, C.nDir, C.nEndMs, D.nDir, D.nEndMs);
+		/* 続けさせても、近くにいない状態が 60 秒続いたら必ず終える（既定は 15 秒） */
+		Fight E = Fighting(dwCont, 1, 10, 1, 8, 120000);
+		Fight F = Fighting(0, 1, 10, 1, 8, 120000);
+		printf("bf action continue_far end_ms=%d..%d plain_end_ms=%d..%d\n", E.nEndMs / 10000 * 10000, E.nEndMs / 10000 * 10000 + 9999, F.nEndMs / 10000 * 10000, F.nEndMs / 10000 * 10000 + 9999);
+		/* 相手が倒れたら、スクリプトに聞かずに終える（CONTINUE を返し続けても） */
+		Fight G = Fighting(dwCont, 1, 10, 9, 8, 5000, 0);
+		printf("bf action target_dead end<2s=%d calls=%d\n", (int)(G.nEndMs > 0 && G.nEndMs <= 2000), G.nCalls);
+	}
+
+	/* obs の中身（targetId・targetAdjacent・dx・dy・lostMs・hpPct・targetHpPct・defaultAction・defaultDir・x・y・dir・dt・mem）を記録して確かめる */
+	{
+		char szLua[1400];
+		snprintf(szLua, sizeof(szLua), "local n = 0\nfunction battle_decide(obs)\n  n = n + 1\n  obs.mem.c = (obs.mem.c or 0) + 1\n  if n <= 3 then\n    log(string.format('tid=%%d adj=%%s dx=%%d dy=%%d lost=%%d hp=%%d thp=%%d def=%%s/%%d x=%%d y=%%d dir=%%d dt=%%d mc=%%d', obs.targetId - %d, tostring(obs.targetAdjacent), obs.dx, obs.dy, obs.lostMs, obs.hpPct, obs.targetHpPct, obs.defaultAction, obs.defaultDir, obs.x, obs.y, obs.dir, obs.dt, obs.mem.c))\n  end\n  return nil\nend\n", nChar);
+		struct Case { const char *pszLabel; int pcx, pcy, nDir, nHp; };
+		static const Case aCase[] = { { "adjacent_face", 9, 8, 1, 6 }, { "adjacent_same", 8, 9, 1, 10 }, { "near", 10, 9, 1, 10 }, { "far", 1, 8, 1, 10 } };
+		for (int i = 0; i < 4; i ++) {
+			DWORD dwSpy = AddScript("観測", szLua);
+			pPC->wMaxHP = 10;
+			Setup(dwSpy, NPCTYPE_BATTLE1, aCase[i].nDir, aCase[i].nHp, aCase[i].pcx, aCase[i].pcy);
+			pPC->wHP = 5;
+			CCharProcMOVERAND Proc;
+			Proc.Create(pEnemy);
+			DWORD dwNow = dwBase;
+			for (int t = 100; t <= 7000 && pEnemy->dwLastBattle; t += 100) { g_dwTime = dwNow + t; Proc.Proc(dwNow + t); if (NpcBrainStatOf(dwSpy) && NpcBrainStatOf(dwSpy)->aLog.size() >= 3) break; }
+			dwBase += 1000000;
+			const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwSpy);
+			std::string strLog;
+			if (pSt) for (size_t k = 0; k < pSt->aLog.size() && k < 3; k ++) strLog += pSt->aLog[k] + "|";
+			printf("bf obs %s %s\n", aCase[i].pszLabel, strLog.c_str());
+		}
+	}
+
+	/* (4) 不正な返り値・エラー・無限ループは、その回だけ既定の判断へ退避（スクリプトなしと同じ軌跡・エラーが数えられる） */
+	{
+		struct Bad { const char *pszName; const char *pszLua; };
+		static const Bad aBad[] = {
+			{ "step命令", "function battle_decide(obs) return step(DIR.UP) end" },
+			{ "wait命令", "function battle_decide(obs) return wait(1000) end" },
+			{ "WAIT", "function battle_decide(obs) return WAIT end" },
+			{ "NONE", "function battle_decide(obs) return NONE end" },
+			{ "数", "function battle_decide(obs) return 1 end" },
+			{ "文字列", "function battle_decide(obs) return 'end' end" },
+			{ "真偽値", "function battle_decide(obs) return true end" },
+			{ "表", "function battle_decide(obs) return {} end" },
+			{ "知らない命令", "function battle_decide(obs) return {kind = 'jump'} end" },
+			{ "向きが範囲外", "function battle_decide(obs) return face(7) end" },
+			{ "向きが小数", "function battle_decide(obs) return face(1.5) end" },
+			{ "向きなし", "function battle_decide(obs) return face(nil) end" },
+			{ "エラー", "function battle_decide(obs) error('こわれた') end" },
+			{ "無い関数", "function battle_decide(obs) return nothing_here(1) end" },
+			{ "無限ループ", "function battle_decide(obs) while true do end end" },
+			{ "末尾呼び出しの無限ループ", "function f() return f() end\nfunction battle_decide(obs) return f() end" },
+			{ "メモリ", "function battle_decide(obs) local t = {} for i = 1, 100000000 do t[i] = {i} end return nil end" },
+		};
+		Result Plain = Scenario(0);
+		int nSame = 0, nErr = 0;
+		for (size_t b = 0; b < sizeof(aBad) / sizeof(aBad[0]); b ++) {
+			DWORD dwBad = AddScript(aBad[b].pszName, aBad[b].pszLua);
+			Result R = Scenario(dwBad);
+			NpcBrain *pB = NpcBrainFor(dwBad);
+			int nE = pB ? pB->Stat().nErrors : -1;
+			printf("bf bad %s: saved=%d same_as_none=%d errors>0=%d\n", aBad[b].pszName, (int)(dwBad != 0), (int)(R.dwHash == Plain.dwHash && R.dwRand == Plain.dwRand), (int)(nE > 0));
+			nSame += (R.dwHash == Plain.dwHash && R.dwRand == Plain.dwRand) ? 1 : 0;
+			nErr += (nE > 0) ? 1 : 0;
+		}
+		printf("bf bad total same=%d errors=%d of %d\n", nSame, nErr, (int)(sizeof(aBad) / sizeof(aBad[0])));
+		/* 20 回続けて失敗した敵は、スクリプトが変わるまで使わない（呼ばれた数が 20 で止まる） */
+		DWORD dwErr = AddScript("失敗が続く", "function battle_decide(obs) error('x') end");
+		Fight F = Fighting(dwErr, 1, 10, 10, 8, 60000);
+		printf("bf bad off_after_20 calls=%d\n", F.nCalls);
+	}
+
+	/* 保存の検査：battle_decide だけでも保存できる／フックが無いものは断る */
+	printf("bf save only=%d nohook=%d\n", (int)(AddScript("戦闘1だけ", "function battle_decide(obs) return nil end") != 0), (int)(AddScript("フックなし", "x = 1") != 0));
+
+	/* データ API：戦闘 1 の敵に番号を入れられる・村人と戦闘 2 も入れられる・動かない NPC は断る・0 に戻せる */
+	{
+		PCHARINFO pN = NULL;
+		for (int i = 0; i < nChar && pN == NULL; i ++) {
+			PCHARINFO p = g_aCharInfo[i];
+			if (p->byNpcType == NPCTYPE_MOVERAND && p->dwNpcID != 0 && p->dwParentTblID == (DWORD)-1 && p->szAcc[0] == 0) pN = p;	/* 本物の村人を借りる（確かめるだけで変えない） */
+		}
+		if (pN) {
+			char szJ[128];
+			int nNo = (int)pN->dwTblID;
+			DWORD dwS = AddScript("割り当て用", "function battle_decide(obs) return nil end");
+			static const int s_aType[] = { 11, 13, 2, 5, 1, 3 };
+			for (int k = 0; k < 6; k ++) {
+				snprintf(szJ, sizeof(szJ), "{\"byNpcType\":%d,\"dwNpcScriptID\":%u}", s_aType[k], dwS);
+				const char *pszR = SboWebDataApply("char", nNo, szJ, 0, "テスト");
+				printf("bf api type=%d ok=%d\n", s_aType[k], (int)(pszR && strstr(pszR, "\"ok\":true") != NULL));
+			}
+		} else {
+			printf("bf api no npc\n");
+		}
+	}
+
+	/* (5) NPC 発生（byNpcType=5）の子：テンプレートの種別が戦闘 1 でも戦闘 2 でも番号を引き継ぐ。村人（種別 2）は 0 */
+	{
+		int nSt = g_aStTmpInfo.GetSize();
+		static const BYTE s_abyType[3] = { NPCTYPE_BATTLE1, NPCTYPE_BATTLE2, NPCTYPE_MOVERAND };
+		for (int i = 0; i < 3; i ++) {
+			PSTATUSTEMPLATEINFO t = new STATUSTEMPLATEINFO;
+			ZeroMemory(t, sizeof(*t));
+			strcpy(t->szName, "発生の敵"); t->byLevel = 3; t->wMaxHP = 20; t->byNpcType = s_abyType[i];
+			g_aStTmpInfo.Add(t);
+		}
+		DWORD dwS = AddScript("発生用", "function battle_decide(obs) return nil end");
+		pPut->byNpcType = NPCTYPE_PUT;
+		pPut->byGameState = GAMESTATE_LOGIN;	/* MOVE 未満なら CHARINFO を送らない（テストのキャラは送信先を持たない） */
+		pPut->wMaxHP = pPut->wHP = 10;
+		pPut->dwNpcScriptID = dwS;
+		pKid->dwParentTblID = pPut->dwTblID;
+		pKid->byGameState = GAMESTATE_LOGIN;
+		for (int i = 0; i < 4; i ++) pKid->waEqu[i] = pPut->waEqu[i] = 0xFFFF;
+		for (int i = 0; i < 3; i ++) {
+			pPut->dwStTmplateID = nSt + i;
+			pKid->dwNpcScriptID = 777;
+			PutCharSetStatus(pPut, pKid);
+			printf("bf put template type=%d child_type=%d script_same=%d script0=%d\n", (int)s_abyType[i], (int)pKid->byNpcType, (int)(pKid->dwNpcScriptID == dwS), (int)(pKid->dwNpcScriptID == 0));
+		}
+		pPut->dwStTmplateID = nSt;
+		pPut->dwNpcScriptID = 0;
+		RenewPutChildChar(pPut);
+		printf("bf put renew to none child=%d\n", (int)pKid->dwNpcScriptID);
+		pKid->dwParentTblID = 0; pKid->byGameState = GAMESTATE_MOVE; pPut->byGameState = GAMESTATE_MOVE; pKid->dwNpcScriptID = 0; pPut->dwNpcScriptID = 0; pPut->dwStTmplateID = (DWORD)-1;
+		for (int i = g_aStTmpInfo.GetSize() - 1; i >= nSt; i --) { delete g_aStTmpInfo[i]; g_aStTmpInfo.RemoveAt(i); }
+	}
+
+	/* (6) 戦闘 2 の敵・村人には影響しない：battle_decide を持つスクリプトを付けても呼ばれず、スクリプトなしと同じ軌跡 */
+	{
+		DWORD dwCount = AddScript("数える", "function battle_decide(obs) obs.mem.c = 1 return END end");
+		/* 村人（本物の CCharProcMOVERAND。戦闘の印があっても戦闘 1 ではないので ProcBattle に入らない） */
+		auto Villager = [&](DWORD dwScript) -> unsigned long {
+			unsigned long h = 2166136261UL;
+			sgenrand(3131);
+			Setup(dwScript, NPCTYPE_MOVERAND, 1, 10, 1, 1);
+			pEnemy->byAreaX = pEnemy->byAreaY = 0;
+			CCharProcMOVERAND Proc;
+			Proc.Create(pEnemy);
+			DWORD dwNow = dwBase;
+			for (int t = 0; t < 600; t ++) {
+				dwNow += 200; g_dwTime = dwNow;
+				Proc.Proc(dwNow);
+				h = NbHash(h, (int)pEnemy->dwX); h = NbHash(h, (int)pEnemy->dwY); h = NbHash(h, (int)pEnemy->byDirection); h = NbHash(h, (int)(pEnemy->dwLastBattle != 0));
+			}
+			dwBase += 1000000;
+			return h;
+		};
+		/* 戦闘 2 の敵（CCharProcSEARCH。相手を追う） */
+		auto Chaser = [&](DWORD dwScript) -> unsigned long {
+			unsigned long h = 2166136261UL;
+			sgenrand(4141);
+			Setup(dwScript, NPCTYPE_BATTLE2, 1, 10, 12, 8);
+			pEnemy->bySearchCx = pEnemy->bySearchCy = 15;
+			pEnemy->dwLastBattle = 0;
+			CCharProcSEARCH Proc;
+			Proc.Create(pEnemy);
+			DWORD dwNow = dwBase;
+			for (int t = 0; t < 300; t ++) {
+				dwNow += 260; g_dwTime = dwNow;
+				pEnemy->dwTargetTblID = pPC->dwTblID;
+				pPC->wHP = 10;
+				Proc.Proc(dwNow);
+				h = NbHash(h, (int)pEnemy->dwX); h = NbHash(h, (int)pEnemy->dwY); h = NbHash(h, (int)pEnemy->byDirection); h = NbHash(h, (int)pEnemy->dwTargetTblID);
+			}
+			dwBase += 1000000;
+			return h;
+		};
+		unsigned long hV0 = Villager(0), hV1 = Villager(dwCount), hC0 = Chaser(0), hC1 = Chaser(dwCount);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwCount);
+		printf("bf out_of_scope villager same=%d battle2 same=%d calls=%d\n", (int)(hV0 == hV1), (int)(hC0 == hC1), pSt ? pSt->nCalls : 0);
+		/* 戦闘 1 の敵に decide だけのスクリプトを付けても、戦っている間は呼ばれない */
+		DWORD dwDecide = AddScript("村人だけ2", "function decide(obs) return wait(1000) end");
+		Fight F = Fighting(dwDecide, 1, 10, 9, 8, 3000);
+		printf("bf battle1 decide_only calls=%d dir=%d\n", F.nCalls, F.nDir);
+	}
+
+	/* 片付け */
+	g_dwTime = dwTimeBack;
+	pEnemy->dwNpcScriptID = 0;
+	g_aCharInfo.RemoveAt(nChar, 4);
 	g_aMapInfo.RemoveAt(nMap);
 	delete [] aChar;
 	NpcBrainClearAll();

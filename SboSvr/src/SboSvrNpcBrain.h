@@ -13,6 +13,10 @@
  * サーバーが除外（見える・同じ空間・隠れていない等）を済ませた候補の中から、狙う相手の id か nil（狙わない）を返す。
  * 1 本のスクリプトに decide（村人用）と pick_target（敵用）の両方があってよい。必要なフックだけ定義すればよい。
  *
+ * 段階 2e：戦闘 1（ランダム移動で、攻撃されると立ち止まって戦い、追いかけない敵）のスクリプトの battle_decide(obs) は、戦っている最中（CCharProcMOVERAND::ProcBattle が呼ばれる回）に 1 回、
+ * 戦いを続けるか・終えるか・向きを変えるかを決める。END＝戦いを終える、CONTINUE＝続ける（向き変えなし）、face(向き)＝向きを変えて続ける、nil＝C++ の既定どおり。
+ * C++ は既定の判断（相手が倒れた/いなくなったら終了・近くから 15 秒離れたら終了・となりにいれば向く）を先に最後まで計算し、obs.defaultAction・obs.defaultDir として渡す。追いかけない（step の選択肢は無い）。
+ *
  * 段階 2d：敵のスクリプトの pick_magic(obs) は、敵が使う特技の枠を決める。枠番号 0〜15＝その枠を使う、NONE＝特技を使わず普通に殴る、nil＝C++ の既定どおり。
  * C++ は既定の選び方（くじ）を最後まで済ませてから、その結果を obs.defaultSlot として渡して聞く（乱数の消費順は変わらない）。
  *
@@ -167,6 +171,23 @@ typedef struct _NPCMAGICOBS {
 	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
 } NPCMAGICOBS;
 
+/* 観測（battle_decide 用。戦闘 1 の敵が戦っている最中の判断。段階 2e） */
+#define NPCBATTLE_ANS_NIL		(-1)								/* nil＝C++ の既定どおり */
+#define NPCBATTLE_ANS_END		(0)									/* END＝戦いを終える */
+#define NPCBATTLE_ANS_CONTINUE	(1)									/* CONTINUE＝続ける（向き変えなし） */
+#define NPCBATTLE_ANS_FACE		(2)									/* face(向き)＝向きを変えて続ける（向きは nDir） */
+typedef struct _NPCBATTLEOBS {
+	int		nX, nY, nDir;											/* 自分の位置・向き */
+	unsigned long	dwTargetID;										/* 戦っている相手のテーブル番号 */
+	bool	bTargetAdjacent;										/* 相手がとなり（|dx|+|dy|=1）にいる */
+	int		nDX, nDY;												/* 相手との差（相手 - 自分） */
+	int		nLostMs;												/* 相手が近く（探索範囲＋2 マス）から離れている時間（近くにいる間は 0） */
+	int		nHpPct, nTargetHpPct;									/* 自分・相手の HP（%） */
+	int		nDefaultAction;											/* C++ の既定の判断（NPCBATTLE_ANS_END・CONTINUE・FACE） */
+	int		nDefaultDir;											/* 既定が FACE の時の向き（それ以外は -1） */
+	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
+} NPCBATTLEOBS;
+
 /* 頭脳 1 つ分（スクリプト 1 本）の記録（テスト・調べもの用） */
 typedef struct _NPCBRAINSTAT {
 	int			nLoads;												/* 読み込んだ回数（スクリプトが変わるたび 1 ずつ） */
@@ -215,12 +236,17 @@ public:
 	   FALSE=だめ（pick_magic が無い・エラー・上限超え・枠でも NONE でも nil でもない返り値・不正な枠［空枠・bRange の時に届かない／回復系・回復が要らないのに回復系］。呼び側が C++ の既定へ退避する） */
 	bool PickMagic(unsigned long dwKey, const NPCMAGICOBS &Obs, int &nAnswer, std::string &strErr);
 
-	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び、should_giveup=敵のあきらめ、pick_move=敵の追う 1 歩、pick_magic=敵の特技の枠選び */
+	/* 戦闘 1 の敵が戦っている最中の判断（段階 2e）。nAnswer：NPCBATTLE_ANS_END・CONTINUE・FACE（向きは nDir）・NIL（何も返さない＝C++ の既定どおり）。
+	   FALSE=だめ（battle_decide が無い・エラー・上限超え・END でも CONTINUE でも face でも nil でもない返り値［step・wait・数・向きが 0〜3 でない face 等］。呼び側が C++ の既定へ退避する） */
+	bool BattleDecide(unsigned long dwKey, const NPCBATTLEOBS &Obs, int &nAnswer, int &nDir, std::string &strErr);
+
+	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び、should_giveup=敵のあきらめ、pick_move=敵の追う 1 歩、pick_magic=敵の特技の枠選び、battle_decide=戦闘 1 の敵の戦い方 */
 	bool HasDecide(void) const { return m_bHasDecide; }
 	bool HasPickTarget(void) const { return m_bHasPick; }
 	bool HasShouldGiveUp(void) const { return m_bHasGiveUp; }
 	bool HasPickMove(void) const { return m_bHasMove; }
 	bool HasPickMagic(void) const { return m_bHasMagic; }
+	bool HasBattleDecide(void) const { return m_bHasBattle; }
 
 	/* その NPC の記憶（mem）を捨てる（NPC が消えた時・失敗した時） */
 	void Forget(unsigned long dwKey);
@@ -234,6 +260,7 @@ public:
 	const NPCGIVEUPOBS		*m_pGiveUpObs;
 	NPCMOVEOBS				*m_pMoveObs;
 	const NPCMAGICOBS		*m_pMagicObs;
+	const NPCBATTLEOBS		*m_pBattleObs;
 	unsigned long			m_dwKey;
 	unsigned long			m_dwDt;											/* 今の呼び出しの dt（obs.dt） */
 	unsigned long			m_dwRand;
@@ -256,7 +283,7 @@ private:
 	std::string			m_strScript;
 	unsigned long		m_dwSeed;
 	unsigned long		m_dwGen;
-	bool				m_bHasDecide, m_bHasPick, m_bHasGiveUp, m_bHasMove, m_bHasMagic;
+	bool				m_bHasDecide, m_bHasPick, m_bHasGiveUp, m_bHasMove, m_bHasMagic, m_bHasBattle;
 	int					m_nFailRun;									/* 成功なしで続けて失敗した回数（スクリプト全体） */
 	int					m_nLogged;									/* ログに出したエラーの数（出しすぎない） */
 	std::string			m_strLabel;
@@ -266,11 +293,12 @@ private:
 	std::map<unsigned long, unsigned long>	m_mapLastGiveUp;		/* 同、should_giveup */
 	std::map<unsigned long, unsigned long>	m_mapLastMove;			/* 同、pick_move */
 	std::map<unsigned long, unsigned long>	m_mapLastMagic;			/* 同、pick_magic */
+	std::map<unsigned long, unsigned long>	m_mapLastBattle;		/* 同、battle_decide */
 	unsigned long		TakeDt(std::map<unsigned long, unsigned long> &mapLast, unsigned long dwKey, unsigned long dwNow);
 	NPCBRAINSTAT		m_Stat;
 };
 
-/* スクリプトの検査（保存時用）：長さ・構文・最上位の実行・フック関数（decide・pick_target・should_giveup・pick_move・pick_magic）が少なくとも 1 つあるか。だめなら FALSE で理由（"npc:行番号: …"） */
+/* スクリプトの検査（保存時用）：長さ・構文・最上位の実行・フック関数（decide・pick_target・should_giveup・pick_move・pick_magic・battle_decide）が少なくとも 1 つあるか。だめなら FALSE で理由（"npc:行番号: …"） */
 extern bool NpcBrainCheck(const std::string &strScript, std::string &strErr);
 
 /* スクリプト番号（NPCSCRIPTINFO の wID）から、使える頭脳を返す（スクリプトが無い・byState=0・読み込み失敗・止めた時は NULL。
