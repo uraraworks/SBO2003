@@ -23,6 +23,9 @@
 	  各道しるべで byRouteWait 秒止まる。道しるべの間は1歩ずつ近い方へ進むだけで、経路探索はしない
 	  （管理ページで、道しるべの間をまっすぐ歩けるように置く）。10秒進めなければ次の道しるべへ。
 	  行動範囲は見ない。向かい合ったプレイヤーの方を向いて止まるのは同じ。
+	・戦闘１の敵が戦っている間の判断（終わる・続ける・向く）は、動きのスクリプトの battle_decide(obs) で変えられる（2026/12 段階 2e。docs/npc-brain.md）。
+	  既定の判断を先に最後まで計算し、スクリプトに聞くのは「スクリプトを持つ戦闘１の敵」だけ。使えない・失敗した時は既定のまま。
+	  相手が倒れた・いなくなった時は聞かずにやめる。追いかけない（歩く選択肢は無い）。
 	・戦闘１の敵（2026/11/12 見直し）：攻撃されるとその場で止まって戦う（追いかけないのは従来どおり）。
 	  相手がとなりにいればそちらを向く（横や後ろに回られても殴り返す）。
 	  相手が近く（探索範囲＋2マス）から15秒離れていたら戦いをやめる。相手が倒れた・いなくなったらすぐやめる。
@@ -54,6 +57,8 @@
 #define MOVERAND_BATTLELOST		(15000)
 /* 戦闘１：相手が近くにいるとみなす余裕(探索範囲＋これ。マス) */
 #define MOVERAND_BATTLEMARGIN	(2)
+/* 戦闘１：スクリプトの battle_decide が CONTINUE で戦いを続けさせても、相手が近くにいない状態がこの時間(ms)続いたら必ず戦いをやめる(既定の 15 秒の 4 倍) */
+#define MOVERAND_BATTLELOSTMAX	(60000)
 
 /* ========================================================================= */
 /* 関数名：	CCharProcMOVERAND::CCharProcMOVERAND							 */
@@ -652,12 +657,15 @@ void CCharProcMOVERAND::NextRoutePoint(void)
 
 BOOL CCharProcMOVERAND::ProcBattle(DWORD dwTime)
 {
-	int nDX, nDY, nRange;
+	int nDX, nDY, nRange, nLostMs, nAnswer, nAnsDir;
 	BYTE byDirection;
-	BOOL bEnd;
+	BOOL bEnd, bForced, bScript;
 	PCHARINFO pCharTmp;
 
 	bEnd = FALSE;
+	bForced = FALSE;
+	nDX = nDY = 0;
+	nLostMs = 0;
 	pCharTmp = NULL;
 	if (m_pChar->dwTargetTblID == -1) {
 		bEnd = TRUE;
@@ -669,6 +677,7 @@ BOOL CCharProcMOVERAND::ProcBattle(DWORD dwTime)
 			bEnd = TRUE;
 		}
 	}
+	bForced = bEnd;													/* 相手がいない：スクリプトには聞かずにやめる */
 
 	if (bEnd == FALSE) {
 		/* 新しい相手？ */
@@ -681,8 +690,42 @@ BOOL CCharProcMOVERAND::ProcBattle(DWORD dwTime)
 		nRange = max ((int)max (m_pChar->bySearchCx, m_pChar->bySearchCy), 1) + MOVERAND_BATTLEMARGIN;
 		if ((abs (nDX) <= nRange) && (abs (nDY) <= nRange)) {
 			m_dwBattleTime = dwTime;
-		} else if ((DWORD)(dwTime - m_dwBattleTime) >= MOVERAND_BATTLELOST) {
-			bEnd = TRUE;
+		} else {
+			nLostMs = (int)(DWORD)(dwTime - m_dwBattleTime);
+			if ((DWORD)nLostMs >= MOVERAND_BATTLELOST) {
+				bEnd = TRUE;
+			}
+		}
+	}
+
+	/* 既定の判断（終わる・となりなら向く・続ける）を最後まで済ませてから、スクリプトを持つ戦闘１の敵だけ battle_decide に聞く（使えない・失敗は既定のまま） */
+	byDirection = 0;
+	nAnsDir = -1;
+	nAnswer = bEnd ? NPCBATTLE_ANS_END : NPCBATTLE_ANS_CONTINUE;
+	if ((bEnd == FALSE) && (abs (nDX) + abs (nDY) == 1)) {
+		if (nDX) {
+			byDirection = (nDX < 0) ? 2 : 3;
+		} else {
+			byDirection = (nDY < 0) ? 0 : 1;
+		}
+		if (m_pChar->byDirection != byDirection) {
+			nAnswer = NPCBATTLE_ANS_FACE;
+			nAnsDir = (int)byDirection;
+		}
+	}
+	bScript = FALSE;
+	if ((bForced == FALSE) && m_pChar->dwNpcScriptID && (m_pChar->byNpcType == NPCTYPE_BATTLE1)) {
+		int nScriptAns, nScriptDir;
+
+		if (BattleByScript (dwTime, nAnswer, nAnsDir, nDX, nDY, nLostMs, pCharTmp, nScriptAns, nScriptDir) && (nScriptAns != NPCBATTLE_ANS_NIL)) {
+			bScript = TRUE;
+			nAnswer = nScriptAns;
+			nAnsDir = nScriptDir;
+			bEnd = (nAnswer == NPCBATTLE_ANS_END);
+			/* 続けさせても、近くにいない状態が長すぎたら必ずやめる */
+			if ((bEnd == FALSE) && (nLostMs >= MOVERAND_BATTLELOSTMAX)) {
+				bEnd = TRUE;
+			}
 		}
 	}
 
@@ -692,6 +735,16 @@ BOOL CCharProcMOVERAND::ProcBattle(DWORD dwTime)
 		m_pChar->dwTargetTblID	= -1;
 		m_dwBattleTarget		= (DWORD)-1;
 		StartRest (dwTime, FALSE);
+		return FALSE;
+	}
+
+	if (bScript) {
+		/* スクリプトの答え：CONTINUE＝向きは変えない、face＝その向きへ（変わる時だけ送る） */
+		if ((nAnswer == NPCBATTLE_ANS_FACE) && (m_pChar->byDirection != (BYTE)nAnsDir)) {
+			m_pChar->byDirection = (BYTE)nAnsDir;
+			m_pChar->byFlg |= CHARINFOFLG_DIRECTION;
+			return TRUE;
+		}
 		return FALSE;
 	}
 
@@ -709,6 +762,66 @@ BOOL CCharProcMOVERAND::ProcBattle(DWORD dwTime)
 		}
 	}
 	return FALSE;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMOVERAND::BattleByScript								 */
+/* 内容：	戦闘１の敵のスクリプトの battle_decide に戦い方を聞く（段階 2e）	 */
+/*			nDefault＝C++ の既定の判断（NPCBATTLE_ANS_END・CONTINUE・FACE。FACE の向きは nDefaultDir）。 */
+/*			返り値 TRUE＝答えがあった（nAnswer＝NPCBATTLE_ANS_*。NIL＝既定どおり。FACE の向きは nDir）。 */
+/*			FALSE＝使えない・失敗したので呼び側が今までの判断のまま			 */
+/* ========================================================================= */
+
+BOOL CCharProcMOVERAND::BattleByScript(DWORD dwTime, int nDefault, int nDefaultDir, int nDX, int nDY, int nLostMs, PCHARINFO pCharTmp, int &nAnswer, int &nDir)
+{
+	NpcBrain *pBrain;
+	NPCBATTLEOBS Obs;
+	std::string strErr;
+
+	nAnswer = NPCBATTLE_ANS_NIL;
+	nDir = -1;
+	pBrain = NpcBrainFor (m_pChar->dwNpcScriptID);
+	if ((pBrain == NULL) || (pBrain->HasBattleDecide () == false)) {
+		return FALSE;
+	}
+	if (m_dwBrainGen != (DWORD)pBrain->Gen ()) {
+		/* スクリプトが読み込み直された（書き換え）：失敗の数えを戻す */
+		m_dwBrainGen = (DWORD)pBrain->Gen ();
+		m_nBrainFail = 0;
+		m_bBrainOff = FALSE;
+	}
+	if (m_bBrainOff) {
+		return FALSE;
+	}
+	Obs.nX				= (int)m_pChar->dwX;
+	Obs.nY				= (int)m_pChar->dwY;
+	Obs.nDir			= (int)m_pChar->byDirection;
+	Obs.dwTargetID		= m_pChar->dwTargetTblID;
+	Obs.bTargetAdjacent	= (abs (nDX) + abs (nDY) == 1);
+	Obs.nDX				= nDX;
+	Obs.nDY				= nDY;
+	Obs.nLostMs			= nLostMs;
+	Obs.nHpPct			= (m_pChar->wMaxHP > 0) ? (int)((DWORD)m_pChar->wHP * 100 / m_pChar->wMaxHP) : 100;
+	Obs.nTargetHpPct	= (pCharTmp->wMaxHP > 0) ? (int)((DWORD)pCharTmp->wHP * 100 / pCharTmp->wMaxHP) : 100;
+	Obs.nDefaultAction	= nDefault;
+	Obs.nDefaultDir		= (nDefault == NPCBATTLE_ANS_FACE) ? nDefaultDir : -1;
+	Obs.dwNow			= dwTime;
+
+	m_dwBrainKey = m_pChar->dwTblID;
+	m_bBrainKeyed = TRUE;
+	if (pBrain->BattleDecide (m_dwBrainKey, Obs, nAnswer, nDir, strErr) == false) {
+		/* 失敗：今までの判断へ退避（続けて失敗した敵はスクリプトが変わるまで使わない） */
+		nAnswer = NPCBATTLE_ANS_NIL;
+		nDir = -1;
+		m_nBrainFail ++;
+		if (m_nBrainFail >= NPCBRAIN_FAIL_MAX) {
+			m_bBrainOff = TRUE;
+		}
+		return FALSE;
+	}
+	m_nBrainFail = 0;
+	return TRUE;
 }
 
 

@@ -33,6 +33,7 @@ protected:
 	BOOL	ProcRoute		(DWORD dwTime);							/* 巡回ルートを歩く */
 	void	NextRoutePoint	(void);									/* 次の道しるべへ */
 	BOOL	ProcBattle		(DWORD dwTime);							/* 戦闘１の敵が戦っている間 */
+	BOOL	BattleByScript	(DWORD dwTime, int nDefault, int nDefaultDir, int nDX, int nDY, int nLostMs, PCHARINFO pCharTmp, int &nAnswer, int &nDir);	/* 戦闘１の敵のスクリプトの battle_decide に聞く（TRUE=答えがあった。FALSE=使えない・失敗したので既定のまま） */
 	int		ProcBrain		(DWORD dwTime);							/* 動きのスクリプト(Lua)に判断させる(-1=使えないので今までの動きへ。0/1=処理した結果) */
 	static bool BrainCanWalk	(void *pCtx, int x, int y);			/* スクリプトの can_walk(x, y) */
 
