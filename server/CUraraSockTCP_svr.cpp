@@ -26,6 +26,7 @@
 #include <emscripten.h>
 #include <stdio.h>
 #include <vector>
+#include <algorithm>
 #include <unordered_map>
 
 #include "win32compat.h"
@@ -74,6 +75,10 @@ struct CNativeState {
 	CmyZlib					ZlibInflate;	/* 展開用（送信用の m_Zlib と分けて保持） */
 	BOOL						bDeflateInit, bInflateInit;
 };
+
+/* コマンド別の送信数（SendToMulti の呼び出し回数・宛先数・宛先ごとの送信バイト数） */
+static unsigned s_aStatCalls[256], s_aStatDsts[256];
+static unsigned long long s_aStatBytes[256];
 
 /* 見回り先（サーバーは 1 つしか作らない） */
 static CUraraSockTCP *s_pPollTarget;
@@ -392,6 +397,13 @@ void CUraraSockTCP::SendToMulti(const DWORD *pIDs, DWORD dwCount, PBYTE pData, D
 		return;
 	}
 
+	{
+		BYTE byCmd = pData[0];
+		s_aStatCalls[byCmd] ++;
+		s_aStatDsts[byCmd] += (unsigned)aDst.size();
+		s_aStatBytes[byCmd] += (unsigned long long)dwSize * aDst.size();
+	}
+
 	DWORD dwSendSize = dwSize;
 	PBYTE pSend = MakeSendData(pData, dwSendSize);
 
@@ -425,6 +437,26 @@ void CUraraSockTCP::SendToMulti(const DWORD *pIDs, DWORD dwCount, PBYTE pData, D
 	if (!aConns.empty()) {
 		W32JsSockSendMulti(aConns.data(), (int)aConns.size(), aPacket.data(), (int)aPacket.size());
 	}
+}
+
+/* 送信が多いコマンドの上位を表示して、数え直す */
+void CUraraSockTCP::DumpSendStats(void)
+{
+	std::vector<int> aOrder;
+	for (int i = 0; i < 256; i ++) {
+		if (s_aStatDsts[i]) {
+			aOrder.push_back(i);
+		}
+	}
+	std::sort(aOrder.begin(), aOrder.end(), [](int a, int b) { return s_aStatDsts[a] > s_aStatDsts[b]; });
+	printf("[netstat] コマンド別の送信（呼び出し回数 / 宛先のべ数 / 宛先ごとの合計バイト）\n");
+	for (size_t k = 0; k < aOrder.size() && k < 12; k ++) {
+		int c = aOrder[k];
+		printf("[netstat]   cmd %3d: %u / %u / %llu\n", c, s_aStatCalls[c], s_aStatDsts[c], s_aStatBytes[c]);
+	}
+	memset(s_aStatCalls, 0, sizeof(s_aStatCalls));
+	memset(s_aStatDsts, 0, sizeof(s_aStatDsts));
+	memset(s_aStatBytes, 0, sizeof(s_aStatBytes));
 }
 
 DWORD CUraraSockTCP::GetThrowghPutSend(DWORD dwID)
