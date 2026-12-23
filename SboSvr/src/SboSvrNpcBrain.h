@@ -33,6 +33,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <map>
 
 #define NPCBRAIN_SCRIPT_MAX			(16384)							/* スクリプトの長さの上限（バイト） */
 #define NPCBRAIN_MEM_MAX			(2 * 1024 * 1024)				/* Lua の状態 1 つが使えるメモリの上限（バイト） */
@@ -149,6 +150,7 @@ public:
 	const NPCBRAINOBS		*m_pObs;
 	const NPCPICKOBS		*m_pPickObs;
 	unsigned long			m_dwKey;
+	unsigned long			m_dwDt;											/* 今の呼び出しの dt（obs.dt） */
 	unsigned long			m_dwRand;
 	long					m_nInsn, m_nInsnLimit;
 	size_t					m_nMemUsed, m_nMemLimit;
@@ -174,6 +176,9 @@ private:
 	int					m_nLogged;									/* ログに出したエラーの数（出しすぎない） */
 	std::string			m_strLabel;
 	bool				m_bQuiet;
+	std::map<unsigned long, unsigned long>	m_mapLastDecide;		/* NPC ごとの、前回 decide を呼んだ時刻（mem と同じ寿命。読み込み直し・失敗・NPC が消えたら捨てる） */
+	std::map<unsigned long, unsigned long>	m_mapLastPick;			/* 同、pick_target */
+	unsigned long		TakeDt(std::map<unsigned long, unsigned long> &mapLast, unsigned long dwKey, unsigned long dwNow);
 	NPCBRAINSTAT		m_Stat;
 };
 
