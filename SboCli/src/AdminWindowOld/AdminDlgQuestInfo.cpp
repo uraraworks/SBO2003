@@ -53,7 +53,7 @@ static void RequestList(void);													/* サーバーへ一覧を問い合�
 LPCSTR AdminQuestChallengeName(int nType, char *pszBuf, int nBufSize)
 {
 	static const LPCSTR s_apszName[] = {
-		"ふつうの依頼", "討伐チャレンジ（異空間）", "討伐チャレンジ（闘技場）",
+		"ふつうの依頼", "討伐チャレンジ（異空間）", "討伐チャレンジ（闘技場）", "討伐チャレンジ（ダンジョン）",
 	};
 	if ((nType >= 0) && (nType < (int)(sizeof (s_apszName) / sizeof (s_apszName[0])))) {
 		return s_apszName[nType];

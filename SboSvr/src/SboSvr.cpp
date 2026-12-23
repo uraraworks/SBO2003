@@ -32,6 +32,7 @@
 #include "SboSvrPuzzle.h"
 #include "SboSvrPinball.h"
 #include "SboSvrSoccer.h"
+#include "SboSvrNpcBrain.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -319,6 +320,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			SaveEquUserInfo ();
 			SaveMakerInfo ();
 			SaveTrialRoomInfo ();
+			SaveNpcScriptInfo ();
 			SaveRecipeInfo ();
 			SaveAffixInfo ();
 			SaveItemDerive ();
@@ -529,6 +531,7 @@ BOOL OnCreate(HWND hWnd)
 	LoadSubGameInfo ();
 	LoadMakerInfo ();
 	LoadTrialRoomInfo ();
+	LoadNpcScriptInfo ();
 	LoadRecipeInfo ();
 	LoadAffixInfo ();
 	LoadItemDerive ();
@@ -658,6 +661,7 @@ void OnDestroy(HWND hWnd)
 	SaveEquUserInfo ();			/* 装備職業情報の保存 */
 	SaveMakerInfo ();			/* 作り手情報の保存 */
 	SaveTrialRoomInfo ();		/* お試し個室の保存 */
+	SaveNpcScriptInfo ();		/* NPC の動きのスクリプトの保存 */
 	SaveRecipeInfo ();			/* レシピ情報の保存 */
 	SaveAffixInfo ();			/* 付与表の保存 */
 	SaveItemDerive ();			/* 派生アイテム表の保存 */
@@ -779,6 +783,12 @@ void OnDestroy(HWND hWnd)
 		SAFE_DELETE (g_aTrialRoomInfo[i]);
 	}
 	g_aTrialRoomInfo.RemoveAll ();
+
+	NpcBrainClearAll ();		/* NPC の動きのスクリプトの Lua の状態を捨てる */
+	for (i = 0; i < g_aNpcScriptInfo.GetSize (); i ++) {
+		SAFE_DELETE (g_aNpcScriptInfo[i]);
+	}
+	g_aNpcScriptInfo.RemoveAll ();
 
 	for (i = 0; i < g_aRecipeInfo.GetSize (); i ++) {
 		SAFE_DELETE (g_aRecipeInfo[i]);

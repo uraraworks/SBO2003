@@ -37,6 +37,7 @@
 #include "SboSvrDungeonDaily.h"
 #include "SboSvrSubGameProc.h"
 #include "SboSvrSoccerConfig.h"
+#include "SboSvrNpcBrain.h"
 #include "../common/MazeTable.h"
 #include "CharProc/IncludeCharProc.h"
 
@@ -57,9 +58,11 @@ extern BOOL SaveTrialRoomInfo(void);
 extern BOOL SaveAffixInfo(void);
 extern BOOL SaveRecipeInfo(void);
 extern BOOL SaveQuestInfo(void);
+extern int QuestChallengeDungeonID(DWORD dwMapNo, DWORD dwX, DWORD dwY);	/* 討伐チャレンジ（ダンジョン）の入口の行き先が入る番外編ダンジョンの番号（SboSvrQuest.cpp） */
 extern BOOL SaveFlagNameInfo(void);
 extern BOOL SaveTalkInfo(void);
 extern BOOL SaveSceneInfo(void);
+extern BOOL SaveNpcScriptInfo(void);
 extern BOOL SaveStoryInfo(void);
 extern BOOL SaveFlagGroupInfo(void);
 extern int GetMapNo(DWORD);
@@ -574,6 +577,14 @@ static const DATAFIELD s_aFieldScene[] = {
 	FLDS(SCENEINFO, szName,				"名前",					FT_STR, 0, "管理用のメモ（プレイヤーには出ない）。最大 63 バイト"),
 };
 
+/* NPC の動きのスクリプト（Lua。docs/npc-brain.md。char の dwNpcScriptID が wID で指す） */
+static const DATAFIELD s_aFieldNpcScript[] = {
+	FLD (NPCSCRIPTINFO, byState,		"状態",					FT_U8, 0, "0=使わない（指している NPC は今までの動きに戻る。枠だけ残る） 1=使う。足す時に省くと 1"),
+	FLD (NPCSCRIPTINFO, wID,			"スクリプト番号",		FT_U16, FF_READONLY, "1〜。足した時に決まる（配列の番号+1）。char の dwNpcScriptID がこの番号を指す。あとから変えられない"),
+	FLDS(NPCSCRIPTINFO, szName,			"名前",					FT_STR, 0, "管理用のメモ（プレイヤーには出ない）。最大 63 バイト。空にできない"),
+	FLDS(NPCSCRIPTINFO, szScript,		"スクリプト",			FT_STR, FF_MULTILINE, "Lua。function decide(obs) … end を書く（書き方は docs/npc-brain.md）。最大 16384 バイト。インデントはタブでなく空白（制御文字は改行以外使えない）。使う（byState=1）時は構文と decide の有無を確かめる"),
+};
+
 /* 寸劇の役者（見た目と名前は npcId の NPC から借りるか、wGrpID・szName を直接） */
 static const DATAFIELD s_aFieldSceneActor[] = {
 	FLDK(SCENEACTOR, dwNpcID,	"npcId",	"借りるNPC",				FT_U32, 0, "char の npcId（0=借りない）。0 以外なら、再生する時にその NPC の見た目・名前・名前の色を役者に写す。その NPC が見えていれば、寸劇の間だけその人の画面で隠す（役者と本物が重ならない）。終わったら、その人の印による見え方どおりに戻る。NPC が見つからない時は wGrpID・szName の直接指定を使う（それも無ければ体は描かない）"),
@@ -601,7 +612,7 @@ static const DATAFIELD s_aFieldQuest[] = {
 	FLD (QUESTINFO, wRewardItem,		"報酬のアイテム",		FT_U16, 0, "item の番号（0=なし）。持ち物がいっぱいなら預かり所へ。どちらもいっぱいだと渡せずやり直し"),
 	FLD (QUESTINFO, wQuestItem,			"依頼の品",				FT_U16, 0, "item の番号（0=回収しない）。見えるNPC（宝箱）で渡し、ギルドで回収する。取り消した時は持ち物と預かり所から全部消す"),
 	FLD (QUESTINFO, byStepCount,		"段の数",				FT_U8, 0, "1〜4。受けた時は 0 段目。最後の段（段の数-1）に進み、依頼の品を持っていればギルドで渡せる。足す時に省くと 1"),
-	FLD (QUESTINFO, byChallenge,		"討伐チャレンジ",		FT_U8, 0, "0=ふつうの依頼 1=異空間の討伐チャレンジ 2=闘技場の討伐チャレンジ（闘技場は戦う様子をほかの人が観戦できる。観客は見えるだけで手は出せず、同じ依頼は一度に 1 組。異空間は挑戦中の組にだけ見え、何組でも同時に。入口の見えるNPCに乗ると、近くで同じ依頼を受けた仲間と一緒に行き先へ移り、全員が貸し出しセットの状態になる。出ている敵を全部倒すと元に戻って最後の段へ。倒れる・パーティを抜ける・切断・行き先のマップから出ると、その人だけ中断して元に戻る。報酬は初めてクリアした時だけで、2 回目からは記録だけ）"),
+	FLD (QUESTINFO, byChallenge,		"討伐チャレンジ",		FT_U8, 0, "0=ふつうの依頼 1=異空間の討伐チャレンジ 2=闘技場の討伐チャレンジ（闘技場は戦う様子をほかの人が観戦できる。観客は見えるだけで手は出せず、同じ依頼は一度に 1 組。異空間は挑戦中の組にだけ見え、何組でも同時に。入口の見えるNPCに乗ると、近くで同じ依頼を受けた仲間と一緒に行き先へ移り、全員が貸し出しセットの状態になる。出ている敵を全部倒すと元に戻って最後の段へ。倒れる・パーティを抜ける・切断・行き先のマップから出ると、その人だけ中断して元に戻る。報酬は初めてクリアした時だけで、2 回目からは記録だけ） 3=ダンジョンの討伐チャレンジ（入口の行き先を番外編ダンジョンの範囲の中にする。入口に乗ると、そのダンジョンを組ごとに新しく作った空間へ全員が貸し出しセットの姿で入る。敵・ゴール・クリア条件・拠点防衛はダンジョン（サブゲーム）側の設定のまま。クリアすると最後の段＋成功の印。見えるNPCの敵（5）は置けない。日替わりの記録・順位には入らない）"),
 	FLD (QUESTINFO, wLoanStTmp,			"貸し出しセット",		FT_U16, 0, "討伐チャレンジの時。stTmp（ステータステンプレート）の id。レベル・能力・最大HP/Mana・特技・持ち物・お金・属性をこれにする。持ち物の武器・鎧などは種類ごとに最初の 1 つを自動で装備する。職業と見た目はそのまま"),
 	FLD (QUESTINFO, byMemberMin,		"必要な人数",			FT_U8, 0, "討伐チャレンジの時。0・1=一人でもよい。2 以上はパーティを組んでいないと受けられず、受けると近く（同じマップの 8 マス以内）の仲間全員が一緒に受ける。後から入った仲間は参加できない"),
 	FLDA(QUESTINFO, awDoneSetFlag,		"完了した時に立てる印",	FT_U16ARR, WORD, FF_PADMAX, "キャラのフラグの印の番号（0〜1023）を最大 2 つ。65535=無し（足す時に省くと 2 つとも無し。短い配列は残りが無しになる）。ギルドで依頼を完了して報酬を受け取った時に立てる（討伐チャレンジの 2 回目からは動かさない）。名前は flag で付ける"),
@@ -1221,6 +1232,7 @@ enum {
 	KIND_AFFIX,
 	KIND_TRIALROOM,
 	KIND_SCENE,
+	KIND_NPCSCRIPT,
 	/* ここから下は読むだけ */
 	KIND_CHAR,
 	KIND_MAP,
@@ -1241,9 +1253,9 @@ static bool KindWritable(int nKind)
 	return (nKind < KIND_MAX) && (nKind != KIND_LEAVE) && (nKind != KIND_ITEMDERIVE);
 }
 
-static const char *s_apszKindName[] = { "magic", "magicUser", "equUser", "job", "stTmp", "item", "maker", "recipe", "quest", "flag", "talk", "story", "flagGroup", "affix", "trialRoom", "scene", "char", "map", "mapParts", "efc", "comEfc", "leave", "subGame", "itemDerive" };
+static const char *s_apszKindName[] = { "magic", "magicUser", "equUser", "job", "stTmp", "item", "maker", "recipe", "quest", "flag", "talk", "story", "flagGroup", "affix", "trialRoom", "scene", "npcScript", "char", "map", "mapParts", "efc", "comEfc", "leave", "subGame", "itemDerive" };
 static const char *s_apszKindLabel[] = {
-	"特技（魔法）情報", "特技を使える職業", "装備できる職業", "職業情報とレベルアップ情報", "ステータステンプレート（NPC・敵のひな形）", "アイテム情報", "作り手（料理人など）", "レシピ（作り手に頼んで作ってもらう物）", "ギルドの仕事依頼", "フラグの名前表（印・数値に付ける名前）", "会話データ（フラグで台詞を出し分ける）", "思い出の本のシナリオ（クリア済みのミニシナリオをやり直す）", "フラグのグループ（印・数値の番号の帯に「メイン-サブ」の名前を付ける）", "付与（装備に付く接頭辞・接尾辞）", "お試し個室（試し中の新機能を遊べる部屋）", "寸劇（その人の画面の中だけで役者が動く演出）",
+	"特技（魔法）情報", "特技を使える職業", "装備できる職業", "職業情報とレベルアップ情報", "ステータステンプレート（NPC・敵のひな形）", "アイテム情報", "作り手（料理人など）", "レシピ（作り手に頼んで作ってもらう物）", "ギルドの仕事依頼", "フラグの名前表（印・数値に付ける名前）", "会話データ（フラグで台詞を出し分ける）", "思い出の本のシナリオ（クリア済みのミニシナリオをやり直す）", "フラグのグループ（印・数値の番号の帯に「メイン-サブ」の名前を付ける）", "付与（装備に付く接頭辞・接尾辞）", "お試し個室（試し中の新機能を遊べる部屋）", "寸劇（その人の画面の中だけで役者が動く演出）", "NPC の動きのスクリプト（Lua。村人の動きを再起動なしで変える）",
 	"キャラ情報（プレイヤー・NPC）", "マップ情報", "マップパーツ", "エフェクト情報", "吹き出し情報", "預かり所", "サブゲーム情報", "派生アイテム（付与付き・未鑑定の番号）"
 };
 static const char *s_apszKindNote[] = {
@@ -1263,6 +1275,7 @@ static const char *s_apszKindNote[] = {
 	"装備に付く「鋭い」「の加護」などの付与表（読み書き。足す・直すだけで消せない）。位置 byPos（0=前・1=後ろ）・名前 szName・付く装備種別 wEquMask（ビット）・主の値（item の byData）への% chRate と固定加算 chAdd・魔防加算 chDFMagic・格 byRank（1〜3）・出やすさ wWeight（0 なら出ない）・売値の倍率 wGoldRate（100=そのまま）・ハズレ印 byBad。足す時の付与番号（wID。1〜）は自動で、派生アイテムがこの番号で指すので変わらない・使い回さない。敵（stTmp）の byAffixRate・byAffixRank で、ドロップした装備に付く。ファイルが無い時は 0 件（0 件なら付与は付かない）。詳しくは docs/item-affix.md",
 	"お試し個室（読み書き。実験場などで、試し中の新機能をテンプレートのキャラで遊べる部屋）。NPC の台詞を \"@xNN\"（NN は番号 2 桁、例 @x01）にすると、話しかけた時に説明文 szDesc を会話窓に出して「入りますか？」を聞き、はいなら wLoanStTmp のステータステンプレートの姿を借りて dwMapID の (dwX, dwY) へ移る。個室の範囲 dwX1,dwY1〜dwX2,dwY2（同じマップの四角）の外に出ると（出口は通常のマップのイベントで作る）元の姿・元の場所に戻る。倒れて復活を選んだ時・切断・サーバー停止でも元に戻る。経験値・お金・手に入れた物は中だけ。範囲の中から話す・傭兵と一緒・戦闘中・すでに借りている時は断る（パーティのままでも入れる。各自が受付に話して個別に入り、仲間と同じ部屋で会える）。削除は無く、止めるのは byState=0。ファイルが無い時は 0 件（SBODATA/SboDataTrialRoom.dat）",
 	"寸劇（読み書き。画面だけの演出。物語の演出——たとえば扉が開いたら 4 人が部屋へ歩いて入る——を、その人の画面の中だけで見せる）。NPC の本当の位置はサーバーに 1 つしか無く、NPC を歩かせると同じ NPC が見えている全員の画面で動いてしまう。寸劇は、その人の画面の中だけに役者（クライアントだけのキャラ）を出して動かす。ほかの人の画面・サーバーの NPC の位置には何も起きない。会話データ（talk）の行の wScene に寸劇の番号（wID）を入れると、その行で話した後（台詞の窓が閉じてから）、話した本人にだけ流れる（印・数値を動かす時と同じ時だけ。byAsk=1 の行は「はい」の時だけ）。actors（役者。最大 8）は {npcId（見た目・名前を借りる NPC。0=借りない）か wGrpID・szName（直接）}。npcId の本物の NPC が見えていれば、寸劇の間だけその人の画面で隠す。steps（手順。最大 64）は {actor（役者の番号 0〜。-1=全体）, op, x, y, dir, wait, balloon, noWait}。op は appear（役者を (x,y) に向き dir で出す）・walk（(x,y) まで縦→横の単純な経路で歩く。1 マス 0.28 秒・歩きアニメ・当たり判定は見ない）・face（向き dir を変える）・wait（wait ミリ秒待つ。全体）・balloon（吹き出し balloon=1〜99）・vanish（役者を消す）・effect（(x,y) を中心に range（0=1 マス 1=3×3 2=5×5 3=7×7）の各マスへエフェクト effect（特技の byTargetEfectID と同じ番号＝efc の id + 1）を出す。actor は見ない。wait>0 ならその間くり返す。消えるまで次へ進まない（noWait=1 を除く））。向き dir は 0=上 1=下 2=左 3=右。手順は順番に実行し、歩く手順は歩き終わるまで次へ進まない。noWait=1 を付けると待たずに次の手順を始める（4 人を同時に歩かせる時）。寸劇が終わると役者を全部消し、隠していた本物の NPC はその人の見え方どおりに戻る。再生中はプレイヤーは動けず、Esc・決定キーで飛ばせる。マップを移ったり切断すると捨てる。足す時の寸劇番号 wID（1〜999）は必ず指定。あとから変えられない。削除は byState=0（枠だけ残る。足し直す時はその枠の byState を 1 に戻す）。actors・steps は配列で丸ごと置き換え。ファイルが無い時は 0 件（SBODATA/SboDataSceneInfo.dat）。詳しくは docs/ai-data.md の「寸劇（scene）」",
+	"NPC（ランダム移動の村人）の動きのスクリプト（読み書き。Lua。再起動・サーバー更新なしに村人の動きを変える）。char の dwNpcScriptID にこの番号（wID）を入れた byNpcType=2（ランダム移動）の村人は、今までの C++ の動きの代わりに、このスクリプトの decide(obs) が次の行動（step(向き)・face(向き)・wait(ミリ秒)）を決める。実際の移動（1 歩 320ms・壁・行動範囲・イベントのマス・他のキャラ）はサーバーが今までと同じ決まりで適用する。スクリプトの失敗・無限ループ・書き間違いは今までの動きへ退避し（続けて失敗した NPC はスクリプトが変わるまで使わない）、スクリプトの無い NPC は今まで通り。足す時のスクリプト番号 wID は自動（配列の番号+1。変わらない）。削除は byState=0（枠だけ残る）。szScript は 16384 バイトまで（インデントはタブでなく空白）で、使う時は保存前に構文と decide の有無を確かめる。ファイルが無い時は 0 件（SBODATA/SboDataNpcScript.dat）。詳しくは docs/npc-brain.md",
 	"プレイヤーと NPC（敵・町の人・発生元など）の全キャラ。番号（id）はキャラのテーブル番号で再起動で変わることがある。NPC は npcId（変わらない番号）で指す。isPlayer でプレイヤーか分かる。書き換えられるのは保存される NPC だけ（プレイヤー・発生した敵は不可）。足す時は dwMapID・dwX・dwY が要る。消す時は変更に {\"deleted\": true}。アカウント名・パスワード・IP は出さない",
 	"マップの情報・イベント・店・メッセージ・アイテム配置。番号は配列の番号（dwID はマップID で、キャラの dwMapID はこちら）。events・shops・messages は配列で丸ごと置き換え。マス目のパーツは sbo_map_tiles で読み、sbo_map_tiles_set で書く。大きさの変更・マップの追加はできない",
 	"マップパーツ（マス目の parts に入る番号）の表示・当たり判定。byHitType 0 なら通れる。anime は配列で丸ごと置き換え（コマ数 byAnimeCount も変わる）。追加できる（消せない）",
@@ -1272,7 +1285,7 @@ static const char *s_apszKindNote[] = {
 	"爆弾ゲーム・迷路・ダンジョン・戦場ゲーム・すごろく・SBOじゃんの設定。detail は byType ごとに項目が違う（省いた項目は前の値のまま）。種別（byType）の変更・追加・すごろくのマス（events・parts）は管理者ウィンドウで。ただしルールが土地取り（byRule 2）なら detail.events に START を 1 件（盤の左上の角。x・y は 0 でなく、24×24 マスがマップに収まること）書ける（parts は土地取りでは使わず無視）",
 	"読むだけ。付与が付いた装備のアイテム番号の表（番号 = 16384 + id）。{元のアイテム wBase・前の付与 wPre・後ろの付与 wSuf（affix の wID。0=なし）・未鑑定 byUnknown}。同じ組み合わせは同じ番号で、ドロップや鑑定で初めて出た組み合わせが自動で足される（SBODATA/SboDataItemDerive.dat）。プレイヤーの持ち物・預かり所・取引所などはこの番号で持つ"
 };
-static const int s_anKindMax[] = { 256, 256, 256, 256, 65535, 65535, MAX_MAKER, MAX_RECIPE, MAX_QUEST - 1, MAX_FLAGNAMEINFO, MAX_TALK - 1, MAX_STORY - 1, MAX_FLAGGROUP - 1, MAX_AFFIX, MAX_TRIALROOM, MAX_SCENE - 1, 0, 0, 65535, 255, MAX_COMEFC, 0, 0, MAX_ITEMDERIVE };
+static const int s_anKindMax[] = { 256, 256, 256, 256, 65535, 65535, MAX_MAKER, MAX_RECIPE, MAX_QUEST - 1, MAX_FLAGNAMEINFO, MAX_TALK - 1, MAX_STORY - 1, MAX_FLAGGROUP - 1, MAX_AFFIX, MAX_TRIALROOM, MAX_SCENE - 1, MAX_NPCSCRIPT, 0, 0, 65535, 255, MAX_COMEFC, 0, 0, MAX_ITEMDERIVE };
 
 static int KindFromName(const char *pszKind)
 {
@@ -1303,6 +1316,7 @@ static int KindCount(int nKind)
 	case KIND_AFFIX:		return g_aAffixInfo.GetSize();
 	case KIND_TRIALROOM:	return g_aTrialRoomInfo.GetSize();
 	case KIND_SCENE:		return g_aSceneInfo.GetSize();
+	case KIND_NPCSCRIPT:	return g_aNpcScriptInfo.GetSize();
 	case KIND_ITEMDERIVE:	return g_aItemDerive.GetSize();
 	case KIND_CHAR:			return g_aCharInfo.GetSize();
 	case KIND_MAP:			return g_aMapInfo.GetSize();
@@ -1736,6 +1750,7 @@ static const DATAFIELD s_aFieldChar[] = {
 	FLD (CHARINFO, byGhost,			"半透明（霊）",			FT_U8, 0, "1 にすると半透明（霊）で描かれる（見た目だけ。ふつうの NPC・敵どちらにも付けられる）。2 にすると体を描かず名前だけ見える（目印用）。0=ふつう。NPC発生で出る敵は、発生元の NPC かステータステンプレート（stTmp の byGhost）の設定になる"),
 	FLD (CHARINFO, wShowFlag,			"見える条件の印",		FT_U16, 0, "キャラのフラグの印の番号（0〜1023）。この印が立っている人にだけ見える（立っていない人には居ないのと同じ）。65535=条件なし（足す時に省くと条件なし）。町の人（byNpcType=1・2）向け"),
 	FLD (CHARINFO, wHideFlag,			"見えない条件の印",		FT_U16, 0, "キャラのフラグの印の番号（0〜1023）。この印が立っている人には見えない。65535=条件なし。wShowFlag と両方ある時は、両方の条件を満たす人にだけ見える"),
+	FLD (CHARINFO, dwNpcScriptID,		"動きのスクリプト",		FT_U32, 0, "npcScript の wID（0=なし）。ランダム移動（byNpcType=2）の村人だけ。入れると、今までの C++ の動きの代わりにそのスクリプトの decide(obs) が動きを決める（スクリプトが無い・使わない・失敗した時は今までの動き）。先に npcScript を足しておく。詳しくは docs/npc-brain.md"),
 	FLD (CHARINFO, byAtackRate,			"攻撃力の割合",			FT_U8, 0, NULL),
 	FLD (CHARINFO, byJOB,				"職業",					FT_U8, RO, "job の番号"),
 	FLD (CHARINFO, byLevel,				"レベル",				FT_U8, RO, NULL),
@@ -2900,6 +2915,33 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerBrainStatus(void)
 	return s_strResult.c_str();
 }
 
+/* NPC の動きのスクリプトの稼働状況（管理画面のエディタの「動きの記録」用）。
+   {"scripts":[{"id":wID,"calls","errors","disabled","lastError","log":["…"]}]}（まだ一度も使われていないスクリプトは出さない） */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebNpcBrainStatus(void)
+{
+	std::string out = "{\"scripts\":[";
+	int nOut = 0;
+
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) {
+		const NPCBRAINSTAT *pStat = NpcBrainStatOf((unsigned long)i + 1);
+		if (pStat == NULL) {
+			continue;
+		}
+		out += (nOut ++ ? "," : "");
+		out += "{\"id\":" + JsonNum(i + 1) + ",\"calls\":" + JsonNum(pStat->nCalls) + ",\"errors\":" + JsonNum(pStat->nErrors) +
+				",\"insnMax\":" + JsonNum(pStat->nInsnMax) + ",\"disabled\":" + (pStat->bDisabled ? "true" : "false") +
+				",\"lastError\":" + JsonStr(pStat->strLastError.c_str()) + ",\"log\":[";
+		for (size_t j = 0; j < pStat->aLog.size(); j ++) {
+			out += (j ? "," : "");
+			out += JsonStr(pStat->aLog[j].c_str());
+		}
+		out += "]}";
+	}
+	out += "]}";
+	s_strResult = out;
+	return s_strResult.c_str();
+}
+
 /* 基本の作戦（番号 nID、0 以下なら名前）の元のスクリプト。{"ok":true,"id","name","script"} か {"ok":false,"error"}（ログイン不要の試し場用） */
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerBaseScript(int nID, const char *pszName)
 {
@@ -2966,6 +3008,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataSchema(void)
 			break;
 		case KIND_TRIALROOM:
 			out += FieldSchemaJson(s_aFieldTrialRoom, COUNTOF(s_aFieldTrialRoom));
+			break;
+		case KIND_NPCSCRIPT:
+			out += FieldSchemaJson(s_aFieldNpcScript, COUNTOF(s_aFieldNpcScript));
 			break;
 		case KIND_SCENE:
 			out += FieldSchemaJson(s_aFieldScene, COUNTOF(s_aFieldScene));
@@ -3165,6 +3210,9 @@ static std::string RecordJson(int nKind, int nID)
 		break;
 	case KIND_SCENE:
 		out += SceneJson(g_aSceneInfo[nID]);
+		break;
+	case KIND_NPCSCRIPT:
+		out += FieldsJson((const BYTE *)g_aNpcScriptInfo[nID], s_aFieldNpcScript, COUNTOF(s_aFieldNpcScript));
 		break;
 	case KIND_RECIPE:
 		out += FieldsJson((const BYTE *)g_aRecipeInfo[nID], s_aFieldRecipe, COUNTOF(s_aFieldRecipe));
@@ -3751,6 +3799,16 @@ static bool CharApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::str
 		strErr = "wShowFlag・wHideFlag は印の番号（0〜" + JsonNum(MAX_FLAGBIT - 1) + "）か 65535（条件なし）で指定してください";
 		return false;
 	}
+	if (w.dwNpcScriptID != 0) {
+		if (w.dwNpcScriptID > (DWORD)g_aNpcScriptInfo.GetSize()) {
+			strErr = "dwNpcScriptID は npcScript の番号（wID。1〜" + JsonNum(g_aNpcScriptInfo.GetSize()) + "）か 0（なし）で指定してください。先に npcScript を足してください";
+			return false;
+		}
+		if (w.byNpcType != NPCTYPE_MOVERAND) {
+			strErr = "dwNpcScriptID を入れられるのは、ランダム移動（byNpcType=2）の NPC だけです";
+			return false;
+		}
+	}
 	/* 台詞 */
 	std::string strSpeech = (pSrc && pSrc->pszNpcSpeech) ? pSrc->pszNpcSpeech : "";
 	const JVal *pSpeech = chg.Get("szNpcSpeech");
@@ -3863,6 +3921,7 @@ static bool CharApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::str
 	pDst->byDropProbability	= w.byDropProbability;
 	pDst->byAtackRate		= w.byAtackRate;
 	pDst->byGhost			= w.byGhost;
+	pDst->dwNpcScriptID		= w.dwNpcScriptID;
 	WORD wShowIn = CharFlagToWire(w.wShowFlag);	/* 中の形（番号+1。0=無し）にして入れる */
 	WORD wHideIn = CharFlagToWire(w.wHideFlag);
 	bViewChg				= (pDst->wShowFlag != wShowIn) || (pDst->wHideFlag != wHideIn);
@@ -6539,6 +6598,56 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataApply(const char *pszKind,
 		}
 		break;
 
+	case KIND_NPCSCRIPT:
+		{
+			NPCSCRIPTINFO *pInfo = new NPCSCRIPTINFO;
+			NPCSCRIPTINFO &Info = *pInfo;
+			memset(&Info, 0, sizeof(Info));
+			if (!bAdd) {
+				Info = *g_aNpcScriptInfo[nID];
+			} else {
+				Info.byState = 1;
+			}
+			if (!CheckKnownKeys(chg, s_aFieldNpcScript, COUNTOF(s_aFieldNpcScript), NULL, strErr) ||
+					!ApplyFields((BYTE *)&Info, s_aFieldNpcScript, COUNTOF(s_aFieldNpcScript), chg, strErr, "")) {
+				delete pInfo;
+				goto Exit;
+			}
+			Info.wID = (WORD)(nID + 1);					/* 番号は配列の番号+1（足した時に決まり、変わらない） */
+			if (Info.byState > 1) {
+				strErr = "byState は 0（使わない）か 1（使う）で指定してください";
+				delete pInfo;
+				goto Exit;
+			}
+			if (Info.szName[0] == 0) {
+				strErr = "szName（名前）は空にできません";
+				delete pInfo;
+				goto Exit;
+			}
+			/* 使う時は、構文と decide 関数の有無を確かめる（使わない間は途中の書きかけでもよい） */
+			if (Info.byState == 1) {
+				std::string strLua;
+				if (!NpcBrainCheck(std::string(Info.szScript), strLua)) {
+					strErr = "szScript が使えません: " + strLua;
+					delete pInfo;
+					goto Exit;
+				}
+			}
+			strRecord = FieldsJson((const BYTE *)&Info, s_aFieldNpcScript, COUNTOF(s_aFieldNpcScript));
+			if (bApply) {
+				if (bAdd) {
+					PNPCSCRIPTINFO pNew = new NPCSCRIPTINFO;
+					*pNew = Info;
+					g_aNpcScriptInfo.Add(pNew);
+				} else {
+					*g_aNpcScriptInfo[nID] = Info;
+				}
+				SaveNpcScriptInfo();
+			}
+			delete pInfo;
+		}
+		break;
+
 	case KIND_SCENE:
 		{
 			static const char *apszSceneExtra[] = { "actors", "steps", NULL };
@@ -7042,12 +7151,21 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataApply(const char *pszKind,
 					goto Exit;
 				}
 				if (((pN->byKind == QUESTNPCKIND_GATE) || (pN->byKind == QUESTNPCKIND_ENEMY)) && (Info.byChallenge == QUESTCHALLENGE_NONE)) {
-					strErr = strName + "入口（4）・敵（5）は討伐チャレンジ（byChallenge 1・2）の依頼にだけ置けます";
+					strErr = strName + "入口（4）・敵（5）は討伐チャレンジ（byChallenge 1〜3）の依頼にだけ置けます";
+					goto Exit;
+				}
+				if ((Info.byChallenge == QUESTCHALLENGE_DUNGEON) && (pN->byKind == QUESTNPCKIND_ENEMY)) {
+					strErr = strName + "byChallenge 3（ダンジョン）では敵（5）は置けません（敵はダンジョン側の設定で出ます）";
+					goto Exit;
+				}
+				if ((Info.byChallenge == QUESTCHALLENGE_DUNGEON) && (pN->byKind == QUESTNPCKIND_GATE) &&
+					(QuestChallengeDungeonID((DWORD)GetMapNo(pN->dwDestMapID), pN->byDestX, pN->byDestY) < 0)) {
+					strErr = strName + "byChallenge 3（ダンジョン）の入口は、行き先（dwDestMapID・byDestX・byDestY）が番外編ダンジョン（テーマで作る／固定の形）の範囲の中でなければなりません";
 					goto Exit;
 				}
 			}
 			if (Info.byChallenge >= QUESTCHALLENGE_MAX) {
-				strErr = "byChallenge は 0（ふつう）・1（異空間の討伐チャレンジ）・2（闘技場の討伐チャレンジ）で指定してください";
+				strErr = "byChallenge は 0（ふつう）・1（異空間の討伐チャレンジ）・2（闘技場の討伐チャレンジ）・3（ダンジョンの討伐チャレンジ）で指定してください";
 				goto Exit;
 			}
 			if (Info.byChallenge != QUESTCHALLENGE_NONE) {

@@ -182,6 +182,13 @@ static void SpaceRefresh(PCHARINFO pChar);
 static void DgReceptionForget(PCHARINFO pChar);
 static BOOL HasMercenary(PCHARINFO pChar);
 static void ChallengeLeave(PCHARINFO p, int nReason);
+struct _DGSEL;
+static int DgFindByArea(DWORD dwMapID, DWORD dwX, DWORD dwY);
+static BOOL DgReady(PSUBGAME_DUNGEONINFO p);
+static BOOL DgDefArenaOn(PSUBGAME_DUNGEONINFO p);
+static BOOL DgDefArenaBusy(int nDungeonID);
+static BOOL DgPartyRunning(PCHARINFO pChar);
+static BOOL ChallengeStartDungeon(PCHARINFO pChar, PQUESTINFO pQuest, PQUESTNPCINFO pDef, int nDungeonID, std::vector<PCHARINFO> &aMember);
 
 /* ========================================================================= */
 /* 小さな道具																 */
@@ -3148,7 +3155,8 @@ enum {
 static void ChallengeLeave(PCHARINFO p, int nReason)
 {
 	LOANBAK Bak;
-	BOOL bMove, bDungeon = FALSE, bDefense = FALSE;
+	BOOL bMove, bDungeon = FALSE, bDefense = FALSE, bQuestClear = FALSE;
+	WORD wDgQuest = 0;
 	int nDungeonID = -1;
 
 	if (!LoanIs (p)) {
@@ -3165,6 +3173,21 @@ static void ChallengeLeave(PCHARINFO p, int nReason)
 			bDungeon = (itC->second.byKind == CHALLENGEKIND_DUNGEON);
 			nDungeonID = itC->second.byDungeonID;
 			bDefense = itC->second.bDefense;
+			/* 討伐チャレンジ（ダンジョン）の組：クリアした組の人は成功の印を立てる（先にゴールした人が出た後に出る仲間も含む） */
+			if (bDungeon && (itC->second.wQuestID != 0)) {
+				wDgQuest = itC->second.wQuestID;
+				bQuestClear = itC->second.bCleared || (nReason == CHALLENGELEAVE_CLEAR);
+			}
+		}
+	}
+	if (bQuestClear) {
+		PQUESTINFO pQuest = FindQuest (wDgQuest);
+
+		if (pQuest && (p->wQuestID == wDgQuest)) {
+			p->byQuestStep = (BYTE)(max ((int)pQuest->byStepCount, 1) - 1);
+			p->wQuestFlg |= (WORD)(1 << (QUEST_FLG_CLEARED - 1));
+		} else {
+			bQuestClear = FALSE;
 		}
 	}
 	/* 拠点防衛：外へ出る人の画面から帯を消す（切断では送れない。つなぎ直した画面は新しいので帯はない） */
@@ -3202,6 +3225,10 @@ static void ChallengeLeave(PCHARINFO p, int nReason)
 	if (bDungeon) {
 		DgLeaveMsg (p, nReason, nDungeonID);
 	}
+	/* 討伐チャレンジ（ダンジョン）：パーティを抜けたら依頼も取り消し（ふつうの討伐チャレンジと同じ） */
+	if (bDungeon && (wDgQuest != 0) && (nReason == CHALLENGELEAVE_PARTY)) {
+		QuestOnPartyLeave (p);
+	}
 	switch (bDungeon ? -1 : nReason) {
 	case CHALLENGELEAVE_DEAD:
 		SendCmdSYSMSG (p->pID, "力尽きてしまった…。挑戦は中断して、元の姿に戻りました。依頼は受けたままなので、また挑めます。", SPEECHCMD_BATTLE1);
@@ -3230,6 +3257,10 @@ static void ChallengeLeave(PCHARINFO p, int nReason)
 		SubProcMapMove (p, Bak.dwMapID, Bak.dwX, Bak.dwY);
 		/* 移動で届くマップ情報は扉が閉じたままなので、ふつうの世界の扉などの状態を送る */
 		SpaceSendMapState (p);
+	}
+	if (bQuestClear && IsPlayerOnline (p)) {
+		SendCmdSYSMSG (p->pID, "討伐成功！ 元の姿に戻りました。ギルドに報告しましょう。", SPEECHCMD_BATTLE1);
+		QuestSendState (p);
 	}
 }
 
@@ -3394,6 +3425,18 @@ static void ChallengeStart(PCHARINFO pChar, PQUESTINFO pQuest, PQUESTNPCINFO pDe
 			SendCmdSYSMSG (pChar->pID, szTmp, SPEECHCMD_BATTLE1);
 			return;
 		}
+	}
+
+	/* ダンジョン：入口の行き先が番外編ダンジョンの範囲なら、そのダンジョンの組として入る（空間・敵・クリア条件はダンジョン側） */
+	if (pQuest->byChallenge == QUESTCHALLENGE_DUNGEON) {
+		int nDungeonID = DgFindByArea ((DWORD)nDestMapNo, pDef->byDestX, pDef->byDestY);
+
+		if (nDungeonID < 0) {
+			SendCmdSYSMSG (pChar->pID, "この討伐チャレンジは準備中です。", SPEECHCMD_BATTLE1);
+			return;
+		}
+		ChallengeStartDungeon (pChar, pQuest, pDef, nDungeonID, aMember);
+		return;
 	}
 
 	t = g_aStTmpInfo[pQuest->wLoanStTmp];
@@ -3767,6 +3810,12 @@ static int DgFindByArea(DWORD dwMapID, DWORD dwX, DWORD dwY)
 		}
 	}
 	return -1;
+}
+
+/* 討伐チャレンジ（ダンジョン）の入口の行き先から、番外編ダンジョンのサブゲーム番号（無ければ -1。データAPIの確認用） */
+int QuestChallengeDungeonID(DWORD dwMapNo, DWORD dwX, DWORD dwY)
+{
+	return DgFindByArea (dwMapNo, dwX, dwY);
 }
 
 /* 入口（外の入口のマス）の番号。マスが同じ番外編のダンジョンが無ければ -1 */
@@ -4480,7 +4529,7 @@ static BOOL DgDefArenaBusy(int nDungeonID)
 }
 
 /* 選んだ人だけで、新しい空間へ入る */
-static void DgStart(int nDungeonID, const DGSEL &Sel, const std::vector<std::pair<PCHARINFO, WORD> > &aPart, const std::vector<std::string> &aForm)
+static void DgStart(int nDungeonID, const DGSEL &Sel, const std::vector<std::pair<PCHARINFO, WORD> > &aPart, const std::vector<std::string> &aForm, WORD wQuestID)
 {
 	PSUBGAME_DUNGEONINFO pDungeon = DgInfo (nDungeonID);
 	CHALLENGE Ch;
@@ -4492,7 +4541,7 @@ static void DgStart(int nDungeonID, const DGSEL &Sel, const std::vector<std::pai
 	Ch.byKind = CHALLENGEKIND_DUNGEON;
 	Ch.byDungeonID = (BYTE)nDungeonID;
 	Ch.dwBuildNo = pDungeon->dwBuildNo;
-	Ch.wQuestID = 0;
+	Ch.wQuestID = wQuestID;						/* 0 以外=討伐チャレンジ（ダンジョン）の組。クリアで依頼の成功の印を立てる */
 	Ch.dwSpaceID = dwSession;						/* 組の番号をそのまま空間番号にする（0 にはならない） */
 	Ch.bArena = DgDefArenaOn (pDungeon);			/* 観戦ありの拠点防衛だけ闘技場の空間（ふつうの世界の人から中が見えて手は出せない） */
 	Ch.dwMapNo = pDungeon->dwMapID;
@@ -4506,8 +4555,9 @@ static void DgStart(int nDungeonID, const DGSEL &Sel, const std::vector<std::pai
 	Ch.dwReturnX = Sel.dwX;
 	Ch.dwReturnY = Sel.dwY;
 	Ch.byReturnDirection = Sel.byDirection;
-	/* 日替わり：入った時の版を覚える（記録は版ごと。敵の位置の乱数にも使う）。組のキャラ名・姿の名前も記録用に控える */
-	if ((pDungeon->byRebuildMode == DGREBUILD_DAILY) && pDungeon->dwDailyVer) {
+	/* 日替わり：入った時の版を覚える（記録は版ごと。敵の位置の乱数にも使う）。組のキャラ名・姿の名前も記録用に控える。
+	   討伐チャレンジ（ダンジョン）の組は順位・記録に入れない */
+	if ((wQuestID == 0) && (pDungeon->byRebuildMode == DGREBUILD_DAILY) && pDungeon->dwDailyVer) {
 		DGDAILYVER Ver;
 		if (DungeonDailyFind (nDungeonID, pDungeon->dwDailyVer, Ver)) {
 			Ch.bDaily = TRUE;
@@ -4576,6 +4626,59 @@ static void DgStart(int nDungeonID, const DGSEL &Sel, const std::vector<std::pai
 	}
 	/* この組の敵を、決めた数まで一度に出す */
 	DgPutProc (pCh, timeGetTime (), TRUE);
+}
+
+/* 討伐チャレンジ（ダンジョン）：入口に乗った人と近くの仲間で、そのダンジョンの新しい組を始める。
+   全員に貸し出しセット（wLoanStTmp）を貸す。ダンジョンの敵・クリア条件（ゴール／全部倒す／拠点防衛）で成功すると、依頼の成功の印が立つ */
+static BOOL ChallengeStartDungeon(PCHARINFO pChar, PQUESTINFO pQuest, PQUESTNPCINFO pDef, int nDungeonID, std::vector<PCHARINFO> &aMember)
+{
+	PSUBGAME_DUNGEONINFO pDungeon = DgInfo (nDungeonID);
+	std::vector<std::pair<PCHARINFO, WORD> > aPart;
+	std::vector<std::string> aForm;
+	DGSEL Sel;
+	size_t i;
+
+	if ((pDungeon == NULL) || !DgIsGame (pDungeon) || !DgReady (pDungeon)) {
+		SendCmdSYSMSG (pChar->pID, "このダンジョンはまだ準備中です。しばらくしてからもう一度来てください。", SPEECHCMD_BATTLE1);
+		return FALSE;
+	}
+	if (DgPartyRunning (pChar)) {
+		SendCmdSYSMSG (pChar->pID, "仲間がまだダンジョンの中にいます。終わるまで待ってから、もう一度挑んでください。", SPEECHCMD_BATTLE1);
+		return FALSE;
+	}
+	/* 観戦ありの拠点防衛は一度に 1 組だけ */
+	if (DgDefArenaOn (pDungeon) && DgDefArenaBusy (nDungeonID)) {
+		SendCmdSYSMSG (pChar->pID, "いま別の組が挑戦しています。終わるまで観戦して待ちましょう。", SPEECHCMD_BATTLE1);
+		return FALSE;
+	}
+	for (i = 0; i < aMember.size (); i ++) {
+		/* 受付に申し込み中・受付済みの人は、そちらを終えてから */
+		if (s_mapDgSelOf.count (aMember[i]->dwTblID) || s_mapDgPreparedOf.count (aMember[i]->dwTblID)) {
+			SendCmdSYSMSG (pChar->pID, "番外編の受付の途中の仲間がいます。受付を終えてから挑んでください。", SPEECHCMD_BATTLE1);
+			return FALSE;
+		}
+		aPart.push_back (std::make_pair (aMember[i], pQuest->wLoanStTmp));
+		aForm.push_back (std::string (g_aStTmpInfo[pQuest->wLoanStTmp]->szName));
+	}
+	if (aPart.empty ()) {
+		return FALSE;
+	}
+	Sel.dwNpcTblID = 0;
+	Sel.nDungeonID = nDungeonID;
+	Sel.dwStart = timeGetTime ();
+	Sel.dwMapID = pChar->dwMapID;
+	Sel.dwX = pChar->dwX;
+	Sel.dwY = pChar->dwY;
+	Sel.byDirection = pChar->byDirection;
+	Sel.dwPartyID = pChar->dwPartyID;
+	Sel.dwBuildNo = pDungeon->dwBuildNo;
+
+	DgStart (nDungeonID, Sel, aPart, aForm, pQuest->wID);
+	for (i = 0; i < aMember.size (); i ++) {
+		AdvanceQuest (aMember[i], pDef);
+		QuestSendState (aMember[i]);
+	}
+	return TRUE;
 }
 
 /* 選び終えた（全員が決めた・締め切り）：選んだ人だけ受付済みにする */
@@ -5208,7 +5311,7 @@ BOOL DungeonEventStep(PCHARINFO pChar, PEVENTINFO pEvent)
                 }
                 s_mapDgPrepared.erase (key);
                 for (size_t i = 0; i < sel.aMember.size (); i ++) s_mapDgPreparedOf.erase (sel.aMember[i]);
-                DgStart (nID, sel, members, forms);
+                DgStart (nID, sel, members, forms, 0);
                 return TRUE;
             }
         }

@@ -31,6 +31,7 @@ node tools/data/sbo-data.mjs import --target staging --note "料理のレシピ�
 | 種類 | 取り込み |
 |---|---|
 | magic・magicUser・equUser・job・stTmp・item・maker・recipe・quest・flag・talk | できる |
+| npcScript（NPC の動きの Lua スクリプト。`wID` は読むだけ。`char` の `dwNpcScriptID` が指すので、先に取り込む。`docs/npc-brain.md`） | できる |
 
 | char（保存される NPC だけ） | できる（`npcId` で突き合わせ。下の「NPC」） |
 | map（マス目は除く）・mapParts・efc・comEfc・subGame | できる（subGame は `detail` の項目だけ。種別 6 のピンボール・種別 8 のSBOじゃんの台の設定も `detail` にある。種別 9 のサッカーの `detail` は入れ子（`court`・`rules`・`teams`・`tactics`）で、チームと作戦は配列で丸ごと置き換え。設定の項目は `docs/ai-data.md` の「ピンボール」「SBOじゃん」「サッカー」・`docs/pinball.md`・`docs/janjan.md`・`docs/soccer.md`） |

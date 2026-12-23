@@ -91,6 +91,7 @@ extern BOOL QuestPartyConflict(PCHARINFO pA, PCHARINFO pB);		/* A 側と B 側�
 extern const char *QuestPartyConflictMsg(PCHARINFO pA, PCHARINFO pB);	/* 仲間になれない理由（なれるなら NULL） */
 extern void QuestOnPartyLeave(PCHARINFO pChar);					/* パーティを抜けた・解散した時（討伐チャレンジの依頼を取り消す） */
 extern void QuestPartyLeaveHold(BOOL bHold);					/* TRUE の間は QuestOnPartyLeave で取り消さない（切断の時） */
+extern int QuestChallengeDungeonID(DWORD dwMapNo, DWORD dwX, DWORD dwY);	/* 討伐チャレンジ（ダンジョン）の入口の行き先が入る番外編ダンジョンの番号（無ければ -1） */
 extern int  QuestFlagCheck(PCHARINFO pChar, int nFlg);			/* 旗が立っているか(1〜16) */
 extern BOOL QuestIsDone(PCHARINFO pChar, WORD wQuestID);		/* クリア済みの印があるか */
 extern BOOL QuestIsRewarded(PCHARINFO pChar, WORD wQuestID);	/* 報酬をもうもらっているか（思い出の本でやり直してもクリア済みの印と違って消えない） */

@@ -3150,6 +3150,14 @@ dungeoninside enter sent mapinfo=1 charinfo=1
 dungeoninside late-member runs=1->1 sel=0 b-space=0 b-in=0
 dungeoninside leave-ask asked=1 stay-no=1 asked-again=1 out=1 space=0 pos=4,5 runs=0
 dungeoninside end runs=0 sel=0
+== AS2. Dungeon quest challenge ==
+dungeonquest area id-ok=1 outside=-1
+dungeonquest accept a=31 b=31
+dungeonquest gate found=1
+dungeonquest enter a-in=1 b-in=1 runs=1 a-space=1 same-space=1 a-quest=31 pos=10,6
+dungeonquest loan lv=7 maxhp=60
+dungeonquest party-leave b-in=0 b-quest=0 b-lv-back=1 a-in=0
+dungeonquest end runs=0
 == L3. Tail battle mapmove ==
 tailbattlemap setup=1
 tailbattlemap battle preserved=0 wait=0
@@ -3759,4 +3767,55 @@ cpu human waiting state=3 land=0
 cpu human full start state=8 land=1 players=2 cpu=0 msg=1
 cpu recruit join wanted=0 players=1 state=3
 cpu recruit left wanted=0 state=0 players=0
+== BA. NpcBrain ==
+npcscript api add ok=1 wid=1 count=1
+npcscript api bad syntax ok=0 msg=1
+npcscript api no decide ok=0
+npcscript api top loop ok=0
+npcscript api no name ok=0
+npcscript api unknown key ok=0
+npcscript api wid readonly ok=0
+npcscript api too long ok=0
+npcscript api exact limit ok=1 len=16384
+npcscript api draft(state 0) ok=1
+npcscript reload count=1 same=3/3
+npcscript char set ok=1 id=1
+npcscript char json has id=1
+npcscript char bad id ok=0 id=1
+npcscript char clear ok=1 id=0
+npcscript char enemy ok=0
+npcbrain walk x=8 y=8 dir=3 steps=6 mingap_ok=1 errors=0
+npcbrain area x=6 y=8
+npcbrain still x=4 y=4
+npcbrain still face dir=2 x=4
+npcbrain wait calls_ok=1 errors=0 moved=0
+npcbrain mem separate=1
+npcbrain talk stay x=5 dir=2
+npcbrain talk leave moved=1
+npcbrain bad error    fallback_moved=1 errors=20 (=1) still_enabled=1 err=yes
+npcbrain bad loop     fallback_moved=1 errors=20 (=1) still_enabled=1 err=yes
+npcbrain bad tailloop fallback_moved=1 errors=20 (=1) still_enabled=1 err=yes
+npcbrain bad memory   fallback_moved=1 errors=20 (=1) still_enabled=1 err=yes
+npcbrain bad nothing  fallback_moved=1 errors=20 (=1) still_enabled=1 err=yes
+npcbrain bad badcmd   fallback_moved=1 errors=20 (=1) still_enabled=1 err=yes
+npcbrain bad baddir   fallback_moved=1 errors=20 (=1) still_enabled=1 err=yes
+npcbrain bad nodir    fallback_moved=1 errors=20 (=1) still_enabled=1 err=yes
+npcbrain bad errobj   fallback_moved=1 errors=20 (=1) still_enabled=1 err=yes
+npcbrain bad nilcall  fallback_moved=1 errors=20 (=1) still_enabled=1 err=yes
+npcbrain all fail disabled=1 moved=4/4
+npcbrain loop decide ok=0 insn_limit=1 msg=1 insn=1
+npcbrain rewrite ok=1 gen_up=1 err_before=20 err_after=20 x=8
+npcbrain off ok=1 brain_null=1
+npcbrain off fallback moved=1
+npcbrain plain case=0 moves=109 hash=ae7286f6 same_as_none=1
+npcbrain plain case=1 moves=109 hash=ae7286f6 same_as_none=1
+npcbrain plain case=2 moves=109 hash=ae7286f6 same_as_none=1
+npcbrain doc random-walk saved=1 moves_ok=1 turns_ok=1 outside=0 errors=0 insn_ok=1
+npcbrain doc plaza       saved=1 moves_ok=1 turns_ok=1 outside=0 errors=0 insn_ok=1
+npcbrain doc look-around saved=1 moves_ok=1 turns_ok=1 outside=0 errors=0 insn_ok=1
+npcbrain doc patrol reached=1,1,1 errors=0
+npcbrain doc patrol noroute x=3 y=12
+npcbrain charinfo user ret=1 scriptid=0
+npcbrain charinfo admin ret=1 scriptid=1
+npcbrain load decisions=1600 mem_kb_ok=1
 == done ==

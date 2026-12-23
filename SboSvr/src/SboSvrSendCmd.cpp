@@ -659,6 +659,7 @@ static void MaskCharInfoForOther(PCMDPARA_CHARINFO pSendData)
 	pSendData->bySearchCx			= 0;
 	pSendData->bySearchCy			= 0;
 	pSendData->dwNpcID				= 0;
+	pSendData->dwNpcScriptID		= 0;
 	pSendData->wShowFlagNo			= 0;
 	pSendData->wHideFlagNo			= 0;
 	/* 管理権限・アカウント状態・ついていく列の相手は、クライアントでは本人のものしか読まない */
@@ -786,6 +787,7 @@ void SendCmdCHARINFO(DWORD pIDSend, int nNo)
 					pSendData->dwTailTblID			= pChar->dwTailTblID;
 					pSendData->dwTailBackTblID		= pChar->dwTailBackTblID;
 					pSendData->dwNpcID				= pChar->dwNpcID;
+					pSendData->dwNpcScriptID		= pChar->dwNpcScriptID;
 					pSendData->wShowFlagNo			= CharFlagWireFix (pChar->wShowFlag);
 					pSendData->wHideFlagNo			= CharFlagWireFix (pChar->wHideFlag);
 					pSendData->byAreaX				= pChar->byAreaX;
@@ -1039,6 +1041,7 @@ void SendCmdCHARINFO3(int nNo)
 	pSendData->dwTailTblID			= pChar->dwTailTblID;
 	pSendData->dwTailBackTblID		= pChar->dwTailBackTblID;
 	pSendData->dwNpcID				= pChar->dwNpcID;
+	pSendData->dwNpcScriptID		= pChar->dwNpcScriptID;
 	pSendData->wShowFlagNo			= CharFlagWireFix (pChar->wShowFlag);
 	pSendData->wHideFlagNo			= CharFlagWireFix (pChar->wHideFlag);
 	pSendData->byAreaX				= pChar->byAreaX;
@@ -2320,6 +2323,7 @@ void SendCmdGETACCINFO(DWORD pIDSend, DWORD dwTblID)
 	pSendData->dwStTmplateID		= pChar->dwStTmplateID;
 	pSendData->dwLastIPAddress		= pChar->dwLastIPAddress;
 	pSendData->dwNpcID				= pChar->dwNpcID;
+	pSendData->dwNpcScriptID		= pChar->dwNpcScriptID;
 	pSendData->clName				= pChar->clName;
 	pSendData->clSpeech				= pChar->clSpeech;
 

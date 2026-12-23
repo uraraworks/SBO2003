@@ -82,6 +82,14 @@ static const COLINFO s_aTrialRoomCol[] = {
 	COL (TRIALROOMINFO, dwY2,			COL_U32),
 };
 
+/* NPC の動きのスクリプトのカラム */
+static const COLINFO s_aNpcScriptCol[] = {
+	COL (NPCSCRIPTINFO, byState,		COL_U8),
+	COL (NPCSCRIPTINFO, wID,			COL_U16),
+	COLS(NPCSCRIPTINFO, szName,			COL_STR, MAX_NPCSCRIPTNAME),
+	COLS(NPCSCRIPTINFO, szScript,		COL_STR, MAX_NPCSCRIPTBODY),
+};
+
 /* レシピ情報のカラム */
 static const COLINFO s_aRecipeCol[] = {
 	COL (RECIPEINFO, byState,		COL_U8),
@@ -105,6 +113,8 @@ BOOL SaveMakerInfo(void);										/* 作り手情報保存 */
 BOOL LoadMakerInfo(void);										/* 作り手情報読み込み */
 BOOL SaveTrialRoomInfo(void);									/* お試し個室保存 */
 BOOL LoadTrialRoomInfo(void);									/* お試し個室読み込み */
+BOOL SaveNpcScriptInfo(void);									/* NPC の動きのスクリプト保存 */
+BOOL LoadNpcScriptInfo(void);									/* NPC の動きのスクリプト読み込み */
 BOOL SaveRecipeInfo(void);										/* レシピ情報保存 */
 BOOL LoadRecipeInfo(void);										/* レシピ情報読み込み */
 static void MakeFileName(char *pszOut, const char *pszName);	/* 保存先のファイル名を作る */
@@ -424,6 +434,54 @@ BOOL LoadTrialRoomInfo(void)
 		PTRIALROOMINFO pInfo = new TRIALROOMINFO;
 		memcpy (pInfo, &aData[sizeof (TRIALROOMINFO) * i], sizeof (TRIALROOMINFO));
 		g_aTrialRoomInfo.Add (pInfo);
+	}
+	return TRUE;
+}
+
+/* ========================================================================= */
+/* 関数名：SaveNpcScriptInfo												 */
+/* 内容：NPC の動きのスクリプト保存（SBODATA/SboDataNpcScript.dat。ファイルが無く 0 件なら作らない） */
+/* ========================================================================= */
+BOOL SaveNpcScriptInfo(void)
+{
+	char szFile[MAX_PATH + 1];
+	std::vector<BYTE> aData;
+	int i, nCount = g_aNpcScriptInfo.GetSize ();
+
+	MakeFileName (szFile, "SboDataNpcScript.dat");
+	if (nCount == 0) {
+		HANDLE hFile = CreateFile (szFile, GENERIC_READ, 0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+		if (hFile == INVALID_HANDLE_VALUE) {
+			return TRUE;
+		}
+		CloseHandle (hFile);
+	}
+	aData.assign (sizeof (NPCSCRIPTINFO) * (nCount ? nCount : 1), 0);
+	for (i = 0; i < nCount; i ++) {
+		memcpy (&aData[sizeof (NPCSCRIPTINFO) * i], g_aNpcScriptInfo[i], sizeof (NPCSCRIPTINFO));
+	}
+	return SaveColumns (szFile, s_aNpcScriptCol, sizeof (s_aNpcScriptCol) / sizeof (s_aNpcScriptCol[0]), &aData[0], sizeof (NPCSCRIPTINFO), nCount);
+}
+
+/* ========================================================================= */
+/* 関数名：LoadNpcScriptInfo												 */
+/* 内容：NPC の動きのスクリプト読み込み（wID は並びの順に振り直す＝配列の番号+1。長すぎる本文は読み込まない） */
+/* ========================================================================= */
+BOOL LoadNpcScriptInfo(void)
+{
+	char szFile[MAX_PATH + 1];
+	std::vector<BYTE> aData;
+	int i, nCount = 0;
+
+	MakeFileName (szFile, "SboDataNpcScript.dat");
+	if (!LoadColumns (szFile, s_aNpcScriptCol, sizeof (s_aNpcScriptCol) / sizeof (s_aNpcScriptCol[0]), sizeof (NPCSCRIPTINFO), MAX_NPCSCRIPT, aData, &nCount)) {
+		return FALSE;
+	}
+	for (i = 0; i < nCount; i ++) {
+		PNPCSCRIPTINFO pInfo = new NPCSCRIPTINFO;
+		memcpy (pInfo, &aData[sizeof (NPCSCRIPTINFO) * i], sizeof (NPCSCRIPTINFO));
+		pInfo->wID = (WORD)(i + 1);
+		g_aNpcScriptInfo.Add (pInfo);
 	}
 	return TRUE;
 }

@@ -38,6 +38,7 @@
 #include "CharProcSEARCH2.h"
 #include "CharProcSEARCH.h"
 #include "CharProcMOVERAND.h"
+#include "SboSvrNpcBrain.h"
 #include "CharProcSOCCER.h"
 #include "SboSvrSoccer.h"
 #include "SboSvrSoccerTactic.h"
@@ -7312,6 +7313,7 @@ static void TestLandEventsApi(void);
 static void TestLandCpu(const std::vector<int> &aLogin);
 static void TestBotDeclare(const std::vector<int> &aLogin);
 static void TestBossBotHide(const std::vector<int> &aLogin);
+static void TestNpcBrain(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -7320,6 +7322,7 @@ static void TestDungeonDaily(const std::vector<int> &aLogin);
 static void TestDungeonDefense(const std::vector<int> &aLogin);
 static void TestDungeonDefenseMarch(const std::vector<int> &aLogin);
 static void TestDungeonDefenseInside(const std::vector<int> &aLogin);
+static void TestDungeonQuest(const std::vector<int> &aLogin);
 extern void SubGameProc(DWORD);
 extern BOOL DungeonDailyRebuildNow(int, std::string &);
 extern "C" const char *SboWebDataDungeonRecords(int nID, int nVerNo, int bTheme);
@@ -7995,6 +7998,8 @@ static void TestWorld(void)
 	TestDungeonDefenseMarch(aLogin);
 	/* AS. 番外編ダンジョン（固定の形の中の開始位置。AR の後ろ） */
 	TestDungeonDefenseInside(aLogin);
+	/* AS2. 討伐チャレンジ（ダンジョン）（依頼の入口からダンジョンの組へ入る。AS の後ろ） */
+	TestDungeonQuest(aLogin);
 	/* L3. 戦闘でばらけた列は、マップ移動後も戻り先を覚えている */
 	TestTailBattleMapMove(aLogin);
 	/* L4. 戦闘で列を離れて戻る途中に空間が変わっても、追いかけが残らない */
@@ -8041,6 +8046,8 @@ static void TestWorld(void)
 	TestSummonHits(aLogin);
 	/* AY3. 土地取りすごろくの CPU（CPU つきの一人遊び・手番の自動進行・購入の判断・人数の上限・人間が全員抜けたら終了。乱数を使うので最後） */
 	TestLandCpu(aLogin);
+	/* BA. NPC（村人）の動きの Lua スクリプト（段階 1。docs/npc-brain.md。ゲームの乱数を使う（種を固定する）ので、いちばん最後に流す） */
+	TestNpcBrain(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -24758,6 +24765,178 @@ static void TestDungeonDefenseInside(const std::vector<int> &aLogin)
 }
 
 /* ------------------------------------------------------------------------- */
+/* AS2. 討伐チャレンジ（ダンジョン）										 */
+/*      依頼の入口（byChallenge 3）の行き先が番外編ダンジョンの範囲なら、	 */
+/*      乗った人と近くの仲間が貸し出しセットでその組の空間へ入る。			 */
+/*      パーティを抜けると中断して依頼も取り消される						 */
+/* ------------------------------------------------------------------------- */
+static void TestDungeonQuest(const std::vector<int> &aLogin)
+{
+	printf("== AS2. Dungeon quest challenge ==\n");
+	if (aLogin.size() < 2) {
+		return;
+	}
+	int nMapNo = -1;
+	for (int i = 0; i < g_aMapInfo.GetSize(); i ++) {
+		if (g_aMapInfo[i] && g_aMapInfo[i]->nCX >= 60 && g_aMapInfo[i]->nCY >= 60 && g_aMapInfo[i]->pwMap) {
+			nMapNo = i;
+			break;
+		}
+	}
+	if (nMapNo < 0) {
+		printf("dungeonquest no map\n");
+		return;
+	}
+	PMAPINFO pMap = g_aMapInfo[nMapNo];
+	std::vector<WORD> aMapBack(pMap->pwMap, pMap->pwMap + pMap->nCX * pMap->nCY);
+	PEVENTINFO pEventBack = pMap->pEvent;
+	int nEventBack = pMap->nEventCount;
+	pMap->pEvent = NULL;
+	pMap->nEventCount = 0;
+	DWORD dwNowBack = s_dwFakeNow;
+	for (int y = 2; y <= 13; y ++) {
+		for (int x = 2; x <= 23; x ++) pMap->pwMap[x + y * pMap->nCX] = 1;
+	}
+	PCHARINFO pA = g_aCharInfo[aLogin[0]];
+	PCHARINFO pB = g_aCharInfo[aLogin[1]];
+	CHARINFO aBack, aBackB;
+	TestCharBackup(&aBack, pA);
+	TestCharBackup(&aBackB, pB);
+	pA->byAdminLV = ADMINLV_USER; pB->byAdminLV = ADMINLV_USER;
+	pA->dwPartyID = 0; pB->dwPartyID = 0;
+	pA->dwSpaceID = SPACE_NORMAL; pB->dwSpaceID = SPACE_NORMAL;
+	pA->dwTargetTblID = (DWORD)-1; pB->dwTargetTblID = (DWORD)-1;
+	pA->wQuestID = 0; pA->byQuestStep = 0; pA->wQuestFlg = 0;
+	pB->wQuestID = 0; pB->byQuestStep = 0; pB->wQuestFlg = 0;
+	pA->wHP = pA->wMaxHP = 500; pB->wHP = pB->wMaxHP = 500;
+
+	int nSt1 = g_aStTmpInfo.GetSize();
+	{
+		PSTATUSTEMPLATEINFO t = new STATUSTEMPLATEINFO;
+		ZeroMemory(t, sizeof(*t));
+		strcpy(t->szName, "貸し出しの姿");
+		t->byLevel = 7; t->byPW = 11; t->byDEX = 12; t->byST = 13; t->byIT = 14; t->byLK = 15;
+		t->wMaxHP = 60; t->wMaxMana = 50;
+		g_aStTmpInfo.Add(t);
+	}
+	SUBGAME_DUNGEONINFO Info;
+	ZeroMemory(&Info, sizeof(Info));
+	Info.dwMapID = pMap->dwID;
+	Info.byX1 = 9; Info.byY1 = 3; Info.byX2 = 22; Info.byY2 = 12;
+	Info.byStartX = 10; Info.byStartY = 6;
+	Info.byGoalX = 20; Info.byGoalY = 8;
+	Info.dwTblID = (DWORD)-1;
+	Info.byTmplCount = 1;
+	Info.wTmplID[0] = (WORD)nSt1; strcpy(Info.szTmplName[0], "姿");
+	Info.byRebuildMode = DGREBUILD_FIXED;
+	SUBGAMEINFO Sub;
+	ZeroMemory(&Sub, sizeof(Sub));
+	Sub.byType = SUBGAMEID_DUNGEON;
+	Sub.pInfo = &Info;
+	g_aSubaGameInfo.Add(&Sub);
+	BYTE byID = (BYTE)(g_aSubaGameInfo.GetSize() - 1);
+	printf("dungeonquest area id-ok=%d outside=%d\n", (int)(QuestChallengeDungeonID(pMap->dwID, 12, 8) == (int)byID), QuestChallengeDungeonID(pMap->dwID, 5, 8));
+
+	/* 依頼 31：入口(6,10) → 行き先 (12,8)（ダンジョンの範囲の中） */
+	g_aQuestInfo.RemoveAll();
+	{
+		PQUESTINFO p = new QUESTINFO;
+		ZeroMemory(p, sizeof(*p));
+		p->wNeedFlag = p->wNotFlag = FLAG_NOBIT;
+		p->wID = 31; p->byState = QUESTSTATE_ON; p->byGuild = 0; p->byStepCount = 2;
+		strcpy(p->szName, "ダンジョン討伐");
+		p->byChallenge = QUESTCHALLENGE_DUNGEON; p->wLoanStTmp = (WORD)nSt1; p->byMemberMin = 2;
+		for (int k = 0; k < MAX_QUESTNPC; k ++) { p->aNpc[k].byStepMax = QUESTNPC_NOSTEP; p->aNpc[k].byNextStep = QUESTNPC_NOSTEP; }
+		p->aNpc[0].dwMapID = pMap->dwID; p->aNpc[0].byX = 6; p->aNpc[0].byY = 10;
+		p->aNpc[0].byKind = QUESTNPCKIND_GATE; p->aNpc[0].wGrpID = 4; strcpy(p->aNpc[0].szName, "入口");
+		p->aNpc[0].dwDestMapID = pMap->dwID; p->aNpc[0].byDestX = 12; p->aNpc[0].byDestY = 8;
+		g_aQuestInfo.Add(p);
+	}
+	PCHARINFO pGuild = new CHARINFO;
+	ZeroMemory((PBYTE)pGuild, sizeof(CHARINFO));
+	pGuild->byNpcType = NPCTYPE_NOMOVE;
+	SetInitCharData(pGuild);
+	pGuild->byGameState = GAMESTATE_NPC;
+	pGuild->byCharState = CHARSTATE_MOVE;
+	pGuild->dwMapID = nMapNo;
+	pGuild->dwX = pGuild->dwXBack = pGuild->dwStartX = 4;
+	pGuild->dwY = pGuild->dwYBack = pGuild->dwStartY = 10;
+	strcpy(pGuild->szName, "ギルド受付");
+	pGuild->pszNpcSpeech = new char[8];
+	strcpy(pGuild->pszNpcSpeech, "@g0");
+	pGuild = AddChar(pGuild);
+	pGuild->pID = pGuild->dwTblID + 1;
+	{
+		CCharProcBase CharProcBase;
+		CharProcBase.SetProc(pGuild);
+	}
+	DWORD dwGuild = pGuild->dwTblID;
+	QuestMovePC(pA, nMapNo, 5, 10);
+	QuestMovePC(pB, nMapNo, 5, 11);
+	QuestSendParty(pA, pB, CMDPARTY_JOIN);
+	QuestSendParty(pB, pA, CMDPARTY_JOINOK);
+	QuestSendCmd(pA, QUESTCMD_ACCEPT, 31, dwGuild);
+	printf("dungeonquest accept a=%u b=%u\n", pA->wQuestID, pB->wQuestID);
+
+	QuestSyncAll();
+	PCHARINFO pGate = QuestFindCopy(pA, 4);
+	printf("dungeonquest gate found=%d\n", (int)(pGate != NULL));
+	if (pGate) {
+		QuestSendTalk(pA, pGate->dwTblID);
+		printf("dungeonquest enter a-in=%d b-in=%d runs=%d a-space=%d same-space=%d a-quest=%u pos=%lu,%lu\n", (int)QuestInDungeon(pA), (int)QuestInDungeon(pB),
+			DungeonRunCount(), (int)(pA->dwSpaceID != SPACE_NORMAL), (int)(pA->dwSpaceID == pB->dwSpaceID), pA->wQuestID,
+			(unsigned long)pA->dwX, (unsigned long)pA->dwY);
+		printf("dungeonquest loan lv=%u maxhp=%u\n", pA->byLevel, pA->wMaxHP);
+
+		/* パーティを抜けると中断して元の姿に戻り、依頼も取り消される */
+		QuestSendParty(pB, pB, CMDPARTY_BREAK);
+		s_dwFakeNow += 1000;
+		DungeonProcNow(s_dwFakeNow);
+		printf("dungeonquest party-leave b-in=%d b-quest=%u b-lv-back=%d a-in=%d\n", (int)QuestInDungeon(pB), pB->wQuestID, (int)(pB->byLevel == aBackB.byLevel), (int)QuestInDungeon(pA));
+	}
+
+	/* 後始末 */
+	DungeonProcNow(s_dwFakeNow + 1000);
+	s_dwFakeNow += 1000;
+	QuestSendParty(pA, pA, CMDPARTY_BREAKUP);
+	DungeonProcNow(s_dwFakeNow + 1000);
+	s_dwFakeNow += 1000;
+	for (int i = 0; i < g_aCharInfo.GetSize(); i ++) {
+		PCHARINFO p = g_aCharInfo[i];
+		if (p && p->byGameState == GAMESTATE_NPC && p->byNpcType != NPCTYPE_INIT && p->dwSpaceID != SPACE_NORMAL) DeleteChar(p->dwTblID);
+	}
+	SpaceSet(pA, SPACE_NORMAL);
+	SpaceSet(pB, SPACE_NORMAL);
+	pA->dwSpaceID = SPACE_NORMAL; pB->dwSpaceID = SPACE_NORMAL;
+	pA->dwPartyID = 0; pB->dwPartyID = 0;
+	pA->wQuestID = 0; pB->wQuestID = 0;
+	pA->byLevel = aBack.byLevel; pA->wMaxHP = aBack.wMaxHP; pA->wHP = aBack.wHP; pA->byCharState = aBack.byCharState; pA->byAdminLV = aBack.byAdminLV;
+	pB->byLevel = aBackB.byLevel; pB->wMaxHP = aBackB.wMaxHP; pB->wHP = aBackB.wHP; pB->byCharState = aBackB.byCharState; pB->byAdminLV = aBackB.byAdminLV;
+	QuestMovePC(pB, (int)aBackB.dwMapID, (int)aBackB.dwX, (int)aBackB.dwY);
+	QuestMovePC(pA, (int)aBack.dwMapID, (int)aBack.dwX, (int)aBack.dwY);
+	QuestSyncAll();
+	DeleteChar(dwGuild);
+	g_aQuestInfo.RemoveAll();
+	for (int i = g_aStTmpInfo.GetSize() - 1; i >= nSt1; i --) {
+		delete g_aStTmpInfo[i];
+		g_aStTmpInfo.RemoveAt(i);
+	}
+	for (int i = 0; i < pMap->nEventCount; i ++) {
+		SAFE_DELETE_ARRAY(pMap->pEvent[i].pData);
+	}
+	SAFE_DELETE_ARRAY(pMap->pEvent);
+	pMap->pEvent = pEventBack;
+	pMap->nEventCount = nEventBack;
+	pMap->nProcEvent = 0;
+	g_nProcMap = 0;
+	memcpy(pMap->pwMap, &aMapBack[0], sizeof(WORD) * aMapBack.size());
+	g_aSubaGameInfo.RemoveAt(byID);
+	g_nProcSubGame = 0;
+	s_dwFakeNow = dwNowBack + 400000;
+	printf("dungeonquest end runs=%d\n", DungeonRunCount());
+}
+
+/* ------------------------------------------------------------------------- */
 /* AR. 番外編ダンジョン（拠点防衛モード・敵の行進）							 */
 /*     壁と通り道のある小さな形で、敵が拠点へ進んで拠点の HP を減らす・遠くの	 */
 /*     プレイヤーは追わない・前を敵がふさげば待って（回り込める時は別経路へ）・ */
@@ -31191,4 +31370,487 @@ static void TestBossBotHide(const std::vector<int> &aLogin)
 	pPC->dwTargetTblID = (DWORD)-1;
 	DeleteChar(dwBoss);
 	DeleteChar(dwPut);
+}
+
+
+/* ========================================================================= */
+/* 関数名：	TestNpcBrain												 */
+/* 内容：	BA. NPC（村人）の動きの Lua スクリプト（docs/npc-brain.md）	 */
+/* ========================================================================= */
+extern void sgenrand(unsigned long);
+extern BOOL SaveNpcScriptInfo(void);
+extern BOOL LoadNpcScriptInfo(void);
+
+static unsigned long NbHash(unsigned long h, int n)
+{
+	return (h ^ (unsigned long)n) * 16777619UL;
+}
+
+static void TestNpcBrain(const std::vector<int> &aLogin)
+{
+	printf("== BA. NpcBrain ==\n");
+	char szBuf[512];
+	const DWORD dwTimeBack = g_dwTime;
+	MAPINFO Map = {};
+	WORD awMap[16 * 16];
+	DWORD adwPC[1], adwNPC[4];
+	const int NPCS = 4;
+	CHARINFO *aChar = new CHARINFO[1 + NPCS]();
+	int nMap = g_aMapInfo.GetSize(), nChar = g_aCharInfo.GetSize();
+	WORD wFloor = 0, wWall = 0;
+	for (int i = 0; i < g_wCountMapParts; i ++) {
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE) wFloor = (WORD)i;
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_BLOCK1) wWall = (WORD)i;
+	}
+	std::fill(awMap, awMap + 16 * 16, wFloor);
+	for (int y = 0; y < 16; y ++) awMap[9 + y * 16] = wWall;		/* x=9 は壁 */
+	Map.dwID = nMap;
+	Map.nCX = Map.nCY = 16;
+	Map.pwMap = awMap;
+	Map.paTblNoPC = adwPC;
+	Map.dwCountTblNoPC = 1;
+	Map.paTblNoNPC = adwNPC;
+	Map.dwCountTblNoNPC = NPCS;
+	g_aMapInfo.Add(&Map);
+	for (int i = 0; i < 1 + NPCS; i ++) {
+		PCHARINFO p = &aChar[i];
+		p->dwTblID = nChar + i; p->dwMapID = nMap;
+		p->wHP = p->wMaxHP = 10; p->byGameState = (i == 0) ? GAMESTATE_MOVE : GAMESTATE_NPC;
+		p->wGrpMain = CHARGRP_MAIN_NORMAL;
+		p->dwTargetTblID = (DWORD)-1;
+		g_aCharInfo.Add(p);
+	}
+	adwPC[0] = aChar[0].dwTblID;
+	for (int i = 0; i < NPCS; i ++) adwNPC[i] = aChar[1 + i].dwTblID;
+	PCHARINFO pPC = &aChar[0];
+	pPC->dwX = 15; pPC->dwY = 15; pPC->byDirection = 0;		/* 隅で上を向いているだけの人 */
+
+	/* 村人を初期化する（位置・範囲・スクリプト番号）。使うたびに別の時刻帯で走らせる */
+	auto Init = [&](int nNo, int x, int y, BYTE byAX, BYTE byAY, DWORD dwScript) -> PCHARINFO {
+		PCHARINFO p = &aChar[1 + nNo];
+		p->byNpcType = NPCTYPE_MOVERAND;
+		p->dwX = p->dwStartX = x; p->dwY = p->dwStartY = y; p->dwStartMapID = nMap;
+		p->byAreaX = byAX; p->byAreaY = byAY;
+		p->byDirection = 1; p->dwLastDotMove = 0; p->dwNpcScriptID = dwScript;
+		p->byRouteCount = 0;
+		return p;
+	};
+	DWORD dwBase = 3000000;
+	auto Run = [&](CCharProcMOVERAND &Proc, int nMs) {
+		DWORD dwStart = dwBase;
+		for (int t = 0; t <= nMs; t += 100) {
+			g_dwTime = dwStart + t;
+			Proc.Proc(dwStart + t);
+		}
+		dwBase += nMs + 100000;
+	};
+	/* スクリプトを足す（データ API。足せたら番号 wID を返す。失敗は 0） */
+	auto AddScript = [&](const char *pszName, const std::string &strLua, const char *pszState) -> DWORD {
+		int nNo = g_aNpcScriptInfo.GetSize();
+		std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":" + pszState + ",\"szScript\":" + std::string("\"");
+		for (size_t i = 0; i < strLua.size(); i ++) {
+			char c = strLua[i];
+			if (c == '\n') strJson += "\\n";
+			else if (c == '"') strJson += "\\\"";
+			else if (c == '\\') strJson += "\\\\";
+			else strJson += c;
+		}
+		strJson += "\"}";
+		const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+		bool bOk = (psz && strstr(psz, "\"ok\":true") != NULL);
+		return bOk ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+	};
+	auto Ok = [&](const char *psz) -> int { return (int)(psz && strstr(psz, "\"ok\":true") != NULL); };
+
+	/* ① データ API：足す・不正は断る（構文・decide なし・最上位の無限ループ・長すぎ・名前なし・知らない項目）・番号は配列の番号+1 */
+	int nCount0 = g_aNpcScriptInfo.GetSize();
+	DWORD dwWalk = AddScript("右へ歩く", "function decide(obs)\n  if can_walk(obs.x + 1, obs.y) then return step(DIR.RIGHT) end\n  return wait(1000)\nend\n", "1");
+	printf("npcscript api add ok=%d wid=%u count=%d\n", (int)(dwWalk != 0), dwWalk, g_aNpcScriptInfo.GetSize() - nCount0);
+	const char *psz = SboWebDataApply("npcScript", g_aNpcScriptInfo.GetSize(), "{\"szName\":\"x\",\"szScript\":\"function decide(obs\\n\"}", 1, "テスト");
+	printf("npcscript api bad syntax ok=%d msg=%d\n", Ok(psz), (int)(psz && strstr(psz, "npc:") != NULL));
+	psz = SboWebDataApply("npcScript", g_aNpcScriptInfo.GetSize(), "{\"szName\":\"x\",\"szScript\":\"x = 1\"}", 1, "テスト");
+	printf("npcscript api no decide ok=%d\n", Ok(psz));
+	psz = SboWebDataApply("npcScript", g_aNpcScriptInfo.GetSize(), "{\"szName\":\"x\",\"szScript\":\"while true do end function decide(obs) end\"}", 1, "テスト");
+	printf("npcscript api top loop ok=%d\n", Ok(psz));
+	psz = SboWebDataApply("npcScript", g_aNpcScriptInfo.GetSize(), "{\"szName\":\"\",\"szScript\":\"function decide(obs) return wait(1) end\"}", 1, "テスト");
+	printf("npcscript api no name ok=%d\n", Ok(psz));
+	psz = SboWebDataApply("npcScript", g_aNpcScriptInfo.GetSize(), "{\"szName\":\"x\",\"szNothing\":1}", 1, "テスト");
+	printf("npcscript api unknown key ok=%d\n", Ok(psz));
+	psz = SboWebDataApply("npcScript", g_aNpcScriptInfo.GetSize(), "{\"szName\":\"x\",\"wID\":9,\"szScript\":\"function decide(obs) return wait(1) end\"}", 1, "テスト");
+	printf("npcscript api wid readonly ok=%d\n", Ok(psz));
+	{
+		std::string strLong = "function decide(obs) return wait(1) end\n--" + std::string(NPCBRAIN_SCRIPT_MAX, 'x');
+		printf("npcscript api too long ok=%d\n", (int)(AddScript("long", strLong, "1") != 0));
+		std::string strEdge = "function decide(obs) return wait(1) end\n--";
+		strEdge += std::string(NPCBRAIN_SCRIPT_MAX - strEdge.size(), 'x');
+		DWORD dwEdge = AddScript("edge", strEdge, "1");
+		printf("npcscript api exact limit ok=%d len=%d\n", (int)(dwEdge != 0), (int)strEdge.size());
+	}
+	psz = SboWebDataApply("npcScript", g_aNpcScriptInfo.GetSize(), "{\"szName\":\"書きかけ\",\"byState\":0,\"szScript\":\"function decide(obs\"}", 1, "テスト");
+	printf("npcscript api draft(state 0) ok=%d\n", Ok(psz));
+	int nCountAfter = g_aNpcScriptInfo.GetSize();
+
+	/* ② 保存して読み直す（本文・状態・番号が同じ） */
+	{
+		SaveNpcScriptInfo();
+		std::vector<std::string> aBody, aName;
+		std::vector<int> aState;
+		for (int i = 0; i < nCountAfter; i ++) { aBody.push_back(g_aNpcScriptInfo[i]->szScript); aName.push_back(g_aNpcScriptInfo[i]->szName); aState.push_back(g_aNpcScriptInfo[i]->byState); }
+		for (int i = 0; i < nCountAfter; i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+		g_aNpcScriptInfo.RemoveAll();
+		LoadNpcScriptInfo();
+		int nSame = 0;
+		for (int i = 0; i < nCountAfter && i < g_aNpcScriptInfo.GetSize(); i ++) {
+			nSame += (aBody[i] == g_aNpcScriptInfo[i]->szScript) && (aName[i] == g_aNpcScriptInfo[i]->szName) && (aState[i] == g_aNpcScriptInfo[i]->byState) && (g_aNpcScriptInfo[i]->wID == i + 1);
+		}
+		printf("npcscript reload count=%d same=%d/%d\n", (int)(g_aNpcScriptInfo.GetSize() == nCountAfter), nSame, nCountAfter);
+		NpcBrainClearAll();
+	}
+
+	/* ③ キャラの dwNpcScriptID：データ API で入れる（番号が無い・村人でないは断る・0 に戻せる）。本物の村人を 1 体借りて、終わったら戻す */
+	{
+		PCHARINFO pN = NULL;
+		for (int i = 0; i < nChar && pN == NULL; i ++) {
+			PCHARINFO p = g_aCharInfo[i];
+			if (p->byNpcType == NPCTYPE_MOVERAND && p->dwNpcID != 0 && p->dwParentTblID == (DWORD)-1 && p->szAcc[0] == 0) pN = p;
+		}
+		if (pN) {
+			DWORD dwBack = pN->dwNpcScriptID;
+			BYTE byTypeBack = pN->byNpcType;
+			char szJ[128];
+			int nNo = (int)pN->dwTblID;
+			pN->dwNpcScriptID = 0;
+			snprintf(szJ, sizeof(szJ), "{\"dwNpcScriptID\":%u}", dwWalk);
+			const char *pszR = SboWebDataApply("char", nNo, szJ, 1, "テスト");
+			printf("npcscript char set ok=%d id=%u\n", Ok(pszR), pN->dwNpcScriptID);
+			pszR = SboWebDataApply("char", nNo, "{\"byNpcType\":2}", 0, "テスト");
+			printf("npcscript char json has id=%d\n", (int)(pszR && strstr(pszR, "\"dwNpcScriptID\":") != NULL));
+			snprintf(szJ, sizeof(szJ), "{\"dwNpcScriptID\":%d}", g_aNpcScriptInfo.GetSize() + 5);
+			pszR = SboWebDataApply("char", nNo, szJ, 1, "テスト");
+			printf("npcscript char bad id ok=%d id=%u\n", Ok(pszR), pN->dwNpcScriptID);
+			pszR = SboWebDataApply("char", nNo, "{\"dwNpcScriptID\":0}", 1, "テスト");
+			printf("npcscript char clear ok=%d id=%u\n", Ok(pszR), pN->dwNpcScriptID);
+			snprintf(szJ, sizeof(szJ), "{\"byNpcType\":11,\"dwNpcScriptID\":%u}", dwWalk);
+			pszR = SboWebDataApply("char", nNo, szJ, 0, "テスト");
+			printf("npcscript char enemy ok=%d\n", Ok(pszR));
+			pN->dwNpcScriptID = dwBack;
+			pN->byNpcType = byTypeBack;
+		} else {
+			printf("npcscript char no npc\n");
+		}
+	}
+
+	sgenrand(20261222);
+
+	/* ④ スクリプトの NPC が歩く：右へ。壁（x=9）の手前の x=8 で止まる。向きは右。1 歩 320ms 以上 */
+	{
+		PCHARINFO pN = Init(0, 2, 8, 0, 0, dwWalk);
+		CCharProcMOVERAND Proc;
+		Proc.Create(pN);
+		int nFirstX = -1; DWORD dwFirst = 0, dwLast = 0, dwMinGap = 0xffffffff; int nSteps = 0;
+		int nPrevX = pN->dwX;
+		DWORD dwStart = dwBase;
+		for (int t = 0; t <= 20000; t += 100) {
+			g_dwTime = dwStart + t;
+			Proc.Proc(dwStart + t);
+			if ((int)pN->dwX != nPrevX) {
+				if (nFirstX < 0) { nFirstX = pN->dwX; dwFirst = t; }
+				if (nSteps > 0 && (DWORD)(t - dwLast) < dwMinGap) dwMinGap = t - dwLast;
+				dwLast = t; nSteps ++; nPrevX = pN->dwX;
+			}
+		}
+		dwBase += 120000;
+		const NPCBRAINSTAT &St = NpcBrainFor(dwWalk)->Stat();
+		printf("npcbrain walk x=%u y=%u dir=%u steps=%d mingap_ok=%d errors=%d\n", pN->dwX, pN->dwY, pN->byDirection, nSteps, (int)(dwMinGap >= 320), St.nErrors);
+	}
+
+	/* ⑤ 行動範囲：いつも右へ step を返しても、開始位置から areaX（2）の外へは出ない */
+	{
+		DWORD dwPush = AddScript("押し続ける", "function decide(obs) return step(DIR.RIGHT) end", "1");
+		PCHARINFO pN = Init(0, 4, 8, 2, 2, dwPush);
+		CCharProcMOVERAND Proc;
+		Proc.Create(pN);
+		Run(Proc, 15000);
+		printf("npcbrain area x=%u y=%u\n", pN->dwX, pN->dwY);
+		/* 動かない（255）は step しても動かず、向きだけ変える */
+		pN = Init(1, 4, 4, 255, 255, dwPush);
+		CCharProcMOVERAND Proc2;
+		Proc2.Create(pN);
+		Run(Proc2, 10000);
+		printf("npcbrain still x=%u y=%u\n", pN->dwX, pN->dwY);
+		DWORD dwFace = AddScript("向くだけ", "function decide(obs) return face(DIR.LEFT) end", "1");
+		pN = Init(1, 4, 4, 255, 255, dwFace);
+		CCharProcMOVERAND Proc3;
+		Proc3.Create(pN);
+		Run(Proc3, 5000);
+		printf("npcbrain still face dir=%u x=%u\n", pN->byDirection, pN->dwX);
+	}
+
+	/* ⑥ wait(ms) の間は呼ばない／記憶 mem は NPC ごと（同じスクリプトを 2 体が使っても別） */
+	{
+		DWORD dwWait = AddScript("2秒待つ", "function decide(obs)\n  obs.mem.n = (obs.mem.n or 0) + 1\n  log(obs.mem.n)\n  return wait(2000)\nend\n", "1");
+		PCHARINFO p1 = Init(0, 2, 2, 0, 0, dwWait), p2 = Init(1, 2, 4, 0, 0, dwWait);
+		CCharProcMOVERAND Pr1, Pr2;
+		Pr1.Create(p1); Pr2.Create(p2);
+		DWORD dwStart = dwBase;
+		for (int t = 0; t <= 20000; t += 100) {
+			g_dwTime = dwStart + t;
+			Pr1.Proc(dwStart + t);
+			if (t < 10000) Pr2.Proc(dwStart + t);			/* 2 体目は 10 秒だけ */
+		}
+		dwBase += 120000;
+		NpcBrain *pB = NpcBrainFor(dwWait);
+		const NPCBRAINSTAT &St = pB->Stat();
+		/* 1 体目は 20 秒で 7〜11 回（最初の休み 0〜3 秒＋2 秒ごと）。2 体目は 10 秒で 3〜6 回。合計の回数と、それぞれの記憶の最後の値 */
+		std::string strLast = St.aLog.empty() ? "" : St.aLog.back();
+		printf("npcbrain wait calls_ok=%d errors=%d moved=%d\n", (int)(St.nCalls >= 10 && St.nCalls <= 17), St.nErrors, (int)(p1->dwX != 2 || p1->dwY != 2 || p2->dwX != 2 || p2->dwY != 4));
+		/* mem が別々なら、記憶の値は NPC ごとに 1 から数える（log の最大値が合計回数に達しない） */
+		int nMaxLog = 0;
+		for (size_t i = 0; i < St.aLog.size(); i ++) { int nV = atoi(St.aLog[i].c_str()); if (nV > nMaxLog) nMaxLog = nV; }
+		printf("npcbrain mem separate=%d\n", (int)(nMaxLog > 0 && nMaxLog < St.nCalls));
+	}
+
+	/* ⑦ 目の前で向かい合っているプレイヤーがいる間は歩き去らない（振り向いて止まる）。いなくなればまた歩く */
+	{
+		PCHARINFO pN = Init(0, 5, 8, 0, 0, AddScript("右へ", "function decide(obs) return step(DIR.RIGHT) end", "1"));
+		pPC->dwX = 4; pPC->dwY = 8; pPC->byDirection = 3;		/* 左隣から、右（村人の方）を向いている */
+		pN->byDirection = 3;
+		CCharProcMOVERAND Proc;
+		Proc.Create(pN);
+		Run(Proc, 8000);
+		printf("npcbrain talk stay x=%u dir=%u\n", pN->dwX, pN->byDirection);
+		pPC->dwX = 15; pPC->dwY = 15; pPC->byDirection = 0;
+		Run(Proc, 8000);
+		printf("npcbrain talk leave moved=%d\n", (int)(pN->dwX > 5));
+	}
+
+	/* ⑧ 壊れたスクリプトは今までの動きへ退避する：エラー・無限ループ・メモリの食いすぎ・命令でない返り値。続けて失敗した NPC は使わなくなる */
+	{
+		struct { const char *pszName; const char *pszLua; } aBad[] = {
+			{"error", "function decide(obs) error('boom') end"},
+			{"loop", "function decide(obs) while true do end end"},
+			{"tailloop", "local function f() return f() end function decide(obs) return f() end"},
+			{"memory", "function decide(obs) local t = {} for i = 1, 10000000 do t[i] = i end return wait(1) end"},
+			{"nothing", "function decide(obs) end"},
+			{"badcmd", "function decide(obs) return {kind = 'jump'} end"},
+			{"baddir", "function decide(obs) return step(9) end"},
+			{"nodir", "function decide(obs) return {kind = 'step'} end"},
+			{"errobj", "function decide(obs) error({}) end"},
+			{"nilcall", "function decide(obs) return nothing_here() end"},
+		};
+		for (size_t k = 0; k < sizeof(aBad) / sizeof(aBad[0]); k ++) {
+			DWORD dwBad = AddScript(aBad[k].pszName, aBad[k].pszLua, "1");
+			PCHARINFO pN = Init(0, 3, 8, 0, 0, dwBad);
+			CCharProcMOVERAND Proc;
+			Proc.Create(pN);
+			int nX0 = pN->dwX, nY0 = pN->dwY;
+			Run(Proc, 60000);
+			NpcBrain *pB = NpcBrainFor(dwBad);
+			const NPCBRAINSTAT &St = pB->Stat();
+			snprintf(szBuf, sizeof(szBuf), "%s", St.strLastError.c_str());
+			printf("npcbrain bad %-8s fallback_moved=%d errors=%d (=%d) still_enabled=%d err=%s\n", aBad[k].pszName,
+				(int)((int)pN->dwX != nX0 || (int)pN->dwY != nY0), St.nErrors, (int)(St.nErrors == NPCBRAIN_FAIL_MAX), (int)!St.bDisabled,
+				szBuf[0] ? "yes" : "no");
+		}
+	}
+
+	/* ⑧b スクリプト全体で成功なしに続けて失敗すると、書き換えるまで全員使わない（無限ループのスクリプトでサーバーが固まらない）。村人は今までの動きで動き続ける */
+	{
+		DWORD dwAll = AddScript("全員失敗", "function decide(obs) while true do end end", "1");
+		CCharProcMOVERAND aProc[NPCS];
+		PCHARINFO apN[NPCS];
+		int anX0[NPCS], anY0[NPCS];
+		for (int i = 0; i < NPCS; i ++) {
+			apN[i] = Init(i, 2 + i, 2 + i * 2, 0, 0, dwAll);
+			aProc[i].Create(apN[i]);
+			anX0[i] = apN[i]->dwX; anY0[i] = apN[i]->dwY;
+		}
+		DWORD dwStart = dwBase;
+		for (int t = 0; t <= 60000; t += 100) {
+			g_dwTime = dwStart + t;
+			for (int i = 0; i < NPCS; i ++) aProc[i].Proc(dwStart + t);
+		}
+		dwBase += 200000;
+		NpcBrain *pB = NpcBrainFor(dwAll);
+		int nMoved = 0;
+		for (int i = 0; i < NPCS; i ++) nMoved += ((int)apN[i]->dwX != anX0[i] || (int)apN[i]->dwY != anY0[i]) ? 1 : 0;
+		printf("npcbrain all fail disabled=%d moved=%d/%d\n", (int)(pB == NULL), nMoved, NPCS);
+	}
+
+	/* ⑨ 無限ループは打ち切られる（時間と命令数）。同じスクリプトでも NPC ごとの記憶は壊れたら捨てられる */
+	{
+		NpcBrain *pB = NpcBrainFor(AddScript("loop2", "function decide(obs) obs.mem.x = 1 while true do end end", "1"));
+		NPCBRAINOBS Obs;
+		ZeroMemory(&Obs, sizeof(Obs));
+		Obs.nMapW = Obs.nMapH = 16;
+		NPCBRAINCMD Cmd;
+		std::string strErr;
+		bool bOk = pB->Decide(7, Obs, Cmd, strErr);
+		printf("npcbrain loop decide ok=%d insn_limit=%d msg=%d insn=%d\n", (int)bOk, (int)(pB->Stat().nInsnMax >= NPCBRAIN_INSN_MAX && pB->Stat().nInsnMax < NPCBRAIN_INSN_MAX * 2),
+			(int)(strErr.find("命令数") != std::string::npos), (int)(pB->Stat().nInsnMax > 0));
+	}
+
+	/* ⑩ スクリプトを書き換えると読み直す（壊れていたのを直せば使える。直った NPC は続けて使われる）。使わない(byState=0)なら今までの動き */
+	{
+		DWORD dwFix = AddScript("直る", "function decide(obs) error('x') end", "1");
+		PCHARINFO pN = Init(0, 2, 10, 0, 0, dwFix);
+		CCharProcMOVERAND Proc;
+		Proc.Create(pN);
+		Run(Proc, 30000);
+		int nGen0 = (int)NpcBrainFor(dwFix)->Gen(), nErr0 = NpcBrainFor(dwFix)->Stat().nErrors;
+		char szJ[512];
+		snprintf(szJ, sizeof(szJ), "{\"szScript\":\"function decide(obs)\\n  if can_walk(obs.x + 1, obs.y) then return step(DIR.RIGHT) end\\n  return wait(500)\\nend\"}");
+		const char *pszR = SboWebDataApply("npcScript", dwFix - 1, szJ, 1, "テスト");
+		pN->dwX = 2; pN->dwY = 10; pN->dwStartX = 2;
+		Run(Proc, 20000);
+		NpcBrain *pB = NpcBrainFor(dwFix);
+		printf("npcbrain rewrite ok=%d gen_up=%d err_before=%d err_after=%d x=%u\n", Ok(pszR), (int)((int)pB->Gen() > nGen0), nErr0, pB->Stat().nErrors, pN->dwX);
+		pszR = SboWebDataApply("npcScript", dwFix - 1, "{\"byState\":0}", 1, "テスト");
+		printf("npcbrain off ok=%d brain_null=%d\n", Ok(pszR), (int)(NpcBrainFor(dwFix) == NULL));
+		pN->dwX = pN->dwStartX = 2; pN->dwY = pN->dwStartY = 10;
+		Run(Proc, 30000);
+		printf("npcbrain off fallback moved=%d\n", (int)(pN->dwX != 2 || pN->dwY != 10));
+	}
+
+	/* ⑪ スクリプト無しの村人は従来と同じ：番号 0・存在しない番号・使わない番号で、同じ乱数から同じ動きになる */
+	{
+		DWORD dwOff = AddScript("止めたもの", "function decide(obs) return step(DIR.UP) end", "0");
+		DWORD adwCase[3] = { 0, (DWORD)(g_aNpcScriptInfo.GetSize() + 100), dwOff };
+		unsigned long ahash[3];
+		for (int c = 0; c < 3; c ++) {
+			sgenrand(777);
+			PCHARINFO pN = Init(0, 3, 6, 5, 5, adwCase[c]);
+			CCharProcMOVERAND Proc;
+			Proc.Create(pN);
+			unsigned long h = 2166136261UL;
+			DWORD dwStart = dwBase;
+			int nMoves = 0, nX = pN->dwX, nY = pN->dwY;
+			for (int t = 0; t <= 120000; t += 100) {
+				g_dwTime = dwStart + t;
+				Proc.Proc(dwStart + t);
+				h = NbHash(h, pN->dwX); h = NbHash(h, pN->dwY); h = NbHash(h, pN->byDirection);
+				if ((int)pN->dwX != nX || (int)pN->dwY != nY) { nMoves ++; nX = pN->dwX; nY = pN->dwY; }
+			}
+			dwBase += 200000;
+			ahash[c] = h;
+			printf("npcbrain plain case=%d moves=%d hash=%08lx same_as_none=%d\n", c, nMoves, h & 0xffffffffUL, (int)(h == ahash[0]));
+		}
+	}
+
+	/* ⑫ 見本スクリプト（docs/npc-brain-*.lua）：保存できる・エラー無しで動く・範囲を守る */
+	{
+		static const char *apszDoc[] = { "random-walk", "plaza", "look-around" };
+		for (size_t k = 0; k < sizeof(apszDoc) / sizeof(apszDoc[0]); k ++) {
+			snprintf(szBuf, sizeof(szBuf), "docs/npc-brain-%s.lua", apszDoc[k]);
+			std::string strLua = TestScriptReadFile(szBuf);
+			DWORD dwDoc = AddScript(apszDoc[k], strLua, "1");
+			sgenrand(4242 + (unsigned long)k);
+			PCHARINFO pN = Init(0, 5, 8, 3, 3, dwDoc);
+			CCharProcMOVERAND Proc;
+			Proc.Create(pN);
+			int nMoves = 0, nTurns = 0, nX = pN->dwX, nY = pN->dwY, nDir = pN->byDirection, nOut = 0;
+			DWORD dwStart = dwBase;
+			for (int t = 0; t <= 180000; t += 100) {
+				g_dwTime = dwStart + t;
+				Proc.Proc(dwStart + t);
+				if ((int)pN->dwX != nX || (int)pN->dwY != nY) { nMoves ++; nX = pN->dwX; nY = pN->dwY; }
+				if ((int)pN->byDirection != nDir) { nTurns ++; nDir = pN->byDirection; }
+				if (abs((int)pN->dwX - 5) > 3 || abs((int)pN->dwY - 8) > 3) nOut ++;
+			}
+			dwBase += 300000;
+			NpcBrain *pB = NpcBrainFor(dwDoc);
+			printf("npcbrain doc %-11s saved=%d moves_ok=%d turns_ok=%d outside=%d errors=%d insn_ok=%d\n", apszDoc[k], (int)(dwDoc != 0),
+				(int)(nMoves > 20), (int)(nTurns > 10), nOut, pB ? pB->Stat().nErrors : -1, pB ? (int)(pB->Stat().nInsnMax < NPCBRAIN_INSN_MAX / 10) : -1);
+		}
+		/* 巡回：道しるべ 3 つ（折り返し）を回って、全部に着く。最後まで行ったら折り返す */
+		std::string strLua = TestScriptReadFile("docs/npc-brain-patrol.lua");
+		DWORD dwPat = AddScript("patrol", strLua, "1");
+		PCHARINFO pN = Init(0, 2, 2, 0, 0, dwPat);
+		pN->byRouteCount = 3; pN->byRouteMode = NPCROUTEMODE_BACK; pN->byRouteWait = 1;
+		pN->abyRouteX[0] = 2; pN->abyRouteY[0] = 2; pN->abyRouteX[1] = 6; pN->abyRouteY[1] = 2; pN->abyRouteX[2] = 6; pN->abyRouteY[2] = 6;
+		CCharProcMOVERAND Proc;
+		Proc.Create(pN);
+		int anHit[3] = { 0, 0, 0 };
+		DWORD dwStart = dwBase;
+		for (int t = 0; t <= 120000; t += 100) {
+			g_dwTime = dwStart + t;
+			Proc.Proc(dwStart + t);
+			for (int r = 0; r < 3; r ++) if ((int)pN->dwX == pN->abyRouteX[r] && (int)pN->dwY == pN->abyRouteY[r]) anHit[r] ++;
+		}
+		dwBase += 300000;
+		NpcBrain *pB = NpcBrainFor(dwPat);
+		printf("npcbrain doc patrol reached=%d,%d,%d errors=%d\n", (int)(anHit[0] > 0), (int)(anHit[1] > 0), (int)(anHit[2] > 0), pB ? pB->Stat().nErrors : -1);
+		pN->byRouteCount = 0;
+		/* 道しるべのないキャラが巡回スクリプトを使っても、その場で待つだけ */
+		pN = Init(1, 3, 12, 0, 0, dwPat);
+		CCharProcMOVERAND Proc2;
+		Proc2.Create(pN);
+		Run(Proc2, 30000);
+		printf("npcbrain doc patrol noroute x=%u y=%u\n", pN->dwX, pN->dwY);
+	}
+
+	/* ⑬ 他人に送るキャラ情報には、スクリプト番号を出さない（本人・管理者には出す）。NPC 番号 npcid と同じ流儀 */
+	if (aLogin.size() >= 2) {
+		PCHARINFO pMe = g_aCharInfo[aLogin[0]], pOther = g_aCharInfo[aLogin[1]];
+		int nNpc = -1;
+		for (int i = 0; i < nChar && nNpc < 0; i ++) {
+			PCHARINFO p = g_aCharInfo[i];
+			if (p->byNpcType != 0 && p->dwMapID == pMe->dwMapID && p->byGameState >= GAMESTATE_MOVE) nNpc = i;
+		}
+		if (nNpc >= 0) {
+			PCHARINFO pNpc = g_aCharInfo[nNpc];
+			DWORD dwXBack = pNpc->dwX, dwYBack = pNpc->dwY, dwScriptBack = pNpc->dwNpcScriptID;
+			BYTE byAdminBack = pMe->byAdminLV;
+			DWORD dwOX = pOther->dwX, dwOY = pOther->dwY;
+			pOther->dwX = pMe->dwX; pOther->dwY = pMe->dwY;
+			pNpc->dwX = pMe->dwX; pNpc->dwY = pMe->dwY;
+			pNpc->dwNpcScriptID = dwWalk;
+			struct { const char *pszLabel; PCHARINFO pChar; int nNo; BYTE byAdmin; } aCase[] = {
+				{"user",  pNpc, nNpc, ADMINLV_USER},
+				{"admin", pNpc, nNpc, ADMINLV_ADMINISTRATOR},
+			};
+			for (size_t c = 0; c < 2; c ++) {
+				pMe->byAdminLV = aCase[c].byAdmin;
+				SvrSendCaptureBegin();
+				SendCmdCHARINFO(pMe->pID, aCase[c].nNo);
+				std::vector<BYTE> aCap;
+				BOOL bRet = SvrSendCaptureEnd(aCap);
+				CMDPARA_CHARINFO Para;
+				ZeroMemory(&Para, sizeof(Para));
+				if (bRet) SboPackGetCHARINFO(&Para, &aCap[0], &aCap[0] + aCap.size());
+				printf("npcbrain charinfo %s ret=%d scriptid=%d\n", aCase[c].pszLabel, bRet, Para.dwNpcScriptID ? ((Para.dwNpcScriptID == dwWalk) ? 1 : -1) : 0);
+			}
+			pMe->byAdminLV = byAdminBack;
+			pNpc->dwX = dwXBack; pNpc->dwY = dwYBack; pNpc->dwNpcScriptID = dwScriptBack;
+			pOther->dwX = dwOX; pOther->dwY = dwOY;
+		}
+	}
+
+	/* ⑭ 負荷の目安：1600 体が同じスクリプトを 1 回ずつ判断する（共有の Lua の状態が 1 つ） */
+	{
+		NpcBrain *pB = NpcBrainFor(dwWalk);
+		NPCBRAINOBS Obs;
+		ZeroMemory(&Obs, sizeof(Obs));
+		Obs.nMapW = Obs.nMapH = 16; Obs.nX = 2; Obs.nY = 8;
+		struct Env { static bool CanWalk(void *, int x, int y) { return x != 9; } };
+		Obs.pfnCanWalk = Env::CanWalk;
+		NPCBRAINCMD Cmd;
+		std::string strErr;
+		int nOk = 0;
+		struct timespec t0, t1;
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		for (int i = 0; i < 1600; i ++) nOk += pB->Decide(1000 + i, Obs, Cmd, strErr) ? 1 : 0;
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		printf("npcbrain load decisions=%d mem_kb_ok=%d\n", nOk, (int)(pB->Stat().nMemMax < NPCBRAIN_MEM_MAX / 2));
+		printf("BENCH npcbrain 1600 decisions %.2f ms\n", (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6);
+	}
+
+	/* 片付け */
+	g_dwTime = dwTimeBack;
+	g_aCharInfo.RemoveAt(nChar, 1 + NPCS);
+	g_aMapInfo.RemoveAt(nMap);
+	delete [] aChar;
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
 }
