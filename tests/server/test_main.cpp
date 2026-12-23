@@ -7325,6 +7325,7 @@ static void TestNpcBrain(const std::vector<int> &aLogin);
 static void TestNpcBrainEnemy(const std::vector<int> &aLogin);
 static void TestNpcBrainGiveUp(const std::vector<int> &aLogin);
 static void TestNpcBrainMove(const std::vector<int> &aLogin);
+static void TestNpcBrainMagic(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -8065,6 +8066,8 @@ static void TestWorld(void)
 	TestNpcBrainGiveUp(aLogin);
 	/* BD. 敵（戦闘 2）の追う 1 歩の Lua フック（段階 2c） */
 	TestNpcBrainMove(aLogin);
+	/* BE. 敵（戦闘 2）の特技の枠選びの Lua フック（段階 2d） */
+	TestNpcBrainMagic(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -32752,6 +32755,232 @@ static void TestNpcBrainMove(const std::vector<int> &aLogin)
 	/* 片付け */
 	g_dwTime = dwTimeBack;
 	g_aCharInfo.RemoveAt(nChar, 1 + PCS);
+	g_aMapInfo.RemoveAt(nMap);
+	delete [] aChar;
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+}
+
+/* ========================================================================= */
+/* 関数名：	TestNpcBrainMagic											 */
+/* 内容：	BE. 敵（戦闘 2）の特技の枠選びの Lua フック pick_magic（docs/npc-brain.md「敵のフック（段階 2d）」） */
+/* ========================================================================= */
+
+extern int ChooseEnemyMagicForTest(PCHARINFO, PCHARINFO, BOOL);
+
+static void TestNpcBrainMagic(const std::vector<int> &aLogin)
+{
+	(void)aLogin;
+	printf("== BE. NpcBrainMagic ==\n");
+	const DWORD dwTimeBack = g_dwTime;
+	MAPINFO Map = {};
+	WORD awMap[16 * 16];
+	DWORD adwPC[1], adwNPC[2];
+	CHARINFO *aChar = new CHARINFO[3]();
+	int nMap = g_aMapInfo.GetSize(), nChar = g_aCharInfo.GetSize();
+	WORD wFloor = 0;
+	for (int i = 0; i < g_wCountMapParts; i ++) {
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE) wFloor = (WORD)i;
+	}
+	std::fill(awMap, awMap + 16 * 16, wFloor);
+	Map.dwID = nMap;
+	Map.nCX = Map.nCY = 16;
+	Map.pwMap = awMap;
+	Map.paTblNoPC = adwPC;
+	Map.dwCountTblNoPC = 1;
+	Map.paTblNoNPC = adwNPC;
+	Map.dwCountTblNoNPC = 2;
+	g_aMapInfo.Add(&Map);
+	for (int i = 0; i < 3; i ++) {
+		PCHARINFO p = &aChar[i];
+		p->dwTblID = nChar + i; p->dwMapID = nMap;
+		p->wHP = p->wMaxHP = 10; p->byGameState = GAMESTATE_MOVE;
+		p->wGrpMain = CHARGRP_MAIN_NORMAL;
+		p->dwTargetTblID = (DWORD)-1;
+		g_aCharInfo.Add(p);
+	}
+	PCHARINFO pEnemy = &aChar[0], pPC = &aChar[1], pAlly = &aChar[2];
+	adwPC[0] = pPC->dwTblID;
+	adwNPC[0] = pEnemy->dwTblID; adwNPC[1] = pAlly->dwTblID;
+	pEnemy->dwX = 5; pEnemy->dwY = 5;
+	pPC->dwX = 8; pPC->dwY = 7; pPC->byNpcType = NPCTYPE_INIT;		/* 斜め：前方の特技は届かず、画面内の特技は届く */
+	pAlly->dwX = 6; pAlly->dwY = 5; pAlly->byNpcType = NPCTYPE_BATTLE1;
+
+	/* 試験用の特技を 3 つ足す（回復=画面内の HP 増加・画面内の攻撃・前方の攻撃）。最後に外す */
+	const int nMagicBase = g_aMagicInfo.GetSize();
+	MAGICINFO aMagic[3] = {};
+	aMagic[0].byType = MAGICTYPE_HPUP;   aMagic[0].byTarget = MAGICTARGET_ALL; aMagic[0].byTargetType = MAGICTARGETTYPE_SCREEN; aMagic[0].byTargetArea = 7;
+	aMagic[1].byType = MAGICTYPE_HPDOWN; aMagic[1].byTarget = MAGICTARGET_NPC; aMagic[1].byTargetType = MAGICTARGETTYPE_SCREEN; aMagic[1].byTargetArea = 7;
+	aMagic[2].byType = MAGICTYPE_HPDOWN; aMagic[2].byTarget = MAGICTARGET_NPC; aMagic[2].byTargetType = MAGICTARGETTYPE_FRONT;  aMagic[2].byTargetArea = 5;
+	for (int i = 0; i < 3; i ++) g_aMagicInfo.Add(&aMagic[i]);
+	const BYTE byHeal = (BYTE)nMagicBase, byScreen = (BYTE)(nMagicBase + 1), byFront = (BYTE)(nMagicBase + 2);
+	printf("magic test ids ok=%d\n", (int)(nMagicBase + 2 < 256));
+	/* 枠：0=回復 1=画面 2=前方 3=空 4=画面 5=回復 6=前方 7=空 8=画面 9=前方 10=空 11=回復 12=画面 13=空 14=前方 15=画面 */
+	static const int s_aLayout[16] = { 0, 1, 2, -1, 1, 0, 2, -1, 1, 2, -1, 0, 1, -1, 2, 1 };
+	const BYTE abyKind[3] = { byHeal, byScreen, byFront };
+
+	auto AddScript = [&](const char *pszName, const std::string &strLua) -> DWORD {
+		int nNo = g_aNpcScriptInfo.GetSize();
+		std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":1,\"szScript\":\"";
+		for (size_t i = 0; i < strLua.size(); i ++) {
+			char c = strLua[i];
+			if (c == '\n') strJson += "\\n";
+			else if (c == '"') strJson += "\\\"";
+			else if (c == '\\') strJson += "\\\\";
+			else strJson += c;
+		}
+		strJson += "\"}";
+		const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+		return (psz && strstr(psz, "\"ok\":true")) ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+	};
+	std::string strDefault = TestScriptReadFile("docs/npc-brain-magic-default.lua");
+	std::string strHeal = TestScriptReadFile("docs/npc-brain-magic-heal-first.lua");
+
+	/* 場面（nMode）：0=みんな元気 1=自分の HP が少ない 2=相手の HP が少ない 3=仲間の HP が少ない。bRange=離れた相手へ届く特技だけの番か */
+	struct Result { unsigned long dwHash; int nNone, nHeal, nScreen, nFront, nOther; int nFirst; unsigned long dwRand; };
+	auto Run = [&](DWORD dwScript, int nType, BOOL bRange, int nMode) -> Result {
+		Result R = {};
+		unsigned long h = 2166136261UL;
+		pEnemy->byNpcType = (BYTE)nType;
+		pEnemy->dwNpcScriptID = dwScript;
+		pEnemy->wMaxHP = 10; pEnemy->wHP = (nMode == 1) ? 3 : 10;
+		pEnemy->wMaxMana = 100; pEnemy->wMana = 80;
+		pPC->wMaxHP = 10; pPC->wHP = (nMode == 2) ? 1 : 10;
+		pAlly->wMaxHP = 10; pAlly->wHP = (nMode == 3) ? 4 : 10;
+		for (int i = 0; i < 16; i ++) pEnemy->abyMagic[i] = (s_aLayout[i] < 0) ? 0 : abyKind[s_aLayout[i]];
+		sgenrand(9191);
+		R.nFirst = -99;
+		for (int t = 0; t < 400; t ++) {
+			g_dwTime = 7000000 + t * 300;
+			int n = ChooseEnemyMagicForTest(pEnemy, pPC, bRange);
+			if (t == 0) R.nFirst = n;
+			h = NbHash(h, n + 1);
+			if (n < 0) R.nNone ++;
+			else if (pEnemy->abyMagic[n] == byHeal) R.nHeal ++;
+			else if (pEnemy->abyMagic[n] == byScreen) R.nScreen ++;
+			else if (pEnemy->abyMagic[n] == byFront) R.nFront ++;
+			else R.nOther ++;
+		}
+		R.dwHash = h;
+		R.dwRand = (unsigned long)genrand();							/* 乱数の流れの位置（スクリプトの有無で変わらない） */
+		return R;
+	};
+	static const char *s_apszMode[] = { "all_ok", "self_low", "target_low", "ally_low" };
+
+	/* (1)(2) スクリプトなし・存在しない番号・pick_magic の無いスクリプトの敵と、再現見本の敵は同じ特技の列（乱数の流れも同じ）。通常・bRange 両方 */
+	DWORD dwDefault = AddScript("既定の再現", strDefault);
+	DWORD dwNoHook = AddScript("あきらめだけ", "function should_giveup(obs) return nil end");
+	DWORD dwNil = AddScript("nil", "function pick_magic(obs) return nil end");
+	for (int r = 0; r < 2; r ++) {
+		for (int m = 0; m < 4; m ++) {
+			Result Plain = Run(0, NPCTYPE_BATTLE2, r, m), Bad = Run(999, NPCTYPE_BATTLE2, r, m), NoHook = Run(dwNoHook, NPCTYPE_BATTLE2, r, m);
+			Result Def = Run(dwDefault, NPCTYPE_BATTLE2, r, m), Nil = Run(dwNil, NPCTYPE_BATTLE2, r, m);
+			printf("magic %s %s plain hash=%lu none=%d heal=%d screen=%d front=%d other=%d\n", r ? "range" : "near", s_apszMode[m], Plain.dwHash, Plain.nNone, Plain.nHeal, Plain.nScreen, Plain.nFront, Plain.nOther);
+			printf("magic %s %s same noscript=%d nohook=%d nil=%d default_sample=%d rand_same=%d\n", r ? "range" : "near", s_apszMode[m], (int)(Plain.dwHash == Bad.dwHash), (int)(Plain.dwHash == NoHook.dwHash),
+				(int)(Plain.dwHash == Nil.dwHash), (int)(Plain.dwHash == Def.dwHash), (int)(Plain.dwRand == Def.dwRand && Plain.dwRand == Nil.dwRand && Plain.dwRand == Bad.dwRand));
+		}
+	}
+	{
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwDefault);
+		printf("magic default calls>0=%d errors=%d\n", (int)(pSt && pSt->nCalls > 0), pSt ? pSt->nErrors : -1);
+	}
+
+	/* (3) 独自見本（回復優先）：自分の HP が少ない通常の番は回復だけ／元気なら攻撃だけ（回復系・空・使えない枠は選ばない）／相手の HP が低ければ殴る／bRange は届く攻撃だけ。乱数の流れは変わらない */
+	{
+		DWORD dwHF = AddScript("回復優先", strHeal);
+		Result P0 = Run(0, NPCTYPE_BATTLE2, 0, 0);
+		Result N0 = Run(dwHF, NPCTYPE_BATTLE2, 0, 0), N1 = Run(dwHF, NPCTYPE_BATTLE2, 0, 1), N2 = Run(dwHF, NPCTYPE_BATTLE2, 0, 2), N3 = Run(dwHF, NPCTYPE_BATTLE2, 0, 3);
+		Result R0 = Run(dwHF, NPCTYPE_BATTLE2, 1, 0), R1 = Run(dwHF, NPCTYPE_BATTLE2, 1, 1), R2 = Run(dwHF, NPCTYPE_BATTLE2, 1, 2);
+		printf("magic heal_first near_ok attack_only=%d (screen=%d front=%d) differs=%d rand_same=%d\n", (int)(N0.nNone == 0 && N0.nHeal == 0 && N0.nOther == 0 && N0.nScreen > 0 && N0.nFront > 0), N0.nScreen, N0.nFront,
+			(int)(N0.dwHash != P0.dwHash), (int)(N0.dwRand == P0.dwRand));
+		printf("magic heal_first near_self_low heal_only=%d first=%d\n", (int)(N1.nHeal == 400), N1.nFirst);
+		printf("magic heal_first near_target_low none_only=%d ally_low attack_only=%d (heal first not used: hp 100%%)\n", (int)(N2.nNone == 400), (int)(N3.nHeal == 0 && N3.nNone == 0));
+		printf("magic heal_first range_ok screen_only=%d self_low screen_only=%d target_low none_only=%d\n", (int)(R0.nScreen == 400), (int)(R1.nScreen == 400), (int)(R2.nNone == 400));
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwHF);
+		printf("magic heal_first errors=%d calls>0=%d\n", pSt ? pSt->nErrors : -1, (int)(pSt && pSt->nCalls > 0));
+		/* NONE を返す／defaultSlot を返す／枠を固定で返す */
+		DWORD dwNone = AddScript("NONE", "function pick_magic(obs) return NONE end");
+		DWORD dwFix = AddScript("固定", "function pick_magic(obs) return 1 end");
+		Result NN = Run(dwNone, NPCTYPE_BATTLE2, 0, 0), FX = Run(dwFix, NPCTYPE_BATTLE2, 0, 0), FXR = Run(dwFix, NPCTYPE_BATTLE2, 1, 0);
+		printf("magic none_only=%d fixed_slot1=%d fixed_range_slot1=%d\n", (int)(NN.nNone == 400), (int)(FX.nScreen == 400), (int)(FXR.nScreen == 400));
+	}
+
+	/* obs の中身（slots・range・hpPct・manaPct・targetHpPct・targetId・distance・allyHpMinPct・defaultSlot・dt・mem）を記録して確かめる */
+	{
+		char szLua[1500];
+		snprintf(szLua, sizeof(szLua), "local base = %d\nlocal n = 0\nfunction pick_magic(obs)\n  n = n + 1\n  obs.mem.c = (obs.mem.c or 0) + 1\n  if n <= 2 then\n    local function b(x) return x and 1 or 0 end\n    local s = ''\n    for i = 1, 4 do local e = obs.slots[i]; s = s .. string.format(' %%d:%%d,%%d%%d%%d', e.slot, e.id == 0 and -1 or e.id - base, b(e.heal), b(e.needHeal), b(e.reach)) end\n    log(string.format('n=%%d r=%%d hp=%%d mana=%%d thp=%%d tid=%%d dist=%%d ally=%%d def=%%d dt=%%d mc=%%d%%s', #obs.slots, b(obs.range), obs.hpPct, obs.manaPct, obs.targetHpPct, obs.targetId - %d, obs.distance, obs.allyHpMinPct, obs.defaultSlot, obs.dt, obs.mem.c, s))\n  end\n  return nil\nend\n", nMagicBase, nChar);
+		for (int r = 0; r < 2; r ++) {
+			DWORD dwSpy = AddScript("観測", szLua);
+			Run(dwSpy, NPCTYPE_BATTLE2, r, 3);
+			const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwSpy);
+			std::string strLog;
+			if (pSt) for (size_t i = 0; i < pSt->aLog.size() && i < 2; i ++) strLog += pSt->aLog[i] + "|";
+			printf("magic obs %s %s\n", r ? "range" : "near", strLog.c_str());
+		}
+	}
+
+	/* (4) 不正な枠・壊れた返り値・エラー・無限ループは、その回だけ既定の結果へ退避する（スクリプトなしの敵と同じ列になり、エラーが数えられる） */
+	{
+		struct Bad { const char *pszName; const char *pszLua; int nRangeOnly; };		/* nRangeOnly=1：bRange の番だけ不正 */
+		static const Bad aBad[] = {
+			{ "空の枠", "function pick_magic(obs) return 3 end", 0 },
+			{ "枠が範囲外", "function pick_magic(obs) return 16 end", 0 },
+			{ "負の数", "function pick_magic(obs) return -1 end", 0 },
+			{ "小数", "function pick_magic(obs) return 1.5 end", 0 },
+			{ "文字列", "function pick_magic(obs) return 'abc' end", 0 },
+			{ "真偽値", "function pick_magic(obs) return false end", 0 },
+			{ "表", "function pick_magic(obs) return {} end", 0 },
+			{ "step命令", "function pick_magic(obs) return step(DIR.UP) end", 0 },
+			{ "wait命令", "function pick_magic(obs) return WAIT end", 0 },
+			{ "回復が要らないのに回復枠", "function pick_magic(obs) return 0 end", 0 },
+			{ "届かない前方枠", "function pick_magic(obs) return 2 end", 1 },
+			{ "エラー", "function pick_magic(obs) error('こわれた') end", 0 },
+			{ "無い関数", "function pick_magic(obs) return nothing_here(1) end", 0 },
+			{ "無限ループ", "function pick_magic(obs) while true do end end", 0 },
+			{ "末尾呼び出しの無限ループ", "function f() return f() end\nfunction pick_magic(obs) return f() end", 0 },
+			{ "メモリ", "function pick_magic(obs) local t = {} for i = 1, 100000000 do t[i] = {i} end return nil end", 0 },
+		};
+		int nSame = 0, nErr = 0;
+		for (size_t b = 0; b < sizeof(aBad) / sizeof(aBad[0]); b ++) {
+			DWORD dwBad = AddScript(aBad[b].pszName, aBad[b].pszLua);
+			int nSameK = 0, nK = 0;
+			for (int r = aBad[b].nRangeOnly ? 1 : 0; r < 2; r ++) {
+				Result Plain = Run(0, NPCTYPE_BATTLE2, r, 0), R = Run(dwBad, NPCTYPE_BATTLE2, r, 0);
+				nSameK += (R.dwHash == Plain.dwHash && R.dwRand == Plain.dwRand) ? 1 : 0;
+				nK ++;
+			}
+			NpcBrain *pB = NpcBrainFor(dwBad);
+			int nE = pB ? pB->Stat().nErrors : -1;
+			printf("magic bad %s: saved=%d same_as_none=%d/%d errors>0=%d\n", aBad[b].pszName, (int)(dwBad != 0), nSameK, nK, (int)(nE > 0));
+			nSame += (nSameK == nK) ? 1 : 0;
+			nErr += (nE > 0) ? 1 : 0;
+		}
+		printf("magic bad total same=%d errors=%d of %d\n", nSame, nErr, (int)(sizeof(aBad) / sizeof(aBad[0])));
+	}
+
+	/* (5) 対象外（戦闘 1・村人）はスクリプトを持っていても呼ばれない。戦闘 2 でも dwNpcScriptID が 0 なら呼ばれない */
+	{
+		DWORD dwCount = AddScript("数える", "function pick_magic(obs) obs.mem.c = 1 return 0 end");
+		static const int s_aType[] = { NPCTYPE_BATTLE1, NPCTYPE_MOVERAND, NPCTYPE_INIT };
+		static const char *s_apszType[] = { "battle1", "villager", "pc" };
+		for (int k = 0; k < 3; k ++) {
+			Result Plain = Run(0, s_aType[k], 0, 0), R = Run(dwCount, s_aType[k], 0, 0);
+			const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwCount);
+			printf("magic out_of_scope %s calls=%d same=%d\n", s_apszType[k], pSt ? pSt->nCalls : 0, (int)(Plain.dwHash == R.dwHash));
+		}
+		Run(dwCount, NPCTYPE_BATTLE2, 0, 0);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwCount);
+		printf("magic battle2 calls>0=%d\n", (int)(pSt && pSt->nCalls > 0));
+	}
+	/* 保存の検査：pick_magic だけでも保存できる／フックが無いものは断る */
+	printf("magic save only=%d nohook=%d\n", (int)(AddScript("特技だけ", "function pick_magic(obs) return nil end") != 0), (int)(AddScript("フックなし", "x = 1") != 0));
+
+	/* 片付け */
+	g_dwTime = dwTimeBack;
+	pEnemy->dwNpcScriptID = 0;
+	g_aMagicInfo.RemoveAt(nMagicBase, 3);
+	g_aCharInfo.RemoveAt(nChar, 3);
 	g_aMapInfo.RemoveAt(nMap);
 	delete [] aChar;
 	NpcBrainClearAll();

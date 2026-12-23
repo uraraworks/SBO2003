@@ -17,6 +17,7 @@
 #include "SboSvrMagicProc.h"
 #include "SboSvrCharInfoTimerProc.h"
 #include "CharProc/CharProcMERCENARY.h"
+#include "SboSvrNpcBrain.h"
 #include <map>
 #include <vector>
 
@@ -41,7 +42,9 @@ static	BYTE	GetDirectionTo		(PCHARINFO, PCHARINFO, BYTE);	/* 相手のいる方�
 static	BOOL	IsHealMagic			(PMAGICINFO);					/* 味方(自分側)のHPを増やす特技か */
 static	BOOL	IsNeedHeal			(PCHARINFO, PMAGICINFO);		/* 回復の特技を使う意味があるか */
 static	BOOL	CanReachMagic		(PCHARINFO, PCHARINFO, PMAGICINFO, BYTE *);	/* 離れた相手に届く特技か */
-static	int		ChooseEnemyMagic	(PCHARINFO, PCHARINFO, BOOL);	/* 敵が使う特技の枠を選ぶ */
+static	int		ChooseEnemyMagicDefault(PCHARINFO, PCHARINFO, BOOL);	/* 敵が使う特技の枠を選ぶ(C++ の既定の選び方) */
+static	int		ChooseEnemyMagic	(PCHARINFO, PCHARINFO, BOOL);	/* 敵が使う特技の枠を選ぶ(スクリプトの pick_magic に聞く) */
+		int		ChooseEnemyMagicForTest(PCHARINFO, PCHARINFO, BOOL);	/* テスト用の窓口 */
 static	BOOL	BattleProcRangeMagic(PCHARINFO, PMAPINFO);			/* 離れた相手へ特技を使う */
 static	int		GetWeponMin			(PCHARINFO);					/* 武器の減少値を取得 */
 static	int		DamageProc			(PCHARINFO, PCHARINFO, BOOL, BOOL, int);	/* ダメージ量計算 */
@@ -2085,15 +2088,15 @@ static BOOL CanReachMagic(PCHARINFO pChar, PCHARINFO pCharTarget, PMAGICINFO pIn
 }
 
 /* ========================================================================= */
-/* 関数名：	ChooseEnemyMagic												 */
-/* 内容：	敵が使う特技の枠を選ぶ(使わずに普通に殴るなら -1)				 */
+/* 関数名：	ChooseEnemyMagicDefault											 */
+/* 内容：	敵が使う特技の枠を選ぶ(使わずに普通に殴るなら -1。C++ の既定)	 */
 /*			・これまでどおり16枠からくじを引き、空き枠なら普通の攻撃		 */
 /*			  （同じ特技を何枠にも入れると出やすい、という作りはそのまま）	 */
 /*			・回復の特技は、自分や近くの仲間のHPが減っていなければ使わない	 */
 /*			・自分のHPが少ない時は、ENEMYHEAL_PINCHRATE(%)で回復を優先する	 */
 /*			・bRange の時は、離れた相手に届く攻撃の特技だけ					 */
 /* ========================================================================= */
-static int ChooseEnemyMagic(PCHARINFO pChar, PCHARINFO pCharTarget, BOOL bRange)
+static int ChooseEnemyMagicDefault(PCHARINFO pChar, PCHARINFO pCharTarget, BOOL bRange)
 {
 	int i, nNo, nCount, anHeal[MAX_USEMAGIC];
 	BYTE byID, byDirection;
@@ -2134,6 +2137,127 @@ static int ChooseEnemyMagic(PCHARINFO pChar, PCHARINFO pCharTarget, BOOL bRange)
 		return -1;
 	}
 	return nNo;
+}
+
+/* ========================================================================= */
+/* 関数名：	ChooseEnemyMagicByScript										 */
+/* 内容：	敵のスクリプトの pick_magic に特技の枠を聞く（段階 2d）			 */
+/*			nDefault＝C++ の既定の結果（-1=使わず普通に殴る）。				 */
+/*			返り値＝使う枠（0〜15）か -1。スクリプトが無い・フックが無い・nil・ */
+/*			失敗（不正な枠を含む）の時は nDefault のまま					 */
+/* ========================================================================= */
+struct BrainMagicState { DWORD dwScript; DWORD dwGen; int nFail; BOOL bOff; };	/* 敵ごとの、スクリプト番号・世代・続けた失敗の数・使わない印 */
+
+static int ChooseEnemyMagicByScript(PCHARINFO pChar, PCHARINFO pCharTarget, BOOL bRange, int nDefault)
+{
+	static std::map<DWORD, BrainMagicState> s_mapState;
+	NpcBrain *pBrain;
+	NPCMAGICOBS Obs;
+	std::string strErr;
+	int i, nAnswer;
+	BYTE byID, byDirection;
+	PMAGICINFO pInfo;
+	PMAPINFO pMap;
+	PDWORD pData;
+	PCHARINFO pCharTmp;
+
+	pBrain = NpcBrainFor (pChar->dwNpcScriptID);
+	if ((pBrain == NULL) || (pBrain->HasPickMagic () == false)) {
+		return nDefault;
+	}
+	BrainMagicState &St = s_mapState[pChar->dwTblID];
+	if ((St.dwScript != pChar->dwNpcScriptID) || (St.dwGen != (DWORD)pBrain->Gen ())) {
+		/* スクリプトが読み込み直された（書き換え）か別のスクリプトになった：失敗の数えを戻す */
+		St.dwScript = pChar->dwNpcScriptID;
+		St.dwGen = (DWORD)pBrain->Gen ();
+		St.nFail = 0;
+		St.bOff = FALSE;
+	}
+	if (St.bOff) {
+		return nDefault;
+	}
+
+	memset (&Obs, 0, sizeof (Obs));
+	for (i = 0; i < NPCMAGIC_SLOTS; i ++) {
+		Obs.aSlot[i].nSlot = i;
+		byID = pChar->abyMagic[i];
+		if ((byID == 0) || (byID >= g_aMagicInfo.GetSize ())) {
+			continue;
+		}
+		pInfo = g_aMagicInfo[byID];
+		Obs.aSlot[i].nID = byID;
+		if (IsHealMagic (pInfo)) {
+			Obs.aSlot[i].bHeal = true;
+			Obs.aSlot[i].bNeedHeal = IsNeedHeal (pChar, pInfo) ? true : false;
+		} else if (bRange) {
+			Obs.aSlot[i].bReach = CanReachMagic (pChar, pCharTarget, pInfo, &byDirection) ? true : false;
+		}
+	}
+	Obs.bRange			= bRange ? true : false;
+	Obs.nHpPct			= (pChar->wMaxHP > 0) ? (int)((DWORD)pChar->wHP * 100 / pChar->wMaxHP) : 100;
+	Obs.nManaPct		= (pChar->wMaxMana > 0) ? (int)((DWORD)pChar->wMana * 100 / pChar->wMaxMana) : 0;
+	Obs.nTargetHpPct	= (pCharTarget->wMaxHP > 0) ? (int)((DWORD)pCharTarget->wHP * 100 / pCharTarget->wMaxHP) : 100;
+	Obs.dwTargetID		= pCharTarget->dwTblID;
+	Obs.nDistance		= abs (GetCharDistanceX (pChar, pCharTarget)) + abs ((int)pCharTarget->dwY - (int)pChar->dwY);
+	/* 近くの仲間（画面の範囲の敵）の一番低い HP(%) */
+	Obs.nAllyHpMinPct	= -1;
+	pMap = g_aMapInfo[pChar->dwMapID];
+	pData = pMap->paTblNoNPC;
+	for (i = 0; i < (int)pMap->dwCountTblNoNPC; i ++) {
+		if (pData[i] == -1) {
+			break;
+		}
+		pCharTmp = g_aCharInfo[pData[i]];
+		if ((pCharTmp == pChar) || !IsEnemy (pCharTmp) || (pCharTmp->wHP == 0) || (pCharTmp->wMaxHP == 0) || !IsSameSpace (pChar, pCharTmp)) {
+			continue;
+		}
+		if ((abs (GetCharDistanceX (pChar, pCharTmp)) > DRAW_PARTS_X) || (abs ((int)pCharTmp->dwY - (int)pChar->dwY) > DRAW_PARTS_Y)) {
+			continue;
+		}
+		int nPct = (int)((DWORD)pCharTmp->wHP * 100 / pCharTmp->wMaxHP);
+		if ((Obs.nAllyHpMinPct < 0) || (nPct < Obs.nAllyHpMinPct)) {
+			Obs.nAllyHpMinPct = nPct;
+		}
+	}
+	Obs.nDefaultSlot	= nDefault;
+	Obs.dwNow			= g_dwTime;
+
+	if (pBrain->PickMagic (pChar->dwTblID, Obs, nAnswer, strErr) == false) {
+		/* 失敗：既定の結果へ退避（続けて失敗した敵はスクリプトが変わるまで使わない） */
+		St.nFail ++;
+		if (St.nFail >= NPCBRAIN_FAIL_MAX) {
+			St.bOff = TRUE;
+		}
+		return nDefault;
+	}
+	St.nFail = 0;
+	if (nAnswer == NPCMAGIC_ANS_NIL) {
+		return nDefault;
+	}
+	return nAnswer;
+}
+
+/* ========================================================================= */
+/* 関数名：	ChooseEnemyMagic												 */
+/* 内容：	敵が使う特技の枠を選ぶ(使わずに普通に殴るなら -1)				 */
+/*			既定の選び方（ChooseEnemyMagicDefault。乱数もここで使う）を最後まで */
+/*			済ませてから、スクリプトを持つ戦闘2の敵だけ pick_magic に聞く	 */
+/*			（乱数の消費順はスクリプトの有無・返り値で変わらない）			 */
+/* ========================================================================= */
+static int ChooseEnemyMagic(PCHARINFO pChar, PCHARINFO pCharTarget, BOOL bRange)
+{
+	int nNo = ChooseEnemyMagicDefault (pChar, pCharTarget, bRange);
+
+	if ((pChar->dwNpcScriptID != 0) && (pChar->byNpcType == NPCTYPE_BATTLE2)) {
+		nNo = ChooseEnemyMagicByScript (pChar, pCharTarget, bRange, nNo);
+	}
+	return nNo;
+}
+
+/* テスト用の窓口（tests/server から ChooseEnemyMagic を呼ぶ） */
+int ChooseEnemyMagicForTest(PCHARINFO pChar, PCHARINFO pCharTarget, BOOL bRange)
+{
+	return ChooseEnemyMagic (pChar, pCharTarget, bRange);
 }
 
 /* ========================================================================= */

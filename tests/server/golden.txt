@@ -3915,4 +3915,53 @@ move bad メモリ: saved=1 same_as_none=2/2 errors>0=1
 move bad total same=12 errors=12 of 12
 move path plain_uses=1 nopath_calls=0 thrice_once_per_decision=1 errors=0
 move save only=1 nohook=0
+== BE. NpcBrainMagic ==
+magic test ids ok=1
+magic near all_ok plain hash=623450318 none=185 heal=0 screen=116 front=99 other=0
+magic near all_ok same noscript=1 nohook=1 nil=1 default_sample=1 rand_same=1
+magic near self_low plain hash=2091052995 none=53 heal=230 screen=57 front=60 other=0
+magic near self_low same noscript=1 nohook=1 nil=1 default_sample=1 rand_same=1
+magic near target_low plain hash=623450318 none=185 heal=0 screen=116 front=99 other=0
+magic near target_low same noscript=1 nohook=1 nil=1 default_sample=1 rand_same=1
+magic near ally_low plain hash=1571987188 none=106 heal=79 screen=116 front=99 other=0
+magic near ally_low same noscript=1 nohook=1 nil=1 default_sample=1 rand_same=1
+magic range all_ok plain hash=2677695328 none=284 heal=0 screen=116 front=0 other=0
+magic range all_ok same noscript=1 nohook=1 nil=1 default_sample=1 rand_same=1
+magic range self_low plain hash=1659349084 none=149 heal=194 screen=57 front=0 other=0
+magic range self_low same noscript=1 nohook=1 nil=1 default_sample=1 rand_same=1
+magic range target_low plain hash=2677695328 none=284 heal=0 screen=116 front=0 other=0
+magic range target_low same noscript=1 nohook=1 nil=1 default_sample=1 rand_same=1
+magic range ally_low plain hash=2677695328 none=284 heal=0 screen=116 front=0 other=0
+magic range ally_low same noscript=1 nohook=1 nil=1 default_sample=1 rand_same=1
+magic default calls>0=1 errors=0
+magic heal_first near_ok attack_only=1 (screen=234 front=166) differs=1 rand_same=1
+magic heal_first near_self_low heal_only=1 first=0
+magic heal_first near_target_low none_only=1 ally_low attack_only=1 (heal first not used: hp 100%)
+magic heal_first range_ok screen_only=1 self_low screen_only=1 target_low none_only=1
+magic heal_first errors=0 calls>0=1
+magic none_only=1 fixed_slot1=1 fixed_range_slot1=1
+magic obs near n=16 r=0 hp=100 mana=80 thp=100 tid=1 dist=5 ally=40 def=2 dt=0 mc=1 0:0,110 1:1,000 2:2,000 3:-1,000|n=16 r=0 hp=100 mana=80 thp=100 tid=1 dist=5 ally=40 def=9 dt=300 mc=2 0:0,110 1:1,000 2:2,000 3:-1,000|
+magic obs range n=16 r=1 hp=100 mana=80 thp=100 tid=1 dist=5 ally=40 def=-1 dt=0 mc=1 0:0,110 1:1,001 2:2,000 3:-1,000|n=16 r=1 hp=100 mana=80 thp=100 tid=1 dist=5 ally=40 def=-1 dt=300 mc=2 0:0,110 1:1,001 2:2,000 3:-1,000|
+magic bad 空の枠: saved=1 same_as_none=2/2 errors>0=1
+magic bad 枠が範囲外: saved=1 same_as_none=2/2 errors>0=1
+magic bad 負の数: saved=1 same_as_none=2/2 errors>0=1
+magic bad 小数: saved=1 same_as_none=2/2 errors>0=1
+magic bad 文字列: saved=1 same_as_none=2/2 errors>0=1
+magic bad 真偽値: saved=1 same_as_none=2/2 errors>0=1
+magic bad 表: saved=1 same_as_none=2/2 errors>0=1
+magic bad step命令: saved=1 same_as_none=2/2 errors>0=1
+magic bad wait命令: saved=1 same_as_none=2/2 errors>0=1
+magic bad 回復が要らないのに回復枠: saved=1 same_as_none=2/2 errors>0=1
+magic bad 届かない前方枠: saved=1 same_as_none=1/1 errors>0=1
+magic bad エラー: saved=1 same_as_none=2/2 errors>0=1
+magic bad 無い関数: saved=1 same_as_none=2/2 errors>0=1
+magic bad 無限ループ: saved=1 same_as_none=2/2 errors>0=1
+magic bad 末尾呼び出しの無限ループ: saved=1 same_as_none=2/2 errors>0=1
+magic bad メモリ: saved=1 same_as_none=2/2 errors>0=1
+magic bad total same=16 errors=16 of 16
+magic out_of_scope battle1 calls=0 same=1
+magic out_of_scope villager calls=0 same=1
+magic out_of_scope pc calls=0 same=1
+magic battle2 calls>0=1
+magic save only=1 nohook=0
 == done ==
