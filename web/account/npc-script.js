@@ -183,7 +183,7 @@
 				tb
 			])]));
 		}
-		$('list-info').textContent = d.scripts.length + ' / ' + d.maxCount + ' 本・ランダム移動の村人は ' + d.villagers + ' 体・戦闘1の敵は ' + (d.battle1 || 0) + ' 体・戦闘2の敵は ' + (d.enemies || 0) + ' 体';
+		$('list-info').textContent = d.scripts.length + ' / ' + d.maxCount + ' 本・ランダム移動の村人は ' + d.villagers + ' 体・動かない NPC は ' + (d.still || 0) + ' 体・止まるかランダムは ' + (d.stoprand || 0) + ' 体・戦闘1の敵は ' + (d.battle1 || 0) + ' 体・追尾の敵は ' + (d.search || 0) + ' 体・戦闘2の敵は ' + (d.enemies || 0) + ' 体';
 		fillScriptSelects();
 	}
 	function loadList() {

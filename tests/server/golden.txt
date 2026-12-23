@@ -3828,7 +3828,7 @@ enemy decide-only script same=1
 enemyscript api pick only ok=1/1/1 no hook ok=0 both ok=1
 enemyscript char battle2 ok=1
 enemyscript char battle1 ok=1
-enemyscript char nomove ok=0
+enemyscript char nomove ok=1
 enemyscript hooks default decide=0 pick=1 both decide=1 pick=1
 enemypick default==FindTarget boards=400 ok=400 same=400 targeted=1 none=1
 enemypick default miss_rate_ok=1 hit+miss=3000 fail=0
@@ -4005,7 +4005,7 @@ bf api type=11 ok=1
 bf api type=13 ok=1
 bf api type=2 ok=1
 bf api type=5 ok=1
-bf api type=1 ok=0
+bf api type=1 ok=1
 bf api type=3 ok=0
 bf put template type=11 child_type=11 script_same=1 script0=0
 bf put template type=13 child_type=13 script_same=1 script0=0
@@ -4063,4 +4063,82 @@ lab chain ok=1 same_seed=1 calls=12 end=(9,5) all_same_as_default=1 fallbacks=0 
 lab chain pc_moves ok=1 calls=16 n51_ok=0 no_pc_ok=0 other_hook_ok=0
 lab chain broken ok=1 fallbacks=12 moves_gt0=1
 lab no_trace calls=0
+== BH. NpcBrainStill ==
+bh plain nomove hash=60812853 rand=2010520091 noblock hash=60812853 rand=2010520091
+bh plain stoprand hash=2779416719 rand=97855735 speech3 hash=3976968519 rand=97855735
+bh plain search hash=1981224489 rand=1160726218 battle2 hash=1981224489 rand=1160726218 villager hash=1214190892 rand=24495688
+bh same nomove bad_id=1 nodecide=1 wait0=1 noblock bad_id=1 nodecide=1
+bh same stoprand bad_id=1 nodecide=1 villager nodecide=1 search bad_id=1
+bh wait0 calls_nomove>0=1 errors=0
+bh samples loaded look=1 interval=1 search=1
+bh samples saved look=1 interval=1 search=1
+bh look type=1 differs=1 calls>0=1 errors=0 pos=(8,8) efect=0
+bh look type=14 differs=1 calls>0=1 errors=0 pos=(8,8) efect=0
+bh look dirs=031203120312 facing_pc=3
+bh interval plain seq=012345670123 changes=88 gap_ms=600..600 flag_kept=1 differs=1 errors=0
+bh interval speech3 seq=012012012012 changes=88 gap_ms=600..600 flag_kept=1 differs=1 errors=0
+bh interval calls<=400=1 (150ms おき・止まっている 100 回ぶんは呼ばない)
+bh search lowhp type12 low=40 near=0 plain_low=0 plain_near_gt0=1 type13 low=40 errors=0
+bh search lowhp other_type calls=0
+bh chase same repro type12=1 type13=1 nil type12=1 type13=1 calls>0=1 errors=0 nil_calls>0=1
+bh chase stay type12 differs=1 type13 differs=1 calls>0=1
+bh bad still step命令: saved=1 same_as_none=1 errors>0=1
+bh bad still effectが範囲外8: saved=1 same_as_none=1 errors>0=1
+bh bad still effectが負: saved=1 same_as_none=1 errors>0=1
+bh bad still effectが小数: saved=1 same_as_none=1 errors>0=1
+bh bad still effectがnil: saved=1 same_as_none=1 errors>0=1
+bh bad still effectが文字: saved=1 same_as_none=1 errors>0=1
+bh bad still nil: saved=1 same_as_none=1 errors>0=1
+bh bad still 知らない命令: saved=1 same_as_none=1 errors>0=1
+bh bad still エラー: saved=1 same_as_none=1 errors>0=1
+bh bad still 無限ループ: saved=1 same_as_none=1 errors>0=1
+bh bad still メモリ: saved=1 same_as_none=1 errors>0=1
+bh bad stoprand step命令: saved=1 same_as_none=1 errors>0=1
+bh bad stoprand face命令: saved=1 same_as_none=1 errors>0=1
+bh bad stoprand effectが範囲外8: saved=1 same_as_none=1 errors>0=1
+bh bad stoprand effectが負: saved=1 same_as_none=1 errors>0=1
+bh bad stoprand エラー: saved=1 same_as_none=1 errors>0=1
+bh bad stoprand 無限ループ: saved=1 same_as_none=1 errors>0=1
+bh bad total same=17 errors=17 of 17
+bh bad villager effect same_as_error=1 errors>0=1
+bh bad effect_in_other_hooks load=1 battle_rejected=1 pick_rejected=1 giveup_rejected=1
+bh allow villager step,face,wait,eff5,eff7,eff0 = SFW---
+bh allow still step,face,wait,eff5,eff7,eff0 = -FWE5E7E0
+bh allow stoprand step,face,wait,eff5,eff7,eff0 = --WE5E7E0
+bh allow reason=この種別の NPC では step は使えません（使えるのは face・wait・effect だけ）
+bh allow default_is_villager step=1
+bh obs nomove area=nil,nil eff=0 max=nil x=8 y=8 dir=1 sx=8 mapw=16 pc=false pcdir=-1 rest=0 walk=0 route=nil dt=0 now>0=true mem=table
+bh obs noblock area=nil,nil eff=0 max=nil x=8 y=8 dir=1 sx=8 mapw=16 pc=false pcdir=-1 rest=0 walk=0 route=nil dt=0 now>0=true mem=table
+bh obs stoprand area=nil,nil eff=5 max=8 x=8 y=8 dir=1 sx=8 mapw=16 pc=false pcdir=-1 rest=0 walk=0 route=nil dt=0 now>0=true mem=table
+bh obs stoprand speech4 area=nil,nil eff=2 max=4 x=8 y=8 dir=1 sx=8 mapw=16 pc=false pcdir=-1 rest=0 walk=0 route=nil dt=0 now>0=true mem=table
+bh obs stoprand speech0 area=nil,nil eff=1 max=8 x=8 y=8 dir=1 sx=8 mapw=16 pc=false pcdir=-1 rest=0 walk=0 route=nil dt=0 now>0=true mem=table
+bh interval nomove_calls=20 empty_map=0 noblock=20 fine_tick=4 stoprand=50
+bh interval wait3000 nomove=4 stoprand=3
+bh interval talk nomove_calls=1 dir=3 noblock_calls=10 dir=1 no_talk_calls=10
+bh interval stoprand_stopped calls=0
+bh interval other_types bombitem=0 questnpc=0
+bh bad off_after_20 nomove calls=20
+bh bad off_after_20 stoprand calls=20
+bh save effect=1 syntax=0 nohook=0
+bh api 2:ok 1:ok 14:ok 8:ok 12:ok 11:ok 13:ok 5:ok 3:ng 9:ng 15:ng 0:ng 
+bh put template type=12 child_type=12 script_same=1 script0=0
+bh put template type=13 child_type=13 script_same=1 script0=0
+bh put template type=11 child_type=11 script_same=1 script0=0
+bh put template type=8 child_type=8 script_same=0 script0=1
+bh put template type=1 child_type=1 script_same=0 script0=1
+bh put template type=14 child_type=14 script_same=0 script0=1
+bh put template type=2 child_type=2 script_same=0 script0=1
+bh put renew to none child=0
+bh lab nomove look ok=1 type=1 calls=12 fallbacks=0 moves=0 effects=0
+bh lab nomove step ok=1 calls=5 fallbacks=5 moves=0 error_has_step=1
+bh lab noblock effect ok=1 effects=4 end_effect=3 fallbacks=0
+bh lab stoprand interval ok=1 seq=0123456701 effects=20 fallbacks=0 end_effect=3
+bh lab stoprand bad effect8 fallbacks=3 face fallbacks=3
+bh lab villager effect fallbacks=3
+bh lab default_type ok=1 type=2 moves=2
+bh lab obs nomove=nil/0/nil stoprand=nil/0/8 villager=2/nil/nil
+bh lab same_seed=1
+bh lab search pick_target type12 ok=1 type13 ok=1 default ok=1
+bh lab search pick_move=1 should_giveup=1 pick_magic12=0 (追尾) pick_magic13=1
+bh lab bad_type decide13=0 pick_target2=0 battle_decide13=0 decide300=0
 == done ==

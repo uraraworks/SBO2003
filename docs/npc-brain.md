@@ -1,10 +1,10 @@
-# NPC（村人・敵）の動きの Lua スクリプト（段階 1：村人の動き／段階 2a：敵の狙い選び／段階 2b：敵のあきらめ／段階 2c：敵の追う 1 歩／段階 2d：敵の特技の枠選び／段階 2e：戦闘 1 の戦い方）
+# NPC（村人・敵）の動きの Lua スクリプト（段階 1：村人の動き／段階 2a：敵の狙い選び／段階 2b：敵のあきらめ／段階 2c：敵の追う 1 歩／段階 2d：敵の特技の枠選び／段階 2e：戦闘 1 の戦い方／段階 3a：動かない・止まるかランダム・追尾）
 
 ランダム移動の村人（`byNpcType=2`）の動きを、**サーバーの再起動もデプロイも要らず**、データ API／JSON の更新だけで変えられるようにする仕組みです。
 サッカーの「チームの頭脳」（`docs/soccer-brain.md`）と同じ安全方針で、村人 1 体ずつの動きを Lua で決めます。
 段階 2a からは、戦闘 2 の敵の「誰を狙うか」も Lua で決められます（下の「敵のフック」）。方針は「判断だけ Lua・実行は C++」で、フック（Lua 関数）を足す形です。
 
-- 対象は **ランダム移動（`byNpcType=2`）の村人（`decide`）、戦闘 2（`byNpcType=13`）の敵（`pick_target` ほか）、戦闘 1（`byNpcType=11`）の敵（`battle_decide`）**。動かない NPC・サッカー・傭兵などは今まで通り（スクリプト番号を入れても何も起きません。データ API も断ります）。
+- 対象は **ランダム移動（`byNpcType=2`）の村人（`decide`）、戦闘 2（`byNpcType=13`）の敵（`pick_target` ほか）、戦闘 1（`byNpcType=11`）の敵（`battle_decide`）、追尾（`byNpcType=12`）の敵・動かない（1）・通り抜け可の動かない（14）・止まるかランダム（8）の NPC（段階 3a。下の「種別ごとの対応表」）**。そのほかの種別・サッカー・傭兵などは今まで通り（スクリプト番号を入れても何も起きません。データ API も断ります）。
 - スクリプトを持たない村人・敵は、**今までの C++ の動きと完全に同じ**です（乱数の使い方も変わりません）。
 - 管理者は Web の管理ページのエディタ（`/npc-script`）で、スクリプトの編集・保存と村人への割り当て・解除ができます（下の「管理画面のエディタ」）。データ API（`npcScript`）と JSON 入出力（`tools/data/sbo-data.mjs`）でも同じものを入れられます。
 
@@ -102,6 +102,9 @@ end
 | `npc-brain-patrol.lua` | 巡回の道しるべを順にたどる（`obs.route` を使う） |
 | `npc-brain-pick-target-default.lua` | 敵用。今までの C++ の狙い方（いちばん近い相手・3 割は見逃す）の再現 |
 | `npc-brain-pick-target-lowest-hp.lua` | 敵用。いちばん HP の低い相手を狙う |
+| `npc-brain-still-look-around.lua` | 動かない（1）・通り抜け可の動かない（14）NPC が、上・右・下・左と 2 秒ずつ見回す（`decide`。`face` と `wait`） |
+| `npc-brain-stoprand-interval.lua` | 止まるかランダム（8）が、0.6 秒ごとに効果を 0→1→…と順番に変える（`decide`。`effect` と `wait`） |
+| `npc-brain-search-target-low-hp.lua` | 追尾（12）の敵が、HP の割合がいちばん低い相手を狙う（`pick_target`） |
 
 ## サーバーが守ること（スクリプトは意図を返すだけ）
 
@@ -140,7 +143,7 @@ end
 
 ### 2. 村人に番号を入れる（`char`）
 
-`char` の `dwNpcScriptID` に `wID` を入れます（0=なし）。**先に `npcScript` を足しておく**必要があります。入れられるのはランダム移動（`byNpcType=2`）の村人と戦闘 1（`byNpcType=11`）・戦闘 2（`byNpcType=13`）の敵だけです（NPC 発生 `byNpcType=5` に入れると、出てくる子のうちテンプレート由来の種別が戦闘 1・戦闘 2 のものが引き継ぎます）。
+`char` の `dwNpcScriptID` に `wID` を入れます（0=なし）。**先に `npcScript` を足しておく**必要があります。入れられるのはランダム移動（`byNpcType=2`）の村人・動かない（1）・通り抜け可の動かない（14）・止まるかランダム（8）の NPC・戦闘 1（11）・追尾（12）・戦闘 2（13）の敵だけです（NPC 発生 `byNpcType=5` に入れると、出てくる子のうちテンプレート由来の種別が戦闘 1・戦闘 2 のものが引き継ぎます）。
 キャラの保存ファイル（`SboDataCharInfo.dat`）に列 `dwNpcScriptID` として保存され、再起動しても残ります。
 
 ```json
@@ -160,12 +163,12 @@ JSON ファイルの中の `szScript` は 1 本の文字列です（改行は `\
 
 1. **一覧**：スクリプトの番号・名前・使う／使わない・**使っている村人の数**・大きさ。「新しいスクリプトを足す」で追加、「使わない／使う」で無効化・復帰（`byState`。使わなくすると指している村人は今までの動きに戻ります。使っている村人がいる時は確認が出ます）。
 2. **編集**：名前・状態・Lua（等幅・行番号つき。Tab キーは空白 2 つになり、貼り付けたタブも空白に直す＝保存はタブ不可）。**「見本を挿入」**で `docs/npc-brain-*.lua` の 6 本（ランダムに歩く・立ち止まって見回す・道しるべを巡回・広場の近くをうろうろ・敵の今までの狙い方・敵の最低 HP 狙い）を入れられます。「構文チェック」（保存しない）と「保存して反映」は、サーバーの検査（長さ・制御文字・構文・最上位の実行・`decide` の有無）を通り、書き間違いは**何行目か**と該当行つきで赤く出て、行番号の欄にも印が付きます（「この行へ移動」）。保存は次の判断から効きます（再起動なし）。別の人が先に更新していた時は 409 で断り、読み込み直しになります。
-3. **割り当て**：「NPC の種類」（ランダム移動の村人 `byNpcType=2`／戦闘 2 の敵 `byNpcType=13`）を選び、マップ・名前（空の村人が多いので台詞の頭も見る）・いまの動き（なし／あり／番号）で絞って一覧し、チェックした NPC に `dwNpcScriptID` を**設定・解除**します（一度に 200 体まで）。
+3. **割り当て**：「NPC の種類」（ランダム移動の村人 `byNpcType=2`／動かない 1・通り抜け可の動かない 14・止まるかランダム 8／戦闘 1 の敵 11・追尾の敵 12・戦闘 2 の敵 13・NPC 発生 5）を選び、マップ・名前（空の村人が多いので台詞の頭も見る）・いまの動き（なし／あり／番号）で絞って一覧し、チェックした NPC に `dwNpcScriptID` を**設定・解除**します（一度に 200 体まで）。
 4. **動きの記録**：編集中のスクリプトの判断回数・失敗回数・止まっているか・最後のエラー・`log()` の控え（サーバーのログの `[npc-brain]` と同じ内容）。村人がまだ一度も呼ばれていないと「まだ使われていません」と出ます。
 
 保存・使う／使わない・割り当て／解除はどれも**履歴 1 件**で、`/admin` の「AI連携」の履歴から「元に戻す」で戻せます（データ API と同じ記録。割り当ては `char` の更新として載ります）。
 
-サーバーの API（`server/node/sbosvr_data.js`。管理ページのログイン Cookie が要る。プレイヤーには開かない）：`/api/admin/npcscript/list`・`get`・`check`・`save`・`villagers`（`npcType` で村人 2／敵 13 を切り替え）・`assign`・`status`。`status` は C 側の `SboWebNpcBrainStatus`（`web_data_svr.cpp`）を呼びます。画面は `web/account/npc-script.{html,js}`。
+サーバーの API（`server/node/sbosvr_data.js`。管理ページのログイン Cookie が要る。プレイヤーには開かない）：`/api/admin/npcscript/list`・`get`・`check`・`save`・`villagers`（`npcType` で村人 2・動かない 1・14・止まるかランダム 8・敵 11・12・13・NPC 発生 5 を切り替え）・`assign`・`status`。`status` は C 側の `SboWebNpcBrainStatus`（`web_data_svr.cpp`）を呼びます。画面は `web/account/npc-script.{html,js}`。
 
 ## 試験場（`/npc-script-lab`）：保存せずに動かして確かめる
 
@@ -179,7 +182,7 @@ JSON ファイルの中の `szScript` は 1 本の文字列です（改行は `\
 
 1. **盤面**（左。15×11 が初期値、最大 40×40）：マス目をクリックして壁を置く・消す（なぞれます）。「自分を置く」「開始位置を置く」「相手（PC）を置く」を選んでマスをクリック。自分・相手の向き、行動範囲（`areaX`・`areaY`。0=制限なし・255=動かない）を入力。盤面・スクリプトは、このブラウザの localStorage に残ります（サーバーには保存しません）。
 2. **スクリプト**（右）：「スクリプトを選ぶ」で保存済みのスクリプトを読むか、見本（`docs/npc-brain-*.lua`）を入れるか、貼り付け・書き込みます。保存はされません。`/npc-script` の編集欄から「試験場で動かす」を押すと、編集中のテキスト（保存前でもよい）を取り込んで開きます。
-3. **フックを選ぶ**：`decide`（村人）・`pick_target`・`should_giveup`・`pick_move`・`pick_magic`（戦闘 2 の敵）・`battle_decide`（戦闘 1 の敵）。
+3. **フックを選ぶ**：`decide`（村人・動かない NPC・止まるかランダム）・`pick_target`・`should_giveup`・`pick_move`（戦闘 2・追尾の敵）・`pick_magic`（戦闘 2 の敵）・`battle_decide`（戦闘 1 の敵）。フックに合わせて **「NPC の種類」**（本番の `byNpcType`）も選べます（`decide`＝村人 2・動かない 1・通り抜け可の動かない 14・止まるかランダム 8、`pick_target` ほか＝戦闘 2 の 13 と追尾の 12、`pick_magic`＝13 だけ）。動かない・止まるかランダムは、盤面は村人と同じで、使える命令だけが種別で変わります（`step` は退避になり、`effect(n)` は命令の列と「終わりの効果」に出ます）。
 
 **村人 `decide`**：「1 歩進める」は、同じ seed で最初から数え直して 1 判断ずつ増やします（押すたびに同じ動きの続きが見える）。「N 歩実行」（最大 200）は N 回の判断をまとめて実行します。ここでの「歩」は、`decide` を呼んで返された命令 1 つ（`step`・`face`・`wait` のどれも 1 回）です。結果には、盤面に重ねた**軌跡**（色の濃淡で時間順。白い輪が終わりの位置。表の行を押すとそのマスを囲みます）、**命令の列**（回数・仮想時刻・命令・位置の動き・命令数・メモ）、1 回あたりの命令数（平均・最大。1000 命令きざみの目安）・メモリの最大・`log()` の出力・エラー（退避した回と理由）が出ます。仮想時計は 100000ms から始まります。
 
@@ -194,7 +197,7 @@ JSON ファイルの中の `szScript` は 1 本の文字列です（改行は `\
 - 乱数：`random()` は本番と同じ仕組みですが、種は seed から決まります（本番はスクリプト番号から）。本番の「ゲームの乱数」（くじ）は使いません。
 - 入力の上限：盤面 40×40・歩数 200・連続 50 回・スクリプト 16384 バイト・リクエスト全体 256KB。上限を超える入力は断ります（API は 400）。試験は同期で終わり、同時に 2 つは走りません（走っている間の呼び出しは 503）。
 
-API は `/api/admin/npcscript/lab/run`（`server/node/sbosvr_data.js`。管理者のみ）。入力は `{hook, script, seed?, now?, board:{w,h,walls:[[x,y]…],self:{x,y,dir},start?:{x,y},areaX?,areaY?,pc?:{x,y,dir}}, steps?（decide）, mode?（`"obs"` で観測の初期値だけ返す）, obs?（敵のフックの手直し）, chain?:{n,pcDir}（pick_move の連続）}`、結果は JSON（`ok:true` と、`decide` なら `steps`・`trail`・`summary`・`stats`、敵のフックなら `result:{answer,default,same,adopted,fallback,error,note}`・`obs`・`stats`）。読み込みの失敗（構文・フックなし・長すぎ）は 400 で `line`・`reason` つき。C 側は `SboWebNpcBrainLabRun`（`web_data_svr.cpp`）。回帰テストは `tests/server` の BG 節。画面は `web/account/npc-script-lab.{html,js}`。
+API は `/api/admin/npcscript/lab/run`（`server/node/sbosvr_data.js`。管理者のみ）。入力は `{hook, npcType?（既定＝decide は 2・敵のフックは 13・battle_decide は 11）, script, seed?, now?, board:{w,h,walls:[[x,y]…],self:{x,y,dir},start?:{x,y},areaX?,areaY?,pc?:{x,y,dir}}, steps?（decide）, mode?（`"obs"` で観測の初期値だけ返す）, obs?（敵のフックの手直し）, chain?:{n,pcDir}（pick_move の連続）}`、結果は JSON（`ok:true` と、`decide` なら `steps`・`trail`・`summary`・`stats`、敵のフックなら `result:{answer,default,same,adopted,fallback,error,note}`・`obs`・`stats`）。読み込みの失敗（構文・フックなし・長すぎ）は 400 で `line`・`reason` つき。C 側は `SboWebNpcBrainLabRun`（`web_data_svr.cpp`）。回帰テストは `tests/server` の BG 節。画面は `web/account/npc-script-lab.{html,js}`。
 
 ## 試し方
 
@@ -397,7 +400,70 @@ end
 
 見本：`npc-brain-battle1-default.lua`（C++ の既定の再現）・`npc-brain-battle1-flee-low-hp.lua`（HP が 3 割を切ったら戦いを終える、となりに相手がいない状態が 3 秒続いたら見失ったことにして終える）。
 
-## 段階 1・2a・2b・2c・2d・2e の範囲と今後
+## 種別ごとの対応表と「動かない・止まるかランダム・追尾」（段階 3a）
 
-- 対象は、ランダム移動の村人の動き（段階 1）と、戦闘 2 の敵の狙い選び（段階 2a）・あきらめ判断（段階 2b）・追う 1 歩の向き（段階 2c）・特技の枠選び（段階 2d）、戦闘 1 の敵の戦い方（段階 2e）です。敵の追う以外の移動・攻撃・特技の対象選び・会話・イベントのフックは入っていません（管理画面のエディタは上の「管理画面のエディタ」で入りました）。
+どの種別がどのフックを使えるかの一覧です（スクリプトが無い・そのフックが無い・失敗した時は、どの種別も**今までの C++ の動きと完全に同じ**で、乱数の使い方も変わりません）。
+
+| `byNpcType` | 種別 | 使えるフック | `decide` で使える命令 |
+| --- | --- | --- | --- |
+| 2 | ランダム移動（村人） | `decide` | `step`・`face`・`wait` |
+| 1 | 動かない | `decide` | `face`・`wait`・`effect` |
+| 14 | 通り抜け可の動かない | `decide` | `face`・`wait`・`effect` |
+| 8 | 止まるかランダム | `decide` | `effect`・`wait` |
+| 11 | 戦闘 1（追いかけない敵） | `battle_decide` | － |
+| 12 | 追尾（追いかけるだけの敵） | `pick_target`・`should_giveup`・`pick_move` | － |
+| 13 | 戦闘 2（追いかけて戦う敵） | `pick_target`・`should_giveup`・`pick_move`・`pick_magic` | － |
+| 5 | NPC 発生 | （自分は動かない。出てくる子の種別が 11・12・13 の時だけ番号を引き継ぐ） | － |
+
+使えない命令を返したら**不正**で、ほかの失敗と同じ扱いです（その回だけ今までの動きへ退避し、ログを出し、その NPC の記憶を捨てて失敗を数える。20 回続けて失敗した NPC は書き換えまで使わない）。`effect` は村人・戦闘 1・戦闘 2 では不正です。
+
+### 新しい命令 `effect(n)`
+
+見た目の効果（`byEfect`）を `n`（0〜7 の整数）にします。**サーバーは今までの止まるかランダムと同じく `byEfect = n | 0x80` にして、同じ画面の人に `SendCmdEFECTCHG` を送ります**（`0x80` は「動いている（止まっていない）」印）。0〜7 以外・小数・`nil` は不正です。
+
+### 動かない（1）・通り抜け可の動かない（14）の `decide(obs)`
+
+- 村人と同じ `decide(obs)` を使い、命令は `face(dir)`・`wait(ms)`・`effect(n)` だけです（`step` は不正）。
+- 呼ばれる間隔・条件は `CCharProcNOMOVE::Proc` の今の処理に合わせてあります：**0.5 秒おき**・移動パーツ（`PartsMoveProc`）の処理の**後**・**誰もいないマップでは呼ばない**（村人と同じ）。`wait` の間は呼ばれません。
+- 動かない（1）で、目の前でプレイヤーと向かい合っている間（村人と同じ判定）に `wait` の最中なら、そちらを向いて `wait` を 3 秒以上に延ばします（スクリプトは呼ばない）。通り抜け可（14）は向かい合いを見ません（`obs.pc` は常に false）。
+- 巡回ルート（`byRouteCount` 2 以上）のある動かない NPC は村人の処理（`CCharProcMOVERAND`）になるので、この種別のスクリプトは使われません（今までどおり巡回します）。爆弾ゲームのアイテム・依頼の見える NPC など、同じ処理を使う別の種別にも効きません。
+- 観測 `obs` の項目は村人の `decide` と同じです（`x`・`y`・`dir`・`startX`・`startY`・`mapW`・`mapH`・`now`・`dt`・`pc`・`pcDir`・`restLeft`・`walkLeft`・`mem`）。**行動範囲系（`areaX`・`areaY`・`route`）は無し**（`nil`）。代わりに `effect`（今の効果 0〜127。`byEfect` の下位 7 ビット）が付きます。`can_walk` は常に false です。
+
+```lua
+-- 動かない NPC が 2 秒ごとに向きを変える
+function decide(obs)
+  if obs.mem.turned then obs.mem.turned = false return wait(2000) end
+  obs.mem.i = ((obs.mem.i or -1) + 1) % 4
+  obs.mem.turned = true
+  return face(obs.mem.i)
+end
+```
+
+### 止まるかランダム（8）の `decide(obs)`
+
+- 今の処理（150ms 間隔で、止まっていない時（`byEfect & 0x80`）だけ効果をランダムに変える）の、**効果を決める所だけ**をスクリプトに任せます。間隔・停止状態の扱い（話しかけると止まる・もう一度で動く）・台詞の 1 文字目＝効果の個数の上限（無ければ 8）は今のままで、スクリプトが無い・失敗した時の効果の選び方（乱数）も同じです。
+- 命令は `effect(n)`（上のとおり）と `wait(ms)`（その間は呼ばない）だけです（`face`・`step` は不正）。`wait` を返さなければ、次は 150ms 後に呼ばれます。
+- 観測 `obs` は `x`・`y`・`dir`・`startX`・`startY`・`mapW`・`mapH`・`now`・`dt`・`mem` と、`effect`（今の効果）・`effectMax`（台詞の 1 文字目で決まる個数。無ければ 8）。`pc` は常に false・`pcDir` は -1 です（誰もいないマップでも呼ばれます＝今の処理と同じ）。
+
+```lua
+-- 0.6 秒ごとに効果を順番に変える（obs.now で次の時刻を数える）
+function decide(obs)
+  local m = obs.mem
+  local due = m.due or obs.now
+  if obs.now < due then return wait(due - obs.now) end
+  m.n = ((m.n or -1) + 1) % math.min(obs.effectMax or 8, 8)
+  m.due = obs.now + 600
+  return effect(m.n)
+end
+```
+
+### 追尾（12）の敵
+
+追尾の敵（`NPCTYPE_SEARCH`。相手を追いかけるだけで殴らない）は戦闘 2 と同じ処理（`CCharProcSEARCH`）を使うので、**戦闘 2 と同じフック `pick_target`・`should_giveup`・`pick_move`** が使えます（観測・返し方・退避は「敵のフック」の各節と同じ）。`pick_magic` は特技を使わない種別なので対象外です（書いても呼ばれません）。戦闘 2 の挙動は変えていません。NPC 発生（5）の子は、テンプレート由来の種別が追尾の時も発生元の番号を引き継ぎます。
+
+見本：`npc-brain-search-target-low-hp.lua`（HP の割合が最も低い相手を狙う。ころころ変えない）。
+
+## 段階 1・2a・2b・2c・2d・2e・3a の範囲と今後
+
+- 対象は、ランダム移動の村人の動き（段階 1）と、戦闘 2 の敵の狙い選び（段階 2a）・あきらめ判断（段階 2b）・追う 1 歩の向き（段階 2c）・特技の枠選び（段階 2d）、戦闘 1 の敵の戦い方（段階 2e）、動かない・止まるかランダム・追尾の敵（段階 3a）です。敵の追う以外の移動・攻撃・特技の対象選び・会話・イベントのフックは入っていません（管理画面のエディタは上の「管理画面のエディタ」で入りました）。
 - 負荷の目安：1600 体が 1 回ずつ判断して約 2 ms（テストの計測。wasm 上。`tests/server` の `BENCH npcbrain` 行）。実際は処理間隔（0.32〜0.5 秒）ごとに村人ごと 1 回。

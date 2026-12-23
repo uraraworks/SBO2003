@@ -424,51 +424,11 @@ int CCharProcMOVERAND::ChooseDirection(void)
 
 BOOL CCharProcMOVERAND::CheckTalkPC(BOOL bApply, int *pnPcDir)
 {
-	int i, j, x, y;
-	PMAPINFO pMap;
-	PDWORD pData;
-	PCHARINFO pCharTmp;
-
 	/* 村人だけ（戦闘１の敵はこれまでどおり） */
 	if ((m_pChar->byNpcType != NPCTYPE_MOVERAND) && (m_pChar->byNpcType != NPCTYPE_NOMOVE)) {
 		return FALSE;
 	}
-
-	pMap = g_aMapInfo[m_pChar->dwMapID];
-	pData = pMap->paTblNoPC;
-	for (j = 0; j < (int)pMap->dwCountTblNoPC; j ++) {
-		if (pData[j] == -1) {
-			break;
-		}
-		pCharTmp = g_aCharInfo[pData[j]];
-		if (pCharTmp->byDirection >= 4) {
-			continue;
-		}
-		/* 別の空間にいる人には気づかない */
-		if (!IsSameSpace (m_pChar, pCharTmp)) {
-			continue;
-		}
-		/* プレイヤーの目の前が自分？ */
-		x = (int)pCharTmp->dwX + anPosAddTblX[pCharTmp->byDirection];
-		y = (int)pCharTmp->dwY + anPosAddTblY[pCharTmp->byDirection];
-		if ((x != (int)m_pChar->dwX) || (y != (int)m_pChar->dwY)) {
-			continue;
-		}
-		if (pnPcDir) {
-			*pnPcDir = (int)pCharTmp->byDirection;
-		}
-		/* プレイヤーの方を向く */
-		if (bApply) {
-			i = abyDirectionTbl[pCharTmp->byDirection];
-			if (m_pChar->byDirection != (BYTE)i) {
-				m_pChar->byDirection = (BYTE)i;
-				m_pChar->byFlg |= CHARINFOFLG_DIRECTION;
-			}
-		}
-		return TRUE;
-	}
-
-	return FALSE;
+	return TalkPCScan (bApply, pnPcDir);
 }
 
 

@@ -9,6 +9,10 @@
  * このスクリプトの decide(obs) に「次にやること」を決めさせる。スクリプトが返すのは意図（step・face・wait）だけで、
  * 実際の移動（1 歩の間隔・壁・行動範囲・イベントのマス・他のキャラとの重なり）はサーバーが今までと同じ決まりで適用する。
  *
+ * 段階 3a：動かない(NPCTYPE_NOMOVE)・通り抜け可の動かない(NPCTYPE_NOBLOCK)・止まるかランダム(NPCTYPE_STOPRAND) も decide(obs) を使える。
+ * 使える命令は種別ごとに決まっていて（NPCALLOW_*）、動かない 2 種は face・wait・effect、止まるかランダムは effect・wait だけ（村人は step・face・wait。effect は村人・戦闘では不正）。
+ * 不正な命令は他の失敗と同じ扱い（その回だけ今までの C++ の動きへ退避）。追尾の敵(NPCTYPE_SEARCH)は戦闘 2 と同じ pick_target・should_giveup・pick_move を使う（C++ 側）。
+ *
  * 段階 2a：戦闘 2（CCharProcSEARCH）の敵も同じ dwNpcScriptID でスクリプトを持てる。敵のスクリプトの pick_target(obs) は、
  * サーバーが除外（見える・同じ空間・隠れていない等）を済ませた候補の中から、狙う相手の id か nil（狙わない）を返す。
  * 1 本のスクリプトに decide（村人用）と pick_target（敵用）の両方があってよい。必要なフックだけ定義すればよい。
@@ -64,12 +68,24 @@ enum {
 	NPCCMD_WAIT = 0,												/* nWaitMs ミリ秒、判断を呼ばない */
 	NPCCMD_STEP,													/* nDir の向きへ 1 歩（向きも変わる） */
 	NPCCMD_FACE,													/* nDir の向きへ向き直る */
+	NPCCMD_EFFECT,													/* 見た目の効果 nEffect（0〜7）にする（止まるかランダム・動かない NPC。byEfect = nEffect | 0x80） */
 };
+
+/* decide が使える命令（Decide の nAllow。種別ごとに呼び側が決める。使えない命令を返したら不正＝その回は退避） */
+#define NPCALLOW_STEP		(1)
+#define NPCALLOW_FACE		(2)
+#define NPCALLOW_WAIT		(4)
+#define NPCALLOW_EFFECT		(8)
+#define NPCALLOW_VILLAGER	(NPCALLOW_STEP | NPCALLOW_FACE | NPCALLOW_WAIT)		/* 村人（ランダム移動） */
+#define NPCALLOW_STILL		(NPCALLOW_FACE | NPCALLOW_WAIT | NPCALLOW_EFFECT)	/* 動かない・通り抜け可の動かない */
+#define NPCALLOW_STOPRAND	(NPCALLOW_WAIT | NPCALLOW_EFFECT)					/* 止まるかランダム */
+#define NPCEFFECT_MAX		(7)											/* effect(n) の n の上限（0〜7） */
 
 typedef struct _NPCBRAINCMD {
 	int		nKind;													/* NPCCMD_* */
 	int		nDir;													/* 向き（0=上 1=下 2=左 3=右。STEP・FACE） */
 	int		nWaitMs;												/* 待つ長さ（WAIT。0〜NPCBRAIN_WAIT_MAX） */
+	int		nEffect;												/* 効果の番号（EFFECT。0〜NPCEFFECT_MAX） */
 } NPCBRAINCMD;
 
 /* 観測（スクリプトの obs の元）。NPC の状況をそのまま渡す。can_walk の問い合わせ先も持つ */
@@ -77,6 +93,10 @@ typedef struct _NPCBRAINOBS {
 	int		nX, nY, nDir;											/* 自分の位置・向き */
 	int		nStartX, nStartY;										/* 開始位置 */
 	int		nAreaX, nAreaY;											/* 行動範囲（0=制限なし 255=動かない） */
+	bool	bNoArea;												/* 行動範囲を観測に載せない（動かない・止まるかランダムの NPC。areaX・areaY は nil） */
+	bool	bHasEffect;												/* 効果を観測に載せる（動かない・止まるかランダムの NPC。obs.effect・止まるかランダムは obs.effectMax） */
+	int		nEffect;												/* 今の効果（byEfect の下位 7 ビット） */
+	int		nEffectMax;												/* 台詞の 1 文字目で決まる効果の個数の上限（止まるかランダムだけ。0=無し） */
 	int		nMapW, nMapH;											/* マップの幅・高さ（マス） */
 	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
 	bool	bPc;													/* 目の前で向かい合っているプレイヤーがいる */
@@ -218,7 +238,7 @@ public:
 	unsigned long Gen(void) const { return m_dwGen; }
 
 	/* 1 回の判断。dwKey は NPC の識別（mem の引き出し。キャラのテーブル番号）。TRUE=命令を受け取った。FALSE=だめ（理由は strErr。呼び側が退避する） */
-	bool Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &Cmd, std::string &strErr);
+	bool Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &Cmd, std::string &strErr, int nAllow = NPCALLOW_VILLAGER);
 
 	/* 敵の狙い選び。dwKey は NPC の識別。TRUE=スクリプトが決めた（dwPickID は選んだ候補の dwID。(unsigned long)-1 は「狙わない」）。
 	   FALSE=だめ（pick_target が無い・エラー・上限超え・候補に無い値。理由は strErr。呼び側が今までの C++ の選び方へ退避する） */
@@ -262,6 +282,7 @@ public:
 	const NPCMAGICOBS		*m_pMagicObs;
 	const NPCBATTLEOBS		*m_pBattleObs;
 	unsigned long			m_dwKey;
+	int						m_nAllow;										/* 今の decide で使える命令（NPCALLOW_*） */
 	unsigned long			m_dwDt;											/* 今の呼び出しの dt（obs.dt） */
 	unsigned long			m_dwRand;
 	long					m_nInsn, m_nInsnLimit;

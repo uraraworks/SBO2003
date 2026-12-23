@@ -24,7 +24,10 @@
 		'magic-default': 'npc-brain-magic-default.lua',
 		'magic-heal-first': 'npc-brain-magic-heal-first.lua',
 		'battle1-default': 'npc-brain-battle1-default.lua',
-		'battle1-flee-low-hp': 'npc-brain-battle1-flee-low-hp.lua'
+		'battle1-flee-low-hp': 'npc-brain-battle1-flee-low-hp.lua',
+		'still-look-around': 'npc-brain-still-look-around.lua',
+		'stoprand-interval': 'npc-brain-stoprand-interval.lua',
+		'search-low-hp': 'npc-brain-search-target-low-hp.lua'
 	};
 	/* 見本を選んだ時に、試すフックも合わせる */
 	var SAMPLE_HOOK = {
@@ -33,7 +36,19 @@
 		'giveup-default': 'should_giveup', 'giveup-low-hp': 'should_giveup',
 		'move-default': 'pick_move', 'move-diagonal': 'pick_move',
 		'magic-default': 'pick_magic', 'magic-heal-first': 'pick_magic',
-		'battle1-default': 'battle_decide', 'battle1-flee-low-hp': 'battle_decide'
+		'battle1-default': 'battle_decide', 'battle1-flee-low-hp': 'battle_decide',
+		'still-look-around': 'decide', 'stoprand-interval': 'decide', 'search-low-hp': 'pick_target'
+	};
+	/* 見本を選んだ時に合わせる NPC の種類（byNpcType。無い見本は今の種類のまま。種類がフックに合わない時は既定） */
+	var SAMPLE_TYPE = { 'still-look-around': 1, 'stoprand-interval': 8, 'search-low-hp': 12 };
+	/* フックごとに試せる NPC の種類（先頭が既定。本番の byNpcType） */
+	var NTYPES = {
+		decide: [[2, 'ランダム移動の村人（2）'], [1, '動かない（1）'], [14, '通り抜け可の動かない（14）'], [8, '止まるかランダム（8）']],
+		pick_target: [[13, '戦闘2の敵（13）'], [12, '追尾の敵（12）']],
+		should_giveup: [[13, '戦闘2の敵（13）'], [12, '追尾の敵（12）']],
+		pick_move: [[13, '戦闘2の敵（13）'], [12, '追尾の敵（12）']],
+		pick_magic: [[13, '戦闘2の敵（13）']],
+		battle_decide: [[11, '戦闘1の敵（11）']]
 	};
 	var DIRS = ['上', '下', '左', '右'];
 	var DX = [0, 0, -1, 1], DY = [-1, 1, 0, 0];
@@ -122,7 +137,7 @@
 		try {
 			localStorage.setItem(STORE, JSON.stringify({
 				w: S.w, h: S.h, walls: wallList(), self: S.self, start: S.start, pc: S.pc, sdir: S.sdir, pdir: S.pdir, areaX: S.areaX, areaY: S.areaY,
-				script: $('script').value, hook: $('hook').value, seed: $('seed').value
+				script: $('script').value, hook: $('hook').value, ntype: $('ntype').value, seed: $('seed').value
 			}));
 		} catch (e) { /* 保存できなくても動く */ }
 	}
@@ -148,6 +163,7 @@
 			S.areaY = clampInt(d.areaY, 0, 255, 0);
 			if (typeof d.script === 'string') { $('script').value = d.script; }
 			if (typeof d.hook === 'string' && /^(decide|pick_target|should_giveup|pick_move|pick_magic|battle_decide)$/.test(d.hook)) { $('hook').value = d.hook; }
+			fillTypes(Number(d.ntype));
 			if (d.seed != null) { $('seed').value = clampInt(d.seed, 0, 4294967295, 1); }
 			return true;
 		} catch (e) { return false; }
@@ -448,15 +464,25 @@
 		fetch(SAMPLE_FILES[key]).then(function (res) { return res.ok ? res.text() : Promise.reject(new Error(String(res.status))); }).then(function (t) {
 			setScript(t.replace(/\t/g, '  '));
 			$('src').value = '';
-			if (SAMPLE_HOOK[key]) { $('hook').value = SAMPLE_HOOK[key]; onHookChange(); }
+			if (SAMPLE_HOOK[key]) { $('hook').value = SAMPLE_HOOK[key]; fillTypes(SAMPLE_TYPE[key] || 0); onHookChange(); }
 			setMsg('ok', '見本を読み込みました。フックは「' + $('hook').value + '」にしました。');
 			$('sample').value = '';
 		}, function () { setMsg('ng', '見本を読み込めませんでした。'); });
 	}
 
 	/* ---- フックの切り替え ---- */
+	function fillTypes(want) {
+		var hook = $('hook').value, list = NTYPES[hook] || NTYPES.decide, sel = $('ntype'), ok = false;
+		sel.textContent = '';
+		list.forEach(function (t) {
+			sel.appendChild(h('option', { value: String(t[0]), text: t[1] }));
+			if (t[0] === want) { ok = true; }
+		});
+		sel.value = String(ok ? want : list[0][0]);
+	}
 	function onHookChange() {
 		var hook = $('hook').value, dec = hook === 'decide';
+		fillTypes(Number($('ntype').value));
 		$('p-decide').hidden = !dec;
 		$('p-enemy').hidden = dec;
 		$('p-chain').hidden = hook !== 'pick_move';
@@ -537,7 +563,7 @@
 
 	/* ---- 試験の実行 ---- */
 	function runBody(extra) {
-		var b = { hook: $('hook').value, script: $('script').value, seed: seedValue(), board: boardBody() };
+		var b = { hook: $('hook').value, npcType: Number($('ntype').value), script: $('script').value, seed: seedValue(), board: boardBody() };
 		Object.keys(extra || {}).forEach(function (k) { b[k] = extra[k]; });
 		return b;
 	}
@@ -628,6 +654,7 @@
 			chip('仮想時間 ' + fmtSec(sm.endT)),
 			chip('終わりの位置 (' + sm.endX + ',' + sm.endY + ')・向き ' + DIRS[sm.endDir])
 		];
+		if (d.npcType !== 2) { chips.push(chip('効果を変えた ' + (sm.effects || 0) + ' 回・終わりの効果 ' + sm.endEffect + '（byEfect=' + (sm.endEffect | 0x80) + '）', sm.effects ? 'ok' : 'off')); }
 		box.appendChild(statChips(st, chips));
 		box.appendChild(h('div', { class: 'sub', text: '命令数は 1000 命令きざみの目安です（0 は 1000 命令未満）。軌跡は盤面に重ねてあります（薄い＝最初、濃い・明るい＝あと。白い輪＝終わりの位置。表の行を押すとそのマスを桃色で囲みます）。' }));
 		if (d.stop) { box.appendChild(h('div', { class: 'msg warn', text: d.stop })); }
@@ -662,6 +689,7 @@
 		if (e.cmd === 'step') { return 'step(' + DIRS[e.dir] + ')'; }
 		if (e.cmd === 'face') { return 'face(' + DIRS[e.dir] + ')'; }
 		if (e.cmd === 'wait') { return 'wait(' + e.ms + ')'; }
+		if (e.cmd === 'effect') { return 'effect(' + e.eff + ')'; }
 		if (e.cmd === 'talk') { return '（向かい合い）'; }
 		if (e.cmd === 'home') { return '（開始位置へ戻す）'; }
 		return '（退避）';
@@ -799,6 +827,7 @@
 		$('src').addEventListener('change', pickSaved);
 		$('sample').addEventListener('change', pickSample);
 		$('hook').addEventListener('change', onHookChange);
+		$('ntype').addEventListener('change', save);
 		$('seed').addEventListener('change', function () { save(); S.obsKey = ''; });
 
 		/* 実行 */

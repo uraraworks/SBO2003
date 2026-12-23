@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>村人の動き（Lua）｜管理者｜スクラップブックオンライン</title>
 <!--
-	ランダム移動の村人（byNpcType=2）の動き・戦闘1の敵（byNpcType=11）の戦い方・戦闘2の敵（byNpcType=13）の狙い選びの Lua スクリプト（npcScript。docs/npc-brain.md）を、管理者が編集・保存し、NPC に割り当てる・解除するページ（/npc-script。管理者専用）。
+	ランダム移動の村人（byNpcType=2）の動き・動かない NPC（1・14）の向き／効果・止まるかランダム（8）の効果・戦闘1の敵（byNpcType=11）の戦い方・追尾の敵（12）／戦闘2の敵（byNpcType=13）の狙い選びの Lua スクリプト（npcScript。docs/npc-brain.md）を、管理者が編集・保存し、NPC に割り当てる・解除するページ（/npc-script。管理者専用）。
 	・認証は管理ページ（/admin）のログイン（Cookie sbo_admin）。ログインしていない時は案内だけ出す
 	・API は server/node/sbosvr_data.js の /api/admin/npcscript/*（list・get・check・save・villagers・assign・status。動かして確かめる試験は別ページ /npc-script-lab）と、変更履歴の /api/admin/ai/*（元に戻す）
 	・保存・割り当ては履歴 1 件（元に戻せる）。保存したスクリプトは次の判断から効く（再起動なし）
@@ -164,7 +164,7 @@
 	</span>
 </header>
 <main>
-	<p class="lead">ランダム移動の村人の動き（decide）と、戦闘2の敵の狙い選び（pick_target）・あきらめ判断（should_giveup）・追う 1 歩の向き（pick_move）・特技の枠選び（pick_magic）、戦闘1の敵が戦っている間の判断（battle_decide）を Lua で書き、NPC に割り当てます。保存すると次の判断から効きます（サーバーの更新・再起動は要りません）。スクリプトが無い・使わない・失敗した村人は、今までの動きのままです。書き方は docs/npc-brain.md。</p>
+	<p class="lead">ランダム移動の村人の動き（decide）、動かない NPC の見回し（decide。向き・待つ・効果 effect だけ）、止まるかランダムの効果の切り替え（decide。effect・wait だけ）、戦闘2・追尾の敵の狙い選び（pick_target）・あきらめ判断（should_giveup）・追う 1 歩の向き（pick_move）・特技の枠選び（pick_magic）、戦闘1の敵が戦っている間の判断（battle_decide）を Lua で書き、NPC に割り当てます。保存すると次の判断から効きます（サーバーの更新・再起動は要りません）。スクリプトが無い・使わない・失敗した村人は、今までの動きのままです。書き方は docs/npc-brain.md。</p>
 	<div id="msg" role="status"></div>
 
 	<section class="card" id="list-card">
@@ -223,9 +223,9 @@
 
 	<section class="card" id="assign-card">
 		<h2>③ NPC に割り当てる</h2>
-		<p class="sub" style="margin:0 0 6px">ランダム移動の村人（byNpcType=2。decide を使う）か、戦闘1の敵（byNpcType=11。battle_decide を使う）か、戦闘2の敵（byNpcType=13。pick_target・should_giveup・pick_move・pick_magic を使う）を「NPC の種類」で切り替えて出します。選んだ NPC に「動きのスクリプト」（dwNpcScriptID）を設定・解除します（履歴 1 件。元に戻せます）。</p>
+		<p class="sub" style="margin:0 0 6px">ランダム移動の村人（byNpcType=2。decide）、動かない（1）・通り抜け可の動かない（14）（decide。step 以外）、止まるかランダム（8）（decide。effect・wait だけ）、戦闘1の敵（byNpcType=11。battle_decide）、追尾の敵（12。pick_target・should_giveup・pick_move）、戦闘2の敵（byNpcType=13。pick_target・should_giveup・pick_move・pick_magic）を「NPC の種類」で切り替えて出します。選んだ NPC に「動きのスクリプト」（dwNpcScriptID）を設定・解除します（履歴 1 件。元に戻せます）。</p>
 		<div class="row">
-			<div><label class="f" for="f-type">NPC の種類</label><select id="f-type"><option value="2">ランダム移動の村人</option><option value="11">戦闘1の敵</option><option value="13">戦闘2の敵</option><option value="5">NPC発生（出てくる戦闘1・戦闘2の敵が引き継ぐ）</option></select></div>
+			<div><label class="f" for="f-type">NPC の種類</label><select id="f-type"><option value="2">ランダム移動の村人</option><option value="1">動かない</option><option value="14">通り抜け可の動かない</option><option value="8">止まるかランダム</option><option value="11">戦闘1の敵</option><option value="12">追尾の敵</option><option value="13">戦闘2の敵</option><option value="5">NPC発生（出てくる戦闘1・追尾・戦闘2の敵が引き継ぐ）</option></select></div>
 			<div><label class="f" for="f-map">マップ</label><select id="f-map"></select></div>
 			<div><label class="f" for="f-q">名前・台詞（一部）</label><input type="text" id="f-q" maxlength="31" placeholder="例：ようこそ"></div>
 			<div><label class="f" for="f-script">いまの動き</label><select id="f-script"></select></div>

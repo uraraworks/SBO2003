@@ -20,6 +20,9 @@ public:
 	CCharProcSTOPRAND();								/* コンストラクタ */
 
 	BOOL Proc		(DWORD dwTime);								/* 処理 */
+
+protected:
+	int  ProcBrain	(DWORD dwTime);								/* 動きのスクリプト(Lua)に効果を決めさせる（-1=使えない・失敗したので今までの動きへ。0=待っている・wait した。1=効果を変えた） */
 } CCharProcSTOPRAND, *PCCharProcSTOPRAND;
 
 /* Copyright(C)URARA-works 2006 */
