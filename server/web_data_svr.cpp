@@ -3804,8 +3804,8 @@ static bool CharApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::str
 			strErr = "dwNpcScriptID は npcScript の番号（wID。1〜" + JsonNum(g_aNpcScriptInfo.GetSize()) + "）か 0（なし）で指定してください。先に npcScript を足してください";
 			return false;
 		}
-		if ((w.byNpcType != NPCTYPE_MOVERAND) && (w.byNpcType != NPCTYPE_BATTLE2)) {
-			strErr = "dwNpcScriptID を入れられるのは、ランダム移動（byNpcType=2）の村人と、戦闘2（byNpcType=13）の敵だけです";
+		if ((w.byNpcType != NPCTYPE_MOVERAND) && (w.byNpcType != NPCTYPE_BATTLE2) && (w.byNpcType != NPCTYPE_PUT)) {
+			strErr = "dwNpcScriptID を入れられるのは、ランダム移動（byNpcType=2）の村人、戦闘2（byNpcType=13）の敵、NPC発生（byNpcType=5。出てくる戦闘2の敵が引き継ぐ）だけです";
 			return false;
 		}
 	}

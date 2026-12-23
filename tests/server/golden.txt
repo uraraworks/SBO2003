@@ -3803,5 +3803,10 @@ enemypick bad total same=10 errors=10 of 10
 enemypick loop returned_true=0 calls=20 (20 回で止まる)
 enemypick loop fixed save=1 ok=5
 enemypick pick-only on villager moved=1 calls=0 errors=0
+enemyput child battle2 type=13 script_same=1
+enemyput renew child script_changed=1
+enemyput renew to none child=0
+enemyput template battle1 type=11 child=0
+enemyput no template type=11 child=0
 enemypick bench decisions=1600
 == done ==

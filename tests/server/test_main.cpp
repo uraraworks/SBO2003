@@ -32186,6 +32186,52 @@ static void TestNpcBrainEnemy(const std::vector<int> &aLogin)
 		pEnemy->byNpcType = NPCTYPE_BATTLE2;
 	}
 
+	/* ⑥b NPC 発生（byNpcType=5）の発生元の dwNpcScriptID は、出てくる戦闘 2 の敵が引き継ぐ（それ以外の種別は 0）。
+	      発生元を変えて RenewPutChildChar を呼ぶと、出ている子も変わる */
+	{
+		PCHARINFO pPut = apPC[2], pKid = apPC[3];
+		int nStB2 = g_aStTmpInfo.GetSize(), nStB1 = nStB2 + 1;
+		{
+			PSTATUSTEMPLATEINFO t = new STATUSTEMPLATEINFO;
+			ZeroMemory(t, sizeof(*t));
+			strcpy(t->szName, "発生の敵2"); t->byLevel = 3; t->wMaxHP = 20; t->byNpcType = NPCTYPE_BATTLE2;
+			g_aStTmpInfo.Add(t);
+			t = new STATUSTEMPLATEINFO;
+			ZeroMemory(t, sizeof(*t));
+			strcpy(t->szName, "発生の敵1"); t->byLevel = 3; t->wMaxHP = 20; t->byNpcType = NPCTYPE_BATTLE1;
+			g_aStTmpInfo.Add(t);
+		}
+		DWORD dwS1 = AddScript("発生用1", "function pick_target(obs) return nil end", "1");
+		DWORD dwS2 = AddScript("発生用2", "function pick_target(obs) return nil end", "1");
+		pPut->byNpcType = NPCTYPE_PUT;
+		pPut->byGameState = GAMESTATE_LOGIN;	/* MOVE 未満なら CHARINFO を送らない（テストのキャラは送信先を持たない） */
+		pPut->wMaxHP = pPut->wHP = 10;
+		pPut->dwStTmplateID = nStB2;
+		pPut->dwNpcScriptID = dwS1;
+		pKid->dwParentTblID = pPut->dwTblID;
+		pKid->byGameState = GAMESTATE_LOGIN;
+		for (int i = 0; i < 4; i ++) pKid->waEqu[i] = pPut->waEqu[i] = 0xFFFF;
+		pKid->dwNpcScriptID = 777;
+		PutCharSetStatus(pPut, pKid);
+		printf("enemyput child battle2 type=%d script_same=%d\n", (int)pKid->byNpcType, (int)(pKid->dwNpcScriptID == dwS1));
+		pPut->dwNpcScriptID = dwS2;
+		RenewPutChildChar(pPut);
+		printf("enemyput renew child script_changed=%d\n", (int)(pKid->dwNpcScriptID == dwS2));
+		pPut->dwNpcScriptID = 0;
+		RenewPutChildChar(pPut);
+		printf("enemyput renew to none child=%d\n", (int)pKid->dwNpcScriptID);
+		pPut->dwNpcScriptID = dwS1;
+		pPut->dwStTmplateID = nStB1;
+		PutCharSetStatus(pPut, pKid);
+		printf("enemyput template battle1 type=%d child=%d\n", (int)pKid->byNpcType, (int)pKid->dwNpcScriptID);
+		pPut->dwStTmplateID = (DWORD)-1;
+		pKid->dwNpcScriptID = 777;
+		PutCharSetStatus(pPut, pKid);
+		printf("enemyput no template type=%d child=%d\n", (int)pKid->byNpcType, (int)pKid->dwNpcScriptID);
+		pKid->dwParentTblID = 0; pKid->byGameState = GAMESTATE_MOVE; pPut->byGameState = GAMESTATE_MOVE; pKid->dwNpcScriptID = 0; pPut->dwNpcScriptID = 0; pPut->byNpcType = NPCTYPE_BATTLE2; pPut->dwStTmplateID = (DWORD)-1;
+		for (int i = g_aStTmpInfo.GetSize() - 1; i >= nStB2; i --) { delete g_aStTmpInfo[i]; g_aStTmpInfo.RemoveAt(i); }
+	}
+
 	/* ⑦ 1 回の pick_target の時間（候補 10 人×1600 回） */
 	{
 		NpcBrain *pB = NpcBrainFor(dwDefault);

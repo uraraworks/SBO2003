@@ -2358,6 +2358,7 @@ Module['sboData'] = (function () {
 	var NPCSCRIPT_ASSIGN_MAX = 200;
 	var NPCTYPE_MOVERAND = 2;
 	var NPCTYPE_BATTLE2 = 13;
+	var NPCTYPE_PUT = 5;
 
 	/* C 側の検査の理由（"szScript が使えません: npc:3: …"）から、行番号と理由を取り出す */
 	function npcScriptErrInfo(strErr) {
@@ -2370,7 +2371,7 @@ Module['sboData'] = (function () {
 		var n = count('char'), a = [];
 		for (var i = 0; i < n; i++) {
 			var r = getRecord('char', i);
-			if (r && (r.byNpcType === NPCTYPE_MOVERAND || r.byNpcType === NPCTYPE_BATTLE2) && (nType == null || r.byNpcType === nType) && !r.isPlayer && r.npcId) {
+			if (r && (r.byNpcType === NPCTYPE_MOVERAND || r.byNpcType === NPCTYPE_BATTLE2 || r.byNpcType === NPCTYPE_PUT) && (nType == null || r.byNpcType === nType) && !r.isPlayer && r.npcId) {
 				a.push({ id: r.id, type: r.byNpcType, npcId: r.npcId, name: r.szName || '', speech: String(r.szNpcSpeech || '').replace(/[\r\n]+/g, ' ').slice(0, 30), mapId: r.dwMapID, x: r.dwX, y: r.dwY, scriptId: r.dwNpcScriptID | 0 });
 			}
 		}
@@ -2389,7 +2390,7 @@ Module['sboData'] = (function () {
 		adminWho(body);
 		var users = {}, nAll = 0, nEnemy = 0;
 		npcScriptVillagers().forEach(function (v) {
-			if (v.type === NPCTYPE_BATTLE2) { nEnemy++; } else { nAll++; }
+			if (v.type === NPCTYPE_BATTLE2 || v.type === NPCTYPE_PUT) { nEnemy++; } else { nAll++; }
 			if (v.scriptId) { users[v.scriptId] = (users[v.scriptId] || 0) + 1; }
 		});
 		var n = count('npcScript'), a = [];
@@ -2482,8 +2483,8 @@ Module['sboData'] = (function () {
 	function apiAdminNpcScriptVillagers(body) {
 		adminWho(body);
 		var nType = body.npcType == null || body.npcType === '' ? NPCTYPE_MOVERAND : Number(body.npcType);
-		if (nType !== NPCTYPE_MOVERAND && nType !== NPCTYPE_BATTLE2) {
-			fail(400, 'invalid', 'npcType は 2（ランダム移動の村人）か 13（戦闘2の敵）で指定してください');
+		if (nType !== NPCTYPE_MOVERAND && nType !== NPCTYPE_BATTLE2 && nType !== NPCTYPE_PUT) {
+			fail(400, 'invalid', 'npcType は 2（ランダム移動の村人）・13（戦闘2の敵）・5（NPC発生）で指定してください');
 		}
 		var all = npcScriptVillagers(nType);
 		var mapName = {}, mapCount = {};
@@ -2537,7 +2538,7 @@ Module['sboData'] = (function () {
 			if (!r || !o.npcId || r.npcId !== o.npcId) {
 				fail(409, 'conflict', '村人の番号が変わっています（サーバーが再起動したかもしれません）。一覧を読み込み直してください');
 			}
-			if ((r.byNpcType !== NPCTYPE_MOVERAND && r.byNpcType !== NPCTYPE_BATTLE2) || r.isPlayer) {
+			if ((r.byNpcType !== NPCTYPE_MOVERAND && r.byNpcType !== NPCTYPE_BATTLE2 && r.byNpcType !== NPCTYPE_PUT) || r.isPlayer) {
 				fail(400, 'invalid', '「' + (r.szName || '') + '」はランダム移動の村人でも戦闘2の敵でもありません');
 			}
 			if (seen[id]) { return; }
