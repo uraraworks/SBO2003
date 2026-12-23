@@ -190,7 +190,7 @@ static int OpenSandbox(lua_State *L)
 /* ------------------------------------------------------------------------- */
 
 NpcBrain::NpcBrain()
-	: m_pObs (NULL), m_pPickObs (NULL), m_dwKey (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
+	: m_pObs (NULL), m_pPickObs (NULL), m_dwKey (0), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
 	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
@@ -269,6 +269,8 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_bHasPick = false;
 	m_pPickObs = NULL;
 	m_nLogged = 0;
+	m_mapLastDecide.clear ();
+	m_mapLastPick.clear ();
 	m_nMemUsed = 0;
 	m_nMemMax = 0;
 	m_dwRand = m_dwSeed ? m_dwSeed : 0x2545F491UL;					/* xorshift は 0 では止まる */
@@ -335,7 +337,7 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 }
 
 /* 観測の表を作ってスタックに積む（lua_pcall の中から呼ぶ。スクリプトは観測を保持・変更できるので、毎回独立した表を渡す） */
-static void PushObs(lua_State *L, const NPCBRAINOBS &O)
+static void PushObs(lua_State *L, const NPCBRAINOBS &O, unsigned long dwDt)
 {
 	int i;
 
@@ -350,6 +352,7 @@ static void PushObs(lua_State *L, const NPCBRAINOBS &O)
 	lua_pushinteger (L, O.nMapW);			lua_setfield (L, -2, "mapW");
 	lua_pushinteger (L, O.nMapH);			lua_setfield (L, -2, "mapH");
 	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwDt);	lua_setfield (L, -2, "dt");
 	lua_pushboolean (L, O.bPc ? 1 : 0);		lua_setfield (L, -2, "pc");
 	lua_pushinteger (L, O.nPcDir);			lua_setfield (L, -2, "pcDir");
 	lua_pushinteger (L, O.nRestLeftMs);		lua_setfield (L, -2, "restLeft");
@@ -399,7 +402,7 @@ static int RunDecide(lua_State *L)
 	if (!lua_isfunction (L, -1)) {
 		return luaL_error (L, "decide が関数ではなくなっています（上書きしていませんか）");
 	}
-	PushObs (L, O);
+	PushObs (L, O, pBrain->m_dwDt);
 	PushMem (L, nKey);
 	lua_setfield (L, -2, "mem");
 	lua_call (L, 1, 1);
@@ -452,6 +455,22 @@ static int RunDecide(lua_State *L)
 	return 3;
 }
 
+/* 同じ NPC の前回からの経過（ミリ秒）を返し、今回の時刻を覚える。初回は 0。時計は 32 ビットで回るので引き算は 32 ビットで行い、
+   戻った時計（負になる差）は 0 にする */
+unsigned long NpcBrain::TakeDt(std::map<unsigned long, unsigned long> &mapLast, unsigned long dwKey, unsigned long dwNow)
+{
+	std::map<unsigned long, unsigned long>::iterator it = mapLast.find (dwKey);
+	unsigned long dwDt = 0;
+
+	if (it != mapLast.end ()) {
+		unsigned int dwDiff = (unsigned int)((unsigned int)dwNow - (unsigned int)it->second);
+
+		dwDt = (dwDiff <= 0x7FFFFFFFU) ? (unsigned long)dwDiff : 0;
+	}
+	mapLast[dwKey] = dwNow;
+	return dwDt;
+}
+
 bool NpcBrain::Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &Cmd, std::string &strErr)
 {
 	int nRet;
@@ -467,6 +486,7 @@ bool NpcBrain::Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &
 	}
 	m_pObs = &Obs;
 	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastDecide, dwKey, Obs.dwNow);
 	m_nInsn = 0;
 	m_nInsnLimit = NPCBRAIN_INSN_MAX;
 	lua_settop (m_pL, 0);
@@ -509,7 +529,7 @@ bool NpcBrain::Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &
 /* ------------------------------------------------------------------------- */
 
 /* 観測の表を作ってスタックに積む（lua_pcall の中から呼ぶ） */
-static void PushPickObs(lua_State *L, const NPCPICKOBS &O)
+static void PushPickObs(lua_State *L, const NPCPICKOBS &O, unsigned long dwDt)
 {
 	size_t i;
 
@@ -526,6 +546,7 @@ static void PushPickObs(lua_State *L, const NPCPICKOBS &O)
 	lua_pushinteger (L, O.nMapW);			lua_setfield (L, -2, "mapW");
 	lua_pushinteger (L, O.nMapH);			lua_setfield (L, -2, "mapH");
 	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwDt);	lua_setfield (L, -2, "dt");
 	lua_createtable (L, (int)O.aCand.size (), 0);
 	for (i = 0; i < O.aCand.size (); i ++) {
 		const NPCPICKCAND &C = O.aCand[i];
@@ -557,7 +578,7 @@ static int RunPick(lua_State *L)
 	if (!lua_isfunction (L, -1)) {
 		return luaL_error (L, "pick_target が関数ではなくなっています（上書きしていませんか）");
 	}
-	PushPickObs (L, O);
+	PushPickObs (L, O, pBrain->m_dwDt);
 	PushMem (L, (lua_Integer)pBrain->m_dwKey);
 	lua_setfield (L, -2, "mem");
 	lua_call (L, 1, 1);
@@ -592,6 +613,7 @@ bool NpcBrain::PickTarget(unsigned long dwKey, const NPCPICKOBS &Obs, unsigned l
 	}
 	m_pPickObs = &Obs;
 	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastPick, dwKey, Obs.dwNow);
 	m_nInsn = 0;
 	m_nInsnLimit = NPCBRAIN_INSN_MAX;
 	lua_settop (m_pL, 0);
@@ -641,6 +663,8 @@ static int ForgetMem(lua_State *L)
 
 void NpcBrain::Forget(unsigned long dwKey)
 {
+	m_mapLastDecide.erase (dwKey);
+	m_mapLastPick.erase (dwKey);
 	if (m_pL == NULL) {
 		return;
 	}

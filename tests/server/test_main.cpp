@@ -7313,6 +7313,14 @@ static void TestLandEventsApi(void);
 static void TestLandCpu(const std::vector<int> &aLogin);
 static void TestBotDeclare(const std::vector<int> &aLogin);
 static void TestBossBotHide(const std::vector<int> &aLogin);
+/* BA/BB 共通：頭脳の log の控えを "," でつないだ文字列にする */
+static std::string NpcBrainDtLogs(NpcBrain *pB)
+{
+	std::string str;
+	for (size_t i = 0; i < pB->Stat().aLog.size(); i ++) { if (i) str += ","; str += pB->Stat().aLog[i]; }
+	return str;
+}
+
 static void TestNpcBrain(const std::vector<int> &aLogin);
 static void TestNpcBrainEnemy(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
@@ -31829,6 +31837,31 @@ static void TestNpcBrain(const std::vector<int> &aLogin)
 		}
 	}
 
+	/* ⑬b obs.dt：同じ NPC の前回の decide からのミリ秒（初回 0・NPC ごと・読み直しと失敗の後の初回は 0・32 ビットの時計が回っても正しい） */
+	{
+		std::shared_ptr<NpcBrain> pB = NpcBrain::Create(1);
+		std::string strErr;
+		bool bLoad = pB->Load("function decide(obs)\n  if obs.now == 9999 then error('boom') end\n  log(obs.dt)\n  return wait(0)\nend\n", strErr);
+		NPCBRAINOBS Obs;
+		ZeroMemory(&Obs, sizeof(Obs));
+		Obs.nMapW = Obs.nMapH = 16;
+		NPCBRAINCMD Cmd;
+		struct Call { unsigned long dwKey, dwNow; };
+		const Call aCall[] = { {1, 1000}, {2, 1100}, {1, 1250}, {2, 1900}, {1, 1250}, {1, 0xFFFFFF00UL}, {1, 0x100UL} };
+		for (size_t i = 0; i < sizeof(aCall) / sizeof(aCall[0]); i ++) { Obs.dwNow = aCall[i].dwNow; pB->Decide(aCall[i].dwKey, Obs, Cmd, strErr); }
+		printf("npcbrain dt load=%d logs=%s\n", (int)bLoad, NpcBrainDtLogs(pB.get()).c_str());
+		Obs.dwNow = 9999; bool bFail = pB->Decide(1, Obs, Cmd, strErr);
+		Obs.dwNow = 10500; pB->Decide(1, Obs, Cmd, strErr);
+		Obs.dwNow = 10800; pB->Decide(1, Obs, Cmd, strErr);
+		Obs.dwNow = 11000; pB->Decide(2, Obs, Cmd, strErr);
+		std::string strLogs = NpcBrainDtLogs(pB.get());
+		printf("npcbrain dt after_fail ok=%d tail=%s\n", (int)bFail, strLogs.substr(strLogs.size() > 12 ? strLogs.size() - 12 : 0).c_str());
+		pB->Load("function decide(obs)\n  log(obs.dt)\n  return wait(0)\nend\n", strErr);
+		Obs.dwNow = 12000; pB->Decide(1, Obs, Cmd, strErr);
+		Obs.dwNow = 12040; pB->Decide(1, Obs, Cmd, strErr);
+		printf("npcbrain dt reload logs=%s\n", NpcBrainDtLogs(pB.get()).c_str());
+	}
+
 	/* ⑭ 負荷の目安：1600 体が同じスクリプトを 1 回ずつ判断する（共有の Lua の状態が 1 つ） */
 	{
 		NpcBrain *pB = NpcBrainFor(dwWalk);
@@ -32230,6 +32263,33 @@ static void TestNpcBrainEnemy(const std::vector<int> &aLogin)
 		printf("enemyput no template type=%d child=%d\n", (int)pKid->byNpcType, (int)pKid->dwNpcScriptID);
 		pKid->dwParentTblID = 0; pKid->byGameState = GAMESTATE_MOVE; pPut->byGameState = GAMESTATE_MOVE; pKid->dwNpcScriptID = 0; pPut->dwNpcScriptID = 0; pPut->byNpcType = NPCTYPE_BATTLE2; pPut->dwStTmplateID = (DWORD)-1;
 		for (int i = g_aStTmpInfo.GetSize() - 1; i >= nStB2; i --) { delete g_aStTmpInfo[i]; g_aStTmpInfo.RemoveAt(i); }
+	}
+
+	/* ⑥b obs.dt：pick_target 用（decide の dt とは別々に数える・初回 0・NPC ごと・読み直しと失敗の後の初回は 0） */
+	{
+		std::shared_ptr<NpcBrain> pB = NpcBrain::Create(1);
+		std::string strErr;
+		bool bLoad = pB->Load("function decide(obs)\n  log('d' .. obs.dt)\n  return wait(0)\nend\nfunction pick_target(obs)\n  if obs.now == 9999 then error('boom') end\n  log('p' .. obs.dt)\n  return nil\nend\n", strErr);
+		NPCPICKOBS Obs;
+		Obs.nX = 3; Obs.nY = 8; Obs.nDir = 1; Obs.nStartX = 3; Obs.nStartY = 8; Obs.nSearchCx = Obs.nSearchCy = 8;
+		Obs.nHP = Obs.nHPMax = 10; Obs.nMapW = Obs.nMapH = 16;
+		NPCBRAINOBS DObs;
+		ZeroMemory(&DObs, sizeof(DObs));
+		DObs.nMapW = DObs.nMapH = 16;
+		NPCBRAINCMD Cmd;
+		unsigned long dwPick;
+		Obs.dwNow = 1000; pB->PickTarget(1, Obs, dwPick, strErr);
+		DObs.dwNow = 1100; pB->Decide(1, DObs, Cmd, strErr);
+		Obs.dwNow = 1300; pB->PickTarget(2, Obs, dwPick, strErr);
+		DObs.dwNow = 1400; pB->Decide(1, DObs, Cmd, strErr);
+		Obs.dwNow = 1750; pB->PickTarget(1, Obs, dwPick, strErr);
+		Obs.dwNow = 0xFFFFFF00UL; pB->PickTarget(2, Obs, dwPick, strErr);
+		Obs.dwNow = 0x100UL; pB->PickTarget(2, Obs, dwPick, strErr);
+		printf("enemypick dt load=%d logs=%s\n", (int)bLoad, NpcBrainDtLogs(pB.get()).c_str());
+		Obs.dwNow = 9999; bool bFail = pB->PickTarget(1, Obs, dwPick, strErr);
+		Obs.dwNow = 10500; pB->PickTarget(1, Obs, dwPick, strErr);
+		std::string strLogs = NpcBrainDtLogs(pB.get());
+		printf("enemypick dt after_fail ok=%d tail=%s\n", (int)bFail, strLogs.substr(strLogs.size() > 5 ? strLogs.size() - 5 : 0).c_str());
 	}
 
 	/* ⑦ 1 回の pick_target の時間（候補 10 人×1600 回） */

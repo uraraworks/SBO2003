@@ -3771,6 +3771,9 @@ npcbrain doc patrol reached=1,1,1 errors=0
 npcbrain doc patrol noroute x=3 y=12
 npcbrain charinfo user ret=1 scriptid=0
 npcbrain charinfo admin ret=1 scriptid=1
+npcbrain dt load=1 logs=0,0,250,800,0,0,512
+npcbrain dt after_fail ok=0 tail=2,0,300,9100
+npcbrain dt reload logs=0,40
 npcbrain load decisions=1600 mem_kb_ok=1
 == BB. NpcBrainEnemy ==
 enemy plain trace hash=3888171237 targets=8
@@ -3808,5 +3811,7 @@ enemyput renew child script_changed=1
 enemyput renew to none child=0
 enemyput template battle1 type=11 child=0
 enemyput no template type=11 child=0
+enemypick dt load=1 logs=p0,d0,p0,d300,p750,p0,p512
+enemypick dt after_fail ok=0 tail=12,p0
 enemypick bench decisions=1600
 == done ==
