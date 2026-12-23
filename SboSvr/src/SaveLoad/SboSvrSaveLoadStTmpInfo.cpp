@@ -362,13 +362,9 @@ BOOL SaveStTmpInfo(void)
 		ファイルへの書き込み
 	****************************/
 
-	hFile = CreateFile (szFileName, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-	if (hFile == INVALID_HANDLE_VALUE) {
+	if (!AtomicWriteFile (szFileName, pData, dwHeaderSize + dwDataSize)) {
 		goto Exit;
 	}
-
-	WriteFile (hFile, pData, dwHeaderSize + dwDataSize, &dwBytes, NULL);
-	CloseHandle (hFile);
 
 	bRet = TRUE;
 Exit:
