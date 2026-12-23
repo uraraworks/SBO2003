@@ -1131,7 +1131,6 @@ typedef struct _editstream {
 /* 関数：ウィンドウ・メッセージ（w32_core.cpp）								 */
 /* ------------------------------------------------------------------------- */
 ATOM		RegisterClass(const WNDCLASS *pWc);
-ATOM		RegisterClassEx(const WNDCLASSEX *pWc);
 BOOL		GetClassInfo(HINSTANCE hInst, LPCSTR pszClass, LPWNDCLASS pWc);
 BOOL		UnregisterClass(LPCSTR pszClass, HINSTANCE hInst);
 HWND		CreateWindowEx(DWORD dwExStyle, LPCSTR pszClass, LPCSTR pszName, DWORD dwStyle,
@@ -1156,9 +1155,7 @@ BOOL		GetWindowRect(HWND hWnd, LPRECT pRect);
 BOOL		GetClientRect(HWND hWnd, LPRECT pRect);
 BOOL		ClientToScreen(HWND hWnd, LPPOINT pPt);
 BOOL		ScreenToClient(HWND hWnd, LPPOINT pPt);
-BOOL		AdjustWindowRect(LPRECT pRect, DWORD dwStyle, BOOL bMenu);
 HWND		GetParent(HWND hWnd);
-HWND		SetParent(HWND hWnd, HWND hWndParent);
 HWND		GetDlgItem(HWND hWnd, int nID);
 int			GetDlgCtrlID(HWND hWnd);
 typedef BOOL (CALLBACK *WNDENUMPROC)(HWND, LPARAM);
@@ -1174,17 +1171,10 @@ BOOL		SetWindowText(HWND hWnd, LPCSTR pszText);
 int			GetWindowText(HWND hWnd, LPSTR pszText, int nMax);
 int			GetWindowTextLength(HWND hWnd);
 HWND		SetFocus(HWND hWnd);
-HWND		GetFocus(void);
 HWND		SetActiveWindow(HWND hWnd);
-HWND		GetActiveWindow(void);
 BOOL		SetForegroundWindow(HWND hWnd);
-HWND		GetForegroundWindow(void);
 HWND		SetCapture(HWND hWnd);
 BOOL		ReleaseCapture(void);
-HWND		GetCapture(void);
-HWND		FindWindow(LPCSTR pszClass, LPCSTR pszName);
-BOOL		BringWindowToTop(HWND hWnd);
-BOOL		FlashWindow(HWND hWnd, BOOL bInvert);
 
 LRESULT		DefWindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 LRESULT		CallWindowProc(WNDPROC pfn, HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
@@ -1197,35 +1187,18 @@ BOOL		TranslateMessage(const MSG *pMsg);
 LRESULT		DispatchMessage(const MSG *pMsg);
 DWORD		MsgWaitForMultipleObjects(DWORD nCount, const HANDLE *pHandles, BOOL bWaitAll, DWORD dwMilliseconds, DWORD dwWakeMask);
 BOOL		InvalidateRect(HWND hWnd, const RECT *pRect, BOOL bErase);
-BOOL		ValidateRect(HWND hWnd, const RECT *pRect);
 UINT_PTR	SetTimer(HWND hWnd, UINT_PTR nID, UINT uElapse, TIMERPROC pfn);
 BOOL		KillTimer(HWND hWnd, UINT_PTR nID);
 int			MessageBox(HWND hWnd, LPCSTR pszText, LPCSTR pszCaption, UINT uType);
-BOOL		MessageBeep(UINT uType);
 
 int			GetSystemMetrics(int nIndex);
 short		GetKeyState(int nVirtKey);
-short		GetAsyncKeyState(int nVirtKey);
 BOOL		GetKeyboardState(PBYTE pKeyState);
-BOOL		GetCursorPos(LPPOINT pPt);
 HCURSOR		LoadCursor(HINSTANCE hInst, LPCSTR pszName);
-HCURSOR		SetCursor(HCURSOR hCursor);
-int			ShowCursor(BOOL bShow);
 HICON		LoadIcon(HINSTANCE hInst, LPCSTR pszName);
 HANDLE		LoadImage(HINSTANCE hInst, LPCSTR pszName, UINT uType, int cx, int cy, UINT fuLoad);
 HMENU		LoadMenu(HINSTANCE hInst, LPCSTR pszName);
 BOOL		SetMenu(HWND hWnd, HMENU hMenu);
-HMENU		GetMenu(HWND hWnd);
-BOOL		CheckMenuItem(HMENU hMenu, UINT uID, UINT uCheck);
-BOOL		DrawMenuBar(HWND hWnd);
-HMENU		CreateMenu(void);
-HMENU		CreatePopupMenu(void);
-BOOL		DestroyMenu(HMENU hMenu);
-BOOL		AppendMenu(HMENU hMenu, UINT uFlags, UINT_PTR uIDNewItem, LPCSTR pszNewItem);
-BOOL		EnableMenuItem(HMENU hMenu, UINT uIDEnableItem, UINT uEnable);
-HMENU		GetSubMenu(HMENU hMenu, int nPos);
-int			GetMenuItemCount(HMENU hMenu);
-UINT		GetMenuState(HMENU hMenu, UINT uID, UINT uFlags);
 
 /* ------------------------------------------------------------------------- */
 /* ダイアログ・コントロール（w32_dlg.cpp / w32_ctrl.cpp）						 */
@@ -1279,12 +1252,9 @@ typedef struct tagNMHDR {
 HWND		CreateDialogParam(HINSTANCE hInst, LPCSTR pszTemplate, HWND hWndParent, DLGPROC pfnDlg, LPARAM lParam);
 #define		CreateDialog(i, t, p, f)	CreateDialogParam((i), (t), (p), (f), 0)
 INT_PTR		DialogBoxParam(HINSTANCE hInst, LPCSTR pszTemplate, HWND hWndParent, DLGPROC pfnDlg, LPARAM lParam);
-#define		DialogBox(i, t, p, f)		DialogBoxParam((i), (t), (p), (f), 0)
 BOOL		EndDialog(HWND hDlg, INT_PTR nResult);
 LRESULT		DefDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam);
-BOOL		IsDialogMessage(HWND hDlg, LPMSG pMsg);
 BOOL		MapDialogRect(HWND hDlg, LPRECT pRect);
-LONG		GetDialogBaseUnits(void);
 UINT		GetDlgItemText(HWND hDlg, int nID, LPSTR pszText, int nMax);
 BOOL		SetDlgItemText(HWND hDlg, int nID, LPCSTR pszText);
 UINT		GetDlgItemInt(HWND hDlg, int nID, BOOL *pbTranslated, BOOL bSigned);
@@ -1292,8 +1262,6 @@ BOOL		SetDlgItemInt(HWND hDlg, int nID, UINT uValue, BOOL bSigned);
 LRESULT		SendDlgItemMessage(HWND hDlg, int nID, UINT uMsg, WPARAM wParam, LPARAM lParam);
 BOOL		CheckDlgButton(HWND hDlg, int nID, UINT uCheck);
 UINT		IsDlgButtonChecked(HWND hDlg, int nID);
-BOOL		CheckRadioButton(HWND hDlg, int nFirst, int nLast, int nCheck);
-HWND		GetNextDlgTabItem(HWND hDlg, HWND hCtl, BOOL bPrevious);
 
 int			SetScrollPos(HWND hWnd, int nBar, int nPos, BOOL bRedraw);
 int			GetScrollPos(HWND hWnd, int nBar);
@@ -1301,8 +1269,6 @@ BOOL		SetScrollRange(HWND hWnd, int nBar, int nMin, int nMax, BOOL bRedraw);
 BOOL		GetScrollRange(HWND hWnd, int nBar, LPINT pnMin, LPINT pnMax);
 int			SetScrollInfo(HWND hWnd, int nBar, LPCSCROLLINFO pSi, BOOL bRedraw);
 BOOL		GetScrollInfo(HWND hWnd, int nBar, LPSCROLLINFO pSi);
-BOOL		ShowScrollBar(HWND hWnd, int nBar, BOOL bShow);
-BOOL		EnableScrollBar(HWND hWnd, UINT nBar, UINT uArrows);
 DWORD		GetSysColor(int nIndex);
 HBRUSH		GetSysColorBrush(int nIndex);
 
@@ -1310,20 +1276,16 @@ HBRUSH		GetSysColorBrush(int nIndex);
 HIMC		ImmGetContext(HWND hWnd);
 BOOL		ImmReleaseContext(HWND hWnd, HIMC hImc);
 BOOL		ImmSetOpenStatus(HIMC hImc, BOOL bOpen);
-BOOL		ImmGetOpenStatus(HIMC hImc);
 HIMC		ImmAssociateContext(HWND hWnd, HIMC hImc);
 
 /* 矩形 */
 BOOL		SetRect(LPRECT pRect, int left, int top, int right, int bottom);
 BOOL		SetRectEmpty(LPRECT pRect);
-BOOL		CopyRect(LPRECT pDst, const RECT *pSrc);
 BOOL		OffsetRect(LPRECT pRect, int dx, int dy);
-BOOL		InflateRect(LPRECT pRect, int dx, int dy);
 BOOL		IntersectRect(LPRECT pDst, const RECT *pSrc1, const RECT *pSrc2);
 BOOL		UnionRect(LPRECT pDst, const RECT *pSrc1, const RECT *pSrc2);
 BOOL		PtInRect(const RECT *pRect, POINT pt);
 BOOL		IsRectEmpty(const RECT *pRect);
-BOOL		EqualRect(const RECT *pRect1, const RECT *pRect2);
 
 /* 時間 */
 DWORD		timeGetTime(void);
@@ -1333,9 +1295,6 @@ MMRESULT	timeGetDevCaps(LPTIMECAPS pTc, UINT cbTc);
 DWORD		GetTickCount(void);
 void		Sleep(DWORD dwMilliseconds);
 void		GetLocalTime(LPSYSTEMTIME pSt);
-void		GetSystemTime(LPSYSTEMTIME pSt);
-BOOL		QueryPerformanceCounter(LARGE_INTEGER *pCount);
-BOOL		QueryPerformanceFrequency(LARGE_INTEGER *pFreq);
 
 /* プロセス・同期（シングルスレッドなので形だけ） */
 HANDLE		CreateMutex(LPSECURITY_ATTRIBUTES pAttr, BOOL bInitialOwner, LPCSTR pszName);
@@ -1344,7 +1303,6 @@ BOOL		ReleaseMutex(HANDLE hMutex);
 uintptr_t	_beginthreadex(void *pSecurity, unsigned nStackSize, unsigned (*pfnStart)(void *), void *pArg, unsigned nInitFlag, unsigned *pThreadID);
 HANDLE		CreateEvent(LPSECURITY_ATTRIBUTES pAttr, BOOL bManualReset, BOOL bInitialState, LPCSTR pszName);
 BOOL		SetEvent(HANDLE hEvent);
-BOOL		ResetEvent(HANDLE hEvent);
 DWORD		WaitForSingleObject(HANDLE hHandle, DWORD dwMilliseconds);
 BOOL		CloseHandle(HANDLE hObject);
 DWORD		GetLastError(void);
@@ -1353,18 +1311,13 @@ void		InitializeCriticalSection(LPCRITICAL_SECTION p);
 void		DeleteCriticalSection(LPCRITICAL_SECTION p);
 void		EnterCriticalSection(LPCRITICAL_SECTION p);
 void		LeaveCriticalSection(LPCRITICAL_SECTION p);
-DWORD		GetCurrentThreadId(void);
-DWORD		GetCurrentProcessId(void);
 void		OutputDebugString(LPCSTR pszText);
 BOOL		IsDebuggerPresent(void);
 HRESULT		CoInitialize(LPVOID pReserved);
-HRESULT		CoInitializeEx(LPVOID pReserved, DWORD dwCoInit);
 void		CoUninitialize(void);
 
 /* 文字コード */
 BOOL		IsDBCSLeadByte(BYTE byChar);
-LPSTR		CharNext(LPCSTR psz);
-LPSTR		CharPrev(LPCSTR pszStart, LPCSTR psz);
 
 /* ------------------------------------------------------------------------- */
 /* 関数：ファイル・INI・モジュール・リソース（w32_file.cpp）				 */
@@ -1380,7 +1333,6 @@ HRSRC		FindResource(HMODULE hModule, LPCSTR pszName, LPCSTR pszType);
 HGLOBAL		LoadResource(HMODULE hModule, HRSRC hRes);
 LPVOID		LockResource(HGLOBAL hResData);
 DWORD		SizeofResource(HMODULE hModule, HRSRC hRes);
-BOOL		FreeResource(HGLOBAL hResData);
 int			LoadString(HINSTANCE hInst, UINT uID, LPSTR pszBuffer, int nMax);
 
 UINT		GetPrivateProfileInt(LPCSTR pszApp, LPCSTR pszKey, INT nDefault, LPCSTR pszFile);
@@ -1393,7 +1345,6 @@ BOOL		ReadFile(HANDLE hFile, LPVOID pBuffer, DWORD dwSize, LPDWORD pdwRead, LPOV
 BOOL		WriteFile(HANDLE hFile, LPCVOID pBuffer, DWORD dwSize, LPDWORD pdwWritten, LPOVERLAPPED pOv);
 DWORD		SetFilePointer(HANDLE hFile, LONG lDistance, PLONG plDistanceHigh, DWORD dwMethod);
 DWORD		GetFileSize(HANDLE hFile, LPDWORD pdwHigh);
-BOOL		SetEndOfFile(HANDLE hFile);
 BOOL		FlushFileBuffers(HANDLE hFile);
 #ifndef W32_BROWSER
 HANDLE		ReopenAppendFile(LPCSTR pszName, HANDLE hFile);
@@ -1403,10 +1354,6 @@ BOOL		CopyFile(LPCSTR pszSrc, LPCSTR pszDst, BOOL bFailIfExists);
 BOOL		MoveFile(LPCSTR pszSrc, LPCSTR pszDst);
 BOOL		CreateDirectory(LPCSTR pszName, LPSECURITY_ATTRIBUTES pAttr);
 DWORD		GetFileAttributes(LPCSTR pszName);
-DWORD		GetCurrentDirectory(DWORD nSize, LPSTR pszBuffer);
-BOOL		SetCurrentDirectory(LPCSTR pszName);
-UINT		GetWindowsDirectory(LPSTR pszBuffer, UINT nSize);
-DWORD		GetTempPath(DWORD nSize, LPSTR pszBuffer);
 
 /* ------------------------------------------------------------------------- */
 /* 関数：GDI（w32_gdi.cpp）													 */
@@ -1420,50 +1367,29 @@ HDC			CreateCompatibleDC(HDC hDC);
 BOOL		DeleteDC(HDC hDC);
 HBITMAP		CreateCompatibleBitmap(HDC hDC, int cx, int cy);
 HBITMAP		CreateDIBSection(HDC hDC, const BITMAPINFO *pBmi, UINT uUsage, void **ppBits, HANDLE hSection, DWORD dwOffset);
-HBITMAP		CreateBitmap(int cx, int cy, UINT cPlanes, UINT cBitsPerPel, const void *pBits);
-int			GetDIBits(HDC hDC, HBITMAP hBmp, UINT uStart, UINT cLines, LPVOID pBits, LPBITMAPINFO pBmi, UINT uUsage);
-int			SetDIBitsToDevice(HDC hDC, int xDest, int yDest, DWORD w, DWORD h, int xSrc, int ySrc,
-				UINT uStartScan, UINT cLines, const void *pBits, const BITMAPINFO *pBmi, UINT uColorUse);
-int			StretchDIBits(HDC hDC, int xDest, int yDest, int wDest, int hDest, int xSrc, int ySrc, int wSrc, int hSrc,
-				const void *pBits, const BITMAPINFO *pBmi, UINT uUsage, DWORD dwRop);
 HGDIOBJ		SelectObject(HDC hDC, HGDIOBJ hObj);
 BOOL		DeleteObject(HGDIOBJ hObj);
 HGDIOBJ		GetStockObject(int nObject);
 int			GetObject(HGDIOBJ hObj, int cbBuffer, LPVOID pv);
 HBRUSH		CreateSolidBrush(COLORREF cl);
-HPEN		CreatePen(int nStyle, int nWidth, COLORREF cl);
 HFONT		CreateFont(int nHeight, int nWidth, int nEscapement, int nOrientation, int fnWeight,
 				DWORD fdwItalic, DWORD fdwUnderline, DWORD fdwStrikeOut, DWORD fdwCharSet,
 				DWORD fdwOutputPrecision, DWORD fdwClipPrecision, DWORD fdwQuality,
 				DWORD fdwPitchAndFamily, LPCSTR pszFace);
-HFONT		CreateFontIndirect(const LOGFONT *pLf);
 BOOL		BitBlt(HDC hDest, int x, int y, int cx, int cy, HDC hSrc, int sx, int sy, DWORD dwRop);
 BOOL		StretchBlt(HDC hDest, int x, int y, int cx, int cy, HDC hSrc, int sx, int sy, int scx, int scy, DWORD dwRop);
-BOOL		PatBlt(HDC hDC, int x, int y, int cx, int cy, DWORD dwRop);
 int			FillRect(HDC hDC, const RECT *pRect, HBRUSH hBrush);
-int			FrameRect(HDC hDC, const RECT *pRect, HBRUSH hBrush);
-BOOL		Rectangle(HDC hDC, int left, int top, int right, int bottom);
-BOOL		MoveToEx(HDC hDC, int x, int y, LPPOINT pPt);
-BOOL		LineTo(HDC hDC, int x, int y);
-COLORREF	SetPixel(HDC hDC, int x, int y, COLORREF cl);
-COLORREF	GetPixel(HDC hDC, int x, int y);
 COLORREF	SetTextColor(HDC hDC, COLORREF cl);
-COLORREF	GetTextColor(HDC hDC);
 COLORREF	SetBkColor(HDC hDC, COLORREF cl);
-COLORREF	GetBkColor(HDC hDC);
 int			SetBkMode(HDC hDC, int nMode);
-int			GetBkMode(HDC hDC);
 BOOL		TextOut(HDC hDC, int x, int y, LPCSTR pszText, int nLen);
 BOOL		W32VerifyMode(void);						/* 検査モード（テスト用。?verify=1） */
 void		W32VerifySkipCandidate(void);				/* 「次に描く画面は前と同じはず」と宣言する（違えば検査の失敗） */
 BOOL		TextOutOutline(HDC hDC, int x, int y, LPCSTR pszText, int nLen, COLORREF clOutline, COLORREF clText);	/* 黒縁取り文字（TextOut 5 回分と同じ画素） */
 void		W32ShadeSpan(HDC hDC, int x, int y, int cx, int nFade, COLORREF cl, int nAlpha);	/* 横 1 行を半透明で塗り、右端 nFade ドットをぼかす（戦闘ログの帯） */
-int			DrawText(HDC hDC, LPCSTR pszText, int nLen, LPRECT pRect, UINT uFormat);
 BOOL		GetTextExtentPoint32(HDC hDC, LPCSTR pszText, int nLen, LPSIZE pSize);
 #define		GetTextExtentPoint	GetTextExtentPoint32
 BOOL		GetTextMetrics(HDC hDC, LPTEXTMETRIC pTm);
-int			GetDeviceCaps(HDC hDC, int nIndex);
-int			SetStretchBltMode(HDC hDC, int nMode);
 #define		COLORONCOLOR	3
 #define		HALFTONE		4
 #define		BITSPIXEL		12

@@ -283,17 +283,6 @@ BOOL GetClassInfo(HINSTANCE, LPCSTR pszClass, LPWNDCLASS pWc)
 	return TRUE;
 }
 
-ATOM RegisterClassEx(const WNDCLASSEX *pWc)
-{
-	WNDCLASS wc;
-	ZeroMemory(&wc, sizeof(wc));
-	wc.style			= pWc->style;
-	wc.lpfnWndProc		= pWc->lpfnWndProc;
-	wc.hInstance		= pWc->hInstance;
-	wc.lpszClassName	= pWc->lpszClassName;
-	return RegisterClass(&wc);
-}
-
 BOOL UnregisterClass(LPCSTR pszClass, HINSTANCE)
 {
 	return s_mapClass.erase(ToLower(pszClass)) ? TRUE : FALSE;
@@ -623,11 +612,6 @@ BOOL ScreenToClient(HWND hWnd, LPPOINT pPt)
 	return TRUE;
 }
 
-BOOL AdjustWindowRect(LPRECT, DWORD, BOOL)
-{
-	return TRUE;
-}
-
 HDWP BeginDeferWindowPos(int)
 {
 	return (HDWP)1;
@@ -661,17 +645,6 @@ HWND GetParent(HWND hWnd)
 {
 	W32Wnd *p = W32GetWnd(hWnd);
 	return p ? p->hWndParent : NULL;
-}
-
-HWND SetParent(HWND hWnd, HWND hWndParent)
-{
-	W32Wnd *p = W32GetWnd(hWnd);
-	if (p == NULL) {
-		return NULL;
-	}
-	HWND hOld = p->hWndParent;
-	p->hWndParent = hWndParent;
-	return hOld;
 }
 
 HWND GetDlgItem(HWND hWnd, int nID)
@@ -824,11 +797,6 @@ HWND SetFocus(HWND hWnd)
 	return hOld;
 }
 
-HWND GetFocus(void)
-{
-	return s_hWndFocus;
-}
-
 HWND SetActiveWindow(HWND hWnd)
 {
 	HWND hOld = s_hWndActive;
@@ -836,20 +804,10 @@ HWND SetActiveWindow(HWND hWnd)
 	return hOld;
 }
 
-HWND GetActiveWindow(void)
-{
-	return s_hWndActive;
-}
-
 BOOL SetForegroundWindow(HWND hWnd)
 {
 	SetActiveWindow(hWnd);
 	return TRUE;
-}
-
-HWND GetForegroundWindow(void)
-{
-	return s_hWndActive;
 }
 
 HWND SetCapture(HWND hWnd)
@@ -862,36 +820,6 @@ HWND SetCapture(HWND hWnd)
 BOOL ReleaseCapture(void)
 {
 	s_hWndCapture = NULL;
-	return TRUE;
-}
-
-HWND GetCapture(void)
-{
-	return s_hWndCapture;
-}
-
-HWND FindWindow(LPCSTR pszClass, LPCSTR pszName)
-{
-	for (size_t i = 0; i < s_apWnd.size(); i ++) {
-		W32Wnd *p = s_apWnd[i];
-		if (pszClass && ToLower(pszClass) != ToLower(p->strClass.c_str())) {
-			continue;
-		}
-		if (pszName && p->strText != pszName) {
-			continue;
-		}
-		return (HWND)p;
-	}
-	return NULL;
-}
-
-BOOL BringWindowToTop(HWND)
-{
-	return TRUE;
-}
-
-BOOL FlashWindow(HWND, BOOL)
-{
 	return TRUE;
 }
 
@@ -1186,15 +1114,6 @@ BOOL InvalidateRect(HWND hWnd, const RECT *, BOOL)
 	return TRUE;
 }
 
-BOOL ValidateRect(HWND hWnd, const RECT *)
-{
-	W32Wnd *p = W32GetWnd(hWnd);
-	if (p) {
-		p->bInvalid = FALSE;
-	}
-	return TRUE;
-}
-
 UINT_PTR SetTimer(HWND hWnd, UINT_PTR nID, UINT uElapse, TIMERPROC pfn)
 {
 	for (size_t i = 0; i < s_aTimer.size(); i ++) {
@@ -1271,11 +1190,6 @@ int MessageBox(HWND, LPCSTR pszText, LPCSTR pszCaption, UINT uType)
 	return IDOK;
 }
 
-BOOL MessageBeep(UINT)
-{
-	return TRUE;
-}
-
 /* ------------------------------------------------------------------------- */
 /* 入力																		 */
 /* ------------------------------------------------------------------------- */
@@ -1295,11 +1209,6 @@ short GetKeyState(int nVirtKey)
 	return (short)(((b & 0x80) ? 0x8000 : 0) | (b & 0x01));
 }
 
-short GetAsyncKeyState(int nVirtKey)
-{
-	return (s_abyKey[nVirtKey & 0xFF] & 0x80) ? (short)0x8000 : 0;
-}
-
 BOOL GetKeyboardState(PBYTE pKeyState)
 {
 	if (pKeyState == NULL) {
@@ -1309,23 +1218,12 @@ BOOL GetKeyboardState(PBYTE pKeyState)
 	return TRUE;
 }
 
-BOOL GetCursorPos(LPPOINT pPt)
-{
-	if (pPt) {
-		*pPt = s_ptMouse;
-	}
-	return TRUE;
-}
-
 HCURSOR LoadCursor(HINSTANCE, LPCSTR)		{ return (HCURSOR)1; }
-HCURSOR SetCursor(HCURSOR h)				{ return h; }
-int ShowCursor(BOOL bShow)					{ return bShow ? 1 : 0; }
 HICON LoadIcon(HINSTANCE, LPCSTR)			{ return (HICON)1; }
 
 HIMC ImmGetContext(HWND)					{ return (HIMC)1; }
 BOOL ImmReleaseContext(HWND, HIMC)			{ return TRUE; }
 BOOL ImmSetOpenStatus(HIMC, BOOL)			{ return TRUE; }
-BOOL ImmGetOpenStatus(HIMC)					{ return FALSE; }
 /* 入力欄から IME を外す（hImc が NULL）と、その欄は半角英数字記号だけになる */
 HIMC ImmAssociateContext(HWND hWnd, HIMC hImc)
 {
@@ -1497,15 +1395,6 @@ BOOL SetRectEmpty(LPRECT p)
 	return SetRect(p, 0, 0, 0, 0);
 }
 
-BOOL CopyRect(LPRECT pDst, const RECT *pSrc)
-{
-	if (pDst == NULL || pSrc == NULL) {
-		return FALSE;
-	}
-	*pDst = *pSrc;
-	return TRUE;
-}
-
 BOOL OffsetRect(LPRECT p, int dx, int dy)
 {
 	if (p == NULL) {
@@ -1514,18 +1403,6 @@ BOOL OffsetRect(LPRECT p, int dx, int dy)
 	p->left += dx;
 	p->right += dx;
 	p->top += dy;
-	p->bottom += dy;
-	return TRUE;
-}
-
-BOOL InflateRect(LPRECT p, int dx, int dy)
-{
-	if (p == NULL) {
-		return FALSE;
-	}
-	p->left -= dx;
-	p->right += dx;
-	p->top -= dy;
 	p->bottom += dy;
 	return TRUE;
 }
@@ -1576,11 +1453,6 @@ BOOL UnionRect(LPRECT pDst, const RECT *a, const RECT *b)
 BOOL PtInRect(const RECT *p, POINT pt)
 {
 	return (p && pt.x >= p->left && pt.x < p->right && pt.y >= p->top && pt.y < p->bottom) ? TRUE : FALSE;
-}
-
-BOOL EqualRect(const RECT *a, const RECT *b)
-{
-	return (a && b && memcmp(a, b, sizeof(RECT)) == 0) ? TRUE : FALSE;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1689,34 +1561,6 @@ void GetLocalTime(LPSYSTEMTIME pSt)
 	TmToSystemTime(&tmLocal, pSt, (int)fmod(dNow, 1000.0));
 }
 
-void GetSystemTime(LPSYSTEMTIME pSt)
-{
-	if (pSt == NULL) {
-		return;
-	}
-	double dNow = W32DateNowMs();
-	time_t t = (time_t)(dNow / 1000.0);
-	struct tm tmUtc;
-	gmtime_r(&t, &tmUtc);
-	TmToSystemTime(&tmUtc, pSt, (int)fmod(dNow, 1000.0));
-}
-
-BOOL QueryPerformanceCounter(LARGE_INTEGER *p)
-{
-	if (p) {
-		p->QuadPart = (LONGLONG)(W32NowMs() * 1000.0);
-	}
-	return TRUE;
-}
-
-BOOL QueryPerformanceFrequency(LARGE_INTEGER *p)
-{
-	if (p) {
-		p->QuadPart = 1000000;
-	}
-	return TRUE;
-}
-
 /* ------------------------------------------------------------------------- */
 /* プロセス・同期（シングルスレッドなので形だけ）							 */
 /* ------------------------------------------------------------------------- */
@@ -1730,7 +1574,6 @@ BOOL ReleaseMutex(HANDLE)									{ return TRUE; }
 uintptr_t _beginthreadex(void *, unsigned, unsigned (*)(void *), void *, unsigned, unsigned *)	{ return 0; }
 HANDLE CreateEvent(LPSECURITY_ATTRIBUTES, BOOL, BOOL, LPCSTR)	{ return (HANDLE)1; }
 BOOL SetEvent(HANDLE)										{ return TRUE; }
-BOOL ResetEvent(HANDLE)										{ return TRUE; }
 DWORD WaitForSingleObject(HANDLE, DWORD)					{ return WAIT_OBJECT_0; }
 DWORD GetLastError(void)									{ return s_dwLastError; }
 void SetLastError(DWORD dwErr)								{ s_dwLastError = dwErr; }
@@ -1738,11 +1581,8 @@ void InitializeCriticalSection(LPCRITICAL_SECTION)			{}
 void DeleteCriticalSection(LPCRITICAL_SECTION)				{}
 void EnterCriticalSection(LPCRITICAL_SECTION)				{}
 void LeaveCriticalSection(LPCRITICAL_SECTION)				{}
-DWORD GetCurrentThreadId(void)								{ return 1; }
-DWORD GetCurrentProcessId(void)								{ return 1; }
 BOOL IsDebuggerPresent(void)								{ return FALSE; }
 HRESULT CoInitialize(LPVOID)								{ return S_OK; }
-HRESULT CoInitializeEx(LPVOID, DWORD)						{ return S_OK; }
 void CoUninitialize(void)									{}
 
 void OutputDebugString(LPCSTR pszText)

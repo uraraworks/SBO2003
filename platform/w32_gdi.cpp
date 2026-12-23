@@ -533,15 +533,6 @@ HBITMAP CreateCompatibleBitmap(HDC, int cx, int cy)
 	return (HBITMAP)NewBitmap(cx, cy, FALSE, NULL);
 }
 
-HBITMAP CreateBitmap(int cx, int cy, UINT, UINT, const void *pBits)
-{
-	W32GdiObj *p = NewBitmap(cx, cy, TRUE, NULL);
-	if (pBits) {
-		memcpy(p->pBits, pBits, (size_t)p->cx * p->cy * 4);
-	}
-	return (HBITMAP)p;
-}
-
 HBITMAP CreateDIBSection(HDC, const BITMAPINFO *pBmi, UINT, void **ppBits, HANDLE, DWORD)
 {
 	if (pBmi == NULL) {
@@ -563,81 +554,6 @@ HBITMAP CreateDIBSection(HDC, const BITMAPINFO *pBmi, UINT, void **ppBits, HANDL
 		*ppBits = p->pBits;
 	}
 	return (HBITMAP)p;
-}
-
-int GetDIBits(HDC, HBITMAP hBmp, UINT uStart, UINT cLines, LPVOID pBits, LPBITMAPINFO pBmi, UINT)
-{
-	W32GdiObj *p = W32GetGdi(hBmp);
-	if (p == NULL || p->nType != W32GDI_BITMAP || pBmi == NULL) {
-		return 0;
-	}
-	if (pBits == NULL) {
-		pBmi->bmiHeader.biWidth = p->cx;
-		pBmi->bmiHeader.biHeight = p->cy;
-		pBmi->bmiHeader.biPlanes = 1;
-		pBmi->bmiHeader.biBitCount = 32;
-		pBmi->bmiHeader.biCompression = BI_RGB;
-		pBmi->bmiHeader.biSizeImage = p->cx * p->cy * 4;
-		return p->cy;
-	}
-	int nBpp = pBmi->bmiHeader.biBitCount;
-	int nStride = ((p->cx * nBpp / 8) + 3) & ~3;
-	BOOL bDstTopDown = pBmi->bmiHeader.biHeight < 0;
-	UINT n = 0;
-	for (UINT i = 0; i < cLines; i ++) {
-		int nLine = (int)(uStart + i);		/* 下から数えた行 */
-		if (nLine >= p->cy) {
-			break;
-		}
-		int ySrc = p->cy - 1 - nLine;
-		BYTE *pDst = (BYTE *)pBits + (size_t)(bDstTopDown ? (cLines - 1 - i) : i) * nStride;
-		const BYTE *pSrc = PixelPtr(p, 0, ySrc);
-		for (int x = 0; x < p->cx; x ++) {
-			if (nBpp == 32) {
-				memcpy(pDst + x * 4, pSrc + x * 4, 4);
-			} else if (nBpp == 24) {
-				memcpy(pDst + x * 3, pSrc + x * 4, 3);
-			}
-		}
-		n ++;
-	}
-	return (int)n;
-}
-
-int SetDIBitsToDevice(HDC hDC, int xDest, int yDest, DWORD w, DWORD h, int xSrc, int ySrc,
-	UINT, UINT, const void *pBits, const BITMAPINFO *pBmi, UINT)
-{
-	return StretchDIBits(hDC, xDest, yDest, (int)w, (int)h, xSrc, ySrc, (int)w, (int)h, pBits, pBmi, 0, SRCCOPY);
-}
-
-int StretchDIBits(HDC hDC, int xDest, int yDest, int wDest, int hDest, int xSrc, int ySrc, int wSrc, int hSrc,
-	const void *pBits, const BITMAPINFO *pBmi, UINT, DWORD dwRop)
-{
-	if (pBmi == NULL || pBits == NULL || pBmi->bmiHeader.biBitCount != 32) {
-		return 0;
-	}
-	int cy = pBmi->bmiHeader.biHeight;
-	BOOL bTopDown = cy < 0;
-	W32GdiObj tmp;
-	memset(&tmp, 0, sizeof(tmp));
-	tmp.dwMagic = W32GDI_MAGIC;
-	tmp.nType = W32GDI_BITMAP;
-	tmp.cx = pBmi->bmiHeader.biWidth;
-	tmp.cy = bTopDown ? -cy : cy;
-	tmp.bTopDown = bTopDown;
-	tmp.pBits = (BYTE *)pBits;
-	/* 一時的に DC を作って StretchBlt に任せる */
-	W32Dc dc;
-	memset(&dc, 0, sizeof(dc));
-	dc.dwMagic = W32DC_MAGIC;
-	dc.hBmp = (HBITMAP)&tmp;
-	s_apDc.insert(&dc);
-	s_apGdi.insert(&tmp);
-	StretchBlt(hDC, xDest, yDest, wDest, hDest, (HDC)&dc, xSrc, ySrc, wSrc, hSrc, dwRop);
-	s_apDc.erase(&dc);
-	s_apGdi.erase(&tmp);
-	tmp.dwMagic = 0;
-	return hDest;
 }
 
 HGDIOBJ SelectObject(HDC hDC, HGDIOBJ hObj)
@@ -755,14 +671,6 @@ HBRUSH CreateSolidBrush(COLORREF cl)
 	W32GdiObj *p = NewGdi(W32GDI_BRUSH);
 	p->cl = cl;
 	return (HBRUSH)p;
-}
-
-HPEN CreatePen(int nStyle, int, COLORREF cl)
-{
-	W32GdiObj *p = NewGdi(W32GDI_PEN);
-	p->cl = cl;
-	p->bNull = (nStyle == 5);	/* PS_NULL */
-	return (HPEN)p;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -923,30 +831,6 @@ BOOL StretchBlt(HDC hDest, int x, int y, int cx, int cy, HDC hSrc, int sx, int s
 	return TRUE;
 }
 
-BOOL PatBlt(HDC hDC, int x, int y, int cx, int cy, DWORD dwRop)
-{
-	W32Dc *pDc = W32GetDc(hDC);
-	W32GdiObj *pBmp = DcBitmap(pDc);
-	if (pBmp == NULL) {
-		return FALSE;
-	}
-	MarkDirty(pDc);
-	DWORD dw = 0;
-	if (dwRop == WHITENESS) {
-		dw = 0x00FFFFFF;
-	} else if (dwRop != BLACKNESS) {
-		W32GdiObj *pBrush = W32GetGdi(pDc->hBrush);
-		if (pBrush == NULL || pBrush->bNull) {
-			return TRUE;
-		}
-		dw = ColorToPixel(pBrush->cl);
-	}
-	if (cx < 0) { x += cx; cx = -cx; }
-	if (cy < 0) { y += cy; cy = -cy; }
-	FillBits(pBmp, x, y, cx, cy, dw);
-	return TRUE;
-}
-
 int FillRect(HDC hDC, const RECT *pRect, HBRUSH hBrush)
 {
 	W32Dc *pDc = W32GetDc(hDC);
@@ -970,106 +854,6 @@ int FillRect(HDC hDC, const RECT *pRect, HBRUSH hBrush)
 	return 1;
 }
 
-int FrameRect(HDC hDC, const RECT *pRect, HBRUSH hBrush)
-{
-	if (pRect == NULL) {
-		return 0;
-	}
-	RECT rc;
-	SetRect(&rc, pRect->left, pRect->top, pRect->right, pRect->top + 1);			FillRect(hDC, &rc, hBrush);
-	SetRect(&rc, pRect->left, pRect->bottom - 1, pRect->right, pRect->bottom);		FillRect(hDC, &rc, hBrush);
-	SetRect(&rc, pRect->left, pRect->top, pRect->left + 1, pRect->bottom);			FillRect(hDC, &rc, hBrush);
-	SetRect(&rc, pRect->right - 1, pRect->top, pRect->right, pRect->bottom);		FillRect(hDC, &rc, hBrush);
-	return 1;
-}
-
-COLORREF SetPixel(HDC hDC, int x, int y, COLORREF cl)
-{
-	W32Dc *pDc = W32GetDc(hDC);
-	W32GdiObj *pBmp = DcBitmap(pDc);
-	if (pBmp == NULL || x < 0 || y < 0 || x >= pBmp->cx || y >= pBmp->cy) {
-		return (COLORREF)-1;
-	}
-	MarkDirty(pDc);
-	*(DWORD *)PixelPtr(pBmp, x, y) = ColorToPixel(cl);
-	return cl;
-}
-
-COLORREF GetPixel(HDC hDC, int x, int y)
-{
-	W32GdiObj *pBmp = DcBitmap(W32GetDc(hDC));
-	if (pBmp == NULL || x < 0 || y < 0 || x >= pBmp->cx || y >= pBmp->cy) {
-		return (COLORREF)-1;
-	}
-	return PixelToColor(*(DWORD *)PixelPtr(pBmp, x, y));
-}
-
-BOOL MoveToEx(HDC hDC, int x, int y, LPPOINT pPt)
-{
-	W32Dc *pDc = W32GetDc(hDC);
-	if (pDc == NULL) {
-		return FALSE;
-	}
-	if (pPt) {
-		*pPt = pDc->ptPen;
-	}
-	pDc->ptPen.x = x;
-	pDc->ptPen.y = y;
-	return TRUE;
-}
-
-BOOL LineTo(HDC hDC, int x, int y)
-{
-	W32Dc *pDc = W32GetDc(hDC);
-	if (pDc == NULL) {
-		return FALSE;
-	}
-	W32GdiObj *pPen = W32GetGdi(pDc->hPen);
-	W32GdiObj *pBmp = DcBitmap(pDc);
-	if (pPen && !pPen->bNull && pBmp) {
-		/* ブレゼンハム（終点は描かない） */
-		int x0 = pDc->ptPen.x, y0 = pDc->ptPen.y;
-		int dx = abs(x - x0), sx = (x0 < x) ? 1 : -1;
-		int dy = -abs(y - y0), sy = (y0 < y) ? 1 : -1;
-		int err = dx + dy;
-		DWORD dwPixel = ColorToPixel(pPen->cl);
-		BOOL bDrawn = FALSE;
-		while (x0 != x || y0 != y) {
-			if (x0 >= 0 && y0 >= 0 && x0 < pBmp->cx && y0 < pBmp->cy) {
-				*(DWORD *)PixelPtr(pBmp, x0, y0) = dwPixel;
-				bDrawn = TRUE;
-			}
-			int e2 = 2 * err;
-			if (e2 >= dy) { err += dy; x0 += sx; }
-			if (e2 <= dx) { err += dx; y0 += sy; }
-		}
-		if (bDrawn) {
-			MarkDirty(pDc);
-		}
-	}
-	pDc->ptPen.x = x;
-	pDc->ptPen.y = y;
-	return TRUE;
-}
-
-BOOL Rectangle(HDC hDC, int left, int top, int right, int bottom)
-{
-	W32Dc *pDc = W32GetDc(hDC);
-	if (pDc == NULL) {
-		return FALSE;
-	}
-	RECT rc;
-	SetRect(&rc, left, top, right, bottom);
-	FillRect(hDC, &rc, pDc->hBrush);
-	W32GdiObj *pPen = W32GetGdi(pDc->hPen);
-	if (pPen && !pPen->bNull) {
-		HBRUSH hBrush = CreateSolidBrush(pPen->cl);
-		FrameRect(hDC, &rc, hBrush);
-		DeleteObject(hBrush);
-	}
-	return TRUE;
-}
-
 COLORREF SetTextColor(HDC hDC, COLORREF cl)
 {
 	W32Dc *p = W32GetDc(hDC);
@@ -1079,12 +863,6 @@ COLORREF SetTextColor(HDC hDC, COLORREF cl)
 	COLORREF clOld = p->clText;
 	p->clText = cl;
 	return clOld;
-}
-
-COLORREF GetTextColor(HDC hDC)
-{
-	W32Dc *p = W32GetDc(hDC);
-	return p ? p->clText : 0;
 }
 
 COLORREF SetBkColor(HDC hDC, COLORREF cl)
@@ -1098,12 +876,6 @@ COLORREF SetBkColor(HDC hDC, COLORREF cl)
 	return clOld;
 }
 
-COLORREF GetBkColor(HDC hDC)
-{
-	W32Dc *p = W32GetDc(hDC);
-	return p ? p->clBk : 0;
-}
-
 int SetBkMode(HDC hDC, int nMode)
 {
 	W32Dc *p = W32GetDc(hDC);
@@ -1113,25 +885,6 @@ int SetBkMode(HDC hDC, int nMode)
 	int nOld = p->nBkMode;
 	p->nBkMode = nMode;
 	return nOld;
-}
-
-int GetBkMode(HDC hDC)
-{
-	W32Dc *p = W32GetDc(hDC);
-	return p ? p->nBkMode : 0;
-}
-
-int GetDeviceCaps(HDC, int nIndex)
-{
-	if (nIndex == BITSPIXEL) {
-		return 32;
-	}
-	return 0;
-}
-
-int SetStretchBltMode(HDC, int)
-{
-	return COLORONCOLOR;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1264,14 +1017,6 @@ HFONT CreateFont(int nHeight, int, int, int, int fnWeight, DWORD fdwItalic, DWOR
 	p->nWeight = fnWeight;
 	p->bItalic = fdwItalic ? TRUE : FALSE;
 	return (HFONT)p;
-}
-
-HFONT CreateFontIndirect(const LOGFONT *pLf)
-{
-	if (pLf == NULL) {
-		return NULL;
-	}
-	return CreateFont(pLf->lfHeight, pLf->lfWidth, 0, 0, pLf->lfWeight, pLf->lfItalic, 0, 0, 0, 0, 0, 0, 0, pLf->lfFaceName);
 }
 
 static void FontRelease(W32GdiObj *)
@@ -1795,34 +1540,3 @@ BOOL GetTextMetrics(HDC hDC, LPTEXTMETRIC pTm)
 }
 
 #endif	/* W32_USE_TTF */
-
-int DrawText(HDC hDC, LPCSTR pszText, int nLen, LPRECT pRect, UINT uFormat)
-{
-	if (pszText == NULL || pRect == NULL) {
-		return 0;
-	}
-	if (nLen < 0) {
-		nLen = (int)strlen(pszText);
-	}
-	SIZE size;
-	GetTextExtentPoint32(hDC, pszText, nLen, &size);
-	if (uFormat & DT_CALCRECT) {
-		pRect->right = pRect->left + size.cx;
-		pRect->bottom = pRect->top + size.cy;
-		return size.cy;
-	}
-	int x = pRect->left;
-	int y = pRect->top;
-	if (uFormat & DT_CENTER) {
-		x = (pRect->left + pRect->right - size.cx) / 2;
-	} else if (uFormat & DT_RIGHT) {
-		x = pRect->right - size.cx;
-	}
-	if (uFormat & DT_VCENTER) {
-		y = (pRect->top + pRect->bottom - size.cy) / 2;
-	} else if (uFormat & DT_BOTTOM) {
-		y = pRect->bottom - size.cy;
-	}
-	TextOut(hDC, x, y, pszText, nLen);
-	return size.cy;
-}
