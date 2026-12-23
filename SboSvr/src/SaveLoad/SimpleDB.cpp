@@ -8,6 +8,7 @@
 
 #include "StdAfx.h"
 #include "SimpleDB.h"
+#include "AtomicFile.h"
 
 
 /* ========================================================================= */
@@ -90,6 +91,7 @@ BOOL CSimpleDB::Save(void)
 	DWORD dwSize, dwBytes, dwTmp;
 	PBYTE pData, pDataTmp, pTmp;
 	HANDLE hFile;
+	char szTmpFile[MAX_PATH + 8];
 	PSIMPLEDB_KEYINFO pKeyInfo;
 
 	bRet	= FALSE;
@@ -100,8 +102,8 @@ BOOL CSimpleDB::Save(void)
 		goto Exit;
 	}
 
-	/* ファイルの作成 */
-	hFile = CreateFile (m_strFileName, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+	/* ファイルの作成（別名に書いて最後に置き換える） */
+	hFile = AtomicFileCreate (m_strFileName, szTmpFile);
 	if (hFile == INVALID_HANDLE_VALUE) {
 		goto Exit;
 	}
@@ -150,14 +152,14 @@ BOOL CSimpleDB::Save(void)
 
 	/* キャッシュデータを書き込み */
 	WriteFile (hFile, pData, dwSize, &dwBytes, NULL);
-	if (dwBytes == 0) {
+	if (dwBytes != dwSize) {
 		goto Exit;
 	}
 
 	bRet = TRUE;
 Exit:
 	if (hFile != INVALID_HANDLE_VALUE) {
-		CloseHandle (hFile);
+		bRet = AtomicFileCommit (hFile, m_strFileName, szTmpFile, bRet);
 		hFile = INVALID_HANDLE_VALUE;
 	}
 	if (pData) {
