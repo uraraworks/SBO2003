@@ -216,7 +216,7 @@ void	RecvDataProcRECYCLEPUT				(PBYTE, DWORD);			/* 受信データ処理(リサ
 void	RecvDataProcRECYCLETAKE				(PBYTE, DWORD);			/* 受信データ処理(リサイクルボックスからもらった結果) */
 void	RecvDataProcADMINCHEST				(PBYTE, DWORD);			/* 受信データ処理(管理者ウィンドウのキャラの開けた宝箱の記録) */
 void	RecvDataProcADMINSWAP				(PBYTE, DWORD);			/* 受信データ処理(管理者ウィンドウの「印で変わるマス・宝箱」) */
-/* ブラウザ版のアカウント関係（web/replace/SboCliWebAccount_web.cpp） */
+/* ブラウザ版のアカウント関係（web/client_impl/SboCliWebAccount_web.cpp） */
 void	WebAccSaveToken						(LPCSTR);				/* 端末トークンをページへ渡す */
 void	WebAccOnTokenNG						(void);					/* 端末トークンが無効だった */
 void	WebAccOpenSheet						(void);					/* サッカーの指示書の登録ページ（ゲーム内のポップアップ）を開く */
