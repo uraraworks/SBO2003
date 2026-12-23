@@ -4184,4 +4184,52 @@ bi put template type=23 child_type=23 script_same=1 script0=0
 bi put template type=12 child_type=12 script_same=1 script0=0
 bi put template type=2 child_type=2 script_same=0 script0=1
 bi lab pick_target23=1 should_giveup23=1 pick_move23=0 pick_magic23=0 decide23=0 battle_decide23=0 pick_target13=1
+== BJ. NpcBrainMerc ==
+bj heal item=1
+bj plain hash=1968396150 rand=1909620225 seq=1-0-1-0-1-0-1-0-1-0-1-0-2-2- fight=682 damage>0=1 owner=80 merc=47 items=1 script=0
+bj plain variant1 hash=2606048840 rand=1281840760 seq=1-0-1-0-1-0-1-0-1-0-1-0-2-2- fight=682
+bj samples loaded default=1 guard=1
+bj samples saved default=1 guard=1
+bj same bad_id=1 nohook=1/1 enemyhook=1/1 nil=1/1 give_false=1/1 repro=1/1
+bj repro calls>20=1 errors=0 decide_calls=0
+bj inherit merc_script=1 (guard=6)
+bj inherit none merc_script=0
+bj dismiss hired=1 script=1 gone=1 npc_script_same=1
+bj guard differs=1 seq=0-1-0-1-0-1-0-0-1-0-2-2- fight=536 (plain seq=1-0-1-0-1-0-1-0-1-0-1-0-2-2- fight=682) owner=96 merc=39 items=0 (plain owner=80 merc=47 items=1) calls>0=1 errors=0
+bj hooks none fight=0 damage=0 | always_giveup fight=0 | no_item items=3 merc=30 | owner_item owner=99 merc=38 items=0 (plain items=1 owner=80 merc=47)
+bj obs pick n=2 def=3 x=7 y=8 dir=3 owner=8,8 hp=100/100 map=16,16 dt=0 mem=table id=0 pos=13,8 dist=8 do=5 hp=30000/30000 t=truefalsefalse
+bj obs giveup x=7,8 enemy=3 at=8,10 de=3 do=1 edo=2 front=false hp=100/100/100 stuck=0 fight=0 dt=0 mem=table
+bj obs item hp=30/40 near=false dist=6 items=3 def=SELF dt=0 mem=table
+bj obs logs=3 errors=0 same_as_plain=1
+bj throttle calls>0=1 calls<=500=1
+bj bad pick 候補にないid: saved=1 same_as_none=1 errors>0=1
+bj bad pick 文字列: saved=1 same_as_none=1 errors>0=1
+bj bad pick 真偽値: saved=1 same_as_none=1 errors>0=1
+bj bad pick 小数: saved=1 same_as_none=1 errors>0=1
+bj bad pick 負の数: saved=1 same_as_none=1 errors>0=1
+bj bad pick 命令: saved=1 same_as_none=1 errors>0=1
+bj bad pick エラー: saved=1 same_as_none=1 errors>0=1
+bj bad pick 無限ループ: saved=1 same_as_none=1 errors>0=1
+bj bad pick メモリ: saved=1 same_as_none=1 errors>0=1
+bj bad giveup 数: saved=1 same_as_none=1 errors>0=1
+bj bad giveup 文字列: saved=1 same_as_none=1 errors>0=1
+bj bad giveup 表: saved=1 same_as_none=1 errors>0=1
+bj bad giveup エラー: saved=1 same_as_none=1 errors>0=1
+bj bad giveup 無限ループ: saved=1 same_as_none=1 errors>0=1
+bj bad item 数: saved=1 same_as_none=1 errors>0=1
+bj bad item 文字列: saved=1 same_as_none=1 errors>0=1
+bj bad item 真偽値: saved=1 same_as_none=1 errors>0=1
+bj bad item 命令: saved=1 same_as_none=1 errors>0=1
+bj bad item エラー: saved=1 same_as_none=1 errors>0=1
+bj bad item 無限ループ: saved=1 same_as_none=1 errors>0=1
+bj bad total same=20 errors=20 of 20
+bj bad off_after_20 calls=20
+bj direct pick_in_cand=1/7 pick_none=1/-1 owner_far=0 owner_near=1/1 owner_default_far=1 giveup=1/1 hooks=111
+bj other villager=1 nomove=1 stoprand=1 chase12=1 battle2=1 search2=1 calls=0
+bj other hooks guard: pick_enemy=1 giveup=1 use_item=1 decide=0 pick_target=0
+bj save pick_only=1 giveup_only=1 item_only=1 nohook=0 typo=0
+bj api 2:ok 1:ok 100:ng 0:ng  back_to_0=1
+bj lab pick=1 giveup=1 item=1 default_type=1 pick_type13=0 decide100=0 pick_target100=0 no_hook=0 owner_far_fallback=1 owner_near_ok=1
+bj lab pick answer=id 1 default=id 1 same=1 obs_cands=1
+bj lab obs giveup=1 item=1
 == done ==

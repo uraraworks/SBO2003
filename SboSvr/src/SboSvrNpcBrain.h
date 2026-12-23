@@ -16,6 +16,10 @@
  * 段階 3b：検索してついていく2(NPCTYPE_SEARCH2。CCharProcSEARCH2)の敵は pick_target（探索で見つけた 1 人だけが候補。id＝目標にする・nil＝目標にしない）と
  * should_giveup（既定が「続ける」の間だけ 200ms おきに聞く。true＝あきらめて待機に戻る）を使える。探索・移動の本体は C++。使えない・失敗した時は今までと同じ（目標にする・続ける）。
  *
+ * 段階 3c：傭兵（雇われた NPC。CCharProcMERCENARY）は、雇う元の NPC の dwNpcScriptID を引き継ぎ、専用のフック merc_pick_enemy（戦う相手選び）・
+ * merc_giveup（戦っている相手をあきらめるか）・merc_use_item（持たせた回復の道具を誰に使うか）だけを使う（村人の decide は使わない）。
+ * C++ は既定の判断を先に最後まで済ませ、その結果を obs.default… で渡して聞く（ゲームの乱数は使わない）。経路探索・扉・ワープ・列の管理は C++ のまま。
+ *
  * 段階 2a：戦闘 2（CCharProcSEARCH）の敵も同じ dwNpcScriptID でスクリプトを持てる。敵のスクリプトの pick_target(obs) は、
  * サーバーが除外（見える・同じ空間・隠れていない等）を済ませた候補の中から、狙う相手の id か nil（狙わない）を返す。
  * 1 本のスクリプトに decide（村人用）と pick_target（敵用）の両方があってよい。必要なフックだけ定義すればよい。
@@ -211,6 +215,60 @@ typedef struct _NPCBATTLEOBS {
 	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
 } NPCBATTLEOBS;
 
+/* 傭兵の戦う相手の候補 1 人分（merc_pick_enemy の obs.candidates の 1 項目。サーバーが除外［種別・空間・BOT のボス・倒れ・あきらめ中・雇い主から遠い・関係ない・行けない］を済ませたもの） */
+typedef struct _NPCMERCCAND {
+	unsigned long	dwID;											/* 敵のテーブル番号（merc_pick_enemy はこの値を返す） */
+	int		nX, nY;													/* 位置 */
+	int		nDist;													/* 自分からの近さ（C++ の既定の選びと同じ物差し。となりなら |dx|+|dy|、そうでなければ歩く道のり＋1） */
+	int		nDistOwner;												/* 雇い主との |dx|+|dy| */
+	int		nHP, nHPMax;											/* 敵の HP・最大 HP */
+	bool	bTargetsOwner;											/* その敵が雇い主を狙っている */
+	bool	bTargetsMe;												/* その敵が自分（傭兵）を狙っている */
+	bool	bOwnerTargets;											/* 雇い主がその敵を狙っている */
+} NPCMERCCAND;
+
+/* 観測（merc_pick_enemy 用。傭兵が戦う相手を探す。段階 3c） */
+#define NPCMERC_ANS_NIL		(-2)									/* nil＝C++ の既定どおり */
+#define NPCMERC_ANS_NONE	(-1)									/* NONE＝戦う相手を選ばない（それ以外は敵のテーブル番号） */
+typedef struct _NPCMERCPICKOBS {
+	int		nX, nY, nDir;											/* 自分（傭兵）の位置・向き */
+	int		nOwnerX, nOwnerY;										/* 雇い主の位置 */
+	int		nHpPct, nOwnerHpPct;									/* 自分・雇い主の HP（%） */
+	int		nMapW, nMapH;											/* マップの幅・高さ（マス） */
+	int		nDefaultID;												/* C++ の既定の結果（敵のテーブル番号。-1＝選ばない） */
+	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
+	std::vector<NPCMERCCAND>	aCand;								/* 候補（既定と同じ並び＝マップの NPC の並び順。多い時は近い方から NPCBRAIN_CAND_MAX 件） */
+} NPCMERCPICKOBS;
+
+/* 観測（merc_giveup 用。傭兵が戦っている間の「この敵をあきらめるか」。段階 3c） */
+typedef struct _NPCMERCGIVEUPOBS {
+	int		nX, nY;													/* 自分（傭兵）の位置 */
+	unsigned long	dwEnemyID;										/* 戦っている敵のテーブル番号 */
+	int		nEnemyX, nEnemyY;										/* 敵の位置 */
+	int		nDistEnemy;												/* 敵との |dx|+|dy| */
+	int		nDistOwner;												/* 自分と雇い主の |dx|+|dy| */
+	int		nEnemyDistOwner;										/* 敵と雇い主の |dx|+|dy| */
+	bool	bFront;													/* 敵が目の前（殴れる位置）にいる */
+	int		nHpPct, nEnemyHpPct, nOwnerHpPct;						/* 自分・敵・雇い主の HP（%） */
+	int		nStuckMs;												/* 殴れず近づけもしない時間（C++ の既定は 3000 でその敵をあきらめる） */
+	int		nFightMs;												/* この敵と戦い始めてからの時間 */
+	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
+} NPCMERCGIVEUPOBS;
+
+/* 観測（merc_use_item 用。傭兵が持たせてもらった回復の道具を使う相手。段階 3c） */
+#define NPCMERCITEM_ANS_NIL		(-2)								/* nil＝C++ の既定どおり */
+#define NPCMERCITEM_ANS_NONE	(-1)								/* NONE＝使わない */
+#define NPCMERCITEM_ANS_SELF	(0)									/* SELF＝自分に使う */
+#define NPCMERCITEM_ANS_OWNER	(1)									/* OWNER＝雇い主に使う（雇い主が生きていて、となり［|dx|+|dy|≦1］にいる時だけ） */
+typedef struct _NPCMERCITEMOBS {
+	int		nHpPct, nOwnerHpPct;									/* 自分・雇い主の HP（%） */
+	bool	bOwnerNear;												/* 雇い主が生きていて、となりにいる（OWNER を返せる） */
+	int		nOwnerDist;												/* 雇い主との |dx|+|dy| */
+	int		nItemCount;												/* 持っている道具の数 */
+	int		nDefault;												/* C++ の既定の結果（NPCMERCITEM_ANS_SELF・OWNER・NONE） */
+	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
+} NPCMERCITEMOBS;
+
 /* 頭脳 1 つ分（スクリプト 1 本）の記録（テスト・調べもの用） */
 typedef struct _NPCBRAINSTAT {
 	int			nLoads;												/* 読み込んだ回数（スクリプトが変わるたび 1 ずつ） */
@@ -263,6 +321,18 @@ public:
 	   FALSE=だめ（battle_decide が無い・エラー・上限超え・END でも CONTINUE でも face でも nil でもない返り値［step・wait・数・向きが 0〜3 でない face 等］。呼び側が C++ の既定へ退避する） */
 	bool BattleDecide(unsigned long dwKey, const NPCBATTLEOBS &Obs, int &nAnswer, int &nDir, std::string &strErr);
 
+	/* 傭兵の戦う相手選び（段階 3c）。nAnswer：敵のテーブル番号（0 以上。候補にある id か既定と同じ id）・NPCMERC_ANS_NONE＝選ばない・NPCMERC_ANS_NIL＝何も返さない（C++ の既定どおり）。
+	   FALSE=だめ（merc_pick_enemy が無い・エラー・上限超え・候補にない id・数でも NONE でも nil でもない返り値。呼び側が C++ の既定へ退避する） */
+	bool MercPickEnemy(unsigned long dwKey, const NPCMERCPICKOBS &Obs, int &nAnswer, std::string &strErr);
+
+	/* 傭兵の「戦っている敵をあきらめるか」（段階 3c）。nAnswer：1=あきらめる 0=続ける -1=何も返さない（C++ の既定どおり＝続ける）。
+	   FALSE=だめ（merc_giveup が無い・エラー・上限超え・真偽でも nil でもない返り値。呼び側が C++ の既定［続ける］へ退避する） */
+	bool MercGiveUp(unsigned long dwKey, const NPCMERCGIVEUPOBS &Obs, int &nAnswer, std::string &strErr);
+
+	/* 傭兵の「持たせた回復の道具を使う相手」（段階 3c）。nAnswer：NPCMERCITEM_ANS_SELF・OWNER・NONE・NIL。
+	   FALSE=だめ（merc_use_item が無い・エラー・上限超え・SELF でも OWNER でも NONE でも nil でもない返り値・OWNER なのに bOwnerNear が false。呼び側が C++ の既定へ退避する） */
+	bool MercUseItem(unsigned long dwKey, const NPCMERCITEMOBS &Obs, int &nAnswer, std::string &strErr);
+
 	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び、should_giveup=敵のあきらめ、pick_move=敵の追う 1 歩、pick_magic=敵の特技の枠選び、battle_decide=戦闘 1 の敵の戦い方 */
 	bool HasDecide(void) const { return m_bHasDecide; }
 	bool HasPickTarget(void) const { return m_bHasPick; }
@@ -270,6 +340,9 @@ public:
 	bool HasPickMove(void) const { return m_bHasMove; }
 	bool HasPickMagic(void) const { return m_bHasMagic; }
 	bool HasBattleDecide(void) const { return m_bHasBattle; }
+	bool HasMercPickEnemy(void) const { return m_bHasMercPick; }
+	bool HasMercGiveUp(void) const { return m_bHasMercGiveUp; }
+	bool HasMercUseItem(void) const { return m_bHasMercItem; }
 
 	/* その NPC の記憶（mem）を捨てる（NPC が消えた時・失敗した時） */
 	void Forget(unsigned long dwKey);
@@ -284,6 +357,9 @@ public:
 	NPCMOVEOBS				*m_pMoveObs;
 	const NPCMAGICOBS		*m_pMagicObs;
 	const NPCBATTLEOBS		*m_pBattleObs;
+	const NPCMERCPICKOBS	*m_pMercPickObs;
+	const NPCMERCGIVEUPOBS	*m_pMercGiveUpObs;
+	const NPCMERCITEMOBS	*m_pMercItemObs;
 	unsigned long			m_dwKey;
 	int						m_nAllow;										/* 今の decide で使える命令（NPCALLOW_*） */
 	unsigned long			m_dwDt;											/* 今の呼び出しの dt（obs.dt） */
@@ -307,7 +383,7 @@ private:
 	std::string			m_strScript;
 	unsigned long		m_dwSeed;
 	unsigned long		m_dwGen;
-	bool				m_bHasDecide, m_bHasPick, m_bHasGiveUp, m_bHasMove, m_bHasMagic, m_bHasBattle;
+	bool				m_bHasDecide, m_bHasPick, m_bHasGiveUp, m_bHasMove, m_bHasMagic, m_bHasBattle, m_bHasMercPick, m_bHasMercGiveUp, m_bHasMercItem;
 	int					m_nFailRun;									/* 成功なしで続けて失敗した回数（スクリプト全体） */
 	int					m_nLogged;									/* ログに出したエラーの数（出しすぎない） */
 	std::string			m_strLabel;
@@ -318,11 +394,14 @@ private:
 	std::map<unsigned long, unsigned long>	m_mapLastMove;			/* 同、pick_move */
 	std::map<unsigned long, unsigned long>	m_mapLastMagic;			/* 同、pick_magic */
 	std::map<unsigned long, unsigned long>	m_mapLastBattle;		/* 同、battle_decide */
+	std::map<unsigned long, unsigned long>	m_mapLastMercPick;		/* 同、merc_pick_enemy */
+	std::map<unsigned long, unsigned long>	m_mapLastMercGiveUp;	/* 同、merc_giveup */
+	std::map<unsigned long, unsigned long>	m_mapLastMercItem;		/* 同、merc_use_item */
 	unsigned long		TakeDt(std::map<unsigned long, unsigned long> &mapLast, unsigned long dwKey, unsigned long dwNow);
 	NPCBRAINSTAT		m_Stat;
 };
 
-/* スクリプトの検査（保存時用）：長さ・構文・最上位の実行・フック関数（decide・pick_target・should_giveup・pick_move・pick_magic・battle_decide）が少なくとも 1 つあるか。だめなら FALSE で理由（"npc:行番号: …"） */
+/* スクリプトの検査（保存時用）：長さ・構文・最上位の実行・フック関数（decide・pick_target・should_giveup・pick_move・pick_magic・battle_decide・merc_pick_enemy・merc_giveup・merc_use_item）が少なくとも 1 つあるか。だめなら FALSE で理由（"npc:行番号: …"） */
 extern bool NpcBrainCheck(const std::string &strScript, std::string &strErr);
 
 /* スクリプト番号（NPCSCRIPTINFO の wID）から、使える頭脳を返す（スクリプトが無い・byState=0・読み込み失敗・止めた時は NULL。

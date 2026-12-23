@@ -15,7 +15,7 @@
  * 動かない（1）・通り抜け可の動かない（14）・止まるかランダム（8）も decide で試せる（npcType）。盤面は村人と同じで、使える命令だけが種別で変わる
  * （step は不正＝退避。effect(n) の結果は命令の列と終わりの効果に出る）。追尾（12）は戦闘 2（13）と同じ敵のフック（pick_magic だけ対象外）。
  *
- * 入力（JSON）：{hook, npcType?（decide＝2 村人（既定）・1・14・8。pick_target・should_giveup・pick_move＝13（既定）・12。pick_target・should_giveup は 23＝検索してついていく2 も（段階 3b。盤面の観測を 1 回渡すだけ）。pick_magic＝13。battle_decide＝11）, script, seed?, now?, board:{w,h,walls:[[x,y]…],self:{x,y,dir},start?:{x,y},areaX?,areaY?,pc?:{x,y,dir}},
+ * 入力（JSON）：{hook, npcType?（decide＝2 村人（既定）・1・14・8。pick_target・should_giveup・pick_move＝13（既定）・12。pick_target・should_giveup は 23＝検索してついていく2 も（段階 3b。盤面の観測を 1 回渡すだけ）。pick_magic＝13。battle_decide＝11。merc_pick_enemy・merc_giveup・merc_use_item＝100 傭兵＝雇われた NPC［段階 3c。盤面の観測を 1 回渡すだけ。self＝傭兵・start＝雇い主・pc＝敵として見る］）, script, seed?, now?, board:{w,h,walls:[[x,y]…],self:{x,y,dir},start?:{x,y},areaX?,areaY?,pc?:{x,y,dir}},
  *               steps?（decide。1〜200）, mode?（"run"（既定）か "obs"＝その盤面の観測の初期値だけ返す）, obs?（敵のフックの観測の手直し）,
  *               chain?:{n（1〜50）, pcDir（-1〜3。相手が動く向き）}（pick_move だけ）}
  * 出力（JSON）：{ok:true,…} か {ok:false,error,line?,reason?}
@@ -324,6 +324,12 @@ std::shared_ptr<NpcBrain> MakeBrain(const std::string &strScript, unsigned long 
 		bHas = p->HasPickMove ();
 	} else if (strHook == "pick_magic") {
 		bHas = p->HasPickMagic ();
+	} else if (strHook == "merc_pick_enemy") {
+		bHas = p->HasMercPickEnemy ();
+	} else if (strHook == "merc_giveup") {
+		bHas = p->HasMercGiveUp ();
+	} else if (strHook == "merc_use_item") {
+		bHas = p->HasMercUseItem ();
 	} else {
 		bHas = p->HasBattleDecide ();
 	}
@@ -859,6 +865,67 @@ JVal DefaultObs(const std::string &strHook, const LabBoard &B, unsigned long dwN
 		Put (o, "allyHpMinPct", JNum (-1));
 		Put (o, "defaultSlot", JNum (-1));
 		Put (o, "now", JNum ((double)dwNow));
+	} else if (strHook == "merc_pick_enemy") {
+		/* 傭兵（self）が雇い主（start の位置）のそばで、盤面の相手（pc）を敵の候補に見る */
+		JVal Cands = JArr ();
+		int nOwnerDist = B.bPc ? abs (B.nPcX - B.nStartX) + abs (B.nPcY - B.nStartY) : 0;
+
+		Put (o, "x", JNum (B.nSelfX));
+		Put (o, "y", JNum (B.nSelfY));
+		Put (o, "dir", JNum (B.nSelfDir));
+		Put (o, "ownerX", JNum (B.nStartX));
+		Put (o, "ownerY", JNum (B.nStartY));
+		Put (o, "hpPct", JNum (100));
+		Put (o, "ownerHpPct", JNum (100));
+		Put (o, "mapW", JNum (B.nW));
+		Put (o, "mapH", JNum (B.nH));
+		Put (o, "defaultId", JNum (B.bPc ? (double)LAB_TARGET_ID : -1.0));
+		Put (o, "now", JNum ((double)dwNow));
+		if (B.bPc) {
+			JVal C = JObj ();
+
+			Put (C, "id", JNum ((double)LAB_TARGET_ID));
+			Put (C, "x", JNum (B.nPcX));
+			Put (C, "y", JNum (B.nPcY));
+			Put (C, "dist", JNum (nDist));
+			Put (C, "distOwner", JNum (nOwnerDist));
+			Put (C, "hp", JNum (100));
+			Put (C, "hpMax", JNum (100));
+			Put (C, "targetsOwner", JBool (false));
+			Put (C, "targetsMe", JBool (false));
+			Put (C, "ownerTargets", JBool (false));
+			Cands.a.push_back (C);
+		}
+		Put (o, "candidates", Cands);
+	} else if (strHook == "merc_giveup") {
+		int nOwnerDist = abs (B.nSelfX - B.nStartX) + abs (B.nSelfY - B.nStartY);
+		int nEnemyOwner = B.bPc ? abs (B.nPcX - B.nStartX) + abs (B.nPcY - B.nStartY) : 0;
+
+		Put (o, "x", JNum (B.nSelfX));
+		Put (o, "y", JNum (B.nSelfY));
+		Put (o, "enemyId", JNum ((double)LAB_TARGET_ID));
+		Put (o, "enemyX", JNum (B.bPc ? B.nPcX : B.nSelfX));
+		Put (o, "enemyY", JNum (B.bPc ? B.nPcY : B.nSelfY));
+		Put (o, "distEnemy", JNum (nDist));
+		Put (o, "distOwner", JNum (nOwnerDist));
+		Put (o, "enemyDistOwner", JNum (nEnemyOwner));
+		Put (o, "front", JBool (nDist == 1));
+		Put (o, "hpPct", JNum (100));
+		Put (o, "enemyHpPct", JNum (100));
+		Put (o, "ownerHpPct", JNum (100));
+		Put (o, "stuckMs", JNum (0));
+		Put (o, "fightMs", JNum (0));
+		Put (o, "now", JNum ((double)dwNow));
+	} else if (strHook == "merc_use_item") {
+		int nOwnerDist = abs (B.nSelfX - B.nStartX) + abs (B.nSelfY - B.nStartY);
+
+		Put (o, "hpPct", JNum (35));
+		Put (o, "ownerHpPct", JNum (100));
+		Put (o, "ownerNear", JBool (nOwnerDist <= 1));
+		Put (o, "ownerDist", JNum (nOwnerDist));
+		Put (o, "itemCount", JNum (3));
+		Put (o, "defaultTarget", JStr ("self"));
+		Put (o, "now", JNum ((double)dwNow));
 	} else {															/* battle_decide */
 		bool bAdj = (nDist == 1);
 		int nFace = -1;
@@ -1253,6 +1320,156 @@ std::string RunEnemyHook(NpcBrain &Brain, const std::string &strHook, const LabB
 			}
 			Put (Out, "result", ResultJson (strAns, strDef, nSame, strAdopt, false, "", "既定はサーバーが乱数のくじで決めた結果です（obs.defaultSlot に入れた値を既定として比べます）"));
 		}
+	} else if (strHook == "merc_pick_enemy") {
+		NPCMERCPICKOBS O;
+		const JVal *pC = Obs.Get ("candidates");
+		int nAns = NPCMERC_ANS_NIL;
+		size_t i;
+
+		if (!RdInt (Obs, "x", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nX = (int)l;
+		if (!RdInt (Obs, "y", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nY = (int)l;
+		if (!RdInt (Obs, "dir", 0, 3, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nDir = (int)l;
+		if (!RdInt (Obs, "ownerX", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerX = (int)l;
+		if (!RdInt (Obs, "ownerY", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerY = (int)l;
+		if (!RdInt (Obs, "hpPct", 0, 100, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nHpPct = (int)l;
+		if (!RdInt (Obs, "ownerHpPct", 0, 100, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerHpPct = (int)l;
+		if (!RdInt (Obs, "mapW", 0, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nMapW = (int)l;
+		if (!RdInt (Obs, "mapH", 0, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nMapH = (int)l;
+		if (!RdInt (Obs, "defaultId", -1, 2147483647LL, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nDefaultID = (int)l;
+		O.dwNow = dwNow;
+		if ((pC == NULL) || (pC->t != JVal::ARR) || (pC->a.size () > (size_t)NPCBRAIN_CAND_MAX)) {
+			return ErrJson ("obs.candidates は候補の配列（" + std::to_string ((long long)NPCBRAIN_CAND_MAX) + " 件まで）で指定してください");
+		}
+		for (i = 0; i < pC->a.size (); i ++) {
+			NPCMERCCAND C;
+			const JVal &c = pC->a[i];
+			std::string strPre = "obs.candidates[" + std::to_string ((long long)i + 1) + "].";
+
+			if (c.t != JVal::OBJ) {
+				return ErrJson (strPre + " がオブジェクトではありません");
+			}
+			if (!RdInt (c, "id", 0, 4294967294LL, l, strErr, strPre.c_str ())) { return ErrJson (strErr); }
+			C.dwID = (unsigned long)l;
+			if (!RdInt (c, "x", -1000, 100000, l, strErr, strPre.c_str ())) { return ErrJson (strErr); }
+			C.nX = (int)l;
+			if (!RdInt (c, "y", -1000, 100000, l, strErr, strPre.c_str ())) { return ErrJson (strErr); }
+			C.nY = (int)l;
+			if (!RdInt (c, "dist", 0, 200000, l, strErr, strPre.c_str ())) { return ErrJson (strErr); }
+			C.nDist = (int)l;
+			if (!RdInt (c, "distOwner", 0, 200000, l, strErr, strPre.c_str ())) { return ErrJson (strErr); }
+			C.nDistOwner = (int)l;
+			if (!RdInt (c, "hp", 0, 65535, l, strErr, strPre.c_str ())) { return ErrJson (strErr); }
+			C.nHP = (int)l;
+			if (!RdInt (c, "hpMax", 0, 65535, l, strErr, strPre.c_str ())) { return ErrJson (strErr); }
+			C.nHPMax = (int)l;
+			if (!RdBool (c, "targetsOwner", C.bTargetsOwner, strErr, strPre.c_str ())) { return ErrJson (strErr); }
+			if (!RdBool (c, "targetsMe", C.bTargetsMe, strErr, strPre.c_str ())) { return ErrJson (strErr); }
+			if (!RdBool (c, "ownerTargets", C.bOwnerTargets, strErr, strPre.c_str ())) { return ErrJson (strErr); }
+			O.aCand.push_back (C);
+		}
+		strDef = (O.nDefaultID >= 0) ? "id " + std::to_string ((long long)O.nDefaultID) : "選ばない（候補なし）";
+		bOk = Brain.MercPickEnemy (dwKey, O, nAns, strErr);
+		if (!bOk) {
+			strAdopt = strDef + "（本番は C++ の既定へ退避）";
+			Put (Out, "result", ResultJson ("（失敗）", strDef, -1, strAdopt, true, strErr, ""));
+		} else {
+			strAns = (nAns == NPCMERC_ANS_NIL) ? "nil（既定どおり）" : ((nAns == NPCMERC_ANS_NONE) ? "NONE（戦う相手を選ばない）" : "id " + std::to_string ((long long)nAns));
+			if (nAns == NPCMERC_ANS_NIL) {
+				nSame = 1;
+				strAdopt = strDef;
+			} else {
+				nSame = (nAns == O.nDefaultID) ? 1 : 0;
+				strAdopt = strAns;
+			}
+			Put (Out, "result", ResultJson (strAns, strDef, nSame, strAdopt, false, "", "候補は、本番で C++ が除外（種別・空間・倒れ・あきらめ中・雇い主から遠い・関係ない・道が無い）を済ませたものです。既定は obs.defaultId（本番は最も近い候補）"));
+		}
+	} else if (strHook == "merc_giveup") {
+		NPCMERCGIVEUPOBS O;
+		int nAns = -1;
+
+		if (!RdInt (Obs, "x", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nX = (int)l;
+		if (!RdInt (Obs, "y", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nY = (int)l;
+		if (!RdInt (Obs, "enemyId", 0, 4294967294LL, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.dwEnemyID = (unsigned long)l;
+		if (!RdInt (Obs, "enemyX", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nEnemyX = (int)l;
+		if (!RdInt (Obs, "enemyY", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nEnemyY = (int)l;
+		if (!RdInt (Obs, "distEnemy", 0, 200000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nDistEnemy = (int)l;
+		if (!RdInt (Obs, "distOwner", 0, 200000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nDistOwner = (int)l;
+		if (!RdInt (Obs, "enemyDistOwner", 0, 200000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nEnemyDistOwner = (int)l;
+		if (!RdBool (Obs, "front", O.bFront, strErr, pszPre)) { return ErrJson (strErr); }
+		if (!RdInt (Obs, "hpPct", 0, 100, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nHpPct = (int)l;
+		if (!RdInt (Obs, "enemyHpPct", 0, 100, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nEnemyHpPct = (int)l;
+		if (!RdInt (Obs, "ownerHpPct", 0, 100, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerHpPct = (int)l;
+		if (!RdInt (Obs, "stuckMs", 0, 3600000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nStuckMs = (int)l;
+		if (!RdInt (Obs, "fightMs", 0, 3600000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nFightMs = (int)l;
+		O.dwNow = dwNow;
+		strDef = "false（続ける）";
+		bOk = Brain.MercGiveUp (dwKey, O, nAns, strErr);
+		if (!bOk) {
+			strAdopt = strDef + "（本番は C++ の既定へ退避）";
+			Put (Out, "result", ResultJson ("（失敗）", strDef, -1, strAdopt, true, strErr, ""));
+		} else {
+			strAns = (nAns == 1) ? "true（あきらめる）" : ((nAns == 0) ? "false（続ける）" : "nil（既定どおり）");
+			nSame = (nAns == 1) ? 0 : 1;
+			strAdopt = (nAns == 1) ? strAns : strDef;
+			Put (Out, "result", ResultJson (strAns, strDef, nSame, strAdopt, false, "",
+				"本番は、既定が「続ける」の時（敵が倒れていない・離れすぎでない・戦闘モード・道がある・3 秒殴れず近づけない状態でない）だけ 200ms おきに聞きます。true だとその敵を 6 秒あきらめて雇い主についていきます"));
+		}
+	} else if (strHook == "merc_use_item") {
+		NPCMERCITEMOBS O;
+		static const char *const s_apszDef[] = { "self", "owner", "none" };
+		int nDef = 2, nAns = NPCMERCITEM_ANS_NIL;
+
+		if (!RdInt (Obs, "hpPct", 0, 100, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nHpPct = (int)l;
+		if (!RdInt (Obs, "ownerHpPct", 0, 100, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerHpPct = (int)l;
+		if (!RdBool (Obs, "ownerNear", O.bOwnerNear, strErr, pszPre)) { return ErrJson (strErr); }
+		if (!RdInt (Obs, "ownerDist", 0, 200000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerDist = (int)l;
+		if (!RdInt (Obs, "itemCount", 0, 5, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nItemCount = (int)l;
+		if (!RdStr (Obs, "defaultTarget", s_apszDef, 3, nDef, strErr)) { return ErrJson (strErr); }
+		O.nDefault = (nDef == 0) ? NPCMERCITEM_ANS_SELF : ((nDef == 1) ? NPCMERCITEM_ANS_OWNER : NPCMERCITEM_ANS_NONE);
+		O.dwNow = dwNow;
+		strDef = (nDef == 0) ? "SELF（自分に使う）" : ((nDef == 1) ? "OWNER（雇い主に使う）" : "NONE（使わない）");
+		bOk = Brain.MercUseItem (dwKey, O, nAns, strErr);
+		if (!bOk) {
+			strAdopt = strDef + "（本番は C++ の既定へ退避）";
+			Put (Out, "result", ResultJson ("（失敗）", strDef, -1, strAdopt, true, strErr, ""));
+		} else {
+			strAns = (nAns == NPCMERCITEM_ANS_SELF) ? "SELF（自分に使う）" : ((nAns == NPCMERCITEM_ANS_OWNER) ? "OWNER（雇い主に使う）" : ((nAns == NPCMERCITEM_ANS_NONE) ? "NONE（使わない）" : "nil（既定どおり）"));
+			if (nAns == NPCMERCITEM_ANS_NIL) {
+				nSame = 1;
+				strAdopt = strDef;
+			} else {
+				nSame = (nAns == O.nDefault) ? 1 : 0;
+				strAdopt = strAns;
+			}
+			Put (Out, "result", ResultJson (strAns, strDef, nSame, strAdopt, false, "", "本番は、持たせた道具があって 0.5 秒おきの判断の時に聞きます。使えるかは本番の道具の判定（HP回復の道具だけ）です。既定は、自分の HP が 4 割以下なら SELF・となりの雇い主の HP が 3 割以下なら OWNER"));
+		}
 	} else {															/* battle_decide */
 		NPCBATTLEOBS O;
 		static const char *const s_apszAct[] = { "end", "continue", "face" };
@@ -1474,14 +1691,15 @@ std::string NpcBrainLabRunJson(const char *pszRequest)
 	}
 	p = v.Get ("hook");
 	if ((p == NULL) || (p->t != JVal::STR) ||
-		((p->s != "decide") && (p->s != "pick_target") && (p->s != "should_giveup") && (p->s != "pick_move") && (p->s != "pick_magic") && (p->s != "battle_decide"))) {
-		return ErrJson ("hook は decide・pick_target・should_giveup・pick_move・pick_magic・battle_decide のどれかで指定してください");
+		((p->s != "decide") && (p->s != "pick_target") && (p->s != "should_giveup") && (p->s != "pick_move") && (p->s != "pick_magic") && (p->s != "battle_decide") &&
+		 (p->s != "merc_pick_enemy") && (p->s != "merc_giveup") && (p->s != "merc_use_item"))) {
+		return ErrJson ("hook は decide・pick_target・should_giveup・pick_move・pick_magic・battle_decide・merc_pick_enemy・merc_giveup・merc_use_item のどれかで指定してください");
 	}
 	strHook = p->s;
 	/* NPC の種別（フックごとに選べる種別が決まっている。本番の byNpcType） */
 	{
 		long long lType = 0;
-		const long long lDefault = (strHook == "decide") ? 2 : (strHook == "battle_decide") ? 11 : 13;
+		const long long lDefault = (strHook == "decide") ? 2 : (strHook == "battle_decide") ? 11 : (strHook.compare (0, 5, "merc_") == 0) ? 100 : 13;
 
 		if (!RdIntOpt (v, "npcType", 0, 255, lDefault, lType, strErr, "")) {
 			return ErrJson (strErr);
@@ -1497,11 +1715,13 @@ std::string NpcBrainLabRunJson(const char *pszRequest)
 				return ErrJson ("追尾（byNpcType=12）の敵は特技を使わないので、pick_magic は試せません（本番でも呼ばれません）");
 			}
 			bOk = (lType == 13);
+		} else if (strHook.compare (0, 5, "merc_") == 0) {
+			bOk = (lType == 100);
 		} else {
 			bOk = (lType == 11);
 		}
 		if (!bOk) {
-			return ErrJson ("npcType " + std::to_string (lType) + " では " + strHook + " は使えません（decide＝2 村人・1 動かない・14 通り抜け可の動かない・8 止まるかランダム／pick_target・should_giveup・pick_move＝13 戦闘2・12 追尾（pick_target・should_giveup は 23 検索してついていく2 も）／pick_magic＝13／battle_decide＝11）");
+			return ErrJson ("npcType " + std::to_string (lType) + " では " + strHook + " は使えません（decide＝2 村人・1 動かない・14 通り抜け可の動かない・8 止まるかランダム／pick_target・should_giveup・pick_move＝13 戦闘2・12 追尾（pick_target・should_giveup は 23 検索してついていく2 も）／pick_magic＝13／battle_decide＝11／merc_pick_enemy・merc_giveup・merc_use_item＝100 傭兵）");
 		}
 		nType = (int)lType;
 	}

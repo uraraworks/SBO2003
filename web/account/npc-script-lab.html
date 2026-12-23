@@ -262,6 +262,8 @@
 						<option value="search-low-hp">追尾の敵が HP の低い相手を狙う（pick_target）</option>
 						<option value="search2-default">検索してついていく2の今までの動き（pick_target・should_giveup）</option>
 						<option value="search2-near-only">検索してついていく2が近い人だけ追う（pick_target・should_giveup）</option>
+						<option value="merc-default">傭兵の今までの動き（merc_pick_enemy・merc_giveup・merc_use_item）</option>
+						<option value="merc-guard-owner">雇い主を守る傭兵（merc_pick_enemy・merc_giveup・merc_use_item）</option>
 					</select>
 				</div>
 				<span class="sub" id="bytes"></span>
@@ -282,6 +284,9 @@
 						<option value="pick_move">pick_move（敵：追う 1 歩）</option>
 						<option value="pick_magic">pick_magic（敵：特技の枠）</option>
 						<option value="battle_decide">battle_decide（戦闘 1：戦い方）</option>
+						<option value="merc_pick_enemy">merc_pick_enemy（傭兵：戦う相手選び）</option>
+						<option value="merc_giveup">merc_giveup（傭兵：あきらめ）</option>
+						<option value="merc_use_item">merc_use_item（傭兵：回復の道具）</option>
 					</select>
 				</div>
 				<div><label class="f" for="ntype">NPC の種類</label><select id="ntype"></select></div>

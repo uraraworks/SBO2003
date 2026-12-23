@@ -7333,6 +7333,7 @@ static void TestNpcBrainBattle1(const std::vector<int> &aLogin);
 static void TestNpcBrainLab(void);
 static void TestNpcBrainStill(const std::vector<int> &aLogin);
 static void TestNpcBrainSearch2(const std::vector<int> &aLogin);
+static void TestNpcBrainMerc(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -8083,6 +8084,8 @@ static void TestWorld(void)
 	TestNpcBrainStill(aLogin);
 	/* BI. 検索してついていく2の敵の Lua フック（段階 3b。ゲームの乱数を使わないが BH の後） */
 	TestNpcBrainSearch2(aLogin);
+	/* BJ. 傭兵（雇われた NPC）の Lua フック（段階 3c。ゲームの乱数を使うので最後） */
+	TestNpcBrainMerc(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -34780,5 +34783,481 @@ static void TestNpcBrainSearch2(const std::vector<int> &aLogin)
 	NpcBrainClearAll();
 	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
 	g_aNpcScriptInfo.RemoveAll();
+	BhEnvFree(E);
+}
+
+
+/* ========================================================================= */
+/* 関数名：	TestNpcBrainMerc												 */
+/* 内容：	BJ. 傭兵（雇われた NPC）の Lua フック merc_pick_enemy・merc_giveup・merc_use_item（docs/npc-brain.md「傭兵（段階 3c）」） */
+/* ========================================================================= */
+
+/* 試験の舞台：BhEnv の草原（戦闘できるマップ）。雇い主＝pPC（8,8）。敵＝pNpc・pPut・pKid（戦闘 2。動かない。HP が多い）。
+   マップの NPC の表は、傭兵が増える時に作り直されるので、本物と同じ new の表にする */
+struct BjRes {
+	std::string strSeq;				/* 戦っている敵の移り変わり（敵の番号 0〜2、- は戦っていない） */
+	int nOwnerHp, nMercHp, nItems;	/* 終わりの雇い主・傭兵の HP と持っている道具の数 */
+	int nFightTicks;				/* 戦っていたティック数 */
+	int nEnemyDamage;				/* 敵が受けた傷の合計 */
+	DWORD dwMercScript;				/* 傭兵に引き継がれたスクリプト番号 */
+};
+
+static WORD BjFindHeal(void)
+{
+	for (int i = 1; i < g_aItemInfo.GetSize(); i ++) {
+		PITEMINFO pItem = g_aItemInfo[i];
+		if (pItem == NULL) continue;
+		if (pItem->byType == ITEMTYPE_HPUP && pItem->pData && (pItem->byFlg & ITEMFLG_LOST) &&
+			pItem->byEraseProbability == 0 && !(pItem->byFlg & ITEMFLG_TRADE)) {
+			return (WORD)i;
+		}
+	}
+	return 0;
+}
+
+static void BjSetup(BhEnv &E)
+{
+	E.Map.byFlg |= MAPFLG_BATTLE;
+	DWORD *pTbl = new DWORD[8];
+	ZeroMemory(pTbl, sizeof(DWORD) * 8);
+	pTbl[0] = E.pNpc->dwTblID; pTbl[1] = E.pPut->dwTblID; pTbl[2] = E.pKid->dwTblID; pTbl[3] = (DWORD)-1;
+	E.Map.paTblNoNPC = pTbl;
+	E.Map.dwCountTblNoNPC = 3;
+	PCHARINFO apE[3] = { E.pNpc, E.pPut, E.pKid };
+	for (int i = 0; i < 3; i ++) {
+		PCHARINFO p = apE[i];
+		p->byNpcType = NPCTYPE_BATTLE2; p->byGameState = GAMESTATE_NPC; p->byCharState = CHARSTATE_MOVE;
+		p->dwNpcScriptID = 0; p->dwParentTblID = (DWORD)-1;
+		p->wHP = p->wMaxHP = 30000; p->dwStartMapID = E.nMap;
+		p->byLevel = 5; p->wAT = 5; p->wDF = 0;
+	}
+	PCHARINFO o = E.pPC;
+	o->byNpcType = NPCTYPE_INIT; o->byGameState = GAMESTATE_MOVE; o->byCharState = CHARSTATE_MOVE;
+	o->pID = 777001; o->dwTailTblID = o->dwTailBackTblID = (DWORD)-1;
+	o->byLevel = 20; o->byPW = 10; o->byDEX = 10; o->byST = 10; o->byIT = 10; o->byLK = 10;
+	o->wAT = 20; o->wDF = 5;
+}
+
+static void BjTeardown(BhEnv &E)
+{
+	delete [] E.Map.paTblNoNPC;
+	E.Map.paTblNoNPC = E.adwNPC;
+	E.Map.dwCountTblNoNPC = 1;
+	E.Map.byFlg &= ~MAPFLG_BATTLE;
+	/* 傭兵が末尾に足された枠（零で消された物）を取り除く */
+	while (g_aCharInfo.GetSize() > E.nChar + 5) {
+		PCHARINFO pLast = g_aCharInfo[g_aCharInfo.GetSize() - 1];
+		g_aCharInfo.RemoveAt(g_aCharInfo.GetSize() - 1);
+		delete pLast;
+	}
+	E.pPC->byNpcType = NPCTYPE_INIT; E.pPC->pID = 0;
+	for (int i = 0; i < 3; i ++) {
+		PCHARINFO p = (i == 0) ? E.pNpc : (i == 1) ? E.pPut : E.pKid;
+		p->byGameState = GAMESTATE_MOVE; p->byNpcType = NPCTYPE_INIT; p->dwNpcScriptID = 0; p->dwTargetTblID = (DWORD)-1;
+	}
+}
+
+static PCHARINFO BjHire(BhEnv &E, DWORD dwNpcScript)
+{
+	CHARINFO Npc;
+	static char s_szSpeech[] = "@m";
+
+	memset(&Npc, 0, sizeof(Npc));
+	strcpy(Npc.szName, "ハーン");
+	Npc.pszNpcSpeech = s_szSpeech;
+	Npc.dwNpcScriptID = dwNpcScript;
+	Npc.byNpcType = NPCTYPE_MOVERAND;
+	MercenaryTalk(E.pPC, &Npc);
+	for (int i = 0; i < g_aCharInfo.GetSize(); i ++) {
+		if (GetMercenaryOwner(g_aCharInfo[i]) == E.pPC) return g_aCharInfo[i];
+	}
+	return NULL;
+}
+
+/* 傭兵を雇って 100 秒（100ms を 1000 回）流す。0〜30 秒＝敵 3 体（近い敵・遠い敵）／30〜45 秒＝傭兵の HP が 2 割／45〜60 秒＝HP 満タン／
+   60〜80 秒＝戦闘モードを切って雇い主の横で待つ（道具 3 個・傭兵の HP 3 割・雇い主の HP 4 割）／80 秒〜＝戦闘モード・敵は 1 体だけ近く。
+   pRes に要約を入れ、状態の hash を返す。dwNpcScript＝雇う元の NPC のスクリプト番号 */
+static unsigned long BjRun(BhEnv &E, DWORD dwNpcScript, unsigned long &dwRand, BjRes *pRes = NULL, int nVariant = 0, bool bItems = true)
+{
+	unsigned long h = 2166136261UL;
+	PCHARINFO apE[3] = { E.pNpc, E.pPut, E.pKid };
+	PCHARINFO pO = E.pPC;
+	const WORD wHeal = bItems ? BjFindHeal() : 0;
+	BjRes R;
+
+	R.nOwnerHp = R.nMercHp = R.nItems = R.nFightTicks = R.nEnemyDamage = 0; R.dwMercScript = 0;
+	sgenrand(6262 + nVariant);
+	pO->dwX = pO->dwStartX = 8; pO->dwY = pO->dwStartY = 8; pO->byDirection = 3; pO->dwStartMapID = E.nMap;
+	pO->wHP = pO->wMaxHP = 200; pO->byCharState = CHARSTATE_MOVE; pO->dwTargetTblID = (DWORD)-1;
+	MercenarySetBattleMode(pO, TRUE);
+	PCHARINFO pM = BjHire(E, dwNpcScript);
+	if (pM == NULL) {
+		printf("bj hire failed\n");
+		return 0;
+	}
+	R.dwMercScript = pM->dwNpcScriptID;
+	CCharProcMERCENARY *pProc = (CCharProcMERCENARY *)pM->pProc;
+	/* 敵 0＝遠い（5 マス）・雇い主を狙っている／敵 1＝近い（2 マス）・傭兵を狙っている／敵 2＝遠くで何も狙っていない */
+	static const int s_aPos[3][2] = { { 13, 8 }, { 8, 10 }, { 8, 14 } };
+	for (int i = 0; i < 3; i ++) {
+		apE[i]->dwX = s_aPos[i][0]; apE[i]->dwY = s_aPos[i][1];
+		apE[i]->wHP = apE[i]->wMaxHP = 30000; apE[i]->byCharState = CHARSTATE_MOVE; apE[i]->dwTargetTblID = (DWORD)-1;
+	}
+	apE[0]->dwTargetTblID = pO->dwTblID;
+	apE[1]->dwTargetTblID = pM->dwTblID;
+	pM->wMaxHP = 100; pM->wHP = 100;
+	pM->dwMapID = E.nMap;
+	DWORD dwNow = E.dwBase;
+	int nLast = -2;
+	for (int t = 0; t < 1000; t ++) {
+		dwNow += 100; g_dwTime = dwNow; W32SetTimeOverride(TRUE, dwNow);
+		if (t == 300) { pM->wHP = 20; }
+		if (t == 450) { pM->wHP = 100; }
+		if (t == 600) {
+			MercenarySetBattleMode(pO, FALSE);
+			if (wHeal) { pM->waItem[0] = pM->waItem[1] = pM->waItem[2] = wHeal; }
+			pM->wHP = 30; pO->wHP = 80;
+		}
+		if (t == 800) {
+			MercenarySetBattleMode(pO, TRUE);
+			apE[0]->dwX = 1; apE[0]->dwY = 1; apE[1]->dwX = 15; apE[1]->dwY = 15;
+			apE[2]->dwX = 8; apE[2]->dwY = 6; apE[2]->dwTargetTblID = pO->dwTblID;
+		}
+		BOOL bRet = pProc->Proc(dwNow);
+		int nE = -1;
+		if (pProc->m_dwEnemy != (DWORD)-1) {
+			for (int i = 0; i < 3; i ++) if (apE[i]->dwTblID == pProc->m_dwEnemy) nE = i;
+		}
+		if (nE >= 0) R.nFightTicks ++;
+		if (nE != nLast) { R.strSeq += (nE < 0) ? "-" : std::string(1, (char)('0' + nE)); nLast = nE; }
+		h = NbHash(h, bRet ? 1 : 0); h = NbHash(h, (int)pM->dwX); h = NbHash(h, (int)pM->dwY); h = NbHash(h, (int)pM->byDirection);
+		h = NbHash(h, nE); h = NbHash(h, (int)pM->wHP); h = NbHash(h, (int)pO->wHP); h = NbHash(h, GetItemCount(pM->dwTblID));
+		h = NbHash(h, (int)(pM->byFlg & (CHARINFOFLG_MOVE | CHARINFOFLG_DIRECTION)));
+		pM->byFlg = 0;
+	}
+	for (int i = 0; i < 3; i ++) R.nEnemyDamage += 30000 - (int)apE[i]->wHP;
+	R.nOwnerHp = (int)pO->wHP; R.nMercHp = (int)pM->wHP; R.nItems = GetItemCount(pM->dwTblID);
+	h = NbHash(h, R.nEnemyDamage);
+	ZeroMemory(pM->waItem, sizeof(pM->waItem));
+	MercenaryOwnerLogout(pO);
+	MercenarySetBattleMode(pO, FALSE);
+	E.dwBase += 1000000;
+	W32SetTimeOverride(FALSE, 0);
+	dwRand = (unsigned long)genrand();
+	if (pRes) *pRes = R;
+	return h;
+}
+
+static void TestNpcBrainMerc(const std::vector<int> &aLogin)
+{
+	(void)aLogin;
+	printf("== BJ. NpcBrainMerc ==\n");
+	const DWORD dwTimeBack = g_dwTime;
+	BhEnv E;
+	BhEnvInit(E);
+	BjSetup(E);
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+	const WORD wHeal = BjFindHeal();
+	printf("bj heal item=%d\n", (int)(wHeal != 0));
+
+	/* (1) スクリプトなしの傭兵：状態の hash・乱数・要約（段階 3c の前の main と同じ値。NpcBrain を使わない） */
+	unsigned long r0 = 0, r1 = 0;
+	BjRes P0, P1;
+	unsigned long hP0 = BjRun(E, 0, r0, &P0), hP1 = BjRun(E, 0, r1, &P1, 1);
+	printf("bj plain hash=%lu rand=%lu seq=%s fight=%d damage>0=%d owner=%d merc=%d items=%d script=%u\n", hP0, r0, P0.strSeq.c_str(), P0.nFightTicks, (int)(P0.nEnemyDamage > 0), P0.nOwnerHp, P0.nMercHp, P0.nItems, (unsigned)P0.dwMercScript);
+	printf("bj plain variant1 hash=%lu rand=%lu seq=%s fight=%d\n", hP1, r1, P1.strSeq.c_str(), P1.nFightTicks);
+
+	/* 存在しない番号・フックなし（村人用の decide だけ・敵用のフックだけ）・nil だけ・false だけのスクリプトは、スクリプトなしと同じ */
+	DWORD dwNoHook = BiAddScript("decideだけ", "function decide(obs) error('呼ばれないはず') end");
+	DWORD dwEnemyHook = BiAddScript("敵のフックだけ", "function pick_target(obs) return nil end\nfunction should_giveup(obs) return true end\nfunction pick_move(obs) return WAIT end\nfunction pick_magic(obs) return NONE end\nfunction battle_decide(obs) return END end");
+	DWORD dwNil = BiAddScript("nilだけ", "function merc_pick_enemy(obs) return nil end\nfunction merc_giveup(obs) return nil end\nfunction merc_use_item(obs) return nil end");
+	DWORD dwFalse = BiAddScript("続けるだけ", "function merc_giveup(obs) return false end");
+	std::string strDefault = TestScriptReadFile("docs/npc-brain-merc-default.lua");
+	std::string strGuard = TestScriptReadFile("docs/npc-brain-merc-guard-owner.lua");
+	printf("bj samples loaded default=%d guard=%d\n", (int)(strDefault.size() > 100), (int)(strGuard.size() > 100));
+	DWORD dwDefault = BiAddScript("今までの傭兵", strDefault), dwGuard = BiAddScript("雇い主を守る", strGuard);
+	printf("bj samples saved default=%d guard=%d\n", (int)(dwDefault != 0), (int)(dwGuard != 0));
+	{
+		unsigned long r;
+		unsigned long hBad = BjRun(E, 999, r);
+		printf("bj same bad_id=%d", (int)(hBad == hP0 && r == r0));
+		DWORD adwScr[5] = { dwNoHook, dwEnemyHook, dwNil, dwFalse, dwDefault };
+		static const char *s_apsz[5] = { "nohook", "enemyhook", "nil", "give_false", "repro" };
+		for (int i = 0; i < 5; i ++) {
+			unsigned long ra, rb;
+			unsigned long ha = BjRun(E, adwScr[i], ra), hb = BjRun(E, adwScr[i], rb, NULL, 1);
+			printf(" %s=%d/%d", s_apsz[i], (int)(ha == hP0 && ra == r0), (int)(hb == hP1 && rb == r1));
+		}
+		printf("\n");
+		/* 再現見本は 3 つのフックを実際に呼んでいる（呼ばれずに同じなのではない）。decide だけのスクリプトは 1 回も呼ばれない */
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwDefault);
+		printf("bj repro calls>20=%d errors=%d decide_calls=%d\n", (int)(pSt && pSt->nCalls > 20), BiErrors(dwDefault), BiCalls(dwNoHook));
+	}
+
+	/* 傭兵に引き継がれるスクリプト番号・元の NPC は変わらない・雇うのをやめて（別れて）戻る：傭兵の枠は空になり、元の NPC の番号はそのまま */
+	{
+		unsigned long r;
+		BjRes R;
+		BjRun(E, dwGuard, r, &R);
+		printf("bj inherit merc_script=%d (guard=%u)\n", (int)(R.dwMercScript == dwGuard), (unsigned)dwGuard);
+		BjRun(E, 0, r, &R);
+		printf("bj inherit none merc_script=%u\n", (unsigned)R.dwMercScript);
+		/* 別れる（もう一度話しかける）と傭兵は消え、元の NPC の番号は雇う前と同じ */
+		CHARINFO Npc;
+		static char s_szSpeech[] = "@m";
+		memset(&Npc, 0, sizeof(Npc));
+		strcpy(Npc.szName, "ハーン"); Npc.pszNpcSpeech = s_szSpeech; Npc.dwNpcScriptID = dwGuard; Npc.byNpcType = NPCTYPE_MOVERAND;
+		E.pPC->pID = 777001; E.pPC->dwX = 8; E.pPC->dwY = 8; E.pPC->wHP = E.pPC->wMaxHP = 200;
+		MercenaryTalk(E.pPC, &Npc);
+		PCHARINFO pM = NULL;
+		for (int i = 0; i < g_aCharInfo.GetSize(); i ++) if (GetMercenaryOwner(g_aCharInfo[i]) == E.pPC) pM = g_aCharInfo[i];
+		DWORD dwTbl = pM ? pM->dwTblID : (DWORD)-1;
+		int nHired = (pM != NULL), nScript = pM ? (int)(pM->dwNpcScriptID == dwGuard) : -1;
+		MercenaryTalk(E.pPC, &Npc);
+		int nGone = (dwTbl != (DWORD)-1) ? (int)(GetMercenaryOwner(g_aCharInfo[dwTbl]) == NULL && g_aCharInfo[dwTbl]->dwNpcScriptID == 0) : -1;
+		printf("bj dismiss hired=%d script=%d gone=%d npc_script_same=%d\n", nHired, nScript, nGone, (int)(Npc.dwNpcScriptID == dwGuard));
+	}
+
+	/* (3) 独自見本（雇い主を守る）が効く：近い敵（1）でなく、雇い主を狙っている敵（0）を先に選ぶ／傭兵の HP が 2 割で敵の HP がまだ多ければあきらめる／
+	   回復の道具は、HP が半分以下の雇い主がとなりにいれば雇い主に使う */
+	{
+		unsigned long r;
+		BjRes G;
+		unsigned long hG = BjRun(E, dwGuard, r, &G);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwGuard);
+		printf("bj guard differs=%d seq=%s fight=%d (plain seq=%s fight=%d) owner=%d merc=%d items=%d (plain owner=%d merc=%d items=%d) calls>0=%d errors=%d\n",
+			(int)(hG != hP0), G.strSeq.c_str(), G.nFightTicks, P0.strSeq.c_str(), P0.nFightTicks, G.nOwnerHp, G.nMercHp, G.nItems, P0.nOwnerHp, P0.nMercHp, P0.nItems,
+			(int)(pSt && pSt->nCalls > 0), BiErrors(dwGuard));
+		/* 戦わない（NONE）スクリプトと、いつもあきらめるスクリプト */
+		DWORD dwNone = BiAddScript("戦わない", "function merc_pick_enemy(obs) return NONE end");
+		BjRes N;
+		BjRun(E, dwNone, r, &N);
+		DWORD dwAlways = BiAddScript("いつもあきらめる", "function merc_giveup(obs) return true end");
+		BjRes A;
+		BjRun(E, dwAlways, r, &A);
+		DWORD dwNoItem = BiAddScript("道具を使わない", "function merc_use_item(obs) return NONE end");
+		BjRes I;
+		BjRun(E, dwNoItem, r, &I);
+		DWORD dwOwnerItem = BiAddScript("雇い主に使う", "function merc_use_item(obs) if obs.ownerNear then return OWNER end return nil end");
+		BjRes W;
+		BjRun(E, dwOwnerItem, r, &W);
+		printf("bj hooks none fight=%d damage=%d | always_giveup fight=%d | no_item items=%d merc=%d | owner_item owner=%d merc=%d items=%d (plain items=%d owner=%d merc=%d)\n",
+			N.nFightTicks, N.nEnemyDamage, A.nFightTicks, I.nItems, I.nMercHp, W.nOwnerHp, W.nMercHp, W.nItems, P0.nItems, P0.nOwnerHp, P0.nMercHp);
+	}
+
+	/* merc_giveup は 200ms 以上あけて聞く：1000 ティック（100 秒）で、聞かれた回数が 500 回以下。obs の項目（初回）も固定する */
+	{
+		char szLua[3072];
+		snprintf(szLua, sizeof(szLua),
+			"local a, b, c = false, false, false\n"
+			"function merc_pick_enemy(obs)\n  if not a and #obs.candidates > 0 then a = true\n    local k = obs.candidates[1]\n"
+			"    log(string.format('pick n=%%d def=%%d x=%%d y=%%d dir=%%d owner=%%d,%%d hp=%%d/%%d map=%%d,%%d dt=%%d mem=%%s id=%%d pos=%%d,%%d dist=%%d do=%%d hp=%%d/%%d t=%%s%%s%%s', #obs.candidates, obs.defaultId - %d, obs.x, obs.y, obs.dir, obs.ownerX, obs.ownerY, obs.hpPct, obs.ownerHpPct, obs.mapW, obs.mapH, obs.dt, type(obs.mem), k.id - %d, k.x, k.y, k.dist, k.distOwner, k.hp, k.hpMax, tostring(k.targetsOwner), tostring(k.targetsMe), tostring(k.ownerTargets)))\n  end\n  return obs.defaultId >= 0 and obs.defaultId or NONE\nend\n"
+			"function merc_giveup(obs)\n  if not b then b = true\n    log(string.format('giveup x=%%d,%%d enemy=%%d at=%%d,%%d de=%%d do=%%d edo=%%d front=%%s hp=%%d/%%d/%%d stuck=%%d fight=%%d dt=%%d mem=%%s', obs.x, obs.y, obs.enemyId - %d, obs.enemyX, obs.enemyY, obs.distEnemy, obs.distOwner, obs.enemyDistOwner, tostring(obs.front), obs.hpPct, obs.enemyHpPct, obs.ownerHpPct, obs.stuckMs, obs.fightMs, obs.dt, type(obs.mem)))\n  end\n  return false\nend\n"
+			"function merc_use_item(obs)\n  if not c then c = true\n    log(string.format('item hp=%%d/%%d near=%%s dist=%%d items=%%d def=%%s dt=%%d mem=%%s', obs.hpPct, obs.ownerHpPct, tostring(obs.ownerNear), obs.ownerDist, obs.itemCount, obs.defaultTarget == SELF and 'SELF' or (obs.defaultTarget == OWNER and 'OWNER' or (obs.defaultTarget == NONE and 'NONE' or 'other')), obs.dt, type(obs.mem)))\n  end\n  return obs.defaultTarget\nend\n",
+			(int)E.pNpc->dwTblID, (int)E.pNpc->dwTblID, (int)E.pNpc->dwTblID);
+		DWORD dwSpy = BiAddScript("観測", szLua);
+		unsigned long r;
+		unsigned long h = BjRun(E, dwSpy, r);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwSpy);
+		int nLogs = pSt ? (int)pSt->aLog.size() : 0;
+		for (int i = 0; i < nLogs && i < 4; i ++) printf("bj obs %s\n", pSt->aLog[i].c_str());
+		printf("bj obs logs=%d errors=%d same_as_plain=%d\n", nLogs, BiErrors(dwSpy), (int)(h == hP0 && r == r0));
+		DWORD dwCount = BiAddScript("数える", "function merc_giveup(obs) return false end");
+		BjRun(E, dwCount, r);
+		int nC = BiCalls(dwCount);
+		printf("bj throttle calls>0=%d calls<=500=%d\n", (int)(nC > 0), (int)(nC <= 500));
+	}
+
+	/* (4) 不正な返り値・エラー・無限ループ・メモリ超えは、その回だけ今までの動きへ退避：スクリプトなしと同じ状態・乱数で、エラーが数えられる */
+	{
+		struct Bad { const char *pszName; const char *pszLua; };
+		static const Bad aPick[] = {
+			{ "候補にないid", "function merc_pick_enemy(obs) return 99999999 end" },
+			{ "文字列", "function merc_pick_enemy(obs) return 'x' end" },
+			{ "真偽値", "function merc_pick_enemy(obs) return true end" },
+			{ "小数", "function merc_pick_enemy(obs) return 1.5 end" },
+			{ "負の数", "function merc_pick_enemy(obs) return -5 end" },
+			{ "命令", "function merc_pick_enemy(obs) return step(DIR.UP) end" },
+			{ "エラー", "function merc_pick_enemy(obs) error('こわれた') end" },
+			{ "無限ループ", "function merc_pick_enemy(obs) while true do end end" },
+			{ "メモリ", "function merc_pick_enemy(obs) local t = {} for i = 1, 100000000 do t[i] = {i} end return nil end" },
+		};
+		static const Bad aGive[] = {
+			{ "数", "function merc_giveup(obs) return 5 end" },
+			{ "文字列", "function merc_giveup(obs) return 'yes' end" },
+			{ "表", "function merc_giveup(obs) return {} end" },
+			{ "エラー", "function merc_giveup(obs) error('こわれた') end" },
+			{ "無限ループ", "function merc_giveup(obs) while true do end end" },
+		};
+		static const Bad aItem[] = {
+			{ "数", "function merc_use_item(obs) return 1 end" },
+			{ "文字列", "function merc_use_item(obs) return 'self' end" },
+			{ "真偽値", "function merc_use_item(obs) return true end" },
+			{ "命令", "function merc_use_item(obs) return wait(10) end" },
+			{ "エラー", "function merc_use_item(obs) error('こわれた') end" },
+			{ "無限ループ", "function merc_use_item(obs) while true do end end" },
+		};
+		int nSame = 0, nErr = 0, nAll = 0;
+		for (int k = 0; k < 3; k ++) {
+			const Bad *pB = (k == 0) ? aPick : (k == 1) ? aGive : aItem;
+			int nB = (k == 0) ? (int)(sizeof(aPick) / sizeof(aPick[0])) : (k == 1) ? (int)(sizeof(aGive) / sizeof(aGive[0])) : (int)(sizeof(aItem) / sizeof(aItem[0]));
+			for (int b = 0; b < nB; b ++) {
+				DWORD dwBad = BiAddScript(pB[b].pszName, pB[b].pszLua);
+				unsigned long ra, rb;
+				unsigned long ha = BjRun(E, dwBad, ra), hb = BjRun(E, dwBad, rb, NULL, 1);
+				bool bSame = (ha == hP0 && ra == r0 && hb == hP1 && rb == r1);
+				bool bErr = BiErrors(dwBad) > 0;
+				printf("bj bad %s %s: saved=%d same_as_none=%d errors>0=%d\n", (k == 0) ? "pick" : (k == 1) ? "giveup" : "item", pB[b].pszName, (int)(dwBad != 0), (int)bSame, (int)bErr);
+				nSame += bSame ? 1 : 0; nErr += bErr ? 1 : 0; nAll ++;
+			}
+		}
+		printf("bj bad total same=%d errors=%d of %d\n", nSame, nErr, nAll);
+		/* 続けて 20 回失敗した傭兵は、スクリプトが変わるまで使わない（聞かれた数が 20 で止まる。1 体が 100 秒でそれ以上は聞かれない） */
+		DWORD dwErr = BiAddScript("失敗が続く", "function merc_giveup(obs) error('x') end");
+		unsigned long r;
+		BjRun(E, dwErr, r);
+		printf("bj bad off_after_20 calls=%d\n", BiCalls(dwErr));
+	}
+
+	/* 直接呼び：不正な値の検め（候補にない id・既定と同じ id・OWNER がとなりにいない時など） */
+	{
+		std::shared_ptr<NpcBrain> pB = NpcBrain::Create(3);
+		std::string strErr;
+		pB->SetLogInfo("試験", true);
+		pB->Load("function merc_pick_enemy(obs) return obs.candidates[1] and obs.candidates[1].id or NONE end\nfunction merc_use_item(obs) return OWNER end\nfunction merc_giveup(obs) return true end", strErr);
+		NPCMERCPICKOBS PO;
+		PO.nX = PO.nY = 0; PO.nDir = 0; PO.nOwnerX = PO.nOwnerY = 0; PO.nHpPct = PO.nOwnerHpPct = 100; PO.nMapW = PO.nMapH = 16; PO.nDefaultID = -1; PO.dwNow = 1000;
+		NPCMERCCAND C;
+		memset(&C, 0, sizeof(C));
+		C.dwID = 7; C.nDist = 3; C.nHP = C.nHPMax = 10;
+		PO.aCand.push_back(C);
+		int nAns = 0;
+		bool b1 = pB->MercPickEnemy(1, PO, nAns, strErr);
+		int a1 = nAns;
+		PO.aCand.clear();
+		bool b2 = pB->MercPickEnemy(1, PO, nAns, strErr);
+		int a2 = nAns;
+		NPCMERCITEMOBS IO;
+		memset(&IO, 0, sizeof(IO));
+		IO.nHpPct = 50; IO.nOwnerHpPct = 50; IO.nItemCount = 1; IO.nDefault = NPCMERCITEM_ANS_NONE; IO.dwNow = 1000;
+		IO.bOwnerNear = false;
+		bool b3 = pB->MercUseItem(1, IO, nAns, strErr);
+		IO.bOwnerNear = true;
+		bool b4 = pB->MercUseItem(1, IO, nAns, strErr);
+		int a4 = nAns;
+		IO.bOwnerNear = false; IO.nDefault = NPCMERCITEM_ANS_OWNER;
+		bool b5 = pB->MercUseItem(1, IO, nAns, strErr);
+		NPCMERCGIVEUPOBS GO;
+		memset(&GO, 0, sizeof(GO));
+		GO.dwNow = 1000;
+		bool b6 = pB->MercGiveUp(1, GO, nAns, strErr);
+		printf("bj direct pick_in_cand=%d/%d pick_none=%d/%d owner_far=%d owner_near=%d/%d owner_default_far=%d giveup=%d/%d hooks=%d%d%d\n", (int)b1, a1, (int)b2, a2, (int)b3, (int)b4, a4, (int)b5, (int)b6, nAns, (int)pB->HasMercPickEnemy(), (int)pB->HasMercGiveUp(), (int)pB->HasMercUseItem());
+	}
+
+	/* (5) ほかの種別に影響しない：傭兵のフックだけのスクリプトを付けても、村人(2)・動かない(1)・止まるかランダム(8)・追尾(12)・戦闘2(13)・検索してついていく2(23)は呼ばれず、スクリプトなしと同じ */
+	{
+		DWORD dwMerc = dwGuard;
+		unsigned long r2, r1, r8, r2n, r1n, r8n;
+		unsigned long h2n = BhRunVillager(E, 0, r2n), h1n = BhRunStill(E, NPCTYPE_NOMOVE, 0, r1n), h8n = BhRunStopRand(E, 0, NULL, r8n);
+		int nBefore = BiCalls(dwMerc);
+		unsigned long h2 = BhRunVillager(E, dwMerc, r2), h1 = BhRunStill(E, NPCTYPE_NOMOVE, dwMerc, r1), h8 = BhRunStopRand(E, dwMerc, NULL, r8);
+		printf("bj other villager=%d nomove=%d stoprand=%d", (int)(h2 == h2n && r2 == r2n), (int)(h1 == h1n && r1 == r1n), (int)(h8 == h8n && r8 == r8n));
+		unsigned long r12, r13, r12n, r13n, r23, r23n;
+		unsigned long h12n = BhRunChase(E, NPCTYPE_SEARCH, 0, r12n), h13n = BhRunChase(E, NPCTYPE_BATTLE2, 0, r13n), h23n = BiRunSearch2(E, 0, r23n);
+		unsigned long h12 = BhRunChase(E, NPCTYPE_SEARCH, dwMerc, r12), h13 = BhRunChase(E, NPCTYPE_BATTLE2, dwMerc, r13), h23 = BiRunSearch2(E, dwMerc, r23);
+		printf(" chase12=%d battle2=%d search2=%d calls=%d\n", (int)(h12 == h12n && r12 == r12n), (int)(h13 == h13n && r13 == r13n), (int)(h23 == h23n && r23 == r23n), BiCalls(dwMerc) - nBefore);
+		/* 村人用の decide・敵用のフックだけのスクリプトを付けた傭兵は、それらを呼ばない（上の nohook・enemyhook で確認済み）。decide を持つスクリプトのフックの有無 */
+		std::shared_ptr<NpcBrain> pB = NpcBrain::Create(5);
+		std::string strErr;
+		pB->SetLogInfo("試験", true);
+		pB->Load(strGuard, strErr);
+		printf("bj other hooks guard: pick_enemy=%d giveup=%d use_item=%d decide=%d pick_target=%d\n", (int)pB->HasMercPickEnemy(), (int)pB->HasMercGiveUp(), (int)pB->HasMercUseItem(), (int)pB->HasDecide(), (int)pB->HasPickTarget());
+	}
+
+	/* 保存の検査：merc のフックだけでも保存できる・フックなし・書き間違いは断る */
+	printf("bj save pick_only=%d giveup_only=%d item_only=%d nohook=%d typo=%d\n",
+		(int)(BiAddScript("相手選びだけ", "function merc_pick_enemy(obs) return nil end") != 0), (int)(BiAddScript("あきらめだけ", "function merc_giveup(obs) return true end") != 0),
+		(int)(BiAddScript("道具だけ", "function merc_use_item(obs) return nil end") != 0), (int)(BiAddScript("フックなし", "x = 1") != 0), (int)(BiAddScript("綴り違い", "function merc_pickenemy(obs) return nil end") != 0));
+
+	/* データ API：傭兵（byNpcType=100）には dwNpcScriptID を入れられない（保存されない・管理画面で選べない番号）。雇う元の NPC（村人 2・動かない 1）には入れられる */
+	{
+		PCHARINFO pN = NULL;
+		for (int i = 0; i < E.nChar && pN == NULL; i ++) {
+			PCHARINFO p = g_aCharInfo[i];
+			if (p->byNpcType == NPCTYPE_MOVERAND && p->dwNpcID != 0 && p->dwParentTblID == (DWORD)-1 && p->szAcc[0] == 0) pN = p;
+		}
+		if (pN) {
+			BYTE byTypeBack = pN->byNpcType;
+			DWORD dwScriptBack = pN->dwNpcScriptID;
+			char szJ[128];
+			int nNo = (int)pN->dwTblID;
+			DWORD dwS = BiAddScript("割り当て用", "function merc_pick_enemy(obs) return nil end");
+			static const int s_aType[] = { 2, 1, 100, 0 };
+			std::string strRes;
+			for (int k = 0; k < 4; k ++) {
+				snprintf(szJ, sizeof(szJ), "{\"byNpcType\":%d,\"dwNpcScriptID\":%u}", s_aType[k], dwS);
+				const char *pszR = SboWebDataApply("char", nNo, szJ, 0, "テスト");
+				strRes += std::to_string((long long)s_aType[k]) + (pszR && strstr(pszR, "\"ok\":true") ? ":ok " : ":ng ");
+			}
+			snprintf(szJ, sizeof(szJ), "{\"byNpcType\":2,\"dwNpcScriptID\":0}");
+			const char *pszR0 = SboWebDataApply("char", nNo, szJ, 0, "テスト");
+			printf("bj api %s back_to_0=%d\n", strRes.c_str(), (int)(pszR0 && strstr(pszR0, "\"ok\":true") && pN->dwNpcScriptID == 0));
+			pN->byNpcType = byTypeBack; pN->dwNpcScriptID = dwScriptBack;
+		} else {
+			printf("bj api no npc\n");
+		}
+	}
+
+	/* 試験場（/npc-script-lab）：merc の 3 つのフックは npcType 100 で 1 回試せる。ほかの npcType・フックは断る */
+	{
+		using DungeonGen::JVal;
+		auto Q = [](const std::string &s) -> std::string {
+			std::string o = "\"";
+			for (size_t i = 0; i < s.size(); i ++) {
+				char c = s[i];
+				if (c == '"' || c == '\\') { o += '\\'; o += c; }
+				else if (c == '\n') { o += "\\n"; }
+				else if (c == '\r') { o += "\\r"; }
+				else { o += c; }
+			}
+			return o + "\"";
+		};
+		auto Parse = [](const std::string &s) -> JVal { JVal v; if (!DungeonGen::ParseJson(s.c_str(), v)) { v = JVal(); } return v; };
+		auto Bool = [](const JVal &v, const char *k) -> int { const JVal *p = v.Get(k); return (p && p->t == JVal::BOOL_ && p->b) ? 1 : 0; };
+		auto Str = [](const JVal &v, const char *k) -> std::string { const JVal *p = v.Get(k); return (p && p->t == JVal::STR) ? p->s : std::string(); };
+		const std::string strBoard = "{\"w\":12,\"h\":9,\"walls\":[],\"self\":{\"x\":4,\"y\":3,\"dir\":1},\"start\":{\"x\":3,\"y\":3},\"pc\":{\"x\":7,\"y\":3,\"dir\":2}}";
+		auto Req = [&](const char *pszHook, int nType, const std::string &strLua, const char *pszMode = NULL, const char *pszObs = NULL) -> std::string {
+			char sz[64];
+			snprintf(sz, sizeof(sz), "%d", nType);
+			return std::string("{\"hook\":\"") + pszHook + "\"" + (nType >= 0 ? std::string(",\"npcType\":") + sz : std::string()) + (pszMode ? std::string(",\"mode\":\"") + pszMode + "\"" : std::string()) + (pszObs ? std::string(",\"obs\":") + pszObs : std::string()) + ",\"script\":" + Q(strLua) + ",\"seed\":7,\"board\":" + strBoard + "}";
+		};
+		JVal a = Parse(NpcBrainLabRunJson(Req("merc_pick_enemy", 100, strGuard).c_str()));
+		JVal b = Parse(NpcBrainLabRunJson(Req("merc_giveup", 100, strGuard).c_str()));
+		JVal c = Parse(NpcBrainLabRunJson(Req("merc_use_item", 100, strGuard).c_str()));
+		JVal a0 = Parse(NpcBrainLabRunJson(Req("merc_pick_enemy", -1, strDefault).c_str()));
+		JVal d = Parse(NpcBrainLabRunJson(Req("merc_pick_enemy", 13, strGuard).c_str()));
+		JVal e = Parse(NpcBrainLabRunJson(Req("decide", 100, "function decide(obs) return wait(1) end").c_str()));
+		JVal f = Parse(NpcBrainLabRunJson(Req("pick_target", 100, "function pick_target(obs) return nil end").c_str()));
+		JVal g = Parse(NpcBrainLabRunJson(Req("merc_giveup", 100, "function merc_pick_enemy(obs) return nil end").c_str()));
+		JVal bad = Parse(NpcBrainLabRunJson(Req("merc_use_item", 100, "function merc_use_item(obs) return OWNER end", NULL, "{\"ownerNear\":false,\"defaultTarget\":\"none\"}").c_str()));
+		JVal ok = Parse(NpcBrainLabRunJson(Req("merc_use_item", 100, "function merc_use_item(obs) return OWNER end", NULL, "{\"ownerNear\":true,\"defaultTarget\":\"self\"}").c_str()));
+		const JVal *pRes = a.Get("result");
+		const JVal *pObs = a.Get("obs");
+		printf("bj lab pick=%d giveup=%d item=%d default_type=%d pick_type13=%d decide100=%d pick_target100=%d no_hook=%d owner_far_fallback=%d owner_near_ok=%d\n", Bool(a, "ok"), Bool(b, "ok"), Bool(c, "ok"), Bool(a0, "ok"), Bool(d, "ok"), Bool(e, "ok"), Bool(f, "ok"), Bool(g, "ok"),
+			(int)(Bool(bad, "ok") && bad.Get("result") && Bool(*bad.Get("result"), "fallback")), (int)(Bool(ok, "ok") && ok.Get("result") && !Bool(*ok.Get("result"), "fallback")));
+		printf("bj lab pick answer=%s default=%s same=%d obs_cands=%d\n", pRes ? Str(*pRes, "answer").c_str() : "(none)", pRes ? Str(*pRes, "default").c_str() : "(none)", pRes ? Bool(*pRes, "same") : -1, (pObs && pObs->Get("candidates")) ? (int)pObs->Get("candidates")->a.size() : -1);
+		JVal o1 = Parse(NpcBrainLabRunJson(Req("merc_giveup", 100, strDefault, "obs").c_str()));
+		JVal o2 = Parse(NpcBrainLabRunJson(Req("merc_use_item", 100, strDefault, "obs").c_str()));
+		printf("bj lab obs giveup=%d item=%d\n", Bool(o1, "ok"), Bool(o2, "ok"));
+	}
+
+	/* 片付け */
+	g_dwTime = dwTimeBack;
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+	BjTeardown(E);
 	BhEnvFree(E);
 }
