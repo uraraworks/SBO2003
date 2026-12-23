@@ -9,6 +9,7 @@
 #pragma once
 
 #include "CharProcBase.h"
+class NpcBrain;
 #include <vector>
 #include <utility>
 
@@ -51,6 +52,10 @@ protected:
 	DWORD	Search					(BOOL bPCCheck);		/* 検索 */
 	int		SearchMove				(void);					/* 検索移動 */
 	void	InfoCleanup				(int x, int y);			/* 情報最適化 */
+	BOOL	AcceptByScript			(DWORD dwTblID);		/* 見つけた人を目標にするかスクリプトの pick_target に聞く（TRUE=目標にする。段階 3b） */
+	BOOL	GiveUpByScript			(DWORD dwTime);			/* 追っている間にあきらめるかスクリプトの should_giveup に聞く（TRUE=あきらめる。段階 3b） */
+	NpcBrain	*BrainFor			(BOOL bGiveUp);			/* 使えるスクリプトの頭脳（NULL=スクリプトが無い・フックが無い・失敗が続いて使わない） */
+	void	BrainFailed				(void);					/* スクリプトの失敗を数える（続けて失敗したらスクリプトが変わるまで使わない） */
 
 	void	ProcREADY				(void);					/* 処理(待機中) */
 	void	ProcSEARCHTARGETINIT	(void);					/* 処理(ターゲット検索用初期化) */
@@ -79,6 +84,10 @@ protected:
 	DWORD				m_dwSearchMapCapacity;	/* 検索用マップの容量 */
 	std::vector<int>	m_anSearchMapUsed;		/* 書き込んだマップの添字 */
 	std::vector<std::pair<WORD, int> > m_aSearchOpen;	/* 未処理候補（スコア、追加順） */
+	DWORD				m_dwProcTime;			/* 今の Proc の時刻（スクリプトに渡す） */
+	DWORD				m_dwGiveUpLast;			/* should_giveup に最後に聞いた時刻（0=まだ） */
+	BOOL				m_bCool;				/* スクリプトがあきらめた後の、新しく探さない間 */
+	DWORD				m_dwCoolEnd;			/* その終わる時刻 */
 } CCharProcSEARCH2, *PCCharProcSEARCH2;
 
 /* Copyright(C)URARA-works 2006 */

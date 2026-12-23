@@ -99,7 +99,7 @@ void PutCharSetStatus(PCHARINFO pParent, PCHARINFO pChar)
 	}
 
 	/* 動きのスクリプト（Lua。docs/npc-brain.md）は発生元のものを引き継ぐ。戦闘1・戦闘2・追尾の敵だけ（テンプレートで種別が変わっても合わせる） */
-	pChar->dwNpcScriptID = ((pChar->byNpcType == NPCTYPE_BATTLE1) || (pChar->byNpcType == NPCTYPE_BATTLE2) || (pChar->byNpcType == NPCTYPE_SEARCH)) ? pParent->dwNpcScriptID : 0;
+	pChar->dwNpcScriptID = ((pChar->byNpcType == NPCTYPE_BATTLE1) || (pChar->byNpcType == NPCTYPE_BATTLE2) || (pChar->byNpcType == NPCTYPE_SEARCH) || (pChar->byNpcType == NPCTYPE_SEARCH2)) ? pParent->dwNpcScriptID : 0;
 }
 
 

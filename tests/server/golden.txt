@@ -4141,4 +4141,47 @@ bh lab same_seed=1
 bh lab search pick_target type12 ok=1 type13 ok=1 default ok=1
 bh lab search pick_move=1 should_giveup=1 pick_magic12=0 (追尾) pick_magic13=1
 bh lab bad_type decide13=0 pick_target2=0 battle_decide13=0 decide300=0
+== BI. NpcBrainSearch2 ==
+bi plain hash=2158055220 rand=541599238 variant1 hash=2122565865 rand=782569480
+bi plain far targeted=1 endx=12 giveup target=0 x=6
+bi samples loaded default=1 near=1
+bi samples saved default=1 near=1
+bi same bad_id=1 nohook=1/1 otherhook=1/1 give_false=1/1 give_nil=1/1 repro=1/1
+bi repro calls>0=1 errors=0
+bi repro far targeted=1 endx=12 giveup target=1
+bi near far targeted=0 endx=2 (plain targeted=1 endx=12)
+bi near giveup target@1=0@20=-1@50=-1 (plain@20=0) calls>0=1 errors=0
+bi near full differs=1
+bi cooldown asked=18 min_gap>=5000=1 target_ticks<=asked=1
+bi throttle targeted=1 calls>0=1 calls<=200=1
+bi obs pick n=1 id=0 x=9 y=5 dist=4 hp=10/10 cur=false merc=false me=5,5 dir=1 start=5,5 sc=7,7 hp=10/10 map=16,16 mem=table dt=0
+bi obs giveup reason=nil lost=0 stuck=0 d=4,0 home=0,0 area=0,0 sc=7,7 target=0 hp=100 target_hp=100 dt=0 mem=table
+bi obs logs=2 errors=0
+bi bad pick 候補にないid: saved=1 same_as_none=1 errors>0=1
+bi bad pick 文字列: saved=1 same_as_none=1 errors>0=1
+bi bad pick 真偽値: saved=1 same_as_none=1 errors>0=1
+bi bad pick 小数: saved=1 same_as_none=1 errors>0=1
+bi bad pick 表: saved=1 same_as_none=1 errors>0=1
+bi bad pick エラー: saved=1 same_as_none=1 errors>0=1
+bi bad pick 無限ループ: saved=1 same_as_none=1 errors>0=1
+bi bad pick 末尾呼び出しの無限ループ: saved=1 same_as_none=1 errors>0=1
+bi bad pick メモリ: saved=1 same_as_none=1 errors>0=1
+bi bad giveup 数: saved=1 same_as_none=1 errors>0=1
+bi bad giveup 文字列: saved=1 same_as_none=1 errors>0=1
+bi bad giveup 表: saved=1 same_as_none=1 errors>0=1
+bi bad giveup エラー: saved=1 same_as_none=1 errors>0=1
+bi bad giveup 無限ループ: saved=1 same_as_none=1 errors>0=1
+bi bad giveup メモリ: saved=1 same_as_none=1 errors>0=1
+bi bad total same=15 errors=15 of 15
+bi bad off_after_20 calls=20
+bi bad still_chases targeted=1 endx_same=1
+bi other villager=1 nomove=1 stoprand=1 calls=0
+bi other chase12=1 battle2=1
+bi other plain_again same=1
+bi save pick_only=1 giveup_only=1 nohook=0
+bi api 23:ok 12:ok 13:ok 3:ng 24:ng 22:ng 0:ng  back_to_0=1
+bi put template type=23 child_type=23 script_same=1 script0=0
+bi put template type=12 child_type=12 script_same=1 script0=0
+bi put template type=2 child_type=2 script_same=0 script0=1
+bi lab pick_target23=1 should_giveup23=1 pick_move23=0 pick_magic23=0 decide23=0 battle_decide23=0 pick_target13=1
 == done ==

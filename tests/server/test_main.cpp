@@ -7332,6 +7332,7 @@ static void TestNpcBrainMagic(const std::vector<int> &aLogin);
 static void TestNpcBrainBattle1(const std::vector<int> &aLogin);
 static void TestNpcBrainLab(void);
 static void TestNpcBrainStill(const std::vector<int> &aLogin);
+static void TestNpcBrainSearch2(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -8080,6 +8081,8 @@ static void TestWorld(void)
 	TestNpcBrainLab();
 	/* BH. 動かない・止まるかランダム・追尾の敵の Lua フック（段階 3a。ゲームの乱数を使うので最後） */
 	TestNpcBrainStill(aLogin);
+	/* BI. 検索してついていく2の敵の Lua フック（段階 3b。ゲームの乱数を使わないが BH の後） */
+	TestNpcBrainSearch2(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -34363,6 +34366,417 @@ static void TestNpcBrainStill(const std::vector<int> &aLogin)
 	/* 片付け */
 	g_dwTime = dwTimeBack;
 	E.pNpc->dwNpcScriptID = 0;
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+	BhEnvFree(E);
+}
+
+/* ========================================================================= */
+/* 関数名：	TestNpcBrainSearch2 ほか										 */
+/* 内容：	BI. 検索してついていく2(23)の敵の Lua フック pick_target・should_giveup（docs/npc-brain.md「検索してついていく2（23）の敵（段階 3b）」） */
+/* ========================================================================= */
+
+/* 状態を覗くための子クラス（実際の Proc をそのまま回す） */
+class CBiSearch2 : public CCharProcSEARCH2
+{
+public:
+	int State(void) const { return m_nState; }
+};
+
+/* 検索してついていく2 の敵を決まった並びで動かした時の、位置・向き・目標・状態の hash。
+   相手（pPC）は 300 ティック（30 秒）ごとに 6 か所を巡る（探索は 1 ティックに半マスずつ進むので、見つけるのに時間がかかる）（近い・上・左・下・範囲の端・遠い）。nVariant で動く確率を変える */
+static unsigned long BiRunSearch2(BhEnv &E, DWORD dwScript, unsigned long &dwRand, int nVariant = 0)
+{
+	unsigned long h = 2166136261UL;
+	PCHARINFO p = E.pNpc;
+	static const int s_aPos[6][2] = { { 9, 5 }, { 5, 9 }, { 2, 5 }, { 5, 2 }, { 11, 11 }, { 1, 1 } };
+
+	sgenrand(5151 + nVariant);
+	p->byNpcType = NPCTYPE_SEARCH2; p->dwNpcScriptID = dwScript;
+	p->dwX = p->dwStartX = 5; p->dwY = p->dwStartY = 5; p->dwStartMapID = E.nMap;
+	p->bySearchCx = p->bySearchCy = 7; p->byMoveProbabilityX = p->byMoveProbabilityY = (BYTE)(20 + 40 * nVariant); p->byAreaX = p->byAreaY = 0;
+	p->byDirection = 1; p->dwLastDotMove = 0; p->dwLastBattle = 0; p->dwTargetTblID = (DWORD)-1; p->wHP = p->wMaxHP = 10; p->byFlg = 0;
+	E.pPC->wHP = E.pPC->wMaxHP = 10;
+	CBiSearch2 Proc;
+	Proc.Create(p);
+	DWORD dwNow = E.dwBase;
+	for (int t = 0; t < 1800; t ++) {
+		dwNow += 100; g_dwTime = dwNow; W32SetTimeOverride(TRUE, dwNow);		/* IsMove が timeGetTime を使うので、偽の時計も進める */
+		if (t % 300 == 0) { E.pPC->dwX = s_aPos[(t / 300) % 6][0]; E.pPC->dwY = s_aPos[(t / 300) % 6][1]; }
+		Proc.Proc(dwNow);
+		h = NbHash(h, (int)p->dwX); h = NbHash(h, (int)p->dwY); h = NbHash(h, (int)p->byDirection); h = NbHash(h, (int)p->dwTargetTblID); h = NbHash(h, Proc.State());
+		h = NbHash(h, (int)(p->byFlg & (CHARINFOFLG_MOVE | CHARINFOFLG_DIRECTION)));
+		p->byFlg = 0;
+	}
+	E.dwBase += 1000000;
+	W32SetTimeOverride(FALSE, 0);
+	dwRand = (unsigned long)genrand();
+	return h;
+}
+
+/* 相手を動かさずに nSteps ティック（100ms）流して、目標にしたか・最後の位置。自分は (nSx,nSy)・相手は (nPx,nPy) */
+static void BiRunTo(BhEnv &E, DWORD dwScript, int nSx, int nSy, int nPx, int nPy, int nSteps, int &nTargeted, int &nEndX)
+{
+	PCHARINFO p = E.pNpc;
+
+	sgenrand(5252);
+	p->byNpcType = NPCTYPE_SEARCH2; p->dwNpcScriptID = dwScript;
+	p->dwX = p->dwStartX = nSx; p->dwY = p->dwStartY = nSy; p->dwStartMapID = E.nMap;
+	p->bySearchCx = p->bySearchCy = 15; p->byMoveProbabilityX = p->byMoveProbabilityY = 20; p->byAreaX = p->byAreaY = 0;
+	p->byDirection = 1; p->dwLastDotMove = 0; p->dwLastBattle = 0; p->dwTargetTblID = (DWORD)-1; p->wHP = p->wMaxHP = 10; p->byFlg = 0;
+	E.pPC->dwX = nPx; E.pPC->dwY = nPy; E.pPC->wHP = E.pPC->wMaxHP = 10;
+	CBiSearch2 Proc;
+	Proc.Create(p);
+	DWORD dwNow = E.dwBase;
+	nTargeted = 0;
+	for (int t = 0; t < nSteps; t ++) {
+		dwNow += 100; g_dwTime = dwNow; W32SetTimeOverride(TRUE, dwNow);		/* IsMove が timeGetTime を使うので、偽の時計も進める */
+		Proc.Proc(dwNow);
+		if (p->dwTargetTblID == E.pPC->dwTblID) nTargeted = 1;
+	}
+	nEndX = (int)p->dwX;
+	E.dwBase += 1000000;
+	W32SetTimeOverride(FALSE, 0);
+}
+
+/* 相手が遠い（11 マス）時 */
+static void BiRunFar(BhEnv &E, DWORD dwScript, int nSteps, int &nTargeted, int &nEndX)
+{
+	BiRunTo (E, dwScript, 2, 8, 13, 8, nSteps, nTargeted, nEndX);
+}
+
+/* 近い相手（4 マス）を追わせたあと、相手が遠く（21 マス）へ移る。移った後の nCheck ティック目の目標（-1=なし）と、そこまでに目標にした回数（目標が変わった回数）を返す */
+static int BiRunGiveUp(BhEnv &E, DWORD dwScript, int nCheck, int *pnPosX = NULL)
+{
+	PCHARINFO p = E.pNpc;
+	int nTarget = -2;
+
+	sgenrand(5353);
+	p->byNpcType = NPCTYPE_SEARCH2; p->dwNpcScriptID = dwScript;
+	p->dwX = p->dwStartX = 2; p->dwY = p->dwStartY = 2; p->dwStartMapID = E.nMap;
+	p->bySearchCx = p->bySearchCy = 15; p->byMoveProbabilityX = p->byMoveProbabilityY = 20; p->byAreaX = p->byAreaY = 0;
+	p->byDirection = 1; p->dwLastDotMove = 0; p->dwLastBattle = 0; p->dwTargetTblID = (DWORD)-1; p->wHP = p->wMaxHP = 10; p->byFlg = 0;
+	E.pPC->dwX = 2; E.pPC->dwY = 6; E.pPC->wHP = E.pPC->wMaxHP = 10;
+	CBiSearch2 Proc;
+	Proc.Create(p);
+	DWORD dwNow = E.dwBase;
+	for (int t = 0; t < 300 + nCheck; t ++) {
+		dwNow += 100; g_dwTime = dwNow; W32SetTimeOverride(TRUE, dwNow);		/* IsMove が timeGetTime を使うので、偽の時計も進める */
+		if (t == 300) { E.pPC->dwX = 14; E.pPC->dwY = 14; }
+		Proc.Proc(dwNow);
+		if (t == 299 + nCheck) nTarget = (p->dwTargetTblID == (DWORD)-1) ? -1 : (int)(p->dwTargetTblID - E.pPC->dwTblID);
+	}
+	if (pnPosX) *pnPosX = (int)p->dwX;
+	E.dwBase += 1000000;
+	W32SetTimeOverride(FALSE, 0);
+	return nTarget;
+}
+
+static DWORD BiAddScript(const char *pszName, const std::string &strLua)
+{
+	int nNo = g_aNpcScriptInfo.GetSize();
+	std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":1,\"szScript\":\"";
+	for (size_t i = 0; i < strLua.size(); i ++) {
+		char c = strLua[i];
+		if (c == '\n') strJson += "\\n";
+		else if (c == '"') strJson += "\\\"";
+		else if (c == '\\') strJson += "\\\\";
+		else strJson += c;
+	}
+	strJson += "\"}";
+	const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+	return (psz && strstr(psz, "\"ok\":true")) ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+}
+static int BiCalls(DWORD dwScript) { const NPCBRAINSTAT *p = dwScript ? NpcBrainStatOf(dwScript) : NULL; return p ? p->nCalls : 0; }
+static int BiErrors(DWORD dwScript) { const NPCBRAINSTAT *p = dwScript ? NpcBrainStatOf(dwScript) : NULL; return p ? p->nErrors : 0; }
+
+static void TestNpcBrainSearch2(const std::vector<int> &aLogin)
+{
+	(void)aLogin;
+	printf("== BI. NpcBrainSearch2 ==\n");
+	const DWORD dwTimeBack = g_dwTime;
+	BhEnv E;
+	BhEnvInit(E);
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+
+	/* (1) スクリプトなしの SEARCH2：位置・向き・目標・状態の列の hash と乱数（段階 3b の前の main と同じ値。NpcBrain を使わない） */
+	unsigned long rP0 = 0, rP1 = 0;
+	unsigned long hP0 = BiRunSearch2(E, 0, rP0), hP1 = BiRunSearch2(E, 0, rP1, 1);
+	int nFarPlain, nFarPlainX, nGivePlain, nGivePlainX;
+	BiRunFar(E, 0, 800, nFarPlain, nFarPlainX);
+	nGivePlain = BiRunGiveUp(E, 0, 20, &nGivePlainX);
+	printf("bi plain hash=%lu rand=%lu variant1 hash=%lu rand=%lu\n", hP0, rP0, hP1, rP1);
+	printf("bi plain far targeted=%d endx=%d giveup target=%d x=%d\n", nFarPlain, nFarPlainX, nGivePlain, nGivePlainX);
+
+	/* 存在しない番号・フックなし（村人用の decide だけ）・敵用の別のフックだけ・should_giveup だけ（false/nil）のスクリプトは、スクリプトなしと同じ */
+	DWORD dwNoHook = BiAddScript("decideだけ", "function decide(obs) return wait(1000) end");
+	DWORD dwOtherHook = BiAddScript("別のフックだけ", "function pick_move(obs) return WAIT end\nfunction pick_magic(obs) return NONE end\nfunction battle_decide(obs) return END end");
+	DWORD dwGiveFalse = BiAddScript("続けるだけ", "function should_giveup(obs) return false end");
+	DWORD dwGiveNil = BiAddScript("nilだけ", "function should_giveup(obs) return nil end");
+	std::string strDefault = TestScriptReadFile("docs/npc-brain-search2-default.lua");
+	std::string strNear = TestScriptReadFile("docs/npc-brain-search2-near-only.lua");
+	printf("bi samples loaded default=%d near=%d\n", (int)(strDefault.size() > 100), (int)(strNear.size() > 100));
+	DWORD dwDefault = BiAddScript("今までの動き", strDefault), dwNear = BiAddScript("近い人だけ", strNear);
+	printf("bi samples saved default=%d near=%d\n", (int)(dwDefault != 0), (int)(dwNear != 0));
+	{
+		unsigned long r;
+		unsigned long hBad = BiRunSearch2(E, 999, r);
+		printf("bi same bad_id=%d", (int)(hBad == hP0 && r == rP0));
+		DWORD adwScr[5] = { dwNoHook, dwOtherHook, dwGiveFalse, dwGiveNil, dwDefault };
+		static const char *s_apsz[5] = { "nohook", "otherhook", "give_false", "give_nil", "repro" };
+		for (int i = 0; i < 5; i ++) {
+			unsigned long r0, r1;
+			unsigned long h0 = BiRunSearch2(E, adwScr[i], r0), h1 = BiRunSearch2(E, adwScr[i], r1, 1);
+			printf(" %s=%d/%d", s_apsz[i], (int)(h0 == hP0 && r0 == rP0), (int)(h1 == hP1 && r1 == rP1));
+		}
+		printf("\n");
+		/* 再現見本は、見つけた時の pick_target と、追っている間の should_giveup を実際に呼んでいる（呼ばれずに同じなのではない） */
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwDefault);
+		printf("bi repro calls>0=%d errors=%d\n", (int)(pSt && pSt->nCalls > 20), BiErrors(dwDefault));
+		/* 同じ見本で、遠い・遠ざかるの場面も今までと同じ */
+		int nT, nX;
+		BiRunFar(E, dwDefault, 800, nT, nX);
+		int nG = BiRunGiveUp(E, dwDefault, 20);
+		printf("bi repro far targeted=%d endx=%d giveup target=%d\n", (int)(nT == nFarPlain && nX == nFarPlainX), nX, (int)(nG == nGivePlain));
+	}
+
+	/* (3) 独自見本（近い人だけ追う）が効く：遠い（11 マス）相手は目標にせず動かない／近い相手は追う／遠ざかられたらあきらめる */
+	{
+		int nT, nX;
+		BiRunFar(E, dwNear, 800, nT, nX);
+		printf("bi near far targeted=%d endx=%d (plain targeted=%d endx=%d)\n", nT, nX, nFarPlain, nFarPlainX);
+		int nPosX = 0;
+		int nG1 = BiRunGiveUp(E, dwNear, 1, &nPosX);
+		int nG20 = BiRunGiveUp(E, dwNear, 20, &nPosX);
+		int nG50 = BiRunGiveUp(E, dwNear, 50);
+		printf("bi near giveup target@1=%d@20=%d@50=%d (plain@20=%d) calls>0=%d errors=%d\n", nG1, nG20, nG50, nGivePlain, (int)(BiCalls(dwNear) > 0), BiErrors(dwNear));
+		unsigned long r;
+		unsigned long h = BiRunSearch2(E, dwNear, r);
+		printf("bi near full differs=%d\n", (int)(h != hP0));
+	}
+
+	/* あきらめた後 5 秒は新しく探さない：いつもあきらめる（true）スクリプトが聞かれた時刻の間隔が 5 秒以上 */
+	{
+		DWORD dwAlways = BiAddScript("いつも諦める", "function should_giveup(obs) log(tostring(obs.now)) return true end");
+		PCHARINFO p = E.pNpc;
+		sgenrand(5454);
+		p->byNpcType = NPCTYPE_SEARCH2; p->dwNpcScriptID = dwAlways;
+		p->dwX = p->dwStartX = 2; p->dwY = p->dwStartY = 2; p->dwStartMapID = E.nMap;
+		p->bySearchCx = p->bySearchCy = 15; p->byMoveProbabilityX = p->byMoveProbabilityY = 20; p->byAreaX = p->byAreaY = 0;
+		p->byDirection = 1; p->dwLastDotMove = 0; p->dwTargetTblID = (DWORD)-1; p->wHP = p->wMaxHP = 10; p->byFlg = 0;
+		E.pPC->dwX = 2; E.pPC->dwY = 7;
+		CBiSearch2 Proc;
+		Proc.Create(p);
+		DWORD dwNow = E.dwBase;
+		int nSeenTarget = 0, nMaxTargetStreak = 0;
+		for (int t = 0; t < 2000; t ++) {
+			dwNow += 100; g_dwTime = dwNow; W32SetTimeOverride(TRUE, dwNow);		/* IsMove が timeGetTime を使うので、偽の時計も進める */
+			Proc.Proc(dwNow);
+			if (p->dwTargetTblID != (DWORD)-1) nSeenTarget ++;
+		}
+		(void)nMaxTargetStreak;
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwAlways);
+		std::vector<long long> aNow;
+		if (pSt) for (size_t i = 0; i < pSt->aLog.size(); i ++) aNow.push_back(atoll(pSt->aLog[i].c_str()));
+		std::sort(aNow.begin(), aNow.end());
+		long long nMinGap = 1000000000LL;
+		for (size_t i = 1; i < aNow.size(); i ++) if (aNow[i] - aNow[i - 1] < nMinGap) nMinGap = aNow[i] - aNow[i - 1];
+		/* 200 秒で聞かれた回数。目標を持ったまま終わるティックは、見つけた次の 1 ティック（経路探索の準備に入る前）だけなので、聞かれた回数以下 */
+		printf("bi cooldown asked=%d min_gap>=5000=%d target_ticks<=asked=%d\n", pSt ? pSt->nCalls : 0, (int)(nMinGap >= 5000), (int)(nSeenTarget <= (pSt ? pSt->nCalls : 0)));
+		E.dwBase += 1000000;
+	W32SetTimeOverride(FALSE, 0);
+	}
+
+	/* should_giveup は 200ms 以上あけて聞く：400 ティック（40 秒）で、聞かれた回数が 200 回以下 */
+	{
+		DWORD dwCount = BiAddScript("数える", "function should_giveup(obs) return false end");
+		int nT, nX;
+		BiRunTo(E, dwCount, 2, 2, 2, 6, 400, nT, nX);
+		int nC = BiCalls(dwCount);
+		printf("bi throttle targeted=%d calls>0=%d calls<=200=%d\n", nT, (int)(nC > 0), (int)(nC <= 200));
+	}
+
+	/* obs と pick_target の候補（見つけた 1 人だけ。obs の値は決まっている） */
+	{
+		char szLua[2048];
+		snprintf(szLua, sizeof(szLua), "local a, b = false, false\nfunction pick_target(obs)\n  if not a then a = true\n    local c = obs.candidates[1]\n    log(string.format('pick n=%%d id=%%d x=%%d y=%%d dist=%%d hp=%%d/%%d cur=%%s merc=%%s me=%%d,%%d dir=%%d start=%%d,%%d sc=%%d,%%d hp=%%d/%%d map=%%d,%%d mem=%%s dt=%%d', #obs.candidates, c.id - %d, c.x, c.y, c.dist, c.hp, c.hpMax, tostring(c.current), tostring(c.merc), obs.x, obs.y, obs.dir, obs.startX, obs.startY, obs.searchCx, obs.searchCy, obs.hp, obs.hpMax, obs.mapW, obs.mapH, type(obs.mem), obs.dt))\n  end\n  return obs.candidates[1].id\nend\nfunction should_giveup(obs)\n  if not b then b = true\n    log(string.format('giveup reason=%%s lost=%%d stuck=%%d d=%%d,%%d home=%%d,%%d area=%%d,%%d sc=%%d,%%d target=%%d hp=%%d target_hp=%%d dt=%%d mem=%%s', tostring(obs.reason), obs.lostMs, obs.stuckMs, obs.distX, obs.distY, obs.homeDistX, obs.homeDistY, obs.areaX, obs.areaY, obs.searchCx, obs.searchCy, obs.targetId - %d, obs.hpPct, obs.targetHpPct, obs.dt, type(obs.mem)))\n  end\n  return false\nend\n", (int)E.pPC->dwTblID, (int)E.pPC->dwTblID);
+		DWORD dwSpy2 = BiAddScript("観測2", szLua);
+		unsigned long r;
+		BiRunSearch2(E, dwSpy2, r);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwSpy2);
+		int nLogs = pSt ? (int)pSt->aLog.size() : 0;
+		for (int i = 0; i < nLogs && i < 4; i ++) printf("bi obs %s\n", pSt->aLog[i].c_str());
+		printf("bi obs logs=%d errors=%d\n", nLogs, BiErrors(dwSpy2));
+	}
+
+	/* (4) 不正な返り値・エラー・無限ループ・メモリ超えは、その回だけ今までの動きへ退避：スクリプトなしと同じ軌跡・乱数で、エラーが数えられる */
+	{
+		struct Bad { const char *pszName; const char *pszLua; };
+		static const Bad aPick[] = {
+			{ "候補にないid", "function pick_target(obs) return 99999999 end" },
+			{ "文字列", "function pick_target(obs) return 'x' end" },
+			{ "真偽値", "function pick_target(obs) return true end" },
+			{ "小数", "function pick_target(obs) return 1.5 end" },
+			{ "表", "function pick_target(obs) return {} end" },
+			{ "エラー", "function pick_target(obs) error('こわれた') end" },
+			{ "無限ループ", "function pick_target(obs) while true do end end" },
+			{ "末尾呼び出しの無限ループ", "local function f() return f() end\nfunction pick_target(obs) return f() end" },
+			{ "メモリ", "function pick_target(obs) local t = {} for i = 1, 100000000 do t[i] = {i} end return nil end" },
+		};
+		static const Bad aGive[] = {
+			{ "数", "function should_giveup(obs) return 5 end" },
+			{ "文字列", "function should_giveup(obs) return 'yes' end" },
+			{ "表", "function should_giveup(obs) return {} end" },
+			{ "エラー", "function should_giveup(obs) error('こわれた') end" },
+			{ "無限ループ", "function should_giveup(obs) while true do end end" },
+			{ "メモリ", "function should_giveup(obs) local t = {} for i = 1, 100000000 do t[i] = {i} end return false end" },
+		};
+		int nSame = 0, nErr = 0, nAll = 0;
+		for (int k = 0; k < 2; k ++) {
+			const Bad *pB = k ? aGive : aPick;
+			int nB = k ? (int)(sizeof(aGive) / sizeof(aGive[0])) : (int)(sizeof(aPick) / sizeof(aPick[0]));
+			for (int b = 0; b < nB; b ++) {
+				DWORD dwBad = BiAddScript(pB[b].pszName, pB[b].pszLua);
+				unsigned long r0, r1;
+				unsigned long h0 = BiRunSearch2(E, dwBad, r0), h1 = BiRunSearch2(E, dwBad, r1, 1);
+				bool bSame = (h0 == hP0 && r0 == rP0 && h1 == hP1 && r1 == rP1);
+				bool bErr = BiErrors(dwBad) > 0;
+				printf("bi bad %s %s: saved=%d same_as_none=%d errors>0=%d\n", k ? "giveup" : "pick", pB[b].pszName, (int)(dwBad != 0), (int)bSame, (int)bErr);
+				nSame += bSame ? 1 : 0; nErr += bErr ? 1 : 0; nAll ++;
+			}
+		}
+		printf("bi bad total same=%d errors=%d of %d\n", nSame, nErr, nAll);
+		/* 続けて 20 回失敗した敵は、スクリプトが変わるまで使わない（聞かれた数が 20 で止まる） */
+		DWORD dwErr = BiAddScript("失敗が続く", "function should_giveup(obs) error('x') end");
+		unsigned long r;
+		BiRunSearch2(E, dwErr, r);
+		printf("bi bad off_after_20 calls=%d\n", BiCalls(dwErr));
+		/* 不正な返り値のあとも、ほかの値（見つけた人を目標にする・続ける）で動き続ける：pick_target の候補にない id でも相手を追う */
+		DWORD dwBadId = BiAddScript("候補にない", "function pick_target(obs) return 99999999 end");
+		int nT, nX;
+		BiRunFar(E, dwBadId, 800, nT, nX);
+		printf("bi bad still_chases targeted=%d endx_same=%d\n", nT, (int)(nX == nFarPlainX));
+	}
+
+	/* (5) ほかの種別に影響しない：同じスクリプトを付けても、村人(2)・動かない(1)・止まるかランダム(8)・戦闘1(11)は呼ばれず、スクリプトなしと同じ */
+	{
+		unsigned long r2, r1, r8, r2n, r1n, r8n;
+		unsigned long h2n = BhRunVillager(E, 0, r2n), h1n = BhRunStill(E, NPCTYPE_NOMOVE, 0, r1n), h8n = BhRunStopRand(E, 0, NULL, r8n);
+		int nBefore = BiCalls(dwNear);
+		unsigned long h2 = BhRunVillager(E, dwNear, r2), h1 = BhRunStill(E, NPCTYPE_NOMOVE, dwNear, r1), h8 = BhRunStopRand(E, dwNear, NULL, r8);
+		printf("bi other villager=%d nomove=%d stoprand=%d calls=%d\n", (int)(h2 == h2n && r2 == r2n), (int)(h1 == h1n && r1 == r1n), (int)(h8 == h8n && r8 == r8n), BiCalls(dwNear) - nBefore);
+		/* 追尾(12)・戦闘 2(13)に、検索してついていく2 用の decide だけのスクリプトを付けても同じ */
+		unsigned long r12, r13, r12n, r13n;
+		unsigned long h12n = BhRunChase(E, NPCTYPE_SEARCH, 0, r12n), h13n = BhRunChase(E, NPCTYPE_BATTLE2, 0, r13n);
+		unsigned long h12 = BhRunChase(E, NPCTYPE_SEARCH, dwNoHook, r12), h13 = BhRunChase(E, NPCTYPE_BATTLE2, dwNoHook, r13);
+		printf("bi other chase12=%d battle2=%d\n", (int)(h12 == h12n && r12 == r12n), (int)(h13 == h13n && r13 == r13n));
+		/* 検索してついていく2 でないキャラ（種別が戦闘 2）にもスクリプト番号を入れておいて、SEARCH2 を動かす処理には混ざらない：種別を戻して同じ */
+		unsigned long r;
+		E.pNpc->byNpcType = NPCTYPE_BATTLE2;
+		unsigned long hBack = BiRunSearch2(E, 0, r);
+		printf("bi other plain_again same=%d\n", (int)(hBack == hP0 && r == rP0));
+	}
+
+	/* 保存の検査：pick_target だけ・should_giveup だけでも保存できる（検索してついていく2 のフックは既存のフック名） */
+	printf("bi save pick_only=%d giveup_only=%d nohook=%d\n", (int)(BiAddScript("狙いだけ", "function pick_target(obs) return nil end") != 0), (int)(BiAddScript("諦めだけ", "function should_giveup(obs) return true end") != 0), (int)(BiAddScript("フックなし", "x = 1") != 0));
+
+	/* データ API：検索してついていく2(23)に番号を入れられる。そのほかの種別（押せる 3 など）は断る・0 に戻せる */
+	{
+		PCHARINFO pN = NULL;
+		for (int i = 0; i < E.nChar && pN == NULL; i ++) {
+			PCHARINFO p = g_aCharInfo[i];
+			if (p->byNpcType == NPCTYPE_MOVERAND && p->dwNpcID != 0 && p->dwParentTblID == (DWORD)-1 && p->szAcc[0] == 0) pN = p;	/* 本物の村人を借りる（終わりに種別と番号を戻す） */
+		}
+		if (pN) {
+			BYTE byTypeBack = pN->byNpcType;
+			DWORD dwScriptBack = pN->dwNpcScriptID;
+			char szJ[128];
+			int nNo = (int)pN->dwTblID;
+			DWORD dwS = BiAddScript("割り当て用", "function pick_target(obs) return obs.candidates[1].id end");
+			static const int s_aType[] = { 23, 12, 13, 3, 24, 22, 0 };
+			std::string strRes;
+			for (int k = 0; k < 7; k ++) {
+				snprintf(szJ, sizeof(szJ), "{\"byNpcType\":%d,\"dwNpcScriptID\":%u}", s_aType[k], dwS);
+				const char *pszR = SboWebDataApply("char", nNo, szJ, 0, "テスト");
+				strRes += std::to_string((long long)s_aType[k]) + (pszR && strstr(pszR, "\"ok\":true") ? ":ok " : ":ng ");
+			}
+			snprintf(szJ, sizeof(szJ), "{\"byNpcType\":23,\"dwNpcScriptID\":0}");
+			const char *pszR0 = SboWebDataApply("char", nNo, szJ, 0, "テスト");
+			printf("bi api %s back_to_0=%d\n", strRes.c_str(), (int)(pszR0 && strstr(pszR0, "\"ok\":true") && pN->dwNpcScriptID == 0));
+			pN->byNpcType = byTypeBack; pN->dwNpcScriptID = dwScriptBack;
+		} else {
+			printf("bi api no npc\n");
+		}
+	}
+
+	/* NPC 発生（byNpcType=5）の子：テンプレートの種別が検索してついていく2(23)なら番号を引き継ぐ。止まるかランダム・村人は 0 */
+	{
+		int nSt = g_aStTmpInfo.GetSize();
+		static const BYTE s_abyType[3] = { NPCTYPE_SEARCH2, NPCTYPE_SEARCH, NPCTYPE_MOVERAND };
+		for (int i = 0; i < 3; i ++) {
+			PSTATUSTEMPLATEINFO t = new STATUSTEMPLATEINFO;
+			ZeroMemory(t, sizeof(*t));
+			strcpy(t->szName, "発生の敵"); t->byLevel = 3; t->wMaxHP = 20; t->byNpcType = s_abyType[i];
+			g_aStTmpInfo.Add(t);
+		}
+		DWORD dwS = BiAddScript("発生用", "function pick_target(obs) return nil end");
+		PCHARINFO pPut = E.pPut, pKid = E.pKid;
+		pPut->byNpcType = NPCTYPE_PUT;
+		pPut->byGameState = GAMESTATE_LOGIN;
+		pPut->wMaxHP = pPut->wHP = 10;
+		pPut->dwNpcScriptID = dwS;
+		pKid->dwParentTblID = pPut->dwTblID;
+		pKid->byGameState = GAMESTATE_LOGIN;
+		for (int i = 0; i < 4; i ++) pKid->waEqu[i] = pPut->waEqu[i] = 0xFFFF;
+		for (int i = 0; i < 3; i ++) {
+			pPut->dwStTmplateID = nSt + i;
+			pKid->dwNpcScriptID = 777;
+			PutCharSetStatus(pPut, pKid);
+			printf("bi put template type=%d child_type=%d script_same=%d script0=%d\n", (int)s_abyType[i], (int)pKid->byNpcType, (int)(pKid->dwNpcScriptID == dwS), (int)(pKid->dwNpcScriptID == 0));
+		}
+		pKid->dwParentTblID = 0; pKid->byGameState = GAMESTATE_MOVE; pPut->byGameState = GAMESTATE_MOVE; pKid->dwNpcScriptID = 0; pPut->dwNpcScriptID = 0; pPut->dwStTmplateID = (DWORD)-1;
+		for (int i = g_aStTmpInfo.GetSize() - 1; i >= nSt; i --) { delete g_aStTmpInfo[i]; g_aStTmpInfo.RemoveAt(i); }
+	}
+
+	/* 試験場（/npc-script-lab）：pick_target・should_giveup は npcType 23 でも 1 回試せる。pick_move・pick_magic・decide は 23 では断る */
+	{
+		using DungeonGen::JVal;
+		auto Q = [](const std::string &s) -> std::string {
+			std::string o = "\"";
+			for (size_t i = 0; i < s.size(); i ++) {
+				char c = s[i];
+				if (c == '"' || c == '\\') { o += '\\'; o += c; }
+				else if (c == '\n') { o += "\\n"; }
+				else if (c == '\r') { o += "\\r"; }
+				else { o += c; }
+			}
+			return o + "\"";
+		};
+		auto Parse = [](const std::string &s) -> JVal { JVal v; if (!DungeonGen::ParseJson(s.c_str(), v)) { v = JVal(); } return v; };
+		auto Bool = [](const JVal &v, const char *k) -> int { const JVal *p = v.Get(k); return (p && p->t == JVal::BOOL_ && p->b) ? 1 : 0; };
+		const std::string strBoard = "{\"w\":9,\"h\":7,\"walls\":[],\"self\":{\"x\":4,\"y\":3,\"dir\":1},\"areaX\":2,\"areaY\":2,\"pc\":null}";
+		auto Req = [&](const char *pszHook, int nType, const std::string &strLua) -> std::string {
+			char sz[64];
+			snprintf(sz, sizeof(sz), "%d", nType);
+			return std::string("{\"hook\":\"") + pszHook + "\"" + (nType >= 0 ? std::string(",\"npcType\":") + sz : std::string()) + ",\"script\":" + Q(strLua) + ",\"seed\":7,\"board\":" + strBoard + "}";
+		};
+		JVal a = Parse(NpcBrainLabRunJson(Req("pick_target", 23, strNear).c_str()));
+		JVal b = Parse(NpcBrainLabRunJson(Req("should_giveup", 23, strNear).c_str()));
+		JVal c = Parse(NpcBrainLabRunJson(Req("pick_move", 23, "function pick_move(obs) return nil end").c_str()));
+		JVal d = Parse(NpcBrainLabRunJson(Req("pick_magic", 23, "function pick_magic(obs) return nil end").c_str()));
+		JVal e = Parse(NpcBrainLabRunJson(Req("decide", 23, "function decide(obs) return wait(1) end").c_str()));
+		JVal f = Parse(NpcBrainLabRunJson(Req("battle_decide", 23, "function battle_decide(obs) return nil end").c_str()));
+		JVal g = Parse(NpcBrainLabRunJson(Req("pick_target", 13, strNear).c_str()));
+		printf("bi lab pick_target23=%d should_giveup23=%d pick_move23=%d pick_magic23=%d decide23=%d battle_decide23=%d pick_target13=%d\n", Bool(a, "ok"), Bool(b, "ok"), Bool(c, "ok"), Bool(d, "ok"), Bool(e, "ok"), Bool(f, "ok"), Bool(g, "ok"));
+	}
+
+	/* 片付け */
+	g_dwTime = dwTimeBack;
+	E.pNpc->dwNpcScriptID = 0;
+	E.pNpc->byNpcType = NPCTYPE_MOVERAND;
 	NpcBrainClearAll();
 	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
 	g_aNpcScriptInfo.RemoveAll();

@@ -27,7 +27,8 @@
 		'battle1-flee-low-hp': 'npc-brain-battle1-flee-low-hp.lua',
 		'still-look-around': 'npc-brain-still-look-around.lua',
 		'stoprand-interval': 'npc-brain-stoprand-interval.lua',
-		'search-low-hp': 'npc-brain-search-target-low-hp.lua'
+		'search-low-hp': 'npc-brain-search-target-low-hp.lua',
+		'search2-default': 'npc-brain-search2-default.lua', 'search2-near-only': 'npc-brain-search2-near-only.lua'
 	};
 	/* 見本を選んだ時に、試すフックも合わせる */
 	var SAMPLE_HOOK = {
@@ -37,15 +38,15 @@
 		'move-default': 'pick_move', 'move-diagonal': 'pick_move',
 		'magic-default': 'pick_magic', 'magic-heal-first': 'pick_magic',
 		'battle1-default': 'battle_decide', 'battle1-flee-low-hp': 'battle_decide',
-		'still-look-around': 'decide', 'stoprand-interval': 'decide', 'search-low-hp': 'pick_target'
+		'still-look-around': 'decide', 'stoprand-interval': 'decide', 'search-low-hp': 'pick_target', 'search2-default': 'pick_target', 'search2-near-only': 'pick_target'
 	};
 	/* 見本を選んだ時に合わせる NPC の種類（byNpcType。無い見本は今の種類のまま。種類がフックに合わない時は既定） */
-	var SAMPLE_TYPE = { 'still-look-around': 1, 'stoprand-interval': 8, 'search-low-hp': 12 };
+	var SAMPLE_TYPE = { 'still-look-around': 1, 'stoprand-interval': 8, 'search-low-hp': 12, 'search2-default': 23, 'search2-near-only': 23 };
 	/* フックごとに試せる NPC の種類（先頭が既定。本番の byNpcType） */
 	var NTYPES = {
 		decide: [[2, 'ランダム移動の村人（2）'], [1, '動かない（1）'], [14, '通り抜け可の動かない（14）'], [8, '止まるかランダム（8）']],
-		pick_target: [[13, '戦闘2の敵（13）'], [12, '追尾の敵（12）']],
-		should_giveup: [[13, '戦闘2の敵（13）'], [12, '追尾の敵（12）']],
+		pick_target: [[13, '戦闘2の敵（13）'], [12, '追尾の敵（12）'], [23, '検索してついていく2の敵（23）']],
+		should_giveup: [[13, '戦闘2の敵（13）'], [12, '追尾の敵（12）'], [23, '検索してついていく2の敵（23）']],
 		pick_move: [[13, '戦闘2の敵（13）'], [12, '追尾の敵（12）']],
 		pick_magic: [[13, '戦闘2の敵（13）']],
 		battle_decide: [[11, '戦闘1の敵（11）']]

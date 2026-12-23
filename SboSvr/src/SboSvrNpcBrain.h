@@ -13,6 +13,9 @@
  * 使える命令は種別ごとに決まっていて（NPCALLOW_*）、動かない 2 種は face・wait・effect、止まるかランダムは effect・wait だけ（村人は step・face・wait。effect は村人・戦闘では不正）。
  * 不正な命令は他の失敗と同じ扱い（その回だけ今までの C++ の動きへ退避）。追尾の敵(NPCTYPE_SEARCH)は戦闘 2 と同じ pick_target・should_giveup・pick_move を使う（C++ 側）。
  *
+ * 段階 3b：検索してついていく2(NPCTYPE_SEARCH2。CCharProcSEARCH2)の敵は pick_target（探索で見つけた 1 人だけが候補。id＝目標にする・nil＝目標にしない）と
+ * should_giveup（既定が「続ける」の間だけ 200ms おきに聞く。true＝あきらめて待機に戻る）を使える。探索・移動の本体は C++。使えない・失敗した時は今までと同じ（目標にする・続ける）。
+ *
  * 段階 2a：戦闘 2（CCharProcSEARCH）の敵も同じ dwNpcScriptID でスクリプトを持てる。敵のスクリプトの pick_target(obs) は、
  * サーバーが除外（見える・同じ空間・隠れていない等）を済ませた候補の中から、狙う相手の id か nil（狙わない）を返す。
  * 1 本のスクリプトに decide（村人用）と pick_target（敵用）の両方があってよい。必要なフックだけ定義すればよい。

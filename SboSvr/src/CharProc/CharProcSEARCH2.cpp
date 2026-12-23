@@ -12,6 +12,7 @@
 #include "SboSvrRecvCmd.h"
 #include "SboSvrCharInfoTimerProc.h"
 #include "CharProcSEARCH2.h"
+#include "SboSvrNpcBrain.h"
 #include <algorithm>
 #include <functional>
 
@@ -30,6 +31,9 @@ enum {
 	STATE_SEARCHMOVE,					/* 検索移動中 */
 	STATE_MOVE,							/* 移動中 */
 };
+
+#define SEARCH2_GIVEUPCHECK		(200)	/* should_giveup に聞く間隔（ミリ秒）。段階 3b */
+#define SEARCH2_GIVEUPTIME		(5000)	/* スクリプトがあきらめた後、新しく探さない時間（ミリ秒） */
 
 
 /* ========================================================================= */
@@ -55,6 +59,10 @@ CCharProcSEARCH2::CCharProcSEARCH2()
 	m_dwSearchLastTime	= 0;
 	m_pwSearchMap		= NULL;
 	m_dwSearchMapCapacity = 0;
+	m_dwProcTime		= 0;
+	m_dwGiveUpLast		= 0;
+	m_bCool				= FALSE;
+	m_dwCoolEnd			= 0;
 }
 
 
@@ -80,6 +88,7 @@ BOOL CCharProcSEARCH2::Proc(DWORD dwTime)
 {
 	BOOL bResult;
 
+	m_dwProcTime = dwTime;
 	switch (m_nState) {
 	case STATE_READY:				ProcREADY ();				break;	/* 待機中 */
 	case STATE_SEARCHTARGETINIT:	ProcSEARCHTARGETINIT ();	break;	/* ターゲット検索用初期化 */
@@ -97,6 +106,12 @@ BOOL CCharProcSEARCH2::Proc(DWORD dwTime)
 		/* ターゲットが有効ではない？ */
 		if (bResult == FALSE) {
 			m_nState = STATE_READY;
+		} else if ((m_pChar->dwNpcScriptID != 0) && GiveUpByScript (dwTime)) {
+			/* スクリプトが追うのをあきらめた：目標を外して待機に戻り、しばらく新しく探さない */
+			m_pChar->dwTargetTblID	= -1;
+			m_nState				= STATE_READY;
+			m_bCool					= TRUE;
+			m_dwCoolEnd				= dwTime + SEARCH2_GIVEUPTIME;
 		}
 	}
 
@@ -324,6 +339,10 @@ DWORD CCharProcSEARCH2::Search(
 			if ((dwResult != -1) && (IsHideOutOfSight (m_pChar, g_aCharInfo[dwResult]) || BossIgnores (m_pChar, g_aCharInfo[dwResult]))) {
 				dwResult = (DWORD)-1;
 			}
+			/* スクリプトが、この人は目標にしないと決めたら、見つからなかった事にして探索を続ける（段階 3b） */
+			if ((dwResult != -1) && (m_pChar->dwNpcScriptID != 0) && (AcceptByScript (dwResult) == FALSE)) {
+				dwResult = (DWORD)-1;
+			}
 			if (dwResult != -1) {
 				dwRet = dwResult;
 				m_pChar->dwTargetTblID = dwResult;
@@ -461,6 +480,13 @@ void CCharProcSEARCH2::ProcREADY(void)
 {
 	PMAPINFO pMap;
 
+	/* スクリプトがあきらめた後の、新しく探さない間 */
+	if (m_bCool) {
+		if ((int)(m_dwProcTime - m_dwCoolEnd) < 0) {
+			return;
+		}
+		m_bCool = FALSE;
+	}
 	pMap = g_aMapInfo[m_pChar->dwMapID];
 	/* 誰もいない？ */
 	if (pMap->dwCountTblNoPC == 0) {
@@ -760,6 +786,162 @@ void CCharProcSEARCH2::ProcMOVE(void)
 			}
 		}
 	}
+}
+
+/* ========================================================================= */
+/* 関数名：	CCharProcSEARCH2::BrainFor										 */
+/* 内容：	使えるスクリプトの頭脳を返す（段階 3b）							 */
+/*			NULL＝スクリプトが無い・必要なフックが無い・失敗が続いて使わない	 */
+/* ========================================================================= */
+
+NpcBrain *CCharProcSEARCH2::BrainFor(BOOL bGiveUp)
+{
+	NpcBrain *pBrain;
+
+	if (m_pChar->dwNpcScriptID == 0) {
+		return NULL;
+	}
+	pBrain = NpcBrainFor (m_pChar->dwNpcScriptID);
+	if (pBrain == NULL) {
+		return NULL;
+	}
+	if ((bGiveUp ? pBrain->HasShouldGiveUp () : pBrain->HasPickTarget ()) == false) {
+		return NULL;
+	}
+	if (m_Brain.dwGen != (DWORD)pBrain->Gen ()) {
+		/* スクリプトが読み込み直された（書き換え）：失敗の数えを戻す */
+		m_Brain.dwGen = (DWORD)pBrain->Gen ();
+		m_Brain.nFail = 0;
+		m_Brain.bOff = FALSE;
+	}
+	if (m_Brain.bOff) {
+		return NULL;
+	}
+	m_Brain.dwKey = m_pChar->dwTblID;
+	m_Brain.bKeyed = TRUE;
+	return pBrain;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcSEARCH2::BrainFailed									 */
+/* 内容：	スクリプトの失敗を数える（続けて失敗した NPC はスクリプトが変わるまで使わない） */
+/* ========================================================================= */
+
+void CCharProcSEARCH2::BrainFailed(void)
+{
+	m_Brain.nFail ++;
+	if (m_Brain.nFail >= NPCBRAIN_FAIL_MAX) {
+		m_Brain.bOff = TRUE;
+	}
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcSEARCH2::AcceptByScript								 */
+/* 内容：	探索で見つけた人を目標にするか、スクリプトの pick_target に聞く（段階 3b）	 */
+/*			候補は見つけた 1 人だけ。その id を返せば目標にする・nil なら目標にしない	 */
+/*			（探索は続く）。無い・使えない・失敗した時は目標にする（今までと同じ）	 */
+/*			戻り値：TRUE＝目標にする FALSE＝目標にしない					 */
+/* ========================================================================= */
+
+BOOL CCharProcSEARCH2::AcceptByScript(DWORD dwTblID)
+{
+	NpcBrain *pBrain;
+	NPCPICKOBS Obs;
+	NPCPICKCAND Cand;
+	PMAPINFO pMap;
+	PCHARINFO pCharTmp;
+	std::string strErr;
+	unsigned long dwPick;
+
+	pBrain = BrainFor (FALSE);
+	if (pBrain == NULL) {
+		return TRUE;
+	}
+	pMap = g_aMapInfo[m_pChar->dwMapID];
+	pCharTmp = g_aCharInfo[dwTblID];
+	Obs.nX			= (int)m_pChar->dwX;
+	Obs.nY			= (int)m_pChar->dwY;
+	Obs.nDir		= (int)m_pChar->byDirection;
+	Obs.nStartX		= (int)m_pChar->dwStartX;
+	Obs.nStartY		= (int)m_pChar->dwStartY;
+	Obs.nSearchCx	= (int)m_pChar->bySearchCx;
+	Obs.nSearchCy	= (int)m_pChar->bySearchCy;
+	Obs.nHP			= (int)m_pChar->wHP;
+	Obs.nHPMax		= (int)m_pChar->wMaxHP;
+	Obs.nMapW		= pMap->nCX;
+	Obs.nMapH		= pMap->nCY;
+	Obs.dwNow		= m_dwProcTime;
+	Cand.dwID		= pCharTmp->dwTblID;
+	Cand.nX			= (int)pCharTmp->dwX;
+	Cand.nY			= (int)pCharTmp->dwY;
+	Cand.nDist		= abs ((int)pCharTmp->dwX - (int)m_pChar->dwX) + abs ((int)pCharTmp->dwY - (int)m_pChar->dwY);
+	Cand.nHP		= (int)pCharTmp->wHP;
+	Cand.nHPMax		= (int)pCharTmp->wMaxHP;
+	Cand.bCurrent	= false;
+	Cand.bMerc		= false;
+	Obs.aCand.push_back (Cand);
+
+	if (pBrain->PickTarget (m_Brain.dwKey, Obs, dwPick, strErr) == false) {
+		BrainFailed ();
+		return TRUE;
+	}
+	m_Brain.nFail = 0;
+	return ((DWORD)dwPick == dwTblID) ? TRUE : FALSE;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcSEARCH2::GiveUpByScript								 */
+/* 内容：	追っている間に、あきらめるかスクリプトの should_giveup に聞く（段階 3b）	 */
+/*			今までの判断（目標が有効かの IsTargetReady）が「続ける」の時だけ聞く	 */
+/*			（目標が無効なら聞かずに既定でやめる）。聞くのは 200ms おき。		 */
+/*			true ならあきらめる・false・nil・使えない・失敗は続ける（今までと同じ）	 */
+/*			戻り値：TRUE＝あきらめる										 */
+/* ========================================================================= */
+
+BOOL CCharProcSEARCH2::GiveUpByScript(DWORD dwTime)
+{
+	NpcBrain *pBrain;
+	NPCGIVEUPOBS Obs;
+	PCHARINFO pCharTmp;
+	std::string strErr;
+	int nAnswer;
+
+	pBrain = BrainFor (TRUE);
+	if (pBrain == NULL) {
+		return FALSE;
+	}
+	if ((m_dwGiveUpLast != 0) && ((DWORD)(dwTime - m_dwGiveUpLast) < SEARCH2_GIVEUPCHECK)) {
+		return FALSE;
+	}
+	m_dwGiveUpLast = dwTime;
+
+	pCharTmp = g_aCharInfo[m_pChar->dwTargetTblID];
+	Obs.nReason		= NPCGIVEUP_NONE;										/* 既定の判断は「続ける」 */
+	Obs.nLostMs		= 0;
+	Obs.nStuckMs	= 0;
+	Obs.nDistX		= (int)pCharTmp->dwX - (int)m_pChar->dwX;
+	Obs.nDistY		= (int)pCharTmp->dwY - (int)m_pChar->dwY;
+	Obs.nHomeDistX	= (int)m_pChar->dwX - (int)m_pChar->dwStartX;
+	Obs.nHomeDistY	= (int)m_pChar->dwY - (int)m_pChar->dwStartY;
+	Obs.nAreaX		= (int)m_pChar->byAreaX;
+	Obs.nAreaY		= (int)m_pChar->byAreaY;
+	Obs.nSearchCx	= (int)m_pChar->bySearchCx;
+	Obs.nSearchCy	= (int)m_pChar->bySearchCy;
+	Obs.dwTargetID	= m_pChar->dwTargetTblID;
+	Obs.nHpPct		= (m_pChar->wMaxHP > 0) ? (int)((DWORD)m_pChar->wHP * 100 / m_pChar->wMaxHP) : 100;
+	Obs.nTargetHpPct = (pCharTmp->wMaxHP > 0) ? (int)((DWORD)pCharTmp->wHP * 100 / pCharTmp->wMaxHP) : 100;
+	Obs.dwNow		= dwTime;
+
+	nAnswer = -1;
+	if (pBrain->ShouldGiveUp (m_Brain.dwKey, Obs, nAnswer, strErr) == false) {
+		BrainFailed ();
+		return FALSE;
+	}
+	m_Brain.nFail = 0;
+	return (nAnswer == 1) ? TRUE : FALSE;
 }
 
 /* Copyright(C)URARA-works 2006 */
