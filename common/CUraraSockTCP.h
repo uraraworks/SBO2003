@@ -102,6 +102,8 @@ public:
 	void SendTo(DWORD, PBYTE, DWORD, DWORD, BYTE);
 	/* 同じデータを複数の宛先へ送る（宛先を1つずつ SendTo した時と同じ結果。圧縮と CRC は1回だけ。サーバー用） */
 	void SendToMulti(const DWORD *, DWORD, PBYTE, DWORD, DWORD, BYTE);
+	/* コマンド別の送信回数（宛先数）を表示して数え直す（サーバー用。環境変数 SBO_NETSTAT があるときだけ呼ぶ） */
+	void DumpSendStats(void);
 	DWORD GetThrowghPutSend(DWORD);							/* リンク・スループット量を取得 */
 	DWORD GetThrowghPutRecv(DWORD);
 	DWORD GetQueCount(DWORD);									/* キュー数を取得 */
