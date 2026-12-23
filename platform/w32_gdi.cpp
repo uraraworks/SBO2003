@@ -35,7 +35,7 @@
 /* オブジェクト管理															 */
 /* ------------------------------------------------------------------------- */
 static std::unordered_set<W32Dc *>		s_apDc;
-static std::vector<W32GdiObj *>	s_apGdi;
+static std::unordered_set<W32GdiObj *>	s_apGdi;
 static HBITMAP					s_hBmpScreen;
 static BOOL						s_bScreenDirty;
 /* ReleaseDC されないまま描かれた小窓の面（あとで W32FlushSurfaces でまとめて出す） */
@@ -54,10 +54,8 @@ W32GdiObj *W32GetGdi(HGDIOBJ hObj)
 	if (p == NULL) {
 		return NULL;
 	}
-	if (p->dwMagic == W32GDI_MAGIC) {
-		return p;
-	}
-	return NULL;
+	/* 解放済みのポインタの中身を読まないよう、登録済みのものだけを返す */
+	return s_apGdi.find(p) != s_apGdi.end() ? p : NULL;
 }
 
 static W32GdiObj *NewGdi(W32GdiType nType)
@@ -66,7 +64,7 @@ static W32GdiObj *NewGdi(W32GdiType nType)
 	memset(p, 0, sizeof(W32GdiObj));
 	p->dwMagic = W32GDI_MAGIC;
 	p->nType = nType;
-	s_apGdi.push_back(p);
+	s_apGdi.insert(p);
 	return p;
 }
 
@@ -634,10 +632,10 @@ int StretchDIBits(HDC hDC, int xDest, int yDest, int wDest, int hDest, int xSrc,
 	dc.dwMagic = W32DC_MAGIC;
 	dc.hBmp = (HBITMAP)&tmp;
 	s_apDc.insert(&dc);
-	s_apGdi.push_back(&tmp);
+	s_apGdi.insert(&tmp);
 	StretchBlt(hDC, xDest, yDest, wDest, hDest, (HDC)&dc, xSrc, ySrc, wSrc, hSrc, dwRop);
 	s_apDc.erase(&dc);
-	s_apGdi.erase(std::remove(s_apGdi.begin(), s_apGdi.end(), &tmp), s_apGdi.end());
+	s_apGdi.erase(&tmp);
 	tmp.dwMagic = 0;
 	return hDest;
 }
@@ -691,7 +689,7 @@ BOOL DeleteObject(HGDIOBJ hObj)
 	if (p->nType == W32GDI_FONT) {
 		FontRelease(p);
 	}
-	s_apGdi.erase(std::remove(s_apGdi.begin(), s_apGdi.end(), p), s_apGdi.end());
+	s_apGdi.erase(p);
 	p->dwMagic = 0;
 	delete p;
 	return TRUE;
