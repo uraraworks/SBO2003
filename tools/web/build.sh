@@ -209,6 +209,7 @@ cp "$ROOT/web/account/admin.html" \
 	"$ROOT/web/account/admin-design.js" \
 	"$ROOT/web/account/admin-mapview.js" \
 	"$ROOT/web/account/admin-recipe.js" \
+	"$ROOT/web/account/admin-scenario.js" \
 	"$ROOT/web/account/admin-dungeon.js" \
 	"$ROOT/web/account/admin-affix.js" \
 	"$ROOT/web/account/admin-kobo.js" \
