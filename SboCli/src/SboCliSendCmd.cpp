@@ -7,6 +7,7 @@
 /* ========================================================================= */
 
 #include "stdafx.h"
+#include <map>
 #include "../../common/DungeonReception.h"
 #include "common/BowFlight.h"
 #include "../Common/Info/InfoJob.h"
@@ -489,13 +490,20 @@ void SendCmdCHARINFOREQ(DWORD dwTblID)
 {
 	PCMDPARA_CHARINFOREQ pSendData;
 
+	/* 要求した時刻（返事が来なかった時の再要求用） */
+	static std::map<DWORD, DWORD> s_mapReqTick;
+	DWORD dwNow = GetTickCount ();
+
 	int i;
 	for (i = 0; i < g_aRecTbl.GetSize (); i ++) {
 		DWORD dwTmp = g_aRecTbl[i];
-		/* すでにキューを出してる？ */
+		/* すでにキューを出してる？（返事待ちの間は重ねて要求しない。3秒たっても来なければ要求し直す） */
 		if (dwTmp == dwTblID) {
+			if ((DWORD)(dwNow - s_mapReqTick[dwTblID]) < 3000) {
+				return;
+			}
 			g_aRecTbl.RemoveAt (i);
-			return;
+			break;
 		}
 	}
 
@@ -504,6 +512,7 @@ void SendCmdCHARINFOREQ(DWORD dwTblID)
 		return;
 	}
 	g_aRecTbl.Add (dwTblID);
+	s_mapReqTick[dwTblID] = dwNow;
 	ZeroMemory (pSendData, sizeof (CMDPARA_CHARINFOREQ));
 	pSendData->byCmd = CMD_CHARINFOREQ;
 	pSendData->pID = g_pMyID;
