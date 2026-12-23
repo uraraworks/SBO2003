@@ -2227,6 +2227,7 @@ Module['sboData'] = (function () {
 		'/api/admin/npcscript/villagers': apiAdminNpcScriptVillagers,
 		'/api/admin/npcscript/assign': apiAdminNpcScriptAssign,
 		'/api/admin/npcscript/status': apiAdminNpcScriptStatus,
+		'/api/admin/npcscript/lab/run': apiAdminNpcScriptLabRun,
 		/* マップ確認の編集モード（反映・下書き） */
 		'/api/admin/mapedit/apply': apiAdminMapEditApply,
 		'/api/admin/mapedit/swaps/save': apiAdminMapSwapsSave,
@@ -2571,6 +2572,53 @@ Module['sboData'] = (function () {
 		}
 		var r = JSON.parse(UTF8ToString(callC(_SboWebNpcBrainStatus, [])));
 		r.ok = true;
+		return r;
+	}
+
+	/* 試験場（/npc-script-lab。docs/npc-brain.md「試験場」）。保存していないスクリプトを、本番と同じ NpcBrain（wasm）でその場の盤面に対して動かす。
+	   本物のキャラ・マップには触らない（C 側 SboWebNpcBrainLabRun は試験の盤面だけを見る）。管理者だけ。
+	   入力の上限：盤面 40×40・歩数 200・スクリプト 16384 バイト（C 側も同じ上限を検査する）。1 回は同期で終わるので、同時に 2 つは走らない（走っている間の呼び出しは 503） */
+	var NPCSCRIPT_LAB_BOARD_MAX = 40, NPCSCRIPT_LAB_STEPS_MAX = 200;
+	var npcScriptLabBusy = false;
+
+	function apiAdminNpcScriptLabRun(body) {
+		adminWho(body);
+		if (typeof _SboWebNpcBrainLabRun !== 'function') {
+			fail(503, 'not_ready', 'このサーバーには試験場がありません');
+		}
+		if (typeof body.hook !== 'string') {
+			fail(400, 'invalid', 'hook（decide・pick_target・should_giveup・pick_move・pick_magic・battle_decide）を指定してください');
+		}
+		if (typeof body.script !== 'string' && body.mode !== 'obs') {
+			fail(400, 'invalid', 'script（Lua のスクリプトの文字列）を指定してください');
+		}
+		if (typeof body.script === 'string' && Buffer.byteLength(body.script) > NPCSCRIPT_BODY_MAX) {
+			fail(400, 'invalid', 'スクリプトが長すぎます（' + Buffer.byteLength(body.script) + ' バイト。上限は ' + NPCSCRIPT_BODY_MAX + ' バイト）');
+		}
+		var bd = body.board;
+		if (!bd || typeof bd !== 'object' || !(bd.w >= 1 && bd.w <= NPCSCRIPT_LAB_BOARD_MAX) || !(bd.h >= 1 && bd.h <= NPCSCRIPT_LAB_BOARD_MAX)) {
+			fail(400, 'invalid', '盤面の幅・高さは 1〜' + NPCSCRIPT_LAB_BOARD_MAX + ' で指定してください');
+		}
+		if (body.steps != null && !(body.steps >= 1 && body.steps <= NPCSCRIPT_LAB_STEPS_MAX)) {
+			fail(400, 'invalid', '歩数（steps）は 1〜' + NPCSCRIPT_LAB_STEPS_MAX + ' で指定してください');
+		}
+		if (npcScriptLabBusy) {
+			fail(503, 'busy', '別の試験が走っています。少し待ってからやり直してください');
+		}
+		var req = {};
+		['hook', 'script', 'seed', 'now', 'board', 'steps', 'mode', 'obs', 'chain'].forEach(function (k) {
+			if (body[k] !== undefined) { req[k] = body[k]; }
+		});
+		var text = JSON.stringify(req), r;
+		npcScriptLabBusy = true;
+		try {
+			r = JSON.parse(UTF8ToString(callC(_SboWebNpcBrainLabRun, [text])));
+		} finally {
+			npcScriptLabBusy = false;
+		}
+		if (!r.ok) {
+			fail(400, 'invalid', r.error || '試験を始められませんでした', { line: r.line | 0, reason: r.reason || '' });
+		}
 		return r;
 	}
 

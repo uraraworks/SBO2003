@@ -151,6 +151,10 @@ Windows 版のメッセージログウィンドウは、ブラウザ版ではペ
 
 ランダム移動の村人の動きのスクリプト（Lua）を、管理者が編集・保存し、村人に割り当てる・解除するページです（管理者専用。`web/account/npc-script.html`・`npc-script.js`。`/admin` にログインしてから開きます。サーバーは `server/node/sbosvr_data.js` の `/api/admin/npcscript/*`）。作りと見た目はサッカーの頭脳エディタ（`/soccer-brain`）と同じです。「見本を挿入」の見本は `docs/npc-brain-*.lua`（`tools/web/build.sh` が配ります）。使い方・仕組みは `docs/npc-brain.md` の「管理画面のエディタ」。
 
+### Lua の試験場（/npc-script-lab）
+
+保存していない Lua スクリプトを、本番と同じ NpcBrain（サーバーの wasm）で試験用の盤面に対して動かして確かめる管理者専用ページです（`web/account/npc-script-lab.html`・`npc-script-lab.js`。サーバーは `server/node/sbosvr_data.js` の `/api/admin/npcscript/lab/run`）。盤面（壁・自分・相手・開始位置・行動範囲）を置き、村人の `decide` は軌跡と命令の列、敵のフックは返り値の解釈と C++ の既定との違いを見られます。ゲーム中の本物のキャラ・マップには触れません。見本は `docs/npc-brain-*.lua`（`tools/web/build.sh` が配ります）。使い方・簡易再現の範囲は `docs/npc-brain.md` の「試験場」。
+
 ## ドット絵エディタ（/dot）
 
 ゲームの画像（`SboGrpData/grp` の PNG）を描き直す管理者用のページです（`web/account/dot.html`・`dot-*.js`。管理ページの「ドット絵」タブから開く）。

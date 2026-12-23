@@ -209,6 +209,7 @@ fi
 #   再生の絵（soccer-sim-court.png・soccer-sim-chars.png）は tools/soccer/make-soccer-court.py、吹き出しの絵（soccer-sim-balloons.png・.js）は tools/soccer/make-soccer-balloons.py が作る
 # 管理者のサッカーの頭脳（Lua）エディタ（/soccer-brain。管理者専用。サーバーの /api/admin/soccer-brain/* を使う。サンプルの隣押し型は docs/soccer-brain-neighbor.lua を soccer-brain-neighbor.lua として配る）
 # 管理者の NPC（村人）の動きのスクリプト（Lua）エディタ（/npc-script。管理者専用。サーバーの /api/admin/npcscript/* を使う。「見本を挿入」の見本は docs/npc-brain-*.lua を npc-brain-*.lua として配る）
+# NPC の Lua の試験場（/npc-script-lab。管理者専用。サーバーの /api/admin/npcscript/lab/run を使う。見本は同じく npc-brain-*.lua）
 # ドット絵工房（/kobo・/kobo-draw。プレイヤー用。管理ページのタブは admin-kobo.js。サーバーの /api/kobo/*・/api/admin/kobo/* を使う）
 # recover-admin.html は前の URL を /admin#recover へ送るだけ
 cp "$ROOT/web/account/admin.html" \
@@ -242,6 +243,8 @@ cp "$ROOT/web/account/admin.html" \
 	"$ROOT/web/account/soccer-brain.js" \
 	"$ROOT/web/account/npc-script.html" \
 	"$ROOT/web/account/npc-script.js" \
+	"$ROOT/web/account/npc-script-lab.html" \
+	"$ROOT/web/account/npc-script-lab.js" \
 	"$ROOT/web/account/recover-admin.html" \
 	"$DIST/"
 cp "$ROOT/docs/soccer-brain-neighbor.lua" "$DIST/soccer-brain-neighbor.lua"

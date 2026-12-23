@@ -4013,4 +4013,54 @@ bf put template type=2 child_type=2 script_same=0 script0=1
 bf put renew to none child=0
 bf out_of_scope villager same=1 battle2 same=1 calls=0
 bf battle1 decide_only calls=0 dir=3
+== BG. NpcBrainLab ==
+lab decide ok=1 same_seed=1 diff_seed=1 calls=80 moves=57 out_of_bounds=0 fallbacks=0
+lab decide prefix_stable=1
+lab corridor end=(4,0) moves=4 blocked_gt0=1
+lab wall end=(2,0)
+lab facing moves=0 talks_gt0=1 end_dir=3
+lab pc_obstacle end=(2,0) talks=0
+lab still moves=0 end_x=0
+lab out_of_area home=1 end_x=1
+lab broken syntax ok=0 line=3 has_error=1
+lab broken nohook ok=0 has_error=1
+lab broken toploop ok=0 line_set=1
+lab bad error: ok=1 fallbacks=20 stopped=1 moves=0 error_set=1
+lab bad noreturn: ok=1 fallbacks=20 stopped=1 moves=0 error_set=1
+lab bad badcmd: ok=1 fallbacks=20 stopped=1 moves=0 error_set=1
+lab bad baddir: ok=1 fallbacks=20 stopped=1 moves=0 error_set=1
+lab bad loop: ok=1 fallbacks=20 stopped=1 moves=0 error_set=1
+lab bad tailloop: ok=1 fallbacks=20 stopped=1 moves=0 error_set=1
+lab bad memory: ok=1 fallbacks=20 stopped=1 moves=0 error_set=1
+lab limit script 16384 ok=1 16385 ok=0
+lab limit board 40x40 ok=1 41x40 ok=0 40x41 ok=0
+lab limit steps 200 ok=1 calls=200 201 ok=0 0 ok=0
+lab invalid wall_outside ok=0 self_outside ok=0 self_on_wall ok=0 broken_json ok=0 bad_hook ok=0
+lab limit request too_big ok=0
+lab obs pick_target ok=1 cands=1 dist=6 x=3
+lab pick_target nearest same=1 fallback=0 answer=id 1
+lab pick_target nil same=0 adopted=nil（狙わない）
+lab pick_target bad_id ok=1 fallback=1 same_null=1 error_set=1
+lab pick_target lowest answer=id 8 default=id 7（いちばん近い候補） same=0
+lab obs invalid unknown ok=0 type ok=0 range ok=0
+lab should_giveup true same=0 answer=true（あきらめる）
+lab should_giveup nil same=1 adopted=true（あきらめる。理由 lost）
+lab should_giveup reason same=1
+lab should_giveup bad fallback=1
+lab pick_magic heal same=0 fallback=0 adopted=枠 0
+lab pick_magic empty_slot fallback=1
+lab pick_magic none same=1
+lab pick_magic range_attack same=0 fallback=0
+lab battle_decide end same=0 answer=END（戦いを終える） default=CONTINUE（続ける）
+lab battle_decide face same=0 answer=face（向きを変えて続ける） 上(UP)
+lab battle_decide bad fallback=1
+lab pick_move main same=1 adopted=向き 右(RIGHT)（進める）
+lab pick_move wait same=0
+lab pick_move path ok=1 note_path=1
+lab hook_missing ok=0
+lab obs decide ok=0
+lab chain ok=1 same_seed=1 calls=12 end=(9,5) all_same_as_default=1 fallbacks=0 stop=相手のとなりに着きました（追う動きはここまで）
+lab chain pc_moves ok=1 calls=16 n51_ok=0 no_pc_ok=0 other_hook_ok=0
+lab chain broken ok=1 fallbacks=12 moves_gt0=1
+lab no_trace calls=0
 == done ==

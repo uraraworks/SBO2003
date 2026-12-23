@@ -39,6 +39,7 @@
 #include "CharProcSEARCH.h"
 #include "CharProcMOVERAND.h"
 #include "SboSvrNpcBrain.h"
+#include "DungeonGen/MiniJson.h"
 #include "CharProcSOCCER.h"
 #include "SboSvrSoccer.h"
 #include "SboSvrSoccerTactic.h"
@@ -7327,6 +7328,7 @@ static void TestNpcBrainGiveUp(const std::vector<int> &aLogin);
 static void TestNpcBrainMove(const std::vector<int> &aLogin);
 static void TestNpcBrainMagic(const std::vector<int> &aLogin);
 static void TestNpcBrainBattle1(const std::vector<int> &aLogin);
+static void TestNpcBrainLab(void);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -8071,6 +8073,8 @@ static void TestWorld(void)
 	TestNpcBrainMagic(aLogin);
 	/* BF. 戦闘 1 の敵の戦い方の Lua フック（段階 2e） */
 	TestNpcBrainBattle1(aLogin);
+	/* BG. NPC の Lua の試験場（試験用の入口。ゲームの本物のキャラ・マップには触らない） */
+	TestNpcBrainLab();
 }
 
 /* ------------------------------------------------------------------------- */
@@ -33371,4 +33375,306 @@ static void TestNpcBrainBattle1(const std::vector<int> &aLogin)
 	NpcBrainClearAll();
 	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
 	g_aNpcScriptInfo.RemoveAll();
+}
+
+
+/* ========================================================================= */
+/* 関数名：	TestNpcBrainLab													 */
+/* 内容：	BG. NPC の Lua の試験場（NpcBrainLabRunJson。docs/npc-brain.md の「試験場」）	 */
+/*			同じ seed なら同じ結果・壊れたスクリプトのエラー・上限（盤面 40×40・歩数 200・スクリプト 16384 バイト）・ */
+/*			敵のフックの返り値の解釈と既定との違い・pick_move の連続						 */
+/* ========================================================================= */
+static void TestNpcBrainLab(void)
+{
+	using DungeonGen::JVal;
+	printf("== BG. NpcBrainLab ==\n");
+
+	auto Q = [](const std::string &s) -> std::string {
+		std::string o = "\"";
+		for (size_t i = 0; i < s.size(); i ++) {
+			char c = s[i];
+			if (c == '"' || c == '\\') { o += '\\'; o += c; }
+			else if (c == '\n') { o += "\\n"; }
+			else if (c == '\r') { o += "\\r"; }
+			else { o += c; }
+		}
+		return o + "\"";
+	};
+	auto Parse = [](const std::string &s) -> JVal {
+		JVal v;
+		if (!DungeonGen::ParseJson(s.c_str(), v)) { v = JVal(); }
+		return v;
+	};
+	auto Num = [](const JVal &v, const char *k, double d = -999) -> double {
+		const JVal *p = v.Get(k);
+		return (p && p->t == JVal::NUM) ? p->n : d;
+	};
+	auto Bool = [](const JVal &v, const char *k) -> int {
+		const JVal *p = v.Get(k);
+		return (p && p->t == JVal::BOOL_ && p->b) ? 1 : 0;
+	};
+	auto Str = [](const JVal &v, const char *k) -> std::string {
+		const JVal *p = v.Get(k);
+		return (p && p->t == JVal::STR) ? p->s : std::string();
+	};
+	/* 盤面（幅・高さ・壁・自分・開始位置・行動範囲・相手） */
+	auto Board = [](int w, int h, const std::string &walls, int sx, int sy, int sdir, int ax, int ay, const std::string &pc) -> std::string {
+		char sz[256];
+		snprintf(sz, sizeof(sz), "{\"w\":%d,\"h\":%d,\"walls\":[%s],\"self\":{\"x\":%d,\"y\":%d,\"dir\":%d},\"areaX\":%d,\"areaY\":%d,\"pc\":%s}", w, h, walls.c_str(), sx, sy, sdir, ax, ay, pc.empty() ? "null" : pc.c_str());
+		return sz;
+	};
+	auto Req = [&](const char *hook, const std::string &script, int seed, const std::string &board, const std::string &extra) -> std::string {
+		char sz[64];
+		snprintf(sz, sizeof(sz), "%d", seed);
+		return std::string("{\"hook\":\"") + hook + "\",\"script\":" + Q(script) + ",\"seed\":" + sz + ",\"board\":" + board + (extra.empty() ? "" : "," + extra) + "}";
+	};
+
+	const std::string strWalls = "[4,2],[4,3],[4,4],[5,4],[6,4],[9,7],[9,8]";
+	const std::string strRand =
+		"function decide(obs)\n"
+		"  if random(4) == 1 then return wait(random(1500)) end\n"
+		"  return step(random(4) - 1)\n"
+		"end\n";
+
+	/* 1. 同じ seed なら同じ結果・違う seed なら違う動き。壁・盤面の外・行動範囲を出ない */
+	{
+		std::string strBoard = Board(15, 11, strWalls, 3, 5, 1, 3, 3, "");
+		std::string strA = NpcBrainLabRunJson(Req("decide", strRand, 5, strBoard, "\"steps\":80").c_str());
+		std::string strB = NpcBrainLabRunJson(Req("decide", strRand, 5, strBoard, "\"steps\":80").c_str());
+		std::string strC = NpcBrainLabRunJson(Req("decide", strRand, 6, strBoard, "\"steps\":80").c_str());
+		JVal a = Parse(strA);
+		const JVal *pSm = a.Get("summary");
+		const JVal *pTr = a.Get("trail");
+		int nBad = 0;
+		if (pTr) {
+			for (size_t i = 0; i < pTr->a.size(); i ++) {
+				int x = (int)pTr->a[i].a[0].n, y = (int)pTr->a[i].a[1].n;
+				if (x < 0 || y < 0 || x >= 15 || y >= 11 || abs(x - 3) > 3 || abs(y - 5) > 3) nBad ++;
+				if ((x == 4 && (y == 2 || y == 3 || y == 4)) || (y == 4 && (x == 5 || x == 6))) nBad ++;
+			}
+		}
+		printf("lab decide ok=%d same_seed=%d diff_seed=%d calls=%d moves=%d out_of_bounds=%d fallbacks=%d\n",
+			Bool(a, "ok"), (int)(strA == strB), (int)(strA != strC), pSm ? (int)Num(*pSm, "calls") : -1, pSm ? (int)Num(*pSm, "moves") : -1, nBad, pSm ? (int)Num(*pSm, "fallbacks") : -1);
+		/* 歩数を増やしても、先頭の動きは同じ（「1 歩進める」で続きが見える） */
+		JVal b1 = Parse(NpcBrainLabRunJson(Req("decide", strRand, 5, strBoard, "\"steps\":10").c_str()));
+		const JVal *pS1 = b1.Get("steps"), *pS80 = a.Get("steps");
+		int nSamePrefix = (pS1 && pS80 && pS1->a.size() == 10 && pS80->a.size() >= 10) ? 1 : 0;
+		for (size_t i = 0; nSamePrefix && i < 10; i ++) {
+			std::string x, y;
+			DungeonGen::WriteJson(pS1->a[i], x);
+			DungeonGen::WriteJson(pS80->a[i], y);
+			if (x != y) nSamePrefix = 0;
+		}
+		printf("lab decide prefix_stable=%d\n", nSamePrefix);
+	}
+
+	/* 2. 壁・盤面の端で止まる・向かい合い・動かない・行動範囲の外 */
+	{
+		const std::string strRight = "function decide(obs) return step(DIR.RIGHT) end";
+		JVal a = Parse(NpcBrainLabRunJson(Req("decide", strRight, 1, Board(5, 1, "", 0, 0, 1, 0, 0, ""), "\"steps\":20").c_str()));
+		const JVal *pSm = a.Get("summary");
+		printf("lab corridor end=(%d,%d) moves=%d blocked_gt0=%d\n", pSm ? (int)Num(*pSm, "endX") : -1, pSm ? (int)Num(*pSm, "endY") : -1, pSm ? (int)Num(*pSm, "moves") : -1, pSm ? (int)(Num(*pSm, "blocked") > 0) : -1);
+		JVal b = Parse(NpcBrainLabRunJson(Req("decide", strRight, 1, Board(5, 1, "[3,0]", 0, 0, 1, 0, 0, ""), "\"steps\":20").c_str()));
+		pSm = b.Get("summary");
+		printf("lab wall end=(%d,%d)\n", pSm ? (int)Num(*pSm, "endX") : -1, pSm ? (int)Num(*pSm, "endY") : -1);
+		/* 目の前のプレイヤー（相手が自分の方を向いて隣にいる）：歩き去らず振り向いて待つ */
+		JVal c = Parse(NpcBrainLabRunJson(Req("decide", strRight, 1, Board(5, 1, "", 2, 0, 1, 0, 0, "{\"x\":3,\"y\":0,\"dir\":2}"), "\"steps\":10").c_str()));
+		pSm = c.Get("summary");
+		printf("lab facing moves=%d talks_gt0=%d end_dir=%d\n", pSm ? (int)Num(*pSm, "moves") : -1, pSm ? (int)(Num(*pSm, "talks") > 0) : -1, pSm ? (int)Num(*pSm, "endDir") : -1);
+		/* 相手がこちらを向いていなければ、ただの障害物（そのマスへは進めない） */
+		JVal d = Parse(NpcBrainLabRunJson(Req("decide", strRight, 1, Board(5, 1, "", 2, 0, 1, 0, 0, "{\"x\":3,\"y\":0,\"dir\":3}"), "\"steps\":10").c_str()));
+		pSm = d.Get("summary");
+		printf("lab pc_obstacle end=(%d,%d) talks=%d\n", pSm ? (int)Num(*pSm, "endX") : -1, pSm ? (int)Num(*pSm, "endY") : -1, pSm ? (int)Num(*pSm, "talks") : -1);
+		/* 動かない（行動範囲 255）は歩かない */
+		JVal e = Parse(NpcBrainLabRunJson(Req("decide", strRight, 1, Board(5, 1, "", 0, 0, 1, 255, 255, ""), "\"steps\":10").c_str()));
+		pSm = e.Get("summary");
+		printf("lab still moves=%d end_x=%d\n", pSm ? (int)Num(*pSm, "moves") : -1, pSm ? (int)Num(*pSm, "endX") : -1);
+		/* 行動範囲の外（開始位置から離れた所）にいたら開始位置へ戻される */
+		std::string strFar = "{\"w\":9,\"h\":1,\"walls\":[],\"self\":{\"x\":8,\"y\":0,\"dir\":1},\"start\":{\"x\":1,\"y\":0},\"areaX\":2,\"areaY\":1,\"pc\":null}";
+		JVal f = Parse(NpcBrainLabRunJson(Req("decide", "function decide(obs) return wait(500) end", 1, strFar, "\"steps\":3").c_str()));
+		const JVal *pSt = f.Get("steps");
+		int nHome = 0;
+		if (pSt) for (size_t i = 0; i < pSt->a.size(); i ++) if (Str(pSt->a[i], "cmd") == "home") nHome ++;
+		pSm = f.Get("summary");
+		printf("lab out_of_area home=%d end_x=%d\n", nHome, pSm ? (int)Num(*pSm, "endX") : -1);
+	}
+
+	/* 3. 壊れたスクリプト：読み込みの失敗は ok=false（行つき）、実行の失敗は退避として数える */
+	{
+		const std::string strBoard = Board(7, 5, "", 3, 2, 1, 0, 0, "");
+		JVal a = Parse(NpcBrainLabRunJson(Req("decide", "function decide(obs)\n  return step(DIR.UP\nend\n", 1, strBoard, "\"steps\":3").c_str()));
+		printf("lab broken syntax ok=%d line=%d has_error=%d\n", Bool(a, "ok"), (int)Num(a, "line", 0), (int)!Str(a, "error").empty());
+		JVal b = Parse(NpcBrainLabRunJson(Req("decide", "function pick_target(obs) return nil end", 1, strBoard, "\"steps\":3").c_str()));
+		printf("lab broken nohook ok=%d has_error=%d\n", Bool(b, "ok"), (int)!Str(b, "error").empty());
+		JVal c = Parse(NpcBrainLabRunJson(Req("decide", "x = 0\nwhile true do x = x + 1 end\nfunction decide(obs) return wait(1) end", 1, strBoard, "\"steps\":3").c_str()));
+		printf("lab broken toploop ok=%d line_set=%d\n", Bool(c, "ok"), (int)(Num(c, "line", 0) > 0 || !Str(c, "error").empty()));
+		struct { const char *pszName; const char *pszBody; } aBad[] = {
+			{ "error", "function decide(obs) error('boom') end" },
+			{ "noreturn", "function decide(obs) end" },
+			{ "badcmd", "function decide(obs) return 5 end" },
+			{ "baddir", "function decide(obs) return step(9) end" },
+			{ "loop", "function decide(obs) while true do end end" },
+			{ "tailloop", "function loop() return loop() end\nfunction decide(obs) return loop() end" },
+			{ "memory", "function decide(obs)\n  local t = {}\n  for i = 1, 100000000 do t[i] = {i} end\n  return wait(1)\nend" },
+		};
+		for (size_t i = 0; i < sizeof(aBad) / sizeof(aBad[0]); i ++) {
+			JVal r = Parse(NpcBrainLabRunJson(Req("decide", aBad[i].pszBody, 1, strBoard, "\"steps\":30").c_str()));
+			const JVal *pSm = r.Get("summary");
+			const JVal *pSt = r.Get("stats");
+			printf("lab bad %s: ok=%d fallbacks=%d stopped=%d moves=%d error_set=%d\n", aBad[i].pszName, Bool(r, "ok"), pSm ? (int)Num(*pSm, "fallbacks") : -1,
+				(int)!Str(r, "stop").empty(), pSm ? (int)Num(*pSm, "moves") : -1, pSt ? (int)!Str(*pSt, "lastError").empty() : -1);
+		}
+	}
+
+	/* 4. 上限：スクリプト 16384 バイト・盤面 40×40・歩数 200 */
+	{
+		const std::string strWait = "function decide(obs) return wait(100) end\n";
+		std::string strPad = strWait;
+		while (strPad.size() < 16384) strPad += "--";
+		strPad.resize(16384, '-');
+		strPad[16383] = '\n';
+		JVal a = Parse(NpcBrainLabRunJson(Req("decide", strPad, 1, Board(7, 5, "", 3, 2, 1, 0, 0, ""), "\"steps\":2").c_str()));
+		strPad += "-";
+		JVal b = Parse(NpcBrainLabRunJson(Req("decide", strPad, 1, Board(7, 5, "", 3, 2, 1, 0, 0, ""), "\"steps\":2").c_str()));
+		printf("lab limit script 16384 ok=%d 16385 ok=%d\n", Bool(a, "ok"), Bool(b, "ok"));
+		JVal c = Parse(NpcBrainLabRunJson(Req("decide", strWait, 1, Board(40, 40, "", 3, 2, 1, 0, 0, ""), "\"steps\":2").c_str()));
+		JVal d = Parse(NpcBrainLabRunJson(Req("decide", strWait, 1, Board(41, 40, "", 3, 2, 1, 0, 0, ""), "\"steps\":2").c_str()));
+		JVal d2 = Parse(NpcBrainLabRunJson(Req("decide", strWait, 1, Board(40, 41, "", 3, 2, 1, 0, 0, ""), "\"steps\":2").c_str()));
+		printf("lab limit board 40x40 ok=%d 41x40 ok=%d 40x41 ok=%d\n", Bool(c, "ok"), Bool(d, "ok"), Bool(d2, "ok"));
+		JVal e = Parse(NpcBrainLabRunJson(Req("decide", strWait, 1, Board(7, 5, "", 3, 2, 1, 0, 0, ""), "\"steps\":200").c_str()));
+		JVal f = Parse(NpcBrainLabRunJson(Req("decide", strWait, 1, Board(7, 5, "", 3, 2, 1, 0, 0, ""), "\"steps\":201").c_str()));
+		JVal g = Parse(NpcBrainLabRunJson(Req("decide", strWait, 1, Board(7, 5, "", 3, 2, 1, 0, 0, ""), "\"steps\":0").c_str()));
+		const JVal *pSm = e.Get("summary");
+		printf("lab limit steps 200 ok=%d calls=%d 201 ok=%d 0 ok=%d\n", Bool(e, "ok"), pSm ? (int)Num(*pSm, "calls") : -1, Bool(f, "ok"), Bool(g, "ok"));
+		JVal h = Parse(NpcBrainLabRunJson(Req("decide", strWait, 1, Board(7, 5, "[99,0]", 3, 2, 1, 0, 0, ""), "").c_str()));
+		JVal i = Parse(NpcBrainLabRunJson(Req("decide", strWait, 1, Board(7, 5, "", 9, 2, 1, 0, 0, ""), "").c_str()));
+		JVal j = Parse(NpcBrainLabRunJson(Req("decide", strWait, 1, Board(7, 5, "[3,2]", 3, 2, 1, 0, 0, ""), "").c_str()));
+		JVal k = Parse(NpcBrainLabRunJson("{\"hook\":\"decide\""));
+		JVal l = Parse(NpcBrainLabRunJson(Req("nothook", strWait, 1, Board(7, 5, "", 3, 2, 1, 0, 0, ""), "").c_str()));
+		printf("lab invalid wall_outside ok=%d self_outside ok=%d self_on_wall ok=%d broken_json ok=%d bad_hook ok=%d\n", Bool(h, "ok"), Bool(i, "ok"), Bool(j, "ok"), Bool(k, "ok"), Bool(l, "ok"));
+		/* 大きすぎる入力 */
+		std::string strBig = Req("decide", strWait, 1, Board(7, 5, "", 3, 2, 1, 0, 0, ""), "\"pad\":\"" + std::string(310000, 'a') + "\"");
+		JVal m = Parse(NpcBrainLabRunJson(strBig.c_str()));
+		printf("lab limit request too_big ok=%d\n", Bool(m, "ok"));
+	}
+
+	/* 5. 敵のフック */
+	{
+		const std::string strBoard = Board(15, 11, "", 3, 5, 1, 0, 0, "{\"x\":9,\"y\":5,\"dir\":2}");
+		/* 観測の初期値 */
+		JVal o = Parse(NpcBrainLabRunJson(("{\"hook\":\"pick_target\",\"mode\":\"obs\",\"board\":" + strBoard + "}").c_str()));
+		const JVal *pObs = o.Get("obs");
+		const JVal *pC = pObs ? pObs->Get("candidates") : NULL;
+		printf("lab obs pick_target ok=%d cands=%d dist=%d x=%d\n", Bool(o, "ok"), pC ? (int)pC->a.size() : -1, pC && pC->a.size() ? (int)Num(pC->a[0], "dist") : -1, pObs ? (int)Num(*pObs, "x") : -1);
+		auto Hook = [&](const char *hook, const std::string &body, const std::string &extra) -> JVal {
+			return Parse(NpcBrainLabRunJson(Req(hook, body, 1, strBoard, extra).c_str()));
+		};
+		auto Res = [&](const JVal &v, const char *k) -> std::string {
+			const JVal *r = v.Get("result");
+			return r ? Str(*r, k) : std::string("?");
+		};
+		auto ResB = [&](const JVal &v, const char *k) -> int {
+			const JVal *r = v.Get("result");
+			const JVal *p = r ? r->Get(k) : NULL;
+			return (p && p->t == JVal::BOOL_) ? (p->b ? 1 : 0) : (p ? -2 : -1);
+		};
+		/* pick_target：既定（最寄り）と同じ・違う（狙わない）・候補にない id は退避 */
+		JVal a = Hook("pick_target", "function pick_target(obs) return obs.candidates[1].id end", "");
+		printf("lab pick_target nearest same=%d fallback=%d answer=%s\n", ResB(a, "same"), ResB(a, "fallback"), Res(a, "answer").c_str());
+		JVal b = Hook("pick_target", "function pick_target(obs) return nil end", "");
+		printf("lab pick_target nil same=%d adopted=%s\n", ResB(b, "same"), Res(b, "adopted").c_str());
+		JVal c = Hook("pick_target", "function pick_target(obs) return 999 end", "");
+		printf("lab pick_target bad_id ok=%d fallback=%d same_null=%d error_set=%d\n", Bool(c, "ok"), ResB(c, "fallback"), ResB(c, "same") == -2, (int)!Res(c, "error").empty());
+		/* 観測の手直し：候補を 2 人にして HP の低い方を選ぶ */
+		const std::string strObs2 =
+			"\"obs\":{\"candidates\":["
+			"{\"id\":7,\"x\":5,\"y\":5,\"dist\":2,\"hp\":90,\"hpMax\":100,\"current\":false,\"merc\":false},"
+			"{\"id\":8,\"x\":9,\"y\":5,\"dist\":6,\"hp\":10,\"hpMax\":100,\"current\":false,\"merc\":false}]}";
+		JVal d = Hook("pick_target", "function pick_target(obs)\n  local best\n  for _, c in ipairs(obs.candidates) do if not best or c.hp < best.hp then best = c end end\n  return best and best.id\nend", strObs2);
+		printf("lab pick_target lowest answer=%s default=%s same=%d\n", Res(d, "answer").c_str(), Res(d, "default").c_str(), ResB(d, "same"));
+		JVal e = Hook("pick_target", "function pick_target(obs) return nil end", "\"obs\":{\"nosuch\":1}");
+		JVal e2 = Hook("pick_target", "function pick_target(obs) return nil end", "\"obs\":{\"hp\":\"x\"}");
+		JVal e3 = Hook("pick_target", "function pick_target(obs) return nil end", "\"obs\":{\"hp\":-5}");
+		printf("lab obs invalid unknown ok=%d type ok=%d range ok=%d\n", Bool(e, "ok"), Bool(e2, "ok"), Bool(e3, "ok"));
+		/* should_giveup */
+		JVal g = Hook("should_giveup", "function should_giveup(obs) return true end", "");
+		printf("lab should_giveup true same=%d answer=%s\n", ResB(g, "same"), Res(g, "answer").c_str());
+		JVal g2 = Hook("should_giveup", "function should_giveup(obs) return nil end", "\"obs\":{\"reason\":\"lost\"}");
+		printf("lab should_giveup nil same=%d adopted=%s\n", ResB(g2, "same"), Res(g2, "adopted").c_str());
+		JVal g3 = Hook("should_giveup", "function should_giveup(obs) return obs.reason ~= nil end", "\"obs\":{\"reason\":\"stuck\"}");
+		printf("lab should_giveup reason same=%d\n", ResB(g3, "same"));
+		JVal g4 = Hook("should_giveup", "function should_giveup(obs) return 5 end", "");
+		printf("lab should_giveup bad fallback=%d\n", ResB(g4, "fallback"));
+		/* pick_magic：既定（obs.defaultSlot）と比べる・空き枠は退避・NONE */
+		JVal m1 = Hook("pick_magic", "function pick_magic(obs) return 0 end", "");
+		printf("lab pick_magic heal same=%d fallback=%d adopted=%s\n", ResB(m1, "same"), ResB(m1, "fallback"), Res(m1, "adopted").c_str());
+		JVal m2 = Hook("pick_magic", "function pick_magic(obs) return 7 end", "");
+		printf("lab pick_magic empty_slot fallback=%d\n", ResB(m2, "fallback"));
+		JVal m3 = Hook("pick_magic", "function pick_magic(obs) return NONE end", "\"obs\":{\"defaultSlot\":-1}");
+		printf("lab pick_magic none same=%d\n", ResB(m3, "same"));
+		JVal m4 = Hook("pick_magic", "function pick_magic(obs) return 1 end", "\"obs\":{\"range\":true}");
+		printf("lab pick_magic range_attack same=%d fallback=%d\n", ResB(m4, "same"), ResB(m4, "fallback"));
+		/* battle_decide */
+		JVal bd = Hook("battle_decide", "function battle_decide(obs) return END end", "");
+		printf("lab battle_decide end same=%d answer=%s default=%s\n", ResB(bd, "same"), Res(bd, "answer").c_str(), Res(bd, "default").c_str());
+		JVal bd2 = Hook("battle_decide", "function battle_decide(obs) return face(DIR.UP) end", "");
+		printf("lab battle_decide face same=%d answer=%s\n", ResB(bd2, "same"), Res(bd2, "answer").c_str());
+		JVal bd3 = Hook("battle_decide", "function battle_decide(obs) return step(DIR.UP) end", "");
+		printf("lab battle_decide bad fallback=%d\n", ResB(bd3, "fallback"));
+		/* pick_move（1 回） */
+		JVal pm = Hook("pick_move", "function pick_move(obs) return obs.mainDir end", "");
+		printf("lab pick_move main same=%d adopted=%s\n", ResB(pm, "same"), Res(pm, "adopted").c_str());
+		JVal pm2 = Hook("pick_move", "function pick_move(obs) return WAIT end", "");
+		printf("lab pick_move wait same=%d\n", ResB(pm2, "same"));
+		JVal pm3 = Hook("pick_move", "function pick_move(obs) return path_dir() end", "");
+		printf("lab pick_move path ok=%d note_path=%d\n", Bool(pm3, "ok"), (int)(Res(pm3, "note").find("path_dir() を呼んだ") != std::string::npos));
+		/* フックの無いスクリプト */
+		JVal nh = Hook("pick_move", "function decide(obs) return wait(1) end", "");
+		printf("lab hook_missing ok=%d\n", Bool(nh, "ok"));
+		/* 村人の decide に obs 手直しは使えない */
+		JVal od = Parse(NpcBrainLabRunJson(("{\"hook\":\"decide\",\"mode\":\"obs\",\"board\":" + strBoard + "}").c_str()));
+		printf("lab obs decide ok=%d\n", Bool(od, "ok"));
+	}
+
+	/* 6. pick_move の連続：同じ seed で同じ・壁の向こうの相手にも近づく（L 字の壁。既定の見本と同じ軌跡） */
+	{
+		const std::string strMove =
+			"function pick_move(obs)\n"
+			"  if obs.detour then\n"
+			"    local d = path_dir()\n"
+			"    if d >= 0 and obs.canStep[d] then return d end\n"
+			"  end\n"
+			"  if obs.canStep[obs.mainDir] then return obs.mainDir end\n"
+			"  local d = path_dir()\n"
+			"  if d >= 0 and obs.canStep[d] then return d end\n"
+			"  if obs.subDir >= 0 and obs.canStep[obs.subDir] then return obs.subDir end\n"
+			"  return WAIT\n"
+			"end\n";
+		const std::string strWall = "[6,3],[6,4],[6,5],[6,6],[6,7]";
+		std::string strBoard = Board(15, 11, strWall, 3, 5, 3, 0, 0, "{\"x\":10,\"y\":5,\"dir\":2}");
+		std::string strExtra = "\"chain\":{\"n\":30,\"pcDir\":-1}";
+		std::string strA = NpcBrainLabRunJson(Req("pick_move", strMove, 3, strBoard, strExtra).c_str());
+		std::string strB = NpcBrainLabRunJson(Req("pick_move", strMove, 3, strBoard, strExtra).c_str());
+		JVal a = Parse(strA);
+		const JVal *pSm = a.Get("summary");
+		const JVal *pCh = a.Get("chain");
+		int nAllSame = 1;
+		if (pCh) for (size_t i = 0; i < pCh->a.size(); i ++) if (!Bool(pCh->a[i], "same")) nAllSame = 0;
+		printf("lab chain ok=%d same_seed=%d calls=%d end=(%d,%d) all_same_as_default=%d fallbacks=%d stop=%s\n", Bool(a, "ok"), (int)(strA == strB),
+			pSm ? (int)Num(*pSm, "calls") : -1, pSm ? (int)Num(*pSm, "endX") : -1, pSm ? (int)Num(*pSm, "endY") : -1, nAllSame, pSm ? (int)Num(*pSm, "fallbacks") : -1, Str(a, "stop").c_str());
+		/* 相手が動く（右へ。壁・盤面の端で止まる）。上限 50 回・51 回は断る */
+		JVal b = Parse(NpcBrainLabRunJson(Req("pick_move", strMove, 3, strBoard, "\"chain\":{\"n\":50,\"pcDir\":3}").c_str()));
+		JVal b2 = Parse(NpcBrainLabRunJson(Req("pick_move", strMove, 3, strBoard, "\"chain\":{\"n\":51,\"pcDir\":3}").c_str()));
+		JVal b3 = Parse(NpcBrainLabRunJson(Req("pick_move", strMove, 3, Board(15, 11, strWall, 3, 5, 3, 0, 0, ""), strExtra).c_str()));
+		JVal b4 = Parse(NpcBrainLabRunJson(Req("pick_target", "function pick_target(obs) return nil end", 3, strBoard, strExtra).c_str()));
+		pSm = b.Get("summary");
+		printf("lab chain pc_moves ok=%d calls=%d n51_ok=%d no_pc_ok=%d other_hook_ok=%d\n", Bool(b, "ok"), pSm ? (int)Num(*pSm, "calls") : -1, Bool(b2, "ok"), Bool(b3, "ok"), Bool(b4, "ok"));
+		/* 壊れた pick_move は退避（既定の 1 歩）で相手に近づく */
+		JVal c = Parse(NpcBrainLabRunJson(Req("pick_move", "function pick_move(obs) error('x') end", 3, strBoard, strExtra).c_str()));
+		pSm = c.Get("summary");
+		printf("lab chain broken ok=%d fallbacks=%d moves_gt0=%d\n", Bool(c, "ok"), pSm ? (int)Num(*pSm, "fallbacks") : -1, pSm ? (int)(Num(*pSm, "moves") > 0) : -1);
+	}
+
+	/* 7. 本番の頭脳の表・NPC の記憶には残らない（試験は使い捨て） */
+	printf("lab no_trace calls=%d\n", NpcBrainStatOf(1) ? NpcBrainStatOf(1)->nCalls : 0);
 }

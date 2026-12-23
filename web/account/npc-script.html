@@ -8,7 +8,7 @@
 <!--
 	ランダム移動の村人（byNpcType=2）の動き・戦闘1の敵（byNpcType=11）の戦い方・戦闘2の敵（byNpcType=13）の狙い選びの Lua スクリプト（npcScript。docs/npc-brain.md）を、管理者が編集・保存し、NPC に割り当てる・解除するページ（/npc-script。管理者専用）。
 	・認証は管理ページ（/admin）のログイン（Cookie sbo_admin）。ログインしていない時は案内だけ出す
-	・API は server/node/sbosvr_data.js の /api/admin/npcscript/*（list・get・check・save・villagers・assign・status）と、変更履歴の /api/admin/ai/*（元に戻す）
+	・API は server/node/sbosvr_data.js の /api/admin/npcscript/*（list・get・check・save・villagers・assign・status。動かして確かめる試験は別ページ /npc-script-lab）と、変更履歴の /api/admin/ai/*（元に戻す）
 	・保存・割り当ては履歴 1 件（元に戻せる）。保存したスクリプトは次の判断から効く（再起動なし）
 	・画面の動きは npc-script.js。見た目は頭脳エディタ（soccer-brain.html）と同じ暗い配色
 -->
@@ -158,7 +158,10 @@
 <body>
 <header>
 	<h1>村人の動き（Lua）</h1>
-	<a href="/admin">管理ページへ</a>
+	<span style="display:flex;gap:6px;flex-wrap:wrap">
+		<a href="/npc-script-lab">試験場（Lua を動かして確かめる）へ</a>
+		<a href="/admin">管理ページへ</a>
+	</span>
 </header>
 <main>
 	<p class="lead">ランダム移動の村人の動き（decide）と、戦闘2の敵の狙い選び（pick_target）・あきらめ判断（should_giveup）・追う 1 歩の向き（pick_move）・特技の枠選び（pick_magic）、戦闘1の敵が戦っている間の判断（battle_decide）を Lua で書き、NPC に割り当てます。保存すると次の判断から効きます（サーバーの更新・再起動は要りません）。スクリプトが無い・使わない・失敗した村人は、今までの動きのままです。書き方は docs/npc-brain.md。</p>
@@ -209,6 +212,7 @@
 		<div id="check-out"></div>
 		<div class="row">
 			<button type="button" class="b" id="check">構文チェック（保存しない）</button>
+			<button type="button" class="b" id="to-lab">試験場で動かす（保存しない）</button>
 			<input type="text" id="note" maxlength="100" placeholder="ひとこと（履歴に残る。省略可）" style="min-width:14em">
 			<button type="button" class="b main" id="save">保存して反映</button>
 			<button type="button" class="b" id="reload">保存済みの版に戻す</button>

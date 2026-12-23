@@ -313,3 +313,7 @@ extern void NpcBrainForgetChar(unsigned long dwKey);
 
 /* スクリプト番号の頭脳の記録（まだ一度も使われていなければ NULL。管理画面の「動きの記録」用） */
 extern const NPCBRAINSTAT *NpcBrainStatOf(unsigned long dwScriptID);
+
+/* 試験場（管理者のブラウザから、その場のスクリプト・盤面で本物の NpcBrain を動かして確かめる。SboSvrNpcBrainLab.cpp。docs/npc-brain.md の「試験場」）。
+   ゲーム中のキャラ・マップ・乱数・時計には触れない。入力 {hook, script, seed?, now?, board, steps?, mode?, obs?, chain?} の JSON を渡すと、結果の JSON（{ok:true,…} か {ok:false,error,line?,reason?}）を返す */
+extern std::string NpcBrainLabRunJson(const char *pszRequest);

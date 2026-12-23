@@ -76,7 +76,7 @@
 	}
 	function setBusy(b) {
 		S.busy = b;
-		['check', 'save', 'reload', 'assign', 'unassign', 'new-open', 'sample-insert', 'f-go'].forEach(function (id) { $(id).disabled = b; });
+		['check', 'save', 'reload', 'assign', 'unassign', 'new-open', 'sample-insert', 'f-go', 'to-lab'].forEach(function (id) { $(id).disabled = b; });
 	}
 
 	/* ---- 編集欄（行番号・エラー行。タブは空白 2 つ） ---- */
@@ -428,6 +428,11 @@
 		$('script').addEventListener('keydown', onKeyDown);
 		$('new-open').addEventListener('click', openNew);
 		$('check').addEventListener('click', check);
+		/* 編集中のテキスト（保存していなくてもよい）を、試験場へ渡して開く（試験場が読んで捨てる） */
+		$('to-lab').addEventListener('click', function () {
+			try { localStorage.setItem('sbo-npc-script-lab-import', $('script').value); } catch (e) { /* 渡せなくても試験場は開く */ }
+			window.open('/npc-script-lab', '_blank');
+		});
 		$('save').addEventListener('click', save);
 		$('sample-insert').addEventListener('click', insertSample);
 		$('reload').addEventListener('click', function () {
