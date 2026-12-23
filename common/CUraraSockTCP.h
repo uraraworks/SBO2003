@@ -8,7 +8,7 @@
  * （8 バイトのヘッダ + CRC + zlib 圧縮、接続前チェック）は Windows 版と同じ。
  *
  *  - ブラウザ版（クライアント）: WebSocket でブリッジ（tools/web/bridge）につなぐ。
- *    実装は web/replace/CUraraSockTCP_web.cpp。
+ *    実装は web/client_impl/CUraraSockTCP_web.cpp。
  *  - サーバー: Windows 版と同じウィンドウメッセージを親に送る。実装は server/CUraraSockTCP_svr.cpp。
  *    - Node.js 版: Node の net / http で TCP と WebSocket を受ける（server/node/sbosvr_net.js）。
  *    - Mac / Linux ネイティブ版: ふつうの TCP ソケットを PeekMessage のたびに poll で見回る。

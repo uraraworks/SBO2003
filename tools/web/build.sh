@@ -72,13 +72,17 @@ WEB_SRCS=(
 	"$ROOT/web/w32_html.cpp"
 	"$ROOT/web/w32_perf.cpp"
 	"$ROOT/web/web_main.cpp"
-	"$ROOT/web/replace/CDXAudio_web.cpp"
-	"$ROOT/web/replace/LibMusicLoader_web.cpp"
-	"$ROOT/web/replace/MacAddr_web.cpp"
-	"$ROOT/web/replace/CUraraSockTCP_web.cpp"
-	"$ROOT/web/replace/SboCliMsgLogWindow_web.cpp"
-	"$ROOT/web/replace/SboCliWebAccount_web.cpp"
 	"$GEN/w32_resources.cpp"
+)
+
+# ゲーム本体のクラスのブラウザ版実装（ゲーム側のヘッダを使うので StdAfx.h を先頭に入れる）
+GAME_IMPL_SRCS=(
+	"$ROOT/web/client_impl/CDXAudio_web.cpp"
+	"$ROOT/web/client_impl/LibMusicLoader_web.cpp"
+	"$ROOT/web/client_impl/MacAddr_web.cpp"
+	"$ROOT/web/client_impl/CUraraSockTCP_web.cpp"
+	"$ROOT/web/client_impl/SboCliMsgLogWindow_web.cpp"
+	"$ROOT/web/client_impl/SboCliWebAccount_web.cpp"
 )
 
 PORTS=(-sUSE_SDL=2 -sUSE_SDL_TTF=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1)
@@ -92,7 +96,7 @@ CXXFLAGS=(-std=gnu++17 -fms-extensions -fno-strict-aliasing -w "${OPT[@]}" "${PO
 	-I "$SRC" -I "$SRC/SboCli" -I "$SRC/SboCli/src" -I "$SRC/common")
 GAME_FLAGS=(-include "$SRC/SboCli/StdAfx.h")
 
-echo "[build] 3/3 コンパイル（${#GAME_SRCS[@]} + ${#WEB_SRCS[@]} ファイル）"
+echo "[build] 3/3 コンパイル（${#GAME_SRCS[@]} + $((${#WEB_SRCS[@]} + ${#GAME_IMPL_SRCS[@]})) ファイル）"
 JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 OBJS=()
 compile_list=()
@@ -104,10 +108,12 @@ done
 for s in "${WEB_SRCS[@]}"; do
 	o="$OBJ/web_$(basename "$s").o"
 	OBJS+=("$o")
-	case "$s" in
-		*/replace/*) compile_list+=("$s|$o|game") ;;
-		*)           compile_list+=("$s|$o|web") ;;
-	esac
+	compile_list+=("$s|$o|web")
+done
+for s in "${GAME_IMPL_SRCS[@]}"; do
+	o="$OBJ/web_$(basename "$s").o"
+	OBJS+=("$o")
+	compile_list+=("$s|$o|game")
 done
 
 compile_one() {
@@ -209,6 +215,7 @@ cp "$ROOT/web/account/admin.html" \
 	"$ROOT/web/account/admin-design.js" \
 	"$ROOT/web/account/admin-mapview.js" \
 	"$ROOT/web/account/admin-recipe.js" \
+	"$ROOT/web/account/admin-scenario.js" \
 	"$ROOT/web/account/admin-dungeon.js" \
 	"$ROOT/web/account/admin-affix.js" \
 	"$ROOT/web/account/admin-kobo.js" \
