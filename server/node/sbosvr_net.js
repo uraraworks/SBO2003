@@ -718,6 +718,10 @@ Module['sboNet'] = (function () {
 		if (url === '/soccer-brain') {
 			url = '/soccer-brain.html';
 		}
+		/* NPC（村人）の動きの Lua スクリプトの編集・割り当ての管理者ページ（ページ自体は静的。API は /api/admin/npcscript/* で、管理ページのログイン Cookie が要る） */
+		if (url === '/npc-script') {
+			url = '/npc-script.html';
+		}
 		if (Module['sboFeedback'] && Module['sboFeedback'].handleHttp(req, res, url)) {
 			return;
 		}

@@ -34,6 +34,7 @@
 #include "SboSvrQuest.h"
 #include "CharProcMOVERAND.h"
 #include "CharProcSEARCH.h"
+#include "SboSvrNpcBrain.h"
 
 /* 1歩ごとの間隔(ms)。クライアントは1マスを約 0.28 秒で歩くので、それより少し長くする */
 #define MOVERAND_STEPTIME		(320)
@@ -74,6 +75,15 @@ CCharProcMOVERAND::CCharProcMOVERAND()
 	m_dwBattleTarget	= (DWORD)-1;
 	m_dwBattleTime		= 0;
 	m_pMarch			= NULL;
+	m_bBrainInit		= FALSE;
+	m_bBrainWait		= FALSE;
+	m_bBrainWalk		= FALSE;
+	m_dwBrainWaitEnd	= 0;
+	m_nBrainFail		= 0;
+	m_bBrainOff			= FALSE;
+	m_dwBrainGen		= 0;
+	m_dwBrainKey		= 0;
+	m_bBrainKeyed		= FALSE;
 }
 
 
@@ -85,6 +95,10 @@ CCharProcMOVERAND::CCharProcMOVERAND()
 CCharProcMOVERAND::~CCharProcMOVERAND()
 {
 	SAFE_DELETE (m_pMarch);
+	/* 動きのスクリプトに預けていた記憶(mem)を捨てる */
+	if (m_bBrainKeyed) {
+		NpcBrainForgetChar (m_dwBrainKey);
+	}
 }
 
 
@@ -112,7 +126,7 @@ BOOL CCharProcMOVERAND::Proc(DWORD dwTime)
 	}
 
 	/* 歩いている間は1歩の間隔、休んでいる間は休みの判定間隔で処理する */
-	dwInterval = (m_nWalkLeft > 0) ? MOVERAND_STEPTIME : MOVERAND_RESTTIME;
+	dwInterval = ((m_nWalkLeft > 0) || m_bBrainWalk) ? MOVERAND_STEPTIME : MOVERAND_RESTTIME;
 	if (IsRoute ()) {
 		dwInterval = MOVERAND_ROUTESTEPTIME;
 	}
@@ -153,6 +167,15 @@ BOOL CCharProcMOVERAND::Proc(DWORD dwTime)
 		goto Exit;
 	}
 	m_dwBattleTarget = (DWORD)-1;
+
+	/* 動きのスクリプト(Lua)を持つ村人は、スクリプトに判断させる（使えない・失敗した時は、そのまま今までの動き） */
+	if (m_pChar->dwNpcScriptID && (m_pChar->byNpcType == NPCTYPE_MOVERAND)) {
+		int nBrain = ProcBrain (dwTime);
+		if (nBrain >= 0) {
+			bRet = (nBrain != 0);
+			goto Exit;
+		}
+	}
 
 	/* 巡回ルートを歩く？ */
 	if (IsRoute ()) {
@@ -394,7 +417,7 @@ int CCharProcMOVERAND::ChooseDirection(void)
 /* 日付：	2026/11/06														 */
 /* ========================================================================= */
 
-BOOL CCharProcMOVERAND::CheckTalkPC(void)
+BOOL CCharProcMOVERAND::CheckTalkPC(BOOL bApply, int *pnPcDir)
 {
 	int i, j, x, y;
 	PMAPINFO pMap;
@@ -426,11 +449,16 @@ BOOL CCharProcMOVERAND::CheckTalkPC(void)
 		if ((x != (int)m_pChar->dwX) || (y != (int)m_pChar->dwY)) {
 			continue;
 		}
+		if (pnPcDir) {
+			*pnPcDir = (int)pCharTmp->byDirection;
+		}
 		/* プレイヤーの方を向く */
-		i = abyDirectionTbl[pCharTmp->byDirection];
-		if (m_pChar->byDirection != (BYTE)i) {
-			m_pChar->byDirection = (BYTE)i;
-			m_pChar->byFlg |= CHARINFOFLG_DIRECTION;
+		if (bApply) {
+			i = abyDirectionTbl[pCharTmp->byDirection];
+			if (m_pChar->byDirection != (BYTE)i) {
+				m_pChar->byDirection = (BYTE)i;
+				m_pChar->byFlg |= CHARINFOFLG_DIRECTION;
+			}
 		}
 		return TRUE;
 	}
@@ -681,6 +709,189 @@ BOOL CCharProcMOVERAND::ProcBattle(DWORD dwTime)
 		}
 	}
 	return FALSE;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMOVERAND::BrainCanWalk									 */
+/* 内容：	スクリプトの can_walk(x, y)（サーバーの移動可否判定そのまま）	 */
+/* 日付：	2026/12/22														 */
+/* ========================================================================= */
+
+bool CCharProcMOVERAND::BrainCanWalk(void *pCtx, int x, int y)
+{
+	return ((CCharProcMOVERAND *)pCtx)->IsMovePos (x, y) ? true : false;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMOVERAND::ProcBrain									 */
+/* 内容：	動きのスクリプト(Lua。docs/npc-brain.md)に判断させる			 */
+/* 日付：	2026/12/22														 */
+/* ========================================================================= */
+/*
+	スクリプトが返すのは「意図」（step・face・wait）だけで、実際の動きは今までと同じ決まりで適用する。
+	  ・1歩 = StepFront（壁・行動範囲・イベントのマス・ダメージ床・他のキャラを IsMovePos で見る）。1歩の間隔は 320ms（上の dwLastDotMove の判定）
+	  ・行動範囲が 255（動かない）の村人は step しない（向き直りだけ）。範囲の外にいたら開始位置へ戻す（巡回ルートのキャラは範囲を見ない）
+	  ・目の前で向かい合っているプレイヤーがいる間は step しない（今までどおり振り向いて止まる。話の途中で歩き去らない）
+	  ・wait の間はスクリプトを呼ばない（話しかけられたら、wait の途中でも振り向いて止まる）
+	返り値：-1=使えない・失敗したので今までの動きへ。0/1=スクリプトで処理した（1=動いた・向きを変えた）
+*/
+
+int CCharProcMOVERAND::ProcBrain(DWORD dwTime)
+{
+	NpcBrain *pBrain;
+	NPCBRAINOBS Obs;
+	NPCBRAINCMD Cmd;
+	std::string strErr;
+	PMAPINFO pMap;
+	BOOL bPc, bStill, bRoute;
+	int nPcDir, nDirection;
+
+	pBrain = NpcBrainFor (m_pChar->dwNpcScriptID);
+	if (pBrain == NULL) {
+		m_bBrainWalk = FALSE;
+		return -1;
+	}
+	if (m_dwBrainGen != (DWORD)pBrain->Gen ()) {
+		/* スクリプトが読み込み直された（書き換え）：失敗の数えを戻す */
+		m_dwBrainGen = (DWORD)pBrain->Gen ();
+		m_nBrainFail = 0;
+		m_bBrainOff = FALSE;
+	}
+	if (m_bBrainOff) {
+		m_bBrainWalk = FALSE;
+		return -1;
+	}
+	bRoute = IsRoute ();
+
+	/* みんなが同時に歩き出さないよう、最初の休みは Proc の初回処理でばらけさせたものをそのまま使う */
+	if (m_bBrainInit == FALSE) {
+		m_bBrainInit = TRUE;
+		m_bBrainWait = TRUE;
+		m_dwBrainWaitEnd = m_dwRestEnd;
+	}
+
+	nPcDir = -1;
+	bPc = CheckTalkPC (FALSE, &nPcDir);
+
+	/* wait の最中：話しかけられたら振り向いて止まる（スクリプトは呼ばない） */
+	if (m_bBrainWait) {
+		if ((int)(dwTime - m_dwBrainWaitEnd) < 0) {
+			if (bPc) {
+				CheckTalkPC ();
+				if ((int)(dwTime + MOVERAND_TALKREST - m_dwBrainWaitEnd) > 0) {
+					m_dwBrainWaitEnd = dwTime + MOVERAND_TALKREST;
+				}
+				return 1;
+			}
+			return 0;
+		}
+		m_bBrainWait = FALSE;
+	}
+
+	/* 移動範囲の外にいる？（開始位置を変えた・押された等）開始位置へ戻す（今までと同じ。巡回ルートのキャラは範囲を見ない） */
+	if ((bRoute == FALSE) && m_pChar->byAreaX && (m_pChar->byAreaX != 255) &&
+		((abs ((int)m_pChar->dwStartX - (int)m_pChar->dwX) > m_pChar->byAreaX) ||
+		 (abs ((int)m_pChar->dwStartY - (int)m_pChar->dwY) > m_pChar->byAreaY))) {
+		m_nWalkLeft = 0;
+		m_bBrainWalk = FALSE;
+		m_pChar->dwX = m_pChar->dwStartX;
+		m_pChar->dwY = m_pChar->dwStartY;
+		m_pChar->dwLastDotMove = dwTime;
+		SendCmdCHARPOS (m_pChar->pID, m_pChar->dwTblID, 1, 2);
+		m_bBrainWait = TRUE;
+		m_dwBrainWaitEnd = dwTime + 1000;
+		return 1;
+	}
+
+	/* スクリプトに渡す観測 */
+	pMap = g_aMapInfo[m_pChar->dwMapID];
+	ZeroMemory (&Obs, sizeof (Obs));
+	Obs.nX			= (int)m_pChar->dwX;
+	Obs.nY			= (int)m_pChar->dwY;
+	Obs.nDir		= (int)m_pChar->byDirection;
+	Obs.nStartX		= (int)m_pChar->dwStartX;
+	Obs.nStartY		= (int)m_pChar->dwStartY;
+	Obs.nAreaX		= (int)m_pChar->byAreaX;
+	Obs.nAreaY		= (int)m_pChar->byAreaY;
+	Obs.nMapW		= pMap->nCX;
+	Obs.nMapH		= pMap->nCY;
+	Obs.dwNow		= dwTime;
+	Obs.bPc			= bPc ? true : false;
+	Obs.nPcDir		= bPc ? nPcDir : -1;
+	Obs.nRestLeftMs	= 0;
+	Obs.nWalkLeft	= m_bBrainWalk ? 1 : 0;
+	if (bRoute) {
+		Obs.nRouteCount	= min ((int)m_pChar->byRouteCount, (int)NPCBRAIN_ROUTE_MAX);
+		Obs.nRouteMode	= (int)m_pChar->byRouteMode;
+		Obs.nRouteWait	= (int)m_pChar->byRouteWait;
+		for (int i = 0; i < Obs.nRouteCount; i ++) {
+			Obs.anRouteX[i] = (int)m_pChar->abyRouteX[i];
+			Obs.anRouteY[i] = (int)m_pChar->abyRouteY[i];
+		}
+	}
+	Obs.pfnCanWalk	= BrainCanWalk;
+	Obs.pCtx		= this;
+
+	m_dwBrainKey = m_pChar->dwTblID;
+	m_bBrainKeyed = TRUE;
+	if (pBrain->Decide (m_dwBrainKey, Obs, Cmd, strErr) == false) {
+		/* 失敗：今までの動きへ退避（続けて失敗した NPC はスクリプトが変わるまで使わない） */
+		m_bBrainWalk = FALSE;
+		m_nBrainFail ++;
+		if (m_nBrainFail >= NPCBRAIN_FAIL_MAX) {
+			m_bBrainOff = TRUE;
+		}
+		return -1;
+	}
+	m_nBrainFail = 0;
+
+	/* 動かない設定（行動範囲 255。巡回ルートのキャラは除く）は、歩かない */
+	bStill = (bRoute == FALSE) && ((m_pChar->byAreaX == 255) || (m_pChar->byAreaY == 255));
+
+	m_nWalkLeft = 0;					/* 今までの動きのまとめ歩きの途中だったなら、そこで打ち切る（スクリプトに任せた） */
+	m_bBrainWalk = FALSE;
+	switch (Cmd.nKind) {
+	case NPCCMD_STEP:
+		if (bStill) {
+			m_bBrainWait = TRUE;
+			m_dwBrainWaitEnd = dwTime + MOVERAND_RESTTIME;
+			return 0;
+		}
+		if (bPc) {
+			/* 向かい合っている間は歩き去らない（今までどおり振り向いて止まる） */
+			CheckTalkPC ();
+			m_bBrainWait = TRUE;
+			m_dwBrainWaitEnd = dwTime + MOVERAND_TALKREST;
+			return 1;
+		}
+		nDirection = Cmd.nDir;
+		if (m_pChar->byDirection != (BYTE)nDirection) {
+			m_pChar->byDirection = (BYTE)nDirection;
+			m_pChar->byFlg |= CHARINFOFLG_DIRECTION;
+		}
+		if (StepFront ()) {
+			m_bBrainWalk = TRUE;		/* 歩きの途中（次の判断は 1 歩の間隔で呼ぶ） */
+		} else {
+			m_bBrainWait = TRUE;		/* 進めなかった：短く休む */
+			m_dwBrainWaitEnd = dwTime + MOVERAND_RESTTIME;
+		}
+		return 1;
+	case NPCCMD_FACE:
+		nDirection = Cmd.nDir;
+		if (m_pChar->byDirection != (BYTE)nDirection) {
+			m_pChar->byDirection = (BYTE)nDirection;
+			m_pChar->byFlg |= CHARINFOFLG_DIRECTION;
+		}
+		return 1;
+	default:
+		if (Cmd.nWaitMs > 0) {
+			m_bBrainWait = TRUE;
+			m_dwBrainWaitEnd = dwTime + (DWORD)Cmd.nWaitMs;
+		}
+		return 0;
+	}
 }
 
 /* Copyright(C)URARA-works 2006 */

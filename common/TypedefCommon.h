@@ -75,6 +75,9 @@
 #define MAX_MAKERNAME		64										/* 作り手の名前の欄のバイト数（終端含む） */
 #define MAX_MAKERMSG		256										/* 作り手の台詞の欄のバイト数（終端含む） */
 #define MAX_TRIALROOM		100										/* お試し個室の最大数 */
+#define MAX_NPCSCRIPT		256										/* NPC の動きのスクリプトの最大数 */
+#define MAX_NPCSCRIPTNAME	64										/* NPC の動きのスクリプトの名前の欄のバイト数（終端含む） */
+#define MAX_NPCSCRIPTBODY	16385									/* NPC の動きのスクリプトの本文の欄のバイト数（終端含む。本文は 16384 バイトまで） */
 #define MAX_TRIALROOMNAME	64										/* お試し個室の名前の欄のバイト数（終端含む） */
 #define MAX_TRIALROOMDESC	512										/* お試し個室の説明文の欄のバイト数（終端含む） */
 #define MAX_AFFIX			1000									/* 付与（接頭辞・接尾辞）の最大数 */
@@ -2834,6 +2837,7 @@ typedef struct _CHARINFO {
 	BYTE		abyRouteX[MAX_NPCROUTE];							/* 巡回ルートの道しるべ(横) */
 	BYTE		abyRouteY[MAX_NPCROUTE];							/* 巡回ルートの道しるべ(縦) */
 	DWORD		dwNpcID;											/* NPC番号（保存する NPC ごとに決まった番号。再起動しても変わらない。0 は未設定） */
+	DWORD		dwNpcScriptID;										/* 動きのスクリプト番号（NPCSCRIPTINFO の wID。0=なし。ランダム移動の村人だけ。保存する） */
 	BYTE		byTownWarpCount;									/* 町転送の行き先帳に覚えている町の数 */
 	WORD		wQuestID;											/* 受けているギルドの依頼の番号（QUESTINFO の wID。0=受けていない。保存する） */
 	BYTE		byQuestStep;										/* 依頼の段（0〜。保存する） */
@@ -3022,6 +3026,7 @@ typedef struct _CMDPARA_CHARINFO {
 	DWORD		dwNpcID;											/* NPC番号（保存する NPC ごとに決まった番号。管理者画面に出す） */
 	WORD		wShowFlagNo;										/* NPC：この印が立っている人にだけ見える（番号+1。0=無し。本人と管理者にだけ入れる。0 のままの送り手でも「無し」になるよう +1 にしている） */
 	WORD		wHideFlagNo;										/* NPC：この印が立っている人には見えない（番号+1。0=無し） */
+	DWORD		dwNpcScriptID;										/* NPC：動きのスクリプト番号（0=なし。管理者画面だけに送る。他人には 0 にする） */
 	char		szName[MAX_CHARNAMEBUF];							/* キャラ名 */
 	char		szAcc[MAX_ACCNAME];									/* アカウント名 */
 	char		szPas[MAX_ACCNAME];									/* パスワード */
@@ -3483,6 +3488,14 @@ typedef struct _TRIALROOMINFO {
 	DWORD		dwMapID, dwX, dwY;									/* 入るマップ・座標 */
 	DWORD		dwX1, dwY1, dwX2, dwY2;								/* 個室の範囲の四角（入るマップの中。この外に出ると出たことにする） */
 } TRIALROOMINFO, *PTRIALROOMINFO;
+
+/* NPC の動きのスクリプト（Lua。docs/npc-brain.md。キャラの dwNpcScriptID が wID を指す） */
+typedef struct _NPCSCRIPTINFO {
+	BYTE		byState;											/* 状態(0=使わない 1=使う。使わない時、指している NPC は今までの動きに戻る) */
+	WORD		wID;												/* スクリプト番号（1〜。配列の番号+1。足した時に決まり、変わらない） */
+	char		szName[MAX_NPCSCRIPTNAME];							/* 名前（管理用のメモ） */
+	char		szScript[MAX_NPCSCRIPTBODY];						/* スクリプト本文（Lua。UTF-8） */
+} NPCSCRIPTINFO, *PNPCSCRIPTINFO;
 
 /* レシピ情報 */
 typedef struct _RECIPEINFO {

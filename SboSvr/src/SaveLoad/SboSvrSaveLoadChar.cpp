@@ -15,7 +15,7 @@
 /* ========================================================================= */
 /* 定数定義																	 */
 /* ========================================================================= */
-#define DATACOUNTCOLUMN		(93)									/* 保存データ数 */
+#define DATACOUNTCOLUMN		(95)									/* 保存データ数 */
 
 /* ========================================================================= */
 /* 構造体定義																 */
@@ -129,6 +129,7 @@ static const char *s_aszName[] = {
 	"byPutWave",			/* NPC発生：拠点防衛の波番号（0=ふつう。1〜=その波の時だけ出す） */
 	"abyQuestClear",		/* 依頼の達成時刻（直近8件の 依頼番号WORD+時刻DWORD。再受注の待ち） */
 	"byBossMode",			/* NPC発生：ボス扱いの上書き（0=自動 1=必ずボス 2=ボスにしない） */
+	"dwNpcScriptID",		/* NPC：動きのスクリプト番号（0=なし。ランダム移動の村人だけ） */
 	"z"
 };
 
@@ -567,6 +568,7 @@ static BOOL SaveCharInfoMain(void)
 			case 91:	dwDataSizeTmp += sizeof (BYTE);							break;	/* NPC発生：拠点防衛の波番号 */
 			case 92:	dwDataSizeTmp += MAX_QUESTCLEAR * (sizeof (WORD) + sizeof (DWORD));	break;	/* 依頼の達成時刻 */
 			case 93:	dwDataSizeTmp += sizeof (BYTE);							break;	/* NPC発生：ボス扱いの上書き */
+			case 94:	dwDataSizeTmp += sizeof (pInfo->dwNpcScriptID);			break;	/* NPC：動きのスクリプト番号 */
 			}
 		}
 		aHeaderInfo[i].dwDataSize = dwDataSizeTmp;
@@ -1055,6 +1057,10 @@ static BOOL SaveCharInfoMain(void)
 			case 93:	/* NPC発生：ボス扱いの上書き */
 				CopyMemory (&pData[dwOffset], &pInfo->byBossMode, sizeof (BYTE));
 				dwOffset += sizeof (BYTE);
+				break;
+			case 94:	/* NPC：動きのスクリプト番号 */
+				CopyMemory (&pData[dwOffset], &pInfo->dwNpcScriptID, sizeof (pInfo->dwNpcScriptID));
+				dwOffset += sizeof (pInfo->dwNpcScriptID);
 				break;
 			}
 		}
@@ -1854,6 +1860,12 @@ BOOL LoadCharInfo(void)
 			/* NPC発生：ボス扱いの上書き（無い古いデータは 0=自動） */
 			if (strcmp (aHeaderInfo[i].szName, s_aszName[93]) == 0) {
 				pInfo->byBossMode = pData[dwOffsetTmp ++];
+			}
+
+			/* NPC：動きのスクリプト番号（無い古いデータは 0=なし） */
+			if (strcmp (aHeaderInfo[i].szName, s_aszName[94]) == 0) {
+				CopyMemory (&pInfo->dwNpcScriptID, &pData[dwOffsetTmp], sizeof (pInfo->dwNpcScriptID));
+				dwOffsetTmp += sizeof (pInfo->dwNpcScriptID);
 			}
 		}
 	}

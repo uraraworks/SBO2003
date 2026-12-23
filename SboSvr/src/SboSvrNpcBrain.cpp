@@ -1,0 +1,582 @@
+/* ========================================================================= */
+/* ファイル名：	SboSvrNpcBrain.cpp											 */
+/* 概要：		NPC（村人）の「動きの頭脳」スクリプト（Lua）				 */
+/* 作成日：		2026/12/22													 */
+/* ========================================================================= */
+/*
+ * 仕様は SboSvrNpcBrain.h と docs/npc-brain.md。
+ *
+ * スクリプトの形：
+ *     function decide(obs)
+ *         return step(DIR.RIGHT)        -- step(向き) / face(向き) / wait(ミリ秒) のどれか 1 つを return
+ *     end
+ * decide は NPC の処理間隔が来た時（wait の間は呼ばれない）に、NPC 1 体ごとに呼ばれる。最上位に書いた変数は全 NPC で共有されるので、
+ * NPC ごとの記憶は obs.mem（NPC ごとの表）に書く。スクリプトが変わると Lua の状態ごと作り直す（記憶は消える）。
+ *
+ * Lua のエラーの巻き戻しは setjmp/longjmp（Emscripten の既定の代用で動く）。保護の外で止まらないよう、
+ * 状態を作る・ライブラリを開く・スクリプトを読む・観測を作って decide を呼ぶ・返り値を読むのは、すべて lua_pcall の中で行う。
+ */
+
+#include "include.h"
+#include "Glbldata.h"
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <map>
+#include "SboSvrNpcBrain.h"
+
+extern "C" {
+#include "lua.h"
+#include "lauxlib.h"
+#include "lualib.h"
+}
+
+/* 命令数を数える間隔（フックを呼ぶ間隔）。上限の細かさ */
+#define NPCBRAIN_HOOK_COUNT		(1000)
+#define NPCBRAIN_CHUNK			"=npc"
+
+/* ------------------------------------------------------------------------- */
+/* Lua 専用の割り当て関数（メモリの上限）										 */
+/* ------------------------------------------------------------------------- */
+
+static void *NpcAlloc(void *ud, void *ptr, size_t nOld, size_t nNew)
+{
+	NpcBrain *pBrain = (NpcBrain *)ud;
+	size_t nOldSize = (ptr != NULL) ? nOld : 0;						/* ptr が NULL の時の nOld は種類の印で、大きさではない */
+	void *pNew;
+
+	if (nNew == 0) {
+		if (ptr != NULL) {
+			pBrain->m_nMemUsed -= nOldSize;
+			free (ptr);
+		}
+		return NULL;
+	}
+	if ((nNew > nOldSize) && (pBrain->m_nMemUsed - nOldSize + nNew > pBrain->m_nMemLimit)) {
+		return NULL;												/* 上限超え。Lua が「メモリ不足」のエラーにする（縮める時は必ず通す） */
+	}
+	pNew = realloc (ptr, nNew);
+	if (pNew == NULL) {
+		return NULL;
+	}
+	pBrain->m_nMemUsed = pBrain->m_nMemUsed - nOldSize + nNew;
+	if (pBrain->m_nMemUsed > pBrain->m_nMemMax) {
+		pBrain->m_nMemMax = pBrain->m_nMemUsed;
+	}
+	return pNew;
+}
+
+/* 命令数の上限（lua_sethook の LUA_MASKCOUNT。NPCBRAIN_HOOK_COUNT 命令ごとに呼ばれる） */
+static void NpcHook(lua_State *L, lua_Debug *ar)
+{
+	NpcBrain *pBrain = *(NpcBrain **)lua_getextraspace (L);
+
+	(void)ar;
+	pBrain->m_nInsn += NPCBRAIN_HOOK_COUNT;
+	if (pBrain->m_nInsn > pBrain->m_nInsnLimit) {
+		/* 上限を超えたら、以後 1000 命令ごとに毎回エラーを投げる（pcall・コルーチンは外してあるので、スクリプトは受け止められない） */
+		luaL_error (L, "命令数の上限（%d）を超えました（無限ループ？）", (int)(pBrain->m_nInsnLimit));
+	}
+}
+
+/* ------------------------------------------------------------------------- */
+/* スクリプトから呼べる関数													 */
+/* ------------------------------------------------------------------------- */
+
+static NpcBrain *BrainOf(lua_State *L)
+{
+	return *(NpcBrain **)lua_getextraspace (L);
+}
+
+/* can_walk(x, y)：その床に 1 歩進めるか（サーバーの移動可否判定。地形・行動範囲・イベント・他のキャラ・ダメージ床） */
+static int L_can_walk(lua_State *L)
+{
+	int bX, bY;
+	lua_Integer nX = lua_tointegerx (L, 1, &bX), nY = lua_tointegerx (L, 2, &bY);
+	const NPCBRAINOBS *pObs = BrainOf (L)->m_pObs;
+
+	if (!bX || !bY || (nX < -1000) || (nX > 100000) || (nY < -1000) || (nY > 100000) || (pObs == NULL) || (pObs->pfnCanWalk == NULL)) {
+		lua_pushboolean (L, 0);
+	} else {
+		lua_pushboolean (L, pObs->pfnCanWalk (pObs->pCtx, (int)nX, (int)nY) ? 1 : 0);
+	}
+	return 1;
+}
+
+/* random(n)：1〜n の整数（n は 1〜1000000）。種はスクリプトごとに決まり、同じ種なら同じ並び（ゲーム本体の乱数は使わない） */
+static int L_random(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	lua_Integer n = luaL_checkinteger (L, 1);
+
+	luaL_argcheck (L, (n >= 1) && (n <= 1000000), 1, "1〜1000000 の整数で指定してください");
+	pBrain->m_dwRand ^= pBrain->m_dwRand << 13;						/* xorshift32 */
+	pBrain->m_dwRand ^= pBrain->m_dwRand >> 17;
+	pBrain->m_dwRand ^= pBrain->m_dwRand << 5;
+	pBrain->m_dwRand &= 0xFFFFFFFFUL;
+	lua_pushinteger (L, 1 + (lua_Integer)(pBrain->m_dwRand % (unsigned long)n));
+	return 1;
+}
+
+/* log(文字列か数)：デバッグ用の控え（新しい 16 件・1 件 200 バイトまで） */
+static int L_log(lua_State *L)
+{
+	size_t nLen;
+	const char *psz;
+
+	if (lua_type (L, 1) == LUA_TNUMBER) {
+		lua_pushvalue (L, 1);
+		psz = lua_tolstring (L, -1, &nLen);
+	} else {
+		psz = luaL_checklstring (L, 1, &nLen);
+	}
+	BrainOf (L)->AddLog (std::string (psz, nLen > 200 ? 200 : nLen));
+	return 0;
+}
+
+/* 呼び出し側が最初に実行する前置き（命令を作る道具）。スクリプトが上書きしてもかまわない */
+static const char s_szPrelude[] =
+	"DIR = {UP = 0, DOWN = 1, LEFT = 2, RIGHT = 3}\n"
+	"DX = {[0] = 0, 0, -1, 1}\n"
+	"DY = {[0] = -1, 1, 0, 0}\n"
+	"OPPOSITE = {[0] = 1, 0, 3, 2}\n"
+	"function step(d) return {kind = 'step', dir = d} end\n"
+	"function face(d) return {kind = 'face', dir = d} end\n"
+	"function wait(ms) return {kind = 'wait', ms = ms} end\n";
+
+/* ライブラリを開いて、使えない関数を外す（lua_pcall の中で呼ぶ） */
+static int OpenSandbox(lua_State *L)
+{
+	static const char *const apszBase[] = { "dofile", "loadfile", "load", "print", "collectgarbage", "warn", "pcall", "xpcall", NULL };
+	static const char *const apszString[] = { "dump", "find", "match", "gmatch", "gsub", "rep", "pack", "unpack", "packsize", NULL };
+	static const char *const apszMath[] = { "random", "randomseed", NULL };
+	int i;
+
+	luaL_requiref (L, "_G", luaopen_base, 1);
+	for (i = 0; apszBase[i]; i ++) {
+		lua_pushnil (L);
+		lua_setfield (L, -2, apszBase[i]);
+	}
+	lua_pop (L, 1);
+	luaL_requiref (L, LUA_STRLIBNAME, luaopen_string, 1);
+	for (i = 0; apszString[i]; i ++) {
+		lua_pushnil (L);
+		lua_setfield (L, -2, apszString[i]);
+	}
+	lua_pop (L, 1);
+	luaL_requiref (L, LUA_TABLIBNAME, luaopen_table, 1);
+	lua_pop (L, 1);
+	luaL_requiref (L, LUA_MATHLIBNAME, luaopen_math, 1);
+	for (i = 0; apszMath[i]; i ++) {
+		lua_pushnil (L);
+		lua_setfield (L, -2, apszMath[i]);
+	}
+	lua_pop (L, 1);
+	lua_register (L, "can_walk", L_can_walk);
+	lua_register (L, "random", L_random);
+	lua_register (L, "log", L_log);
+	/* NPC ごとの記憶の置き場（NPC のテーブル番号 → mem の表）。スクリプトからは obs.mem でしか触れない */
+	lua_newtable (L);
+	lua_setfield (L, LUA_REGISTRYINDEX, "npcmem");
+	return 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* 頭脳																		 */
+/* ------------------------------------------------------------------------- */
+
+NpcBrain::NpcBrain()
+	: m_pObs (NULL), m_dwKey (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
+	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
+{
+}
+
+NpcBrain::~NpcBrain()
+{
+	Close ();
+}
+
+void NpcBrain::Close(void)
+{
+	if (m_pL) {
+		lua_close (m_pL);
+		m_pL = NULL;
+	}
+}
+
+std::shared_ptr<NpcBrain> NpcBrain::Create(unsigned long dwSeed)
+{
+	std::shared_ptr<NpcBrain> p (new NpcBrain ());
+
+	p->m_dwSeed = dwSeed & 0xFFFFFFFFUL;
+	return p;
+}
+
+void NpcBrain::AddLog(const std::string &str)
+{
+	if (m_Stat.aLog.size () >= (size_t)NPCBRAIN_LOG_MAX) {
+		m_Stat.aLog.erase (m_Stat.aLog.begin ());
+	}
+	m_Stat.aLog.push_back (str);
+}
+
+/* ログへ（出しすぎない：1 つの頭脳で 5 件まで。その後は記録（Stat）にだけ残る） */
+void NpcBrain::LogError(const char *pszWhat, const std::string &strErr, bool bForce)
+{
+	if (m_bQuiet || (!bForce && (m_nLogged >= 5))) {
+		return;
+	}
+	m_nLogged ++;
+	printf ("[npc-brain] %s%s%s: %s%s\n", m_strLabel.empty () ? "" : "スクリプト「", m_strLabel.empty () ? "" : (m_strLabel + "」 ").c_str (), pszWhat, strErr.c_str (), (!bForce && (m_nLogged == 5)) ? "（以降のエラーはログに出しません）" : "");
+}
+
+/* エラーの値（スタックの先頭）を文字列にして取り除く */
+static std::string PopError(lua_State *L, int nStatus)
+{
+	std::string str;
+	const char *psz = lua_isstring (L, -1) ? lua_tostring (L, -1) : NULL;
+
+	if (psz) {
+		str = psz;
+	} else if (nStatus == LUA_ERRMEM) {
+		str = "メモリの上限を超えました";
+	} else {
+		str = "（エラーの値が文字列ではありません）";
+	}
+	lua_pop (L, 1);
+	if (nStatus == LUA_ERRMEM) {
+		str = "メモリの上限を超えました（" + str + "）";
+	}
+	if (str.size () > 400) {
+		str.resize (400);
+	}
+	return str;
+}
+
+bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
+{
+	int nRet;
+
+	Close ();
+	m_strScript = strScript;
+	m_dwGen ++;
+	m_nFailRun = 0;
+	m_nLogged = 0;
+	m_nMemUsed = 0;
+	m_nMemMax = 0;
+	m_dwRand = m_dwSeed ? m_dwSeed : 0x2545F491UL;					/* xorshift は 0 では止まる */
+	m_Stat.nLoads ++;
+	m_Stat.bDisabled = true;										/* 読み込みに成功するまで使わない */
+	m_Stat.aLog.clear ();
+	if (strScript.size () > (size_t)NPCBRAIN_SCRIPT_MAX) {
+		strErr = "スクリプトが長すぎます（" + std::to_string ((long long)strScript.size ()) + " バイト。上限は " + std::to_string ((long long)NPCBRAIN_SCRIPT_MAX) + " バイト）";
+		m_Stat.strLastError = strErr;
+		LogError ("読み込み失敗", strErr);
+		return false;
+	}
+	m_pL = lua_newstate (NpcAlloc, this);
+	if (m_pL == NULL) {
+		strErr = "Lua の状態を作れませんでした（メモリ不足）";
+		m_Stat.strLastError = strErr;
+		return false;
+	}
+	*(NpcBrain **)lua_getextraspace (m_pL) = this;
+	lua_sethook (m_pL, NpcHook, LUA_MASKCOUNT, NPCBRAIN_HOOK_COUNT);
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_LOAD_INSN_MAX;
+	m_pObs = NULL;
+	lua_pushcfunction (m_pL, OpenSandbox);
+	nRet = lua_pcall (m_pL, 0, 0, 0);
+	if (nRet == LUA_OK) {
+		nRet = luaL_loadbufferx (m_pL, s_szPrelude, sizeof (s_szPrelude) - 1, "=prelude", "t");
+		if (nRet == LUA_OK) {
+			nRet = lua_pcall (m_pL, 0, 0, 0);
+		}
+	}
+	if (nRet == LUA_OK) {
+		/* "t"：テキストだけ読む（コンパイル済みの塊は受け付けない） */
+		nRet = luaL_loadbufferx (m_pL, strScript.data (), strScript.size (), NPCBRAIN_CHUNK, "t");
+		if (nRet == LUA_OK) {
+			m_nInsn = 0;													/* 前置きの分は数えない */
+			nRet = lua_pcall (m_pL, 0, 0, 0);
+		}
+	}
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+		m_Stat.strLastError = strErr;
+		LogError ("読み込み失敗", strErr);
+		Close ();
+		return false;
+	}
+	lua_getglobal (m_pL, "decide");
+	if (!lua_isfunction (m_pL, -1)) {
+		lua_pop (m_pL, 1);
+		strErr = "decide 関数がありません（function decide(obs) … end を書いてください）";
+		m_Stat.strLastError = strErr;
+		LogError ("読み込み失敗", strErr);
+		Close ();
+		return false;
+	}
+	lua_pop (m_pL, 1);
+	lua_gc (m_pL, LUA_GCGEN, 0, 0);									/* 世代別（毎回の観測の表がすぐ捨てられるので速い） */
+	m_Stat.bDisabled = false;
+	m_Stat.strLastError.clear ();
+	return true;
+}
+
+/* 観測の表を作ってスタックに積む（lua_pcall の中から呼ぶ。スクリプトは観測を保持・変更できるので、毎回独立した表を渡す） */
+static void PushObs(lua_State *L, const NPCBRAINOBS &O)
+{
+	int i;
+
+	lua_createtable (L, 0, 20);
+	lua_pushinteger (L, O.nX);				lua_setfield (L, -2, "x");
+	lua_pushinteger (L, O.nY);				lua_setfield (L, -2, "y");
+	lua_pushinteger (L, O.nDir);			lua_setfield (L, -2, "dir");
+	lua_pushinteger (L, O.nStartX);			lua_setfield (L, -2, "startX");
+	lua_pushinteger (L, O.nStartY);			lua_setfield (L, -2, "startY");
+	lua_pushinteger (L, O.nAreaX);			lua_setfield (L, -2, "areaX");
+	lua_pushinteger (L, O.nAreaY);			lua_setfield (L, -2, "areaY");
+	lua_pushinteger (L, O.nMapW);			lua_setfield (L, -2, "mapW");
+	lua_pushinteger (L, O.nMapH);			lua_setfield (L, -2, "mapH");
+	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_pushboolean (L, O.bPc ? 1 : 0);		lua_setfield (L, -2, "pc");
+	lua_pushinteger (L, O.nPcDir);			lua_setfield (L, -2, "pcDir");
+	lua_pushinteger (L, O.nRestLeftMs);		lua_setfield (L, -2, "restLeft");
+	lua_pushinteger (L, O.nWalkLeft);		lua_setfield (L, -2, "walkLeft");
+	if (O.nRouteCount >= 2) {
+		lua_createtable (L, 0, 4);
+		lua_pushinteger (L, O.nRouteMode);	lua_setfield (L, -2, "mode");
+		lua_pushinteger (L, O.nRouteWait);	lua_setfield (L, -2, "wait");
+		lua_createtable (L, O.nRouteCount, 0);
+		for (i = 0; i < O.nRouteCount && i < NPCBRAIN_ROUTE_MAX; i ++) {
+			lua_createtable (L, 0, 2);
+			lua_pushinteger (L, O.anRouteX[i]);	lua_setfield (L, -2, "x");
+			lua_pushinteger (L, O.anRouteY[i]);	lua_setfield (L, -2, "y");
+			lua_rawseti (L, -2, i + 1);
+		}
+		lua_setfield (L, -2, "points");
+		lua_setfield (L, -2, "route");
+	}
+}
+
+/* lua_pcall の中で動く本体：観測を作る → mem を付ける → decide を呼ぶ → 返り値を (kind, dir, ms) の 3 つの整数にして返す */
+static int RunDecide(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	const NPCBRAINOBS &O = *pBrain->m_pObs;
+	lua_Integer nKey = (lua_Integer)pBrain->m_dwKey;
+	const char *pszKind;
+	int bOk = 0;
+	lua_Integer nDir = 0, nMs = 0;
+	int nKind;
+
+	lua_getglobal (L, "decide");
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "decide が関数ではなくなっています（上書きしていませんか）");
+	}
+	PushObs (L, O);
+	/* この NPC の mem（無ければ作る） */
+	lua_getfield (L, LUA_REGISTRYINDEX, "npcmem");
+	lua_rawgeti (L, -1, nKey);
+	if (lua_type (L, -1) != LUA_TTABLE) {
+		lua_pop (L, 1);
+		lua_newtable (L);
+		lua_pushvalue (L, -1);
+		lua_rawseti (L, -3, nKey);
+	}
+	lua_remove (L, -2);												/* npcmem の表を外す */
+	lua_setfield (L, -2, "mem");
+	lua_call (L, 1, 1);
+
+	if (lua_type (L, -1) != LUA_TTABLE) {
+		return luaL_error (L, "decide が命令を返しませんでした（return step(DIR.RIGHT) ・ return face(DIR.UP) ・ return wait(1000) のどれかを書いてください）");
+	}
+	if (lua_getfield (L, -1, "kind") != LUA_TSTRING) {
+		return luaL_error (L, "decide が返した値は命令ではありません（step(…)・face(…)・wait(…) を return してください）");
+	}
+	pszKind = lua_tostring (L, -1);
+	if (strcmp (pszKind, "step") == 0) {
+		nKind = NPCCMD_STEP;
+	} else if (strcmp (pszKind, "face") == 0) {
+		nKind = NPCCMD_FACE;
+	} else if (strcmp (pszKind, "wait") == 0) {
+		nKind = NPCCMD_WAIT;
+	} else {
+		return luaL_error (L, "知らない命令です: %s（step・face・wait のどれか）", pszKind);
+	}
+	if (nKind != NPCCMD_WAIT) {
+		lua_getfield (L, -2, "dir");
+		nDir = lua_tointegerx (L, -1, &bOk);						/* 3・3.0・"3" は通る。2.5・nil は通らない */
+		if (!bOk || (nDir < 0) || (nDir > 3)) {
+			return luaL_error (L, "%s の向きは 0〜3 の整数で指定してください（DIR.UP・DIR.DOWN・DIR.LEFT・DIR.RIGHT）", pszKind);
+		}
+	} else {
+		lua_getfield (L, -2, "ms");
+		nMs = lua_tointegerx (L, -1, &bOk);
+		if (!bOk) {
+			double d = lua_tonumber (L, -1);						/* wait(1.5 * 1000) のような小数は切り捨てる */
+			if (lua_isnumber (L, -1) && (d >= 0) && (d <= 1e9)) {
+				nMs = (lua_Integer)d;
+				bOk = 1;
+			}
+		}
+		if (!bOk) {
+			return luaL_error (L, "wait はミリ秒の数で指定してください（例: wait(1000)）");
+		}
+		if (nMs < 0) {
+			nMs = 0;
+		}
+		if (nMs > NPCBRAIN_WAIT_MAX) {
+			nMs = NPCBRAIN_WAIT_MAX;
+		}
+	}
+	lua_pushinteger (L, nKind);
+	lua_pushinteger (L, nDir);
+	lua_pushinteger (L, nMs);
+	return 3;
+}
+
+bool NpcBrain::Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &Cmd, std::string &strErr)
+{
+	int nRet;
+
+	Cmd.nKind = NPCCMD_WAIT;
+	Cmd.nDir = 0;
+	Cmd.nWaitMs = 0;
+	m_Stat.nCalls ++;
+	if ((m_pL == NULL) || m_Stat.bDisabled) {
+		strErr = m_Stat.strLastError.empty () ? std::string ("頭脳が使えません") : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pObs = &Obs;
+	m_dwKey = dwKey;
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunDecide);
+	nRet = lua_pcall (m_pL, 0, 3, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pObs = NULL;
+	if (m_nInsn > m_Stat.nInsnMax) {
+		m_Stat.nInsnMax = (int)m_nInsn;
+	}
+	if ((int)m_nMemMax > m_Stat.nMemMax) {
+		m_Stat.nMemMax = (int)m_nMemMax;
+	}
+	if (nRet == LUA_OK) {
+		Cmd.nKind = (int)lua_tointeger (m_pL, 1);
+		Cmd.nDir = (int)lua_tointeger (m_pL, 2);
+		Cmd.nWaitMs = (int)lua_tointeger (m_pL, 3);
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	/* 失敗：その NPC の記憶は捨てる（壊れた・大きすぎる記憶を引きずらない）。呼び側が退避する */
+	lua_settop (m_pL, 0);
+	Forget (dwKey);
+	m_Stat.nErrors ++;
+	m_Stat.strLastError = strErr;
+	m_nFailRun ++;
+	LogError ("判断に失敗（今までの動きへ退避）", strErr);
+	if (m_nFailRun >= NPCBRAIN_SCRIPT_FAIL_MAX) {
+		m_Stat.bDisabled = true;
+		LogError ("失敗が続いたので、このスクリプトは使いません（書き直すと使えます）", strErr, true);
+	}
+	return false;
+}
+
+static int ForgetMem(lua_State *L)
+{
+	lua_Integer nKey = lua_tointeger (L, 1);
+
+	lua_getfield (L, LUA_REGISTRYINDEX, "npcmem");
+	lua_pushnil (L);
+	lua_rawseti (L, -2, nKey);
+	return 0;
+}
+
+void NpcBrain::Forget(unsigned long dwKey)
+{
+	if (m_pL == NULL) {
+		return;
+	}
+	lua_pushcfunction (m_pL, ForgetMem);
+	lua_pushinteger (m_pL, (lua_Integer)dwKey);
+	if (lua_pcall (m_pL, 1, 0, 0) != LUA_OK) {
+		lua_pop (m_pL, 1);
+	}
+}
+
+/* ------------------------------------------------------------------------- */
+/* 検査（保存時）															 */
+/* ------------------------------------------------------------------------- */
+
+bool NpcBrainCheck(const std::string &strScript, std::string &strErr)
+{
+	std::shared_ptr<NpcBrain> p = NpcBrain::Create (1);
+
+	p->SetLogInfo ("", true);
+	return p->Load (strScript, strErr);
+}
+
+/* ------------------------------------------------------------------------- */
+/* スクリプト番号ごとの頭脳（同じスクリプトを使う全 NPC で共有）				 */
+/* ------------------------------------------------------------------------- */
+
+static std::map<unsigned long, std::shared_ptr<NpcBrain> > s_mapBrain;
+
+NpcBrain *NpcBrainFor(unsigned long dwScriptID)
+{
+	std::map<unsigned long, std::shared_ptr<NpcBrain> >::iterator it;
+	PNPCSCRIPTINFO pInfo;
+
+	if ((dwScriptID == 0) || (dwScriptID > (unsigned long)g_aNpcScriptInfo.GetSize ())) {
+		return NULL;
+	}
+	pInfo = g_aNpcScriptInfo[(int)dwScriptID - 1];
+	if ((pInfo == NULL) || (pInfo->byState == 0)) {
+		return NULL;
+	}
+	it = s_mapBrain.find (dwScriptID);
+	if (it == s_mapBrain.end ()) {
+		std::shared_ptr<NpcBrain> p = NpcBrain::Create (dwScriptID * 2654435761UL + 12345UL);
+		std::string strErr;
+
+		p->SetLogInfo (pInfo->szName, false);
+		p->Load (std::string (pInfo->szScript, strnlen (pInfo->szScript, sizeof (pInfo->szScript))), strErr);
+		it = s_mapBrain.insert (std::make_pair (dwScriptID, p)).first;
+	} else if (strncmp (it->second->Script ().c_str (), pInfo->szScript, sizeof (pInfo->szScript)) != 0) {
+		std::string strErr;
+
+		/* スクリプトが書き換えられた：状態ごと作り直す（全 NPC の記憶は消える。失敗が続いて止めていたのも直る） */
+		it->second->SetLogInfo (pInfo->szName, false);
+		it->second->Load (std::string (pInfo->szScript, strnlen (pInfo->szScript, sizeof (pInfo->szScript))), strErr);
+	}
+	return it->second->IsDisabled () ? NULL : it->second.get ();
+}
+
+void NpcBrainClearAll(void)
+{
+	s_mapBrain.clear ();
+}
+
+void NpcBrainForgetChar(unsigned long dwKey)
+{
+	std::map<unsigned long, std::shared_ptr<NpcBrain> >::iterator it;
+
+	for (it = s_mapBrain.begin (); it != s_mapBrain.end (); ++ it) {
+		it->second->Forget (dwKey);
+	}
+}
+
+const NPCBRAINSTAT *NpcBrainStatOf(unsigned long dwScriptID)
+{
+	std::map<unsigned long, std::shared_ptr<NpcBrain> >::iterator it;
+
+	it = s_mapBrain.find (dwScriptID);
+	return (it == s_mapBrain.end ()) ? NULL : &it->second->Stat ();
+}
