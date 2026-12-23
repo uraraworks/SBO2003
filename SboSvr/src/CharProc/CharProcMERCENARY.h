@@ -11,6 +11,8 @@
 #include "CharProcBase.h"
 #include <vector>
 
+class NpcBrain;
+
 /* ========================================================================= */
 /* クラス宣言																 */
 /* ========================================================================= */
@@ -41,6 +43,11 @@ protected:
 	PCHARINFO GetTailEnd	(PCHARINFO pOwner);						/* 雇い主の列のいちばん後ろ */
 	void	BuildPathField	(int nMaxDist, BOOL bChars);			/* 自分のまわりの道のりの表を作る */
 	BOOL	ProcUseItem		(PCHARINFO pOwner, DWORD dwTime);		/* 持たせてもらった回復の道具を使う */
+	NpcBrain *BrainFor		(int nHook);							/* 使えるスクリプトの頭脳（nHook：0=merc_pick_enemy 1=merc_giveup 2=merc_use_item。NULL=スクリプトが無い・フックが無い・失敗が続いて使わない。段階 3c） */
+	void	BrainFailed		(void);									/* スクリプトの失敗を数える（続けて失敗したらスクリプトが変わるまで使わない） */
+	DWORD	PickEnemyByScript(NpcBrain *pBrain, PCHARINFO pOwner, const void *pvCand, DWORD dwDefault);	/* 戦う相手をスクリプトの merc_pick_enemy に聞く（戻り：選んだ敵。聞けない・失敗は既定） */
+	BOOL	GiveUpByScript	(PCHARINFO pOwner, PCHARINFO pEnemy, DWORD dwTime);		/* 戦っている敵をあきらめるかスクリプトの merc_giveup に聞く（TRUE=あきらめる） */
+	PCHARINFO ItemTargetByScript(PCHARINFO pOwner, PCHARINFO pDefault, DWORD dwTime);	/* 回復の道具を使う相手をスクリプトの merc_use_item に聞く（戻り：使う相手。NULL=使わない） */
 
 protected:
 	DWORD	m_dwOwnerX;									/* 前に見た雇い主の位置(横) */
@@ -61,6 +68,8 @@ protected:
 	WORD	m_wSyncMana;								/* 最後に知らせたMana */
 	BYTE	m_bySyncState;								/* 最後に知らせた状態 */
 	DWORD	m_dwLastItemCheck;							/* 最後に道具を使うか考えた時間 */
+	DWORD	m_dwBattleStart;							/* 今の敵と戦い始めた時間（スクリプトに教えるだけ） */
+	DWORD	m_dwGiveUpLast;								/* 最後に merc_giveup に聞いた時間（0=まだ） */
 
 	/* 道のりの表（道さがしの結果を少しの間使い回す。敵の候補ごとに道さがしをし直さないため） */
 	struct PATHFIELD {

@@ -164,7 +164,7 @@
 	</span>
 </header>
 <main>
-	<p class="lead">ランダム移動の村人の動き（decide）、動かない NPC の見回し（decide。向き・待つ・効果 effect だけ）、止まるかランダムの効果の切り替え（decide。effect・wait だけ）、戦闘2・追尾の敵の狙い選び（pick_target）、検索してついていく2の敵の「見つけた人を目標にするか」（pick_target）・あきらめ（should_giveup）・あきらめ判断（should_giveup）・追う 1 歩の向き（pick_move）・特技の枠選び（pick_magic）、戦闘1の敵が戦っている間の判断（battle_decide）を Lua で書き、NPC に割り当てます。保存すると次の判断から効きます（サーバーの更新・再起動は要りません）。スクリプトが無い・使わない・失敗した村人は、今までの動きのままです。書き方は docs/npc-brain.md。</p>
+	<p class="lead">ランダム移動の村人の動き（decide）、動かない NPC の見回し（decide。向き・待つ・効果 effect だけ）、止まるかランダムの効果の切り替え（decide。effect・wait だけ）、戦闘2・追尾の敵の狙い選び（pick_target）、検索してついていく2の敵の「見つけた人を目標にするか」（pick_target）・あきらめ（should_giveup）・あきらめ判断（should_giveup）・追う 1 歩の向き（pick_move）・特技の枠選び（pick_magic）、戦闘1の敵が戦っている間の判断（battle_decide）、雇われた傭兵の戦う相手選び（merc_pick_enemy）・あきらめ（merc_giveup）・回復の道具を使う相手（merc_use_item）を Lua で書き、NPC に割り当てます。保存すると次の判断から効きます（サーバーの更新・再起動は要りません）。スクリプトが無い・使わない・失敗した村人は、今までの動きのままです。書き方は docs/npc-brain.md。</p>
 	<div id="msg" role="status"></div>
 
 	<section class="card" id="list-card">
@@ -223,7 +223,7 @@
 
 	<section class="card" id="assign-card">
 		<h2>③ NPC に割り当てる</h2>
-		<p class="sub" style="margin:0 0 6px">ランダム移動の村人（byNpcType=2。decide）、動かない（1）・通り抜け可の動かない（14）（decide。step 以外）、止まるかランダム（8）（decide。effect・wait だけ）、戦闘1の敵（byNpcType=11。battle_decide）、追尾の敵（12。pick_target・should_giveup・pick_move）、検索してついていく2の敵（23。pick_target・should_giveup）、戦闘2の敵（byNpcType=13。pick_target・should_giveup・pick_move・pick_magic）を「NPC の種類」で切り替えて出します。選んだ NPC に「動きのスクリプト」（dwNpcScriptID）を設定・解除します（履歴 1 件。元に戻せます）。</p>
+		<p class="sub" style="margin:0 0 6px">ランダム移動の村人（byNpcType=2。decide）、動かない（1）・通り抜け可の動かない（14）（decide。step 以外）、止まるかランダム（8）（decide。effect・wait だけ）、戦闘1の敵（byNpcType=11。battle_decide）、追尾の敵（12。pick_target・should_giveup・pick_move）、検索してついていく2の敵（23。pick_target・should_giveup）、戦闘2の敵（byNpcType=13。pick_target・should_giveup・pick_move・pick_magic）を「NPC の種類」で切り替えて出します。傭兵のフック（merc_*）は、傭兵所の NPC（台詞が @m で始まる NPC。種類は村人（2）など）に設定すると、その NPC に雇われた傭兵が番号を引き継いで使います（雇われた傭兵そのものは保存されないので、種類の一覧には出ません。試験場の npcType 100 で試せます）。選んだ NPC に「動きのスクリプト」（dwNpcScriptID）を設定・解除します（履歴 1 件。元に戻せます）。</p>
 		<div class="row">
 			<div><label class="f" for="f-type">NPC の種類</label><select id="f-type"><option value="2">ランダム移動の村人</option><option value="1">動かない</option><option value="14">通り抜け可の動かない</option><option value="8">止まるかランダム</option><option value="11">戦闘1の敵</option><option value="12">追尾の敵</option><option value="23">検索してついていく2の敵</option><option value="13">戦闘2の敵</option><option value="5">NPC発生（出てくる戦闘1・追尾・検索してついていく2・戦闘2の敵が引き継ぐ）</option></select></div>
 			<div><label class="f" for="f-map">マップ</label><select id="f-map"></select></div>

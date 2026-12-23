@@ -19,6 +19,7 @@
  * 敵が相手を追う 1 歩の関数 pick_move は、向き（DIR.*）か WAIT（この回は歩かない）か nil（既定どおり）を return する。道さがしは path_dir() で（段階 2c）。
  * 戦闘 1 の敵が戦っている最中の関数 battle_decide は、END（戦いを終える）・CONTINUE（続ける）・face(向き)（向きを変えて続ける）・nil（既定どおり）を return する（段階 2e）。
  * 敵の特技の枠選びの関数 pick_magic は、枠番号（0〜15）か NONE（特技を使わず殴る）か nil（既定どおり）を return する（段階 2d）。
+ * 傭兵（段階 3c）：merc_pick_enemy は候補の id・NONE（戦わない）・nil、merc_giveup は true/false/nil、merc_use_item は SELF・OWNER・NONE・nil を return する。
  * decide は NPC の処理間隔が来た時（wait の間は呼ばれない）に、NPC 1 体ごとに呼ばれる。最上位に書いた変数は全 NPC で共有されるので、
  * NPC ごとの記憶は obs.mem（NPC ごとの表）に書く。スクリプトが変わると Lua の状態ごと作り直す（記憶は消える）。
  *
@@ -173,7 +174,9 @@ static const char s_szPrelude[] =
 	"WAIT = {kind = 'wait', ms = 0}\n"
 	"NONE = {kind = 'none'}\n"
 	"END = {kind = 'end'}\n"
-	"CONTINUE = {kind = 'continue'}\n";
+	"CONTINUE = {kind = 'continue'}\n"
+	"SELF = {kind = 'self'}\n"
+	"OWNER = {kind = 'owner'}\n";
 
 /* ライブラリを開いて、使えない関数を外す（lua_pcall の中で呼ぶ） */
 static int OpenSandbox(lua_State *L)
@@ -218,8 +221,8 @@ static int OpenSandbox(lua_State *L)
 /* ------------------------------------------------------------------------- */
 
 NpcBrain::NpcBrain()
-	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
-	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_bHasMagic (false), m_bHasBattle (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
+	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_pMercPickObs (NULL), m_pMercGiveUpObs (NULL), m_pMercItemObs (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
+	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_bHasMagic (false), m_bHasBattle (false), m_bHasMercPick (false), m_bHasMercGiveUp (false), m_bHasMercItem (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
 
@@ -299,6 +302,12 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_bHasMove = false;
 	m_bHasMagic = false;
 	m_bHasBattle = false;
+	m_bHasMercPick = false;
+	m_bHasMercGiveUp = false;
+	m_bHasMercItem = false;
+	m_pMercPickObs = NULL;
+	m_pMercGiveUpObs = NULL;
+	m_pMercItemObs = NULL;
 	m_pPickObs = NULL;
 	m_pGiveUpObs = NULL;
 	m_pMoveObs = NULL;
@@ -311,6 +320,9 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_mapLastMove.clear ();
 	m_mapLastMagic.clear ();
 	m_mapLastBattle.clear ();
+	m_mapLastMercPick.clear ();
+	m_mapLastMercGiveUp.clear ();
+	m_mapLastMercItem.clear ();
 	m_nMemUsed = 0;
 	m_nMemMax = 0;
 	m_dwRand = m_dwSeed ? m_dwSeed : 0x2545F491UL;					/* xorshift は 0 では止まる */
@@ -375,8 +387,17 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	lua_getglobal (m_pL, "battle_decide");
 	m_bHasBattle = lua_isfunction (m_pL, -1) ? true : false;
 	lua_pop (m_pL, 1);
-	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic && !m_bHasBattle) {
-		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end を書いてください）";
+	lua_getglobal (m_pL, "merc_pick_enemy");
+	m_bHasMercPick = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	lua_getglobal (m_pL, "merc_giveup");
+	m_bHasMercGiveUp = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	lua_getglobal (m_pL, "merc_use_item");
+	m_bHasMercItem = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic && !m_bHasBattle && !m_bHasMercPick && !m_bHasMercGiveUp && !m_bHasMercItem) {
+		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end、傭兵の戦う相手選びは function merc_pick_enemy(obs) … end、傭兵のあきらめは function merc_giveup(obs) … end、傭兵の回復の道具は function merc_use_item(obs) … end を書いてください）";
 		m_Stat.strLastError = strErr;
 		LogError ("読み込み失敗", strErr);
 		Close ();
@@ -1217,6 +1238,325 @@ bool NpcBrain::BattleDecide(unsigned long dwKey, const NPCBATTLEOBS &Obs, int &n
 	return false;
 }
 
+/* ------------------------------------------------------------------------- */
+/* 傭兵（merc_pick_enemy・merc_giveup・merc_use_item。段階 3c）				 */
+/* ------------------------------------------------------------------------- */
+
+static void PushMercPickObs(lua_State *L, const NPCMERCPICKOBS &O, unsigned long dwDt)
+{
+	size_t i;
+
+	lua_createtable (L, 0, 16);
+	lua_pushinteger (L, O.nX);				lua_setfield (L, -2, "x");
+	lua_pushinteger (L, O.nY);				lua_setfield (L, -2, "y");
+	lua_pushinteger (L, O.nDir);			lua_setfield (L, -2, "dir");
+	lua_pushinteger (L, O.nOwnerX);			lua_setfield (L, -2, "ownerX");
+	lua_pushinteger (L, O.nOwnerY);			lua_setfield (L, -2, "ownerY");
+	lua_pushinteger (L, O.nHpPct);			lua_setfield (L, -2, "hpPct");
+	lua_pushinteger (L, O.nOwnerHpPct);		lua_setfield (L, -2, "ownerHpPct");
+	lua_pushinteger (L, O.nMapW);			lua_setfield (L, -2, "mapW");
+	lua_pushinteger (L, O.nMapH);			lua_setfield (L, -2, "mapH");
+	lua_pushinteger (L, O.nDefaultID);		lua_setfield (L, -2, "defaultId");
+	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwDt);	lua_setfield (L, -2, "dt");
+	lua_createtable (L, (int)O.aCand.size (), 0);
+	for (i = 0; i < O.aCand.size (); i ++) {
+		const NPCMERCCAND &C = O.aCand[i];
+
+		lua_createtable (L, 0, 10);
+		lua_pushinteger (L, (lua_Integer)C.dwID);	lua_setfield (L, -2, "id");
+		lua_pushinteger (L, C.nX);					lua_setfield (L, -2, "x");
+		lua_pushinteger (L, C.nY);					lua_setfield (L, -2, "y");
+		lua_pushinteger (L, C.nDist);				lua_setfield (L, -2, "dist");
+		lua_pushinteger (L, C.nDistOwner);			lua_setfield (L, -2, "distOwner");
+		lua_pushinteger (L, C.nHP);					lua_setfield (L, -2, "hp");
+		lua_pushinteger (L, C.nHPMax);				lua_setfield (L, -2, "hpMax");
+		lua_pushboolean (L, C.bTargetsOwner ? 1 : 0);	lua_setfield (L, -2, "targetsOwner");
+		lua_pushboolean (L, C.bTargetsMe ? 1 : 0);		lua_setfield (L, -2, "targetsMe");
+		lua_pushboolean (L, C.bOwnerTargets ? 1 : 0);	lua_setfield (L, -2, "ownerTargets");
+		lua_rawseti (L, -2, (lua_Integer)i + 1);
+	}
+	lua_setfield (L, -2, "candidates");
+}
+
+/* 本体：観測を作る → mem を付ける → merc_pick_enemy を呼ぶ → 返り値を検める（敵の id・NONE=-1・nil=-2）。候補にある id か、既定と同じ id だけ通す */
+static int RunMercPick(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	const NPCMERCPICKOBS &O = *pBrain->m_pMercPickObs;
+	int bOk = 0;
+	lua_Integer nId;
+	size_t i;
+
+	lua_getglobal (L, "merc_pick_enemy");
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "merc_pick_enemy が関数ではなくなっています（上書きしていませんか）");
+	}
+	PushMercPickObs (L, O, pBrain->m_dwDt);
+	PushMem (L, (lua_Integer)pBrain->m_dwKey);
+	lua_setfield (L, -2, "mem");
+	lua_call (L, 1, 1);
+
+	if (lua_isnil (L, -1)) {
+		lua_pushinteger (L, NPCMERC_ANS_NIL);
+		return 1;
+	}
+	if (lua_type (L, -1) == LUA_TTABLE) {
+		if ((lua_getfield (L, -1, "kind") == LUA_TSTRING) && (strcmp (lua_tostring (L, -1), "none") == 0)) {
+			lua_pushinteger (L, NPCMERC_ANS_NONE);
+			return 1;
+		}
+		return luaL_error (L, "merc_pick_enemy は候補の id（整数）・NONE・nil のどれかを return してください（step(…)・wait(…) などは使えません）");
+	}
+	nId = lua_tointegerx (L, -1, &bOk);
+	if ((lua_type (L, -1) != LUA_TNUMBER) || !bOk || (nId < 0)) {
+		return luaL_error (L, "merc_pick_enemy は候補の id（整数）・NONE・nil のどれかを return してください");
+	}
+	if (nId == O.nDefaultID) {
+		lua_pushinteger (L, nId);
+		return 1;
+	}
+	for (i = 0; i < O.aCand.size (); i ++) {
+		if ((lua_Integer)O.aCand[i].dwID == nId) {
+			lua_pushinteger (L, nId);
+			return 1;
+		}
+	}
+	return luaL_error (L, "merc_pick_enemy が返した id（%d）は候補にありません（obs.candidates[n].id を返してください）", (int)nId);
+}
+
+/* 傭兵のフックが失敗した時の共通の後始末（記憶を捨てて数える。続けて失敗したらスクリプトを止める） */
+#define NPC_MERC_FAIL(pszWhat) \
+	lua_settop (m_pL, 0); \
+	Forget (dwKey); \
+	m_Stat.nErrors ++; \
+	m_Stat.strLastError = strErr; \
+	m_nFailRun ++; \
+	LogError (pszWhat, strErr); \
+	if (m_nFailRun >= NPCBRAIN_SCRIPT_FAIL_MAX) { \
+		m_Stat.bDisabled = true; \
+		LogError ("失敗が続いたので、このスクリプトは使いません（書き直すと使えます）", strErr, true); \
+	} \
+	return false;
+
+#define NPC_MERC_STAT() \
+	if (m_nInsn > m_Stat.nInsnMax) { \
+		m_Stat.nInsnMax = (int)m_nInsn; \
+	} \
+	if ((int)m_nMemMax > m_Stat.nMemMax) { \
+		m_Stat.nMemMax = (int)m_nMemMax; \
+	}
+
+bool NpcBrain::MercPickEnemy(unsigned long dwKey, const NPCMERCPICKOBS &Obs, int &nAnswer, std::string &strErr)
+{
+	int nRet;
+
+	nAnswer = NPCMERC_ANS_NIL;
+	m_Stat.nCalls ++;
+	if ((m_pL == NULL) || m_Stat.bDisabled || !m_bHasMercPick) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (m_bHasMercPick ? "頭脳が使えません" : "merc_pick_enemy 関数がありません") : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pMercPickObs = &Obs;
+	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastMercPick, dwKey, Obs.dwNow);
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunMercPick);
+	nRet = lua_pcall (m_pL, 0, 1, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pMercPickObs = NULL;
+	NPC_MERC_STAT ();
+	if (nRet == LUA_OK) {
+		nAnswer = (int)lua_tointeger (m_pL, 1);
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	NPC_MERC_FAIL ("傭兵の戦う相手選びに失敗（今までの選び方へ退避）");
+}
+
+static void PushMercGiveUpObs(lua_State *L, const NPCMERCGIVEUPOBS &O, unsigned long dwDt)
+{
+	lua_createtable (L, 0, 20);
+	lua_pushinteger (L, O.nX);				lua_setfield (L, -2, "x");
+	lua_pushinteger (L, O.nY);				lua_setfield (L, -2, "y");
+	lua_pushinteger (L, (lua_Integer)O.dwEnemyID);	lua_setfield (L, -2, "enemyId");
+	lua_pushinteger (L, O.nEnemyX);			lua_setfield (L, -2, "enemyX");
+	lua_pushinteger (L, O.nEnemyY);			lua_setfield (L, -2, "enemyY");
+	lua_pushinteger (L, O.nDistEnemy);		lua_setfield (L, -2, "distEnemy");
+	lua_pushinteger (L, O.nDistOwner);		lua_setfield (L, -2, "distOwner");
+	lua_pushinteger (L, O.nEnemyDistOwner);	lua_setfield (L, -2, "enemyDistOwner");
+	lua_pushboolean (L, O.bFront ? 1 : 0);	lua_setfield (L, -2, "front");
+	lua_pushinteger (L, O.nHpPct);			lua_setfield (L, -2, "hpPct");
+	lua_pushinteger (L, O.nEnemyHpPct);		lua_setfield (L, -2, "enemyHpPct");
+	lua_pushinteger (L, O.nOwnerHpPct);		lua_setfield (L, -2, "ownerHpPct");
+	lua_pushinteger (L, O.nStuckMs);		lua_setfield (L, -2, "stuckMs");
+	lua_pushinteger (L, O.nFightMs);		lua_setfield (L, -2, "fightMs");
+	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwDt);	lua_setfield (L, -2, "dt");
+}
+
+/* 本体：merc_giveup を呼ぶ → 返り値（true=1 false=0 nil=-1）を整数 1 つにして返す */
+static int RunMercGiveUp(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	const NPCMERCGIVEUPOBS &O = *pBrain->m_pMercGiveUpObs;
+
+	lua_getglobal (L, "merc_giveup");
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "merc_giveup が関数ではなくなっています（上書きしていませんか）");
+	}
+	PushMercGiveUpObs (L, O, pBrain->m_dwDt);
+	PushMem (L, (lua_Integer)pBrain->m_dwKey);
+	lua_setfield (L, -2, "mem");
+	lua_call (L, 1, 1);
+
+	if (lua_isnil (L, -1)) {
+		lua_pushinteger (L, -1);
+		return 1;
+	}
+	if (lua_type (L, -1) != LUA_TBOOLEAN) {
+		return luaL_error (L, "merc_giveup は true（あきらめる）・false（続ける）・nil（既定どおり）のどれかを return してください");
+	}
+	lua_pushinteger (L, lua_toboolean (L, -1) ? 1 : 0);
+	return 1;
+}
+
+bool NpcBrain::MercGiveUp(unsigned long dwKey, const NPCMERCGIVEUPOBS &Obs, int &nAnswer, std::string &strErr)
+{
+	int nRet;
+
+	nAnswer = -1;
+	m_Stat.nCalls ++;
+	if ((m_pL == NULL) || m_Stat.bDisabled || !m_bHasMercGiveUp) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (m_bHasMercGiveUp ? "頭脳が使えません" : "merc_giveup 関数がありません") : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pMercGiveUpObs = &Obs;
+	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastMercGiveUp, dwKey, Obs.dwNow);
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunMercGiveUp);
+	nRet = lua_pcall (m_pL, 0, 1, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pMercGiveUpObs = NULL;
+	NPC_MERC_STAT ();
+	if (nRet == LUA_OK) {
+		nAnswer = (int)lua_tointeger (m_pL, 1);
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	NPC_MERC_FAIL ("傭兵のあきらめ判断に失敗（今までの判断へ退避）");
+}
+
+/* 既定の結果をスクリプトが return できる値（SELF・OWNER・NONE）にして積む。スクリプトが上書きしていたら文字列 */
+static void PushMercItemDefault(lua_State *L, int nDefault)
+{
+	static const char *const s_apszName[] = { "SELF", "OWNER", "NONE" };
+	int n = (nDefault == NPCMERCITEM_ANS_SELF) ? 0 : ((nDefault == NPCMERCITEM_ANS_OWNER) ? 1 : 2);
+
+	lua_getglobal (L, s_apszName[n]);
+}
+
+static void PushMercItemObs(lua_State *L, const NPCMERCITEMOBS &O, unsigned long dwDt)
+{
+	lua_createtable (L, 0, 10);
+	lua_pushinteger (L, O.nHpPct);			lua_setfield (L, -2, "hpPct");
+	lua_pushinteger (L, O.nOwnerHpPct);		lua_setfield (L, -2, "ownerHpPct");
+	lua_pushboolean (L, O.bOwnerNear ? 1 : 0);	lua_setfield (L, -2, "ownerNear");
+	lua_pushinteger (L, O.nOwnerDist);		lua_setfield (L, -2, "ownerDist");
+	lua_pushinteger (L, O.nItemCount);		lua_setfield (L, -2, "itemCount");
+	PushMercItemDefault (L, O.nDefault);	lua_setfield (L, -2, "defaultTarget");
+	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwDt);	lua_setfield (L, -2, "dt");
+}
+
+/* 本体：merc_use_item を呼ぶ → 返り値を検める（SELF=0・OWNER=1・NONE=-1・nil=-2）。OWNER は雇い主がとなりにいる時だけ（既定が OWNER の時は通す） */
+static int RunMercItem(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	const NPCMERCITEMOBS &O = *pBrain->m_pMercItemObs;
+	int nAns;
+
+	lua_getglobal (L, "merc_use_item");
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "merc_use_item が関数ではなくなっています（上書きしていませんか）");
+	}
+	PushMercItemObs (L, O, pBrain->m_dwDt);
+	PushMem (L, (lua_Integer)pBrain->m_dwKey);
+	lua_setfield (L, -2, "mem");
+	lua_call (L, 1, 1);
+
+	if (lua_isnil (L, -1)) {
+		lua_pushinteger (L, NPCMERCITEM_ANS_NIL);
+		return 1;
+	}
+	if (lua_type (L, -1) != LUA_TTABLE) {
+		return luaL_error (L, "merc_use_item は SELF・OWNER・NONE・nil のどれかを return してください");
+	}
+	if (lua_getfield (L, -1, "kind") != LUA_TSTRING) {
+		return luaL_error (L, "merc_use_item は SELF・OWNER・NONE・nil のどれかを return してください（step(…)・wait(…) などは使えません）");
+	}
+	if (strcmp (lua_tostring (L, -1), "self") == 0) {
+		nAns = NPCMERCITEM_ANS_SELF;
+	} else if (strcmp (lua_tostring (L, -1), "owner") == 0) {
+		nAns = NPCMERCITEM_ANS_OWNER;
+	} else if (strcmp (lua_tostring (L, -1), "none") == 0) {
+		nAns = NPCMERCITEM_ANS_NONE;
+	} else {
+		return luaL_error (L, "merc_use_item は SELF・OWNER・NONE・nil のどれかを return してください（step(…)・wait(…) などは使えません）");
+	}
+	if ((nAns == NPCMERCITEM_ANS_OWNER) && !O.bOwnerNear && (O.nDefault != NPCMERCITEM_ANS_OWNER)) {
+		return luaL_error (L, "merc_use_item が OWNER を返しましたが、雇い主は生きてとなりにいません（obs.ownerNear が true の時だけ）");
+	}
+	lua_pushinteger (L, nAns);
+	return 1;
+}
+
+bool NpcBrain::MercUseItem(unsigned long dwKey, const NPCMERCITEMOBS &Obs, int &nAnswer, std::string &strErr)
+{
+	int nRet;
+
+	nAnswer = NPCMERCITEM_ANS_NIL;
+	m_Stat.nCalls ++;
+	if ((m_pL == NULL) || m_Stat.bDisabled || !m_bHasMercItem) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (m_bHasMercItem ? "頭脳が使えません" : "merc_use_item 関数がありません") : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pMercItemObs = &Obs;
+	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastMercItem, dwKey, Obs.dwNow);
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunMercItem);
+	nRet = lua_pcall (m_pL, 0, 1, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pMercItemObs = NULL;
+	NPC_MERC_STAT ();
+	if (nRet == LUA_OK) {
+		nAnswer = (int)lua_tointeger (m_pL, 1);
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	NPC_MERC_FAIL ("傭兵の回復の道具の判断に失敗（今までの判断へ退避）");
+}
+
 static int ForgetMem(lua_State *L)
 {
 	lua_Integer nKey = lua_tointeger (L, 1);
@@ -1235,6 +1575,9 @@ void NpcBrain::Forget(unsigned long dwKey)
 	m_mapLastMove.erase (dwKey);
 	m_mapLastMagic.erase (dwKey);
 	m_mapLastBattle.erase (dwKey);
+	m_mapLastMercPick.erase (dwKey);
+	m_mapLastMercGiveUp.erase (dwKey);
+	m_mapLastMercItem.erase (dwKey);
 	if (m_pL == NULL) {
 		return;
 	}

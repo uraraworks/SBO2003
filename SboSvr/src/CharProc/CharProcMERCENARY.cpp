@@ -41,9 +41,12 @@
 #include "SboSvrItemProc.h"
 #include "SboSvrCharInfoTimerProc.h"
 #include "CharProcMERCENARY.h"
+#include "SboSvrNpcBrain.h"
 #include "../../Common/Command/Command.h"
 #include <map>
 #include <vector>
+#include <string>
+#include <algorithm>
 
 /* 戦闘中に1歩動いてから次に動けるまでの時間(ms)。敵と同じ */
 #define MERC_STEPTIME			(320)
@@ -81,6 +84,8 @@
 #define MERC_ITEMHPOWNER		(30)
 /* 道のりの表を使い回す時間(ms)。この間に自分が動いたら作り直す */
 #define MERC_PATHFIELDTIME		(200)
+/* スクリプトの merc_giveup に聞く間隔(ms)。段階 3c */
+#define MERC_GIVEUPCHECK		(200)
 
 /* 傭兵の tblID → 雇い主 */
 typedef struct _MERCINFO {
@@ -129,6 +134,8 @@ CCharProcMERCENARY::CCharProcMERCENARY()
 	m_wSyncMana		= 0;
 	m_bySyncState	= 0;
 	m_dwLastItemCheck = 0;
+	m_dwBattleStart	= 0;
+	m_dwGiveUpLast	= 0;
 	m_aPathField[0].bValid = FALSE;
 	m_aPathField[1].bValid = FALSE;
 }
@@ -289,6 +296,8 @@ BOOL CCharProcMERCENARY::ProcUseItem(PCHARINFO pOwner, DWORD dwTime)
 			   (abs ((int)pOwner->dwX - (int)m_pChar->dwX) + abs ((int)pOwner->dwY - (int)m_pChar->dwY) <= 1)) {
 		pTarget = pOwner;
 	}
+	/* スクリプトがあれば、既定の結果（pTarget）を渡して使う相手を聞く（段階 3c） */
+	pTarget = ItemTargetByScript (pOwner, pTarget, dwTime);
 	if (pTarget == NULL) {
 		return FALSE;
 	}
@@ -317,6 +326,230 @@ BOOL CCharProcMERCENARY::ProcUseItem(PCHARINFO pOwner, DWORD dwTime)
 		return TRUE;
 	}
 	return FALSE;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMERCENARY::BrainFor									 */
+/* 内容：	使えるスクリプトの頭脳を返す（段階 3c）							 */
+/*			傭兵になる前の元の NPC の dwNpcScriptID を引き継いで使う		 */
+/*			NULL＝スクリプトが無い・必要なフックが無い・失敗が続いて使わない	 */
+/* ========================================================================= */
+
+NpcBrain *CCharProcMERCENARY::BrainFor(int nHook)
+{
+	NpcBrain *pBrain;
+	BOOL bHas;
+
+	if (m_pChar->dwNpcScriptID == 0) {
+		return NULL;
+	}
+	pBrain = NpcBrainFor (m_pChar->dwNpcScriptID);
+	if (pBrain == NULL) {
+		return NULL;
+	}
+	if (nHook == 0) {
+		bHas = pBrain->HasMercPickEnemy ();
+	} else if (nHook == 1) {
+		bHas = pBrain->HasMercGiveUp ();
+	} else {
+		bHas = pBrain->HasMercUseItem ();
+	}
+	if (bHas == FALSE) {
+		return NULL;
+	}
+	if (m_Brain.dwGen != (DWORD)pBrain->Gen ()) {
+		/* スクリプトが読み込み直された（書き換え）：失敗の数えを戻す */
+		m_Brain.dwGen = (DWORD)pBrain->Gen ();
+		m_Brain.nFail = 0;
+		m_Brain.bOff = FALSE;
+	}
+	if (m_Brain.bOff) {
+		return NULL;
+	}
+	m_Brain.dwKey = m_pChar->dwTblID;
+	m_Brain.bKeyed = TRUE;
+	return pBrain;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMERCENARY::BrainFailed									 */
+/* 内容：	スクリプトの失敗を数える（続けて失敗した傭兵はスクリプトが変わるまで使わない） */
+/* ========================================================================= */
+
+void CCharProcMERCENARY::BrainFailed(void)
+{
+	m_Brain.nFail ++;
+	if (m_Brain.nFail >= NPCBRAIN_FAIL_MAX) {
+		m_Brain.bOff = TRUE;
+	}
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMERCENARY::PickEnemyByScript							 */
+/* 内容：	戦う相手をスクリプトの merc_pick_enemy に聞く（段階 3c）		 */
+/*			候補は C++ の除外を済ませたものだけ（既定の結果 dwDefault も先に決めてある）。	 */
+/*			候補の id か既定と同じ id を返せばそれ・NONE なら選ばない・nil・使えない・失敗は既定 */
+/* ========================================================================= */
+
+DWORD CCharProcMERCENARY::PickEnemyByScript(NpcBrain *pBrain, PCHARINFO pOwner, const void *pvCand, DWORD dwDefault)
+{
+	const std::vector<NPCMERCCAND> &aAll = *(const std::vector<NPCMERCCAND> *)pvCand;
+	NPCMERCPICKOBS Obs;
+	std::string strErr;
+	PMAPINFO pMap;
+	size_t i;
+	int nAnswer;
+
+	pMap = g_aMapInfo[m_pChar->dwMapID];
+	Obs.nX			= (int)m_pChar->dwX;
+	Obs.nY			= (int)m_pChar->dwY;
+	Obs.nDir		= (int)m_pChar->byDirection;
+	Obs.nOwnerX		= (int)pOwner->dwX;
+	Obs.nOwnerY		= (int)pOwner->dwY;
+	Obs.nHpPct		= (m_pChar->wMaxHP > 0) ? (int)((DWORD)m_pChar->wHP * 100 / m_pChar->wMaxHP) : 100;
+	Obs.nOwnerHpPct	= (pOwner->wMaxHP > 0) ? (int)((DWORD)pOwner->wHP * 100 / pOwner->wMaxHP) : 100;
+	Obs.nMapW		= pMap->nCX;
+	Obs.nMapH		= pMap->nCY;
+	Obs.nDefaultID	= (dwDefault == (DWORD)-1) ? -1 : (int)dwDefault;
+	Obs.dwNow		= g_dwTime;
+	if (aAll.size () <= (size_t)NPCBRAIN_CAND_MAX) {
+		Obs.aCand = aAll;
+	} else {
+		/* 多い時は近い方から残す（既定の選びは最も近いものなので、既定は必ず残る） */
+		std::vector<size_t> aIdx;
+
+		for (i = 0; i < aAll.size (); i ++) {
+			aIdx.push_back (i);
+		}
+		for (i = 0; i < (size_t)NPCBRAIN_CAND_MAX; i ++) {
+			size_t j, nMin = i;
+
+			for (j = i + 1; j < aIdx.size (); j ++) {
+				if (aAll[aIdx[j]].nDist < aAll[aIdx[nMin]].nDist) {
+					nMin = j;
+				}
+			}
+			std::swap (aIdx[i], aIdx[nMin]);
+		}
+		aIdx.resize (NPCBRAIN_CAND_MAX);
+		std::sort (aIdx.begin (), aIdx.end ());								/* 並びは既定と同じ（マップの NPC の並び順） */
+		for (i = 0; i < aIdx.size (); i ++) {
+			Obs.aCand.push_back (aAll[aIdx[i]]);
+		}
+	}
+
+	nAnswer = NPCMERC_ANS_NIL;
+	if (pBrain->MercPickEnemy (m_Brain.dwKey, Obs, nAnswer, strErr) == FALSE) {
+		BrainFailed ();
+		return dwDefault;
+	}
+	m_Brain.nFail = 0;
+	if (nAnswer == NPCMERC_ANS_NIL) {
+		return dwDefault;
+	}
+	if (nAnswer == NPCMERC_ANS_NONE) {
+		return (DWORD)-1;
+	}
+	return (DWORD)nAnswer;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMERCENARY::GiveUpByScript								 */
+/* 内容：	戦っている敵をあきらめるか、スクリプトの merc_giveup に聞く（段階 3c）	 */
+/*			今までの判断（敵がいなくなった・離れすぎ・戦闘モード解除・道が無い・3秒殴れず近づけない）が	 */
+/*			「続ける」の時だけ聞く。聞くのは 200ms おき。					 */
+/*			true ならあきらめる・false・nil・使えない・失敗は続ける（今までと同じ）	 */
+/* ========================================================================= */
+
+BOOL CCharProcMERCENARY::GiveUpByScript(PCHARINFO pOwner, PCHARINFO pEnemy, DWORD dwTime)
+{
+	NpcBrain *pBrain;
+	NPCMERCGIVEUPOBS Obs;
+	std::string strErr;
+	int nAnswer;
+
+	pBrain = BrainFor (1);
+	if (pBrain == NULL) {
+		return FALSE;
+	}
+	if ((m_dwGiveUpLast != 0) && ((DWORD)(dwTime - m_dwGiveUpLast) < MERC_GIVEUPCHECK)) {
+		return FALSE;
+	}
+	m_dwGiveUpLast = dwTime;
+
+	Obs.nX				= (int)m_pChar->dwX;
+	Obs.nY				= (int)m_pChar->dwY;
+	Obs.dwEnemyID		= pEnemy->dwTblID;
+	Obs.nEnemyX			= (int)pEnemy->dwX;
+	Obs.nEnemyY			= (int)pEnemy->dwY;
+	Obs.nDistEnemy		= abs ((int)pEnemy->dwX - (int)m_pChar->dwX) + abs ((int)pEnemy->dwY - (int)m_pChar->dwY);
+	Obs.nDistOwner		= abs ((int)pOwner->dwX - (int)m_pChar->dwX) + abs ((int)pOwner->dwY - (int)m_pChar->dwY);
+	Obs.nEnemyDistOwner	= abs ((int)pEnemy->dwX - (int)pOwner->dwX) + abs ((int)pEnemy->dwY - (int)pOwner->dwY);
+	Obs.bFront			= IsFront (pEnemy) ? true : false;
+	Obs.nHpPct			= (m_pChar->wMaxHP > 0) ? (int)((DWORD)m_pChar->wHP * 100 / m_pChar->wMaxHP) : 100;
+	Obs.nEnemyHpPct		= (pEnemy->wMaxHP > 0) ? (int)((DWORD)pEnemy->wHP * 100 / pEnemy->wMaxHP) : 100;
+	Obs.nOwnerHpPct		= (pOwner->wMaxHP > 0) ? (int)((DWORD)pOwner->wHP * 100 / pOwner->wMaxHP) : 100;
+	Obs.nStuckMs		= (int)(DWORD)(dwTime - m_dwBattleProgress);
+	Obs.nFightMs		= (int)(DWORD)(dwTime - m_dwBattleStart);
+	Obs.dwNow			= dwTime;
+
+	nAnswer = -1;
+	if (pBrain->MercGiveUp (m_Brain.dwKey, Obs, nAnswer, strErr) == FALSE) {
+		BrainFailed ();
+		return FALSE;
+	}
+	m_Brain.nFail = 0;
+	return (nAnswer == 1) ? TRUE : FALSE;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMERCENARY::ItemTargetByScript							 */
+/* 内容：	持たせた回復の道具を使う相手を、スクリプトの merc_use_item に聞く（段階 3c）	 */
+/*			今までの判断（自分のHP4割以下なら自分・となりの雇い主のHP3割以下なら雇い主）を	 */
+/*			pDefault で渡す。SELF・OWNER（雇い主が生きてとなりにいる時だけ）・NONE・nil	 */
+/*			使えない・失敗・nil は pDefault のまま							 */
+/* ========================================================================= */
+
+PCHARINFO CCharProcMERCENARY::ItemTargetByScript(PCHARINFO pOwner, PCHARINFO pDefault, DWORD dwTime)
+{
+	NpcBrain *pBrain;
+	NPCMERCITEMOBS Obs;
+	std::string strErr;
+	int nAnswer;
+
+	pBrain = BrainFor (2);
+	if (pBrain == NULL) {
+		return pDefault;
+	}
+	Obs.nHpPct		= (m_pChar->wMaxHP > 0) ? (int)((DWORD)m_pChar->wHP * 100 / m_pChar->wMaxHP) : 100;
+	Obs.nOwnerHpPct	= (pOwner->wMaxHP > 0) ? (int)((DWORD)pOwner->wHP * 100 / pOwner->wMaxHP) : 100;
+	Obs.nOwnerDist	= abs ((int)pOwner->dwX - (int)m_pChar->dwX) + abs ((int)pOwner->dwY - (int)m_pChar->dwY);
+	Obs.bOwnerNear	= ((pOwner->wHP > 0) && (pOwner->byCharState != CHARSTATE_DEAD) && (Obs.nOwnerDist <= 1)) ? true : false;
+	Obs.nItemCount	= (int)GetItemCount (m_pChar->dwTblID);
+	Obs.nDefault	= (pDefault == NULL) ? NPCMERCITEM_ANS_NONE : ((pDefault == m_pChar) ? NPCMERCITEM_ANS_SELF : NPCMERCITEM_ANS_OWNER);
+	Obs.dwNow		= dwTime;
+
+	nAnswer = NPCMERCITEM_ANS_NIL;
+	if (pBrain->MercUseItem (m_Brain.dwKey, Obs, nAnswer, strErr) == FALSE) {
+		BrainFailed ();
+		return pDefault;
+	}
+	m_Brain.nFail = 0;
+	if (nAnswer == NPCMERCITEM_ANS_SELF) {
+		return m_pChar;
+	}
+	if (nAnswer == NPCMERCITEM_ANS_OWNER) {
+		return pOwner;
+	}
+	if (nAnswer == NPCMERCITEM_ANS_NONE) {
+		return NULL;
+	}
+	return pDefault;
 }
 
 
@@ -503,11 +736,20 @@ BOOL CCharProcMERCENARY::ProcBattle(PCHARINFO pOwner, DWORD dwTime)
 		/* 見つけてすぐには殴らず、少し間をおく */
 		m_dwLastAtack = dwTime - GetMercAtackWait (m_pChar) / 2;
 		m_dwBattleProgress = dwTime;
+		m_dwBattleStart = dwTime;
 	}
 	pEnemy = g_aCharInfo[m_dwEnemy];
 
 	/* 殴れず近づけもしないまま時間がたった(人がふさいでいる等)？ その敵はしばらくあきらめる */
 	if ((DWORD)(dwTime - m_dwBattleProgress) >= MERC_BATTLESTUCK) {
+		m_dwIgnoreEnemy	= m_dwEnemy;
+		m_dwIgnoreUntil	= dwTime + MERC_IGNORETIME;
+		m_dwEnemy		= (DWORD)-1;
+		return FALSE;
+	}
+
+	/* スクリプトの merc_giveup が「あきらめる」と言ったら、同じようにその敵はしばらくあきらめる（段階 3c。既定が続ける時だけ聞く） */
+	if (GiveUpByScript (pOwner, pEnemy, dwTime)) {
 		m_dwIgnoreEnemy	= m_dwEnemy;
 		m_dwIgnoreUntil	= dwTime + MERC_IGNORETIME;
 		m_dwEnemy		= (DWORD)-1;
@@ -595,6 +837,9 @@ DWORD CCharProcMERCENARY::FindEnemy(PCHARINFO pOwner)
 	if (IsOwnerBattleMode (pOwner) == FALSE) {
 		return dwRet;
 	}
+	/* スクリプトの merc_pick_enemy があれば、候補を集めておく（既定の選びはそのまま最後まで行う。段階 3c） */
+	NpcBrain *pBrain = BrainFor (0);
+	std::vector<NPCMERCCAND> aCand;
 	pMap = g_aMapInfo[m_pChar->dwMapID];
 	pData = pMap->paTblNoNPC;
 	for (j = 0; j < (int)pMap->dwCountTblNoNPC; j ++) {
@@ -638,12 +883,29 @@ DWORD CCharProcMERCENARY::FindEnemy(PCHARINFO pOwner)
 			}
 			nDist ++;
 		}
+		if (pBrain) {
+			NPCMERCCAND Cand;
+			Cand.dwID			= pCharTmp->dwTblID;
+			Cand.nX				= (int)pCharTmp->dwX;
+			Cand.nY				= (int)pCharTmp->dwY;
+			Cand.nDist			= nDist;
+			Cand.nDistOwner		= nDistOwner;
+			Cand.nHP			= (int)pCharTmp->wHP;
+			Cand.nHPMax			= (int)pCharTmp->wMaxHP;
+			Cand.bTargetsOwner	= (pCharTmp->dwTargetTblID == pOwner->dwTblID) ? true : false;
+			Cand.bTargetsMe		= (pCharTmp->dwTargetTblID == m_pChar->dwTblID) ? true : false;
+			Cand.bOwnerTargets	= (pOwner->dwTargetTblID == pCharTmp->dwTblID) ? true : false;
+			aCand.push_back (Cand);
+		}
 		if ((dwRet == (DWORD)-1) || (nDist < nDistMin)) {
 			dwRet = pCharTmp->dwTblID;
 			nDistMin = nDist;
 		}
 	}
 
+	if (pBrain && !aCand.empty ()) {
+		dwRet = PickEnemyByScript (pBrain, pOwner, &aCand, dwRet);
+	}
 	return dwRet;
 }
 
@@ -1431,6 +1693,7 @@ void MercenaryTalk(PCHARINFO pChar, PCHARINFO pCharNpc)
 	pCharNew->wGrpSub		= pCharNpc->wGrpSub;
 	pCharNew->clName		= pCharNpc->clName;
 	pCharNew->clSpeech		= pCharNpc->clSpeech;
+	pCharNew->dwNpcScriptID	= pCharNpc->dwNpcScriptID;	/* 雇う元の NPC の動きのスクリプトを引き継ぐ（傭兵のフック merc_* だけ使う。docs/npc-brain.md） */
 	pCharNew->byDirection	= pChar->byDirection;
 	pCharNew->dwGold		= 0;
 	pCharNew->dwExp			= 0;
