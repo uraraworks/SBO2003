@@ -15,7 +15,7 @@
  * 動かない（1）・通り抜け可の動かない（14）・止まるかランダム（8）も decide で試せる（npcType）。盤面は村人と同じで、使える命令だけが種別で変わる
  * （step は不正＝退避。effect(n) の結果は命令の列と終わりの効果に出る）。追尾（12）は戦闘 2（13）と同じ敵のフック（pick_magic だけ対象外）。
  *
- * 入力（JSON）：{hook, npcType?（decide＝2 村人（既定）・1・14・8。pick_target・should_giveup・pick_move＝13（既定）・12。pick_magic＝13。battle_decide＝11）, script, seed?, now?, board:{w,h,walls:[[x,y]…],self:{x,y,dir},start?:{x,y},areaX?,areaY?,pc?:{x,y,dir}},
+ * 入力（JSON）：{hook, npcType?（decide＝2 村人（既定）・1・14・8。pick_target・should_giveup・pick_move＝13（既定）・12。pick_target・should_giveup は 23＝検索してついていく2 も（段階 3b。盤面の観測を 1 回渡すだけ）。pick_magic＝13。battle_decide＝11）, script, seed?, now?, board:{w,h,walls:[[x,y]…],self:{x,y,dir},start?:{x,y},areaX?,areaY?,pc?:{x,y,dir}},
  *               steps?（decide。1〜200）, mode?（"run"（既定）か "obs"＝その盤面の観測の初期値だけ返す）, obs?（敵のフックの観測の手直し）,
  *               chain?:{n（1〜50）, pcDir（-1〜3。相手が動く向き）}（pick_move だけ）}
  * 出力（JSON）：{ok:true,…} か {ok:false,error,line?,reason?}
@@ -1491,7 +1491,7 @@ std::string NpcBrainLabRunJson(const char *pszRequest)
 		if (strHook == "decide") {
 			bOk = (lType == 2) || (lType == 1) || (lType == 14) || (lType == 8);
 		} else if ((strHook == "pick_target") || (strHook == "should_giveup") || (strHook == "pick_move")) {
-			bOk = (lType == 13) || (lType == 12);
+			bOk = (lType == 13) || (lType == 12) || (lType == 23 && strHook != "pick_move");
 		} else if (strHook == "pick_magic") {
 			if (lType == 12) {
 				return ErrJson ("追尾（byNpcType=12）の敵は特技を使わないので、pick_magic は試せません（本番でも呼ばれません）");
@@ -1501,7 +1501,7 @@ std::string NpcBrainLabRunJson(const char *pszRequest)
 			bOk = (lType == 11);
 		}
 		if (!bOk) {
-			return ErrJson ("npcType " + std::to_string (lType) + " では " + strHook + " は使えません（decide＝2 村人・1 動かない・14 通り抜け可の動かない・8 止まるかランダム／pick_target・should_giveup・pick_move＝13 戦闘2・12 追尾／pick_magic＝13／battle_decide＝11）");
+			return ErrJson ("npcType " + std::to_string (lType) + " では " + strHook + " は使えません（decide＝2 村人・1 動かない・14 通り抜け可の動かない・8 止まるかランダム／pick_target・should_giveup・pick_move＝13 戦闘2・12 追尾（pick_target・should_giveup は 23 検索してついていく2 も）／pick_magic＝13／battle_decide＝11）");
 		}
 		nType = (int)lType;
 	}

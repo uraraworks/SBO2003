@@ -2361,13 +2361,14 @@ Module['sboData'] = (function () {
 	var NPCTYPE_BATTLE1 = 11;
 	var NPCTYPE_BATTLE2 = 13;
 	var NPCTYPE_SEARCH = 12;
+	var NPCTYPE_SEARCH2 = 23;
 	var NPCTYPE_NOMOVE = 1;
 	var NPCTYPE_NOBLOCK = 14;
 	var NPCTYPE_STOPRAND = 8;
 	var NPCTYPE_PUT = 5;
-	/* スクリプトを持てる NPC の種別（村人 2・動かない 1・通り抜け可の動かない 14・止まるかランダム 8・戦闘1 11・追尾 12・戦闘2 13・NPC発生 5） */
+	/* スクリプトを持てる NPC の種別（村人 2・動かない 1・通り抜け可の動かない 14・止まるかランダム 8・戦闘1 11・追尾 12・検索してついていく2 23・戦闘2 13・NPC発生 5） */
 	function npcScriptTypeOk(t) {
-		return t === NPCTYPE_MOVERAND || t === NPCTYPE_NOMOVE || t === NPCTYPE_NOBLOCK || t === NPCTYPE_STOPRAND || t === NPCTYPE_BATTLE1 || t === NPCTYPE_SEARCH || t === NPCTYPE_BATTLE2 || t === NPCTYPE_PUT;
+		return t === NPCTYPE_MOVERAND || t === NPCTYPE_NOMOVE || t === NPCTYPE_NOBLOCK || t === NPCTYPE_STOPRAND || t === NPCTYPE_BATTLE1 || t === NPCTYPE_SEARCH || t === NPCTYPE_SEARCH2 || t === NPCTYPE_BATTLE2 || t === NPCTYPE_PUT;
 	}
 
 	/* C 側の検査の理由（"szScript が使えません: npc:3: …"）から、行番号と理由を取り出す */
@@ -2376,7 +2377,7 @@ Module['sboData'] = (function () {
 		return m ? { line: Number(m[1]), reason: m[2] } : { line: 0, reason: String(strErr || '').replace(/^szScript が使えません:\s*/, '') };
 	}
 
-	/* スクリプトを持てる NPC を全部集める（村人＝ランダム移動 byNpcType=2、動かない NPC＝byNpcType=1・14・8、敵＝戦闘1 byNpcType=11・追尾 byNpcType=12・戦闘2 byNpcType=13・NPC発生 byNpcType=5。nType で 1 種類に絞れる）。使っている数もここで数える */
+	/* スクリプトを持てる NPC を全部集める（村人＝ランダム移動 byNpcType=2、動かない NPC＝byNpcType=1・14・8、敵＝戦闘1 byNpcType=11・追尾 byNpcType=12・検索してついていく2 byNpcType=23・戦闘2 byNpcType=13・NPC発生 byNpcType=5。nType で 1 種類に絞れる）。使っている数もここで数える */
 	function npcScriptVillagers(nType) {
 		var n = count('char'), a = [];
 		for (var i = 0; i < n; i++) {
@@ -2398,10 +2399,11 @@ Module['sboData'] = (function () {
 
 	function apiAdminNpcScriptList(body) {
 		adminWho(body);
-		var users = {}, nAll = 0, nEnemy = 0, nBattle1 = 0, nSearch = 0, nStill = 0, nStopRand = 0;
+		var users = {}, nAll = 0, nEnemy = 0, nBattle1 = 0, nSearch = 0, nSearch2 = 0, nStill = 0, nStopRand = 0;
 		npcScriptVillagers().forEach(function (v) {
 			if (v.type === NPCTYPE_BATTLE1) { nBattle1++; }
 			else if (v.type === NPCTYPE_SEARCH) { nSearch++; }
+			else if (v.type === NPCTYPE_SEARCH2) { nSearch2++; }
 			else if (v.type === NPCTYPE_NOMOVE || v.type === NPCTYPE_NOBLOCK) { nStill++; }
 			else if (v.type === NPCTYPE_STOPRAND) { nStopRand++; }
 			else if (v.type === NPCTYPE_BATTLE2 || v.type === NPCTYPE_PUT) { nEnemy++; }
@@ -2416,7 +2418,7 @@ Module['sboData'] = (function () {
 			}
 		}
 		var info = kindInfo('npcScript');
-		return { ok: true, scripts: a, villagers: nAll, enemies: nEnemy, battle1: nBattle1, search: nSearch, still: nStill, stoprand: nStopRand, maxCount: info ? info.maxCount : 256, scriptMax: NPCSCRIPT_BODY_MAX };
+		return { ok: true, scripts: a, villagers: nAll, enemies: nEnemy, battle1: nBattle1, search: nSearch, search2: nSearch2, still: nStill, stoprand: nStopRand, maxCount: info ? info.maxCount : 256, scriptMax: NPCSCRIPT_BODY_MAX };
 	}
 
 	function apiAdminNpcScriptGet(body) {
@@ -2494,12 +2496,12 @@ Module['sboData'] = (function () {
 		return { ok: true, id: rec.wID, added: added, historyId: ent.historyId };
 	}
 
-	/* 村人・敵の絞り込み一覧：{npcType?（2=ランダム移動の村人（既定）・1=動かない・14=通り抜け可の動かない・8=止まるかランダム・11=戦闘1の敵・12=追尾の敵・13=戦闘2の敵・5=NPC発生）, mapId?, q?（名前か台詞の一部。名前が空の村人が多いので台詞の頭 30 文字（speech）も見る）, scriptId?（-1=割り当て済みすべて・0=なし・n=その番号）, offset?, limit?}。maps は村人のいるマップの一覧 */
+	/* 村人・敵の絞り込み一覧：{npcType?（2=ランダム移動の村人（既定）・1=動かない・14=通り抜け可の動かない・8=止まるかランダム・11=戦闘1の敵・12=追尾の敵・23=検索してついていく2の敵・13=戦闘2の敵・5=NPC発生）, mapId?, q?（名前か台詞の一部。名前が空の村人が多いので台詞の頭 30 文字（speech）も見る）, scriptId?（-1=割り当て済みすべて・0=なし・n=その番号）, offset?, limit?}。maps は村人のいるマップの一覧 */
 	function apiAdminNpcScriptVillagers(body) {
 		adminWho(body);
 		var nType = body.npcType == null || body.npcType === '' ? NPCTYPE_MOVERAND : Number(body.npcType);
 		if (!npcScriptTypeOk(nType)) {
-			fail(400, 'invalid', 'npcType は 2（ランダム移動の村人）・1（動かない）・14（通り抜け可の動かない）・8（止まるかランダム）・11（戦闘1の敵）・12（追尾の敵）・13（戦闘2の敵）・5（NPC発生）で指定してください');
+			fail(400, 'invalid', 'npcType は 2（ランダム移動の村人）・1（動かない）・14（通り抜け可の動かない）・8（止まるかランダム）・11（戦闘1の敵）・12（追尾の敵）・23（検索してついていく2の敵）・13（戦闘2の敵）・5（NPC発生）で指定してください');
 		}
 		var all = npcScriptVillagers(nType);
 		var mapName = {}, mapCount = {};
