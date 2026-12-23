@@ -383,9 +383,6 @@ BOOL GetScrollInfo(HWND hWnd, int, LPSCROLLINFO pSi)
 	return TRUE;
 }
 
-BOOL ShowScrollBar(HWND, int, BOOL)		{ return TRUE; }
-BOOL EnableScrollBar(HWND, UINT, UINT)	{ return TRUE; }
-
 static LRESULT ScrollProc(W32Wnd *p, HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
 	switch (uMsg) {
