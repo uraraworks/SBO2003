@@ -439,7 +439,7 @@ void SendCmdCHARPOS(BYTE byDirection, BOOL bMovingFlg)
 					if ((pCharTmp->byNpcType != NPCTYPE_SEARCH) &&
 						(pCharTmp->byNpcType != NPCTYPE_SEARCH2) &&
 						(pCharTmp->byNpcType != NPCTYPE_MERCENARY) &&
-						(pCharTmp->byNpcType != NPCTYPE_QUESTNPC)) {
+						((pCharTmp->byNpcType != NPCTYPE_QUESTNPC) || ((pCharTmp->pszNpcSpeech != NULL) && (pCharTmp->pszNpcSpeech[0] == '@') && (pCharTmp->pszNpcSpeech[1] == 'q') && (pCharTmp->pszNpcSpeech[2] == 'p')))) {	/* 人・宝箱（"@qp"）の見えるNPCだけぶつかる */
 						/* NPCとはぶつかる */
 						delete [] pSendData;
 						/* 宝箱の敵（正体前）にぶつかった？ 壁にぶつかった時（ぶつかる(音付き)）と同じ音を鳴らす */

@@ -82,6 +82,7 @@ extern void QuestSendStateSelf(PCHARINFO pChar);				/* 本人だけに依頼と�
 extern int  StoryGoalPick(const STORYINFO *pStory, const BYTE *pbyFlag, const BYTE *pbyFlagNum);	/* シナリオの「いまの目的」の行を選ぶ（合う行が無ければ -1） */
 extern void QuestSendStateParty(DWORD dwPartyID, PCHARINFO pExtra);	/* パーティ全員（と pExtra）に進み具合を送る */
 extern void QuestNpcTalk(PCHARINFO pChar, PCHARINFO pNpc);		/* 見えるNPC に話しかけた */
+extern BOOL QuestNpcIsSolid(PCHARINFO pNpc);					/* 見えるNPC が、見えている人にぶつかるか（人（PERSON）と宝箱（CHEST）だけ） */
 extern void QuestOnStep(PCHARINFO pChar);						/* 歩いて見えるポータルに乗ったら移す */
 extern BOOL QuestExamineHere(PCHARINFO pChar);					/* 足元を調べた時、同じマスの見える宝箱などに話しかけたことにする */
 extern void QuestGuildTalk(PCHARINFO pChar, PCHARINFO pNpc);	/* ギルドの人（台詞 "@gNN"）に話しかけた（一覧を送る） */
