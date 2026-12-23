@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>村人の動き（Lua）｜管理者｜スクラップブックオンライン</title>
 <!--
-	ランダム移動の村人（byNpcType=2）の動きの Lua スクリプト（npcScript。docs/npc-brain.md）を、管理者が編集・保存し、村人に割り当てる・解除するページ（/npc-script。管理者専用）。
+	ランダム移動の村人（byNpcType=2）の動き・戦闘2の敵（byNpcType=13）の狙い選びの Lua スクリプト（npcScript。docs/npc-brain.md）を、管理者が編集・保存し、NPC に割り当てる・解除するページ（/npc-script。管理者専用）。
 	・認証は管理ページ（/admin）のログイン（Cookie sbo_admin）。ログインしていない時は案内だけ出す
 	・API は server/node/sbosvr_data.js の /api/admin/npcscript/*（list・get・check・save・villagers・assign・status）と、変更履歴の /api/admin/ai/*（元に戻す）
 	・保存・割り当ては履歴 1 件（元に戻せる）。保存したスクリプトは次の判断から効く（再起動なし）
@@ -161,7 +161,7 @@
 	<a href="/admin">管理ページへ</a>
 </header>
 <main>
-	<p class="lead">ランダム移動の村人の動きを Lua で書き、村人に割り当てます。保存すると次の判断から効きます（サーバーの更新・再起動は要りません）。スクリプトが無い・使わない・失敗した村人は、今までの動きのままです。書き方は docs/npc-brain.md。</p>
+	<p class="lead">ランダム移動の村人の動き（decide）と、戦闘2の敵の狙い選び（pick_target）を Lua で書き、NPC に割り当てます。保存すると次の判断から効きます（サーバーの更新・再起動は要りません）。スクリプトが無い・使わない・失敗した村人は、今までの動きのままです。書き方は docs/npc-brain.md。</p>
 	<div id="msg" role="status"></div>
 
 	<section class="card" id="list-card">
@@ -195,6 +195,8 @@
 					<option value="look-around">立ち止まって見回す</option>
 					<option value="patrol">道しるべを巡回する</option>
 					<option value="plaza">広場の近くをうろうろする</option>
+					<option value="pick-default">敵：今までの狙い方（最寄り・3 割は見逃す）</option>
+					<option value="pick-lowest-hp">敵：いちばん HP の低い相手を狙う</option>
 				</select>
 			</div>
 			<button type="button" class="b" id="sample-insert">見本を挿入</button>
@@ -216,9 +218,10 @@
 	</section>
 
 	<section class="card" id="assign-card">
-		<h2>③ 村人に割り当てる</h2>
-		<p class="sub" style="margin:0 0 6px">ランダム移動（byNpcType=2）の村人だけ出ます。選んだ村人に「動きのスクリプト」（dwNpcScriptID）を設定・解除します（履歴 1 件。元に戻せます）。</p>
+		<h2>③ NPC に割り当てる</h2>
+		<p class="sub" style="margin:0 0 6px">ランダム移動の村人（byNpcType=2。decide を使う）か、戦闘2の敵（byNpcType=13。pick_target を使う）を「NPC の種類」で切り替えて出します。選んだ NPC に「動きのスクリプト」（dwNpcScriptID）を設定・解除します（履歴 1 件。元に戻せます）。</p>
 		<div class="row">
+			<div><label class="f" for="f-type">NPC の種類</label><select id="f-type"><option value="2">ランダム移動の村人</option><option value="13">戦闘2の敵</option></select></div>
 			<div><label class="f" for="f-map">マップ</label><select id="f-map"></select></div>
 			<div><label class="f" for="f-q">名前・台詞（一部）</label><input type="text" id="f-q" maxlength="31" placeholder="例：ようこそ"></div>
 			<div><label class="f" for="f-script">いまの動き</label><select id="f-script"></select></div>
@@ -234,8 +237,8 @@
 			<div class="row">
 				<span id="sel-count" class="sub">0 体を選んでいます</span>
 				<div><label class="f" for="assign-to" style="display:inline">設定するスクリプト</label> <select id="assign-to"></select></div>
-				<button type="button" class="b main" id="assign">選んだ村人に設定</button>
-				<button type="button" class="b" id="unassign">選んだ村人を解除</button>
+				<button type="button" class="b main" id="assign">選んだ NPC に設定</button>
+				<button type="button" class="b" id="unassign">選んだ NPC を解除</button>
 			</div>
 		</div>
 	</section>

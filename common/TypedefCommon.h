@@ -2837,7 +2837,7 @@ typedef struct _CHARINFO {
 	BYTE		abyRouteX[MAX_NPCROUTE];							/* 巡回ルートの道しるべ(横) */
 	BYTE		abyRouteY[MAX_NPCROUTE];							/* 巡回ルートの道しるべ(縦) */
 	DWORD		dwNpcID;											/* NPC番号（保存する NPC ごとに決まった番号。再起動しても変わらない。0 は未設定） */
-	DWORD		dwNpcScriptID;										/* 動きのスクリプト番号（NPCSCRIPTINFO の wID。0=なし。ランダム移動の村人だけ。保存する） */
+	DWORD		dwNpcScriptID;										/* 動きのスクリプト番号（NPCSCRIPTINFO の wID。0=なし。ランダム移動の村人・戦闘2の敵だけ。保存する） */
 	BYTE		byTownWarpCount;									/* 町転送の行き先帳に覚えている町の数 */
 	WORD		wQuestID;											/* 受けているギルドの依頼の番号（QUESTINFO の wID。0=受けていない。保存する） */
 	BYTE		byQuestStep;										/* 依頼の段（0〜。保存する） */

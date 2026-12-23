@@ -7314,6 +7314,7 @@ static void TestLandCpu(const std::vector<int> &aLogin);
 static void TestBotDeclare(const std::vector<int> &aLogin);
 static void TestBossBotHide(const std::vector<int> &aLogin);
 static void TestNpcBrain(const std::vector<int> &aLogin);
+static void TestNpcBrainEnemy(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -8048,6 +8049,8 @@ static void TestWorld(void)
 	TestLandCpu(aLogin);
 	/* BA. NPC（村人）の動きの Lua スクリプト（段階 1。docs/npc-brain.md。ゲームの乱数を使う（種を固定する）ので、いちばん最後に流す） */
 	TestNpcBrain(aLogin);
+	/* BB. 敵（戦闘 2）の狙い選びの Lua フック（段階 2a。docs/npc-brain.md。これもゲームの乱数を使うので最後） */
+	TestNpcBrainEnemy(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -31848,6 +31851,366 @@ static void TestNpcBrain(const std::vector<int> &aLogin)
 	/* 片付け */
 	g_dwTime = dwTimeBack;
 	g_aCharInfo.RemoveAt(nChar, 1 + NPCS);
+	g_aMapInfo.RemoveAt(nMap);
+	delete [] aChar;
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+}
+
+/* ========================================================================= */
+/* 関数名：	TestNpcBrainEnemy											 */
+/* 内容：	BB. 敵（戦闘 2）の狙い選びの Lua フック pick_target（docs/npc-brain.md） */
+/* ========================================================================= */
+
+/* 戦闘 2（CCharProcSEARCH）の狙い選びを外から呼べるようにする */
+class CTestSearchPick : public CCharProcSEARCH
+{
+public:
+	using CCharProcSEARCH::FindTarget;
+	using CCharProcSEARCH::PickByScript;
+};
+
+static void TestNpcBrainEnemy(const std::vector<int> &aLogin)
+{
+	(void)aLogin;
+	printf("== BB. NpcBrainEnemy ==\n");
+	const DWORD dwTimeBack = g_dwTime;
+	MAPINFO Map = {};
+	WORD awMap[16 * 16];
+	const int PCS = 4;
+	DWORD adwPC[PCS], adwNPC[1];
+	CHARINFO *aChar = new CHARINFO[1 + PCS]();
+	int nMap = g_aMapInfo.GetSize(), nChar = g_aCharInfo.GetSize();
+	WORD wFloor = 0, wWall = 0;
+	for (int i = 0; i < g_wCountMapParts; i ++) {
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE) wFloor = (WORD)i;
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_BLOCK1) wWall = (WORD)i;
+	}
+	std::fill(awMap, awMap + 16 * 16, wFloor);
+	for (int y = 3; y <= 12; y ++) awMap[9 + y * 16] = wWall;		/* x=9 の y=3〜12 は壁 */
+	Map.dwID = nMap;
+	Map.nCX = Map.nCY = 16;
+	Map.pwMap = awMap;
+	Map.paTblNoPC = adwPC;
+	Map.dwCountTblNoPC = PCS;
+	Map.paTblNoNPC = adwNPC;
+	Map.dwCountTblNoNPC = 1;
+	g_aMapInfo.Add(&Map);
+	for (int i = 0; i < 1 + PCS; i ++) {
+		PCHARINFO p = &aChar[i];
+		p->dwTblID = nChar + i; p->dwMapID = nMap;
+		p->wHP = p->wMaxHP = 10; p->byGameState = GAMESTATE_MOVE;
+		p->wGrpMain = CHARGRP_MAIN_NORMAL;
+		p->dwTargetTblID = (DWORD)-1;
+		g_aCharInfo.Add(p);
+	}
+	PCHARINFO pEnemy = &aChar[0];
+	PCHARINFO apPC[PCS];
+	for (int i = 0; i < PCS; i ++) { apPC[i] = &aChar[1 + i]; adwPC[i] = apPC[i]->dwTblID; }
+	adwNPC[0] = pEnemy->dwTblID;
+	auto InitEnemy = [&](DWORD dwScript) {
+		pEnemy->byNpcType = NPCTYPE_BATTLE2;
+		pEnemy->dwX = pEnemy->dwStartX = 5; pEnemy->dwY = pEnemy->dwStartY = 8;
+		pEnemy->dwStartMapID = nMap;
+		pEnemy->bySearchCx = pEnemy->bySearchCy = 4;
+		pEnemy->byMoveProbabilityX = pEnemy->byMoveProbabilityY = 100;
+		pEnemy->byAreaX = pEnemy->byAreaY = 0;
+		pEnemy->byDirection = 1; pEnemy->dwLastDotMove = 0; pEnemy->dwLastBattle = 0;
+		pEnemy->dwTargetTblID = (DWORD)-1;
+		pEnemy->wHP = pEnemy->wMaxHP = 10;
+		pEnemy->dwNpcScriptID = dwScript;
+	};
+	/* プレイヤーを決まった並びで動かす（ゲームの乱数は使わない） */
+	unsigned long dwLcg = 12345;
+	auto Lcg = [&](int n) -> int { dwLcg = dwLcg * 1103515245UL + 12345UL; return (int)((dwLcg >> 16) % (unsigned long)n); };
+	auto ScatterPC = [&](void) {
+		for (int i = 0; i < PCS; i ++) {
+			apPC[i]->dwX = (DWORD)Lcg(16); apPC[i]->dwY = (DWORD)Lcg(16);
+			apPC[i]->wHP = (Lcg(8) == 0) ? 0 : 10;
+			apPC[i]->wMaxHP = 10 + Lcg(3) * 10;
+			if (apPC[i]->wHP) apPC[i]->wHP = (WORD)(1 + Lcg(apPC[i]->wMaxHP));
+			apPC[i]->byDirection = (BYTE)Lcg(4);
+		}
+	};
+
+	/* ① スクリプトなし（0・存在しない番号・pick_target なしのスクリプト）の敵は、同じ乱数から同じ動き。
+	      この数値は pick_target を足す前（main）の実測と同じ（狙い・向き・位置の並びの hash） */
+	auto RunTrace = [&](DWORD dwScript, int &nTargets) -> unsigned long {
+		unsigned long h = 2166136261UL;
+		sgenrand(555);
+		dwLcg = 12345;
+		InitEnemy(dwScript);
+		ScatterPC();
+		CCharProcSEARCH Proc;
+		Proc.Create(pEnemy);
+		DWORD dwNow = 5000000;
+		DWORD dwPrev = (DWORD)-1;
+		nTargets = 0;
+		for (int t = 0; t < 600; t ++) {
+			dwNow += 130;
+			g_dwTime = dwNow;
+			if (t % 25 == 0) ScatterPC();
+			Proc.Proc(dwNow);
+			h = NbHash(h, (int)pEnemy->dwX); h = NbHash(h, (int)pEnemy->dwY); h = NbHash(h, (int)pEnemy->byDirection);
+			h = NbHash(h, (int)pEnemy->dwTargetTblID);
+			if ((pEnemy->dwTargetTblID != (DWORD)-1) && (pEnemy->dwTargetTblID != dwPrev)) nTargets ++;
+			dwPrev = pEnemy->dwTargetTblID;
+		}
+		return h;
+	};
+	{
+		int nT0, nT1, nT2;
+		unsigned long h0 = RunTrace(0, nT0);
+		unsigned long h1 = RunTrace(999, nT1);
+		printf("enemy plain trace hash=%lu targets=%d\n", h0, nT0);
+		printf("enemy plain bad id same=%d\n", (int)(h0 == h1 && nT0 == nT1));
+		DWORD dwDec = 0;
+		{
+			int nNo = g_aNpcScriptInfo.GetSize();
+			const char *psz = SboWebDataApply("npcScript", nNo, "{\"szName\":\"村人用\",\"byState\":1,\"szScript\":\"function decide(obs) return wait(1000) end\"}", 1, "テスト");
+			if (psz && strstr(psz, "\"ok\":true")) dwDec = g_aNpcScriptInfo[nNo]->wID;
+		}
+		unsigned long h2 = RunTrace(dwDec, nT2);
+		printf("enemy decide-only script same=%d\n", (int)(h0 == h2 && nT0 == nT2));
+	}
+
+	/* スクリプトを足す（データ API。足せたら番号 wID を返す。失敗は 0） */
+	auto AddScript = [&](const char *pszName, const std::string &strLua, const char *pszState) -> DWORD {
+		int nNo = g_aNpcScriptInfo.GetSize();
+		std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":" + pszState + ",\"szScript\":" + std::string("\"");
+		for (size_t i = 0; i < strLua.size(); i ++) {
+			char c = strLua[i];
+			if (c == '\n') strJson += "\\n";
+			else if (c == '"') strJson += "\\\"";
+			else if (c == '\\') strJson += "\\\\";
+			else strJson += c;
+		}
+		strJson += "\"}";
+		const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+		bool bOk = (psz && strstr(psz, "\"ok\":true") != NULL);
+		return bOk ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+	};
+	auto Ok = [&](const char *psz) -> int { return (int)(psz && strstr(psz, "\"ok\":true") != NULL); };
+	auto Replace = [&](std::string str, const char *pszFrom, const char *pszTo) -> std::string {
+		size_t n = str.find(pszFrom);
+		if (n != std::string::npos) str.replace(n, strlen(pszFrom), pszTo);
+		return str;
+	};
+	std::string strDefault = TestScriptReadFile("docs/npc-brain-pick-target-default.lua");
+	std::string strLowHp = TestScriptReadFile("docs/npc-brain-pick-target-lowest-hp.lua");
+
+	/* ② データ API：pick_target だけのスクリプトも保存できる（decide が無くてもよい）・どちらも無いものは断る・戦闘 2 の敵に入れられる／戦闘 1 は断る */
+	DWORD dwDefault = AddScript("今まで", strDefault, "1");
+	DWORD dwNoMiss = AddScript("見逃しなし", Replace(strDefault, "local MISS = 30", "local MISS = 0"), "1");
+	DWORD dwLow = AddScript("最低HP", strLowHp, "1");
+	DWORD dwNoHook = AddScript("フックなし", "x = 1\n", "1");
+	DWORD dwBoth = AddScript("両方", "function decide(obs) return wait(1000) end\nfunction pick_target(obs) return nil end\n", "1");
+	printf("enemyscript api pick only ok=%d/%d/%d no hook ok=%d both ok=%d\n", (int)(dwDefault != 0), (int)(dwNoMiss != 0), (int)(dwLow != 0), (int)(dwNoHook != 0), (int)(dwBoth != 0));
+	{
+		PCHARINFO pN = NULL;
+		for (int i = 0; i < nChar && pN == NULL; i ++) {
+			PCHARINFO p = g_aCharInfo[i];
+			if (p->byNpcType == NPCTYPE_MOVERAND && p->dwNpcID != 0 && p->dwParentTblID == (DWORD)-1 && p->szAcc[0] == 0) pN = p;	/* 本物の村人を借りる（確かめるだけで変えない） */
+		}
+		if (pN) {
+			char szJ[128];
+			const char *pszR;
+			int nNo = (int)pN->dwTblID;
+			snprintf(szJ, sizeof(szJ), "{\"byNpcType\":13,\"dwNpcScriptID\":%u}", dwLow);
+			pszR = SboWebDataApply("char", nNo, szJ, 0, "テスト");
+			printf("enemyscript char battle2 ok=%d\n", Ok(pszR));
+			snprintf(szJ, sizeof(szJ), "{\"byNpcType\":11,\"dwNpcScriptID\":%u}", dwLow);
+			pszR = SboWebDataApply("char", nNo, szJ, 0, "テスト");
+			printf("enemyscript char battle1 ok=%d\n", Ok(pszR));
+			snprintf(szJ, sizeof(szJ), "{\"byNpcType\":1,\"dwNpcScriptID\":%u}", dwLow);
+			pszR = SboWebDataApply("char", nNo, szJ, 0, "テスト");
+			printf("enemyscript char nomove ok=%d\n", Ok(pszR));
+		} else {
+			printf("enemyscript char no battle2\n");
+		}
+	}
+	NpcBrain *pBrDefault = NpcBrainFor(dwDefault);
+	printf("enemyscript hooks default decide=%d pick=%d both decide=%d pick=%d\n", (int)pBrDefault->HasDecide(), (int)pBrDefault->HasPickTarget(), (int)NpcBrainFor(dwBoth)->HasDecide(), (int)NpcBrainFor(dwBoth)->HasPickTarget());
+
+	/* ③ 見本の「今までの狙い方」（見逃し 0 にしたもの）は、同じ盤面で C++ の最寄り選び（FindTarget）と同じ相手を選ぶ（壁越し・倒れた人・遠い人・並びの早い方の同距離）。
+	      見逃しの 30% は Lua の random（種付き）が決めるので、C++ の乱数の列とは別（見逃しの割合だけ確かめる） */
+	{
+		CTestSearchPick Proc;
+		Proc.Create(pEnemy);
+		InitEnemy(dwNoMiss);
+		int nBoards = 0, nSame = 0, nTargeted = 0, nNone = 0, nOk = 0;
+		dwLcg = 777;
+		for (int b = 0; b < 400; b ++) {
+			ScatterPC();
+			pEnemy->dwX = (DWORD)Lcg(16); pEnemy->dwY = (DWORD)Lcg(16);
+			pEnemy->bySearchCx = (BYTE)(2 + Lcg(7)); pEnemy->bySearchCy = (BYTE)(2 + Lcg(7));
+			DWORD dwC = Proc.FindTarget();
+			DWORD dwS = (DWORD)-2;
+			BOOL bRet = Proc.PickByScript(5000000 + b, dwS);
+			nBoards ++;
+			nOk += bRet ? 1 : 0;
+			nSame += (bRet && dwS == dwC) ? 1 : 0;
+			if (dwC != (DWORD)-1) nTargeted ++; else nNone ++;
+		}
+		printf("enemypick default==FindTarget boards=%d ok=%d same=%d targeted=%d none=%d\n", nBoards, nOk, nSame, (int)(nTargeted > 100), (int)(nNone > 20));
+		/* 見逃しの割合（30% のスクリプト）。候補が 1 人いる盤面で 3000 回 */
+		InitEnemy(dwDefault);
+		pEnemy->dwX = 3; pEnemy->dwY = 8; pEnemy->bySearchCx = pEnemy->bySearchCy = 5;
+		for (int i = 0; i < PCS; i ++) { apPC[i]->dwX = 15; apPC[i]->dwY = 0; apPC[i]->wHP = 10; }
+		apPC[0]->dwX = 4; apPC[0]->dwY = 8;
+		int nMiss = 0, nHit = 0, nFail = 0;
+		for (int i = 0; i < 3000; i ++) {
+			DWORD dwS = 0;
+			if (!Proc.PickByScript(5000000 + i, dwS)) { nFail ++; continue; }
+			if (dwS == (DWORD)-1) nMiss ++; else if (dwS == apPC[0]->dwTblID) nHit ++;
+		}
+		printf("enemypick default miss_rate_ok=%d hit+miss=%d fail=%d\n", (int)(nMiss > 3000 * 25 / 100 && nMiss < 3000 * 35 / 100), nMiss + nHit, nFail);
+	}
+
+	/* ④ 「いちばん HP の低い相手を狙う」見本：HP が低い人を選ぶ（近くても HP が高ければ選ばない・倒れた人と壁の向こうは選ばない・同じ HP なら近い方） */
+	{
+		CTestSearchPick Proc;
+		Proc.Create(pEnemy);
+		InitEnemy(dwLow);
+		pEnemy->dwX = 3; pEnemy->dwY = 8; pEnemy->bySearchCx = pEnemy->bySearchCy = 8;
+		for (int i = 0; i < PCS; i ++) { apPC[i]->wMaxHP = 20; apPC[i]->byGameState = GAMESTATE_MOVE; }
+		apPC[0]->dwX = 4; apPC[0]->dwY = 8; apPC[0]->wHP = 9;
+		apPC[1]->dwX = 1; apPC[1]->dwY = 8; apPC[1]->wHP = 3;
+		apPC[2]->dwX = 3; apPC[2]->dwY = 5; apPC[2]->wHP = 6;
+		apPC[3]->dwX = 11; apPC[3]->dwY = 8; apPC[3]->wHP = 1;			/* 壁（x=9）の向こう：見えない */
+		DWORD dwS;
+		BOOL bRet = Proc.PickByScript(6000000, dwS);
+		printf("enemypick lowhp lowest=%d nearest_is=%d far_wall_ignored=%d\n", (int)(bRet && dwS == apPC[1]->dwTblID), (int)(Proc.FindTarget() == apPC[0]->dwTblID), (int)(dwS != apPC[3]->dwTblID));
+		apPC[1]->wHP = 0;												/* 倒れた：次に低い人 */
+		bRet = Proc.PickByScript(6000100, dwS);
+		printf("enemypick lowhp dead_skipped=%d\n", (int)(bRet && dwS == apPC[2]->dwTblID));
+		apPC[1]->wHP = 6; apPC[2]->wHP = 6;								/* 同じ HP：近い方（apPC[1] は距離 2、apPC[2] は距離 3） */
+		bRet = Proc.PickByScript(6000200, dwS);
+		printf("enemypick lowhp tie_near=%d\n", (int)(bRet && dwS == apPC[1]->dwTblID));
+		/* 本物の Proc：狙いが決まる（最低 HP の人） */
+		apPC[1]->wHP = 3; apPC[2]->wHP = 6;
+		pEnemy->dwTargetTblID = (DWORD)-1;
+		Proc.Proc(6001000);
+		printf("enemypick lowhp proc target=%d\n", (int)(pEnemy->dwTargetTblID == apPC[1]->dwTblID));
+		/* 見逃さない（最低 HP の人を、何度やり直しても必ず狙う） */
+		int nAlways = 0;
+		for (int i = 0; i < 50; i ++) {
+			CCharProcSEARCH Pr;
+			InitEnemy(dwLow);
+			pEnemy->dwX = 3; pEnemy->dwY = 8; pEnemy->bySearchCx = pEnemy->bySearchCy = 8;
+			Pr.Create(pEnemy);
+			Pr.Proc(6100000 + i * 1000);
+			nAlways += (pEnemy->dwTargetTblID == apPC[1]->dwTblID) ? 1 : 0;
+		}
+		printf("enemypick lowhp always=%d\n", nAlways);
+		/* nil を返すスクリプトは狙わない（エラーではない） */
+		DWORD dwNil = AddScript("狙わない", "function pick_target(obs) return nil end", "1");
+		InitEnemy(dwNil);
+		pEnemy->dwX = 3; pEnemy->dwY = 8; pEnemy->bySearchCx = pEnemy->bySearchCy = 8;
+		CCharProcSEARCH Pr2;
+		Pr2.Create(pEnemy);
+		for (int i = 0; i < 20; i ++) Pr2.Proc(6200000 + i * 1000);
+		printf("enemypick nil no_target=%d errors=%d\n", (int)(pEnemy->dwTargetTblID == (DWORD)-1), NpcBrainFor(dwNil)->Stat().nErrors);
+	}
+
+	/* ⑤ 壊れた返り値・エラー・無限ループは、その回だけ今までの C++ の選び方へ退避する（スクリプトなしの敵と同じ動きの列になる）。
+	      候補に無い id・文字列・真偽値・小数・表・エラー・無限ループ・末尾呼び出しの無限ループ・メモリの食いすぎ */
+	{
+		struct Bad { const char *pszName; const char *pszLua; };
+		static const Bad aBad[] = {
+			{ "候補にない id", "function pick_target(obs) return 99999999 end" },
+			{ "文字列", "function pick_target(obs) return 'abc' end" },
+			{ "真偽値", "function pick_target(obs) return true end" },
+			{ "小数", "function pick_target(obs) return obs.candidates[1].id + 0.5 end" },
+			{ "表", "function pick_target(obs) return obs.candidates[1] end" },
+			{ "エラー", "function pick_target(obs) error('こわれた') end" },
+			{ "無い関数", "function pick_target(obs) return nothing_here(1) end" },
+			{ "無限ループ", "function pick_target(obs) while true do end end" },
+			{ "末尾呼び出しの無限ループ", "function f() return f() end\nfunction pick_target(obs) return f() end" },
+			{ "メモリ", "function pick_target(obs) local t = {} for i = 1, 100000000 do t[i] = {i} end return nil end" },
+		};
+		int nPlainT, nBadT, nSameAll = 0, nErrAll = 0;
+		unsigned long hPlain = RunTrace(0, nPlainT);
+		for (size_t k = 0; k < sizeof(aBad) / sizeof(aBad[0]); k ++) {
+			DWORD dwBad = AddScript(aBad[k].pszName, aBad[k].pszLua, "1");
+			unsigned long hBad = RunTrace(dwBad, nBadT);
+			NpcBrain *pB = NpcBrainFor(dwBad);
+			int nErr = pB ? pB->Stat().nErrors : -1;
+			printf("enemypick bad %s: saved=%d same_as_none=%d errors>0=%d\n", aBad[k].pszName, (int)(dwBad != 0), (int)(hBad == hPlain && nBadT == nPlainT), (int)(nErr > 0));
+			nSameAll += (hBad == hPlain) ? 1 : 0;
+			nErrAll += (nErr > 0) ? 1 : 0;
+		}
+		printf("enemypick bad total same=%d errors=%d of %d\n", nSameAll, nErrAll, (int)(sizeof(aBad) / sizeof(aBad[0])));
+		/* 続けて失敗した敵はスクリプトが変わるまで使わない／書き換えると直る */
+		DWORD dwLoop = AddScript("ループ", "function pick_target(obs) while true do end end", "1");
+		InitEnemy(dwLoop);
+		pEnemy->dwX = 3; pEnemy->dwY = 8; pEnemy->bySearchCx = pEnemy->bySearchCy = 8;
+		for (int i = 0; i < PCS; i ++) { apPC[i]->wHP = 10; apPC[i]->wMaxHP = 10; apPC[i]->dwX = 4 + i; apPC[i]->dwY = 8; }
+		{
+			CTestSearchPick Pr;
+			Pr.Create(pEnemy);
+			int nTrue = 0;
+			DWORD dwS;
+			for (int i = 0; i < 40; i ++) nTrue += Pr.PickByScript(7000000 + i, dwS) ? 1 : 0;
+			NpcBrain *pB = NpcBrainFor(dwLoop);
+			printf("enemypick loop returned_true=%d calls=%d (20 回で止まる)\n", nTrue, pB->Stat().nCalls);
+			/* 書き換え：直ったら使える */
+			char szJ[256];
+			snprintf(szJ, sizeof(szJ), "{\"szScript\":\"function pick_target(obs) return obs.candidates[1].id end\"}");
+			const char *pszR = SboWebDataApply("npcScript", (int)dwLoop - 1, szJ, 1, "テスト");
+			int nOk2 = 0;
+			for (int i = 0; i < 5; i ++) nOk2 += Pr.PickByScript(7100000 + i, dwS) ? 1 : 0;
+			printf("enemypick loop fixed save=%d ok=%d\n", Ok(pszR), nOk2);
+		}
+	}
+
+	/* ⑥ 村人側：pick_target だけのスクリプトを村人に付けても、何も起きない（今までの動き。判断の呼び出しもエラーも数えない） */
+	{
+		DWORD dwPickOnly = AddScript("敵専用", "function pick_target(obs) return nil end", "1");
+		InitEnemy(dwPickOnly);
+		pEnemy->byNpcType = NPCTYPE_MOVERAND;
+		pEnemy->byAreaX = pEnemy->byAreaY = 3;
+		sgenrand(31337);
+		CCharProcMOVERAND Pr;
+		Pr.Create(pEnemy);
+		int nMoved = 0;
+		DWORD dwX0 = pEnemy->dwX, dwY0 = pEnemy->dwY;
+		for (int t = 0; t < 400; t ++) {
+			g_dwTime = 8000000 + t * 130;
+			Pr.Proc(g_dwTime);
+			if ((pEnemy->dwX != dwX0) || (pEnemy->dwY != dwY0)) nMoved ++;
+		}
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwPickOnly);
+		printf("enemypick pick-only on villager moved=%d calls=%d errors=%d\n", (int)(nMoved > 0), pSt ? pSt->nCalls : 0, pSt ? pSt->nErrors : 0);
+		pEnemy->byNpcType = NPCTYPE_BATTLE2;
+	}
+
+	/* ⑦ 1 回の pick_target の時間（候補 10 人×1600 回） */
+	{
+		NpcBrain *pB = NpcBrainFor(dwDefault);
+		NPCPICKOBS Obs;
+		Obs.nX = 3; Obs.nY = 8; Obs.nDir = 1; Obs.nStartX = 3; Obs.nStartY = 8; Obs.nSearchCx = Obs.nSearchCy = 8;
+		Obs.nHP = Obs.nHPMax = 10; Obs.nMapW = Obs.nMapH = 16; Obs.dwNow = 1;
+		for (int i = 0; i < 10; i ++) {
+			NPCPICKCAND C;
+			C.dwID = 100 + i; C.nX = 4 + i; C.nY = 8; C.nDist = 1 + i; C.nHP = 10; C.nHPMax = 10; C.bCurrent = false; C.bMerc = false;
+			Obs.aCand.push_back(C);
+		}
+		unsigned long dwPick;
+		std::string strErr;
+		int nOk = 0;
+		struct timespec t0, t1;
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		for (int i = 0; i < 1600; i ++) nOk += pB->PickTarget(1000 + i, Obs, dwPick, strErr) ? 1 : 0;
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		printf("enemypick bench decisions=%d\n", nOk);
+		printf("BENCH npcbrain pick 1600 decisions %.2f ms\n", (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6);
+	}
+
+	/* 片付け */
+	g_dwTime = dwTimeBack;
+	g_aCharInfo.RemoveAt(nChar, 1 + PCS);
 	g_aMapInfo.RemoveAt(nMap);
 	delete [] aChar;
 	NpcBrainClearAll();

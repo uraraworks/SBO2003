@@ -18,6 +18,7 @@ typedef class CCharProcSEARCH : public CCharProcBase
 {
 public:
 	CCharProcSEARCH();									/* コンストラクタ */
+	virtual ~CCharProcSEARCH();							/* デストラクタ */
 
 	BOOL Proc		(DWORD dwTime);								/* 処理 */
 
@@ -32,6 +33,8 @@ protected:
 	BOOL	ProcWander		(DWORD dwTime);							/* 開始位置の近くをうろつく */
 	BOOL	ProcGoHome		(DWORD dwTime);							/* 開始位置へ歩いて戻る */
 	DWORD	FindTarget		(void);									/* 探索範囲で一番近いプレイヤーを探す */
+	BOOL	IsFindCandidate	(PCHARINFO pCharTmp, int &nDX, int &nDY);	/* 狙い選びの候補になれるか（見える・同じ空間・隠れていない等。見通しは別） */
+	BOOL	PickByScript	(DWORD dwTime, DWORD &dwTblID);			/* 敵のスクリプトの pick_target で狙いを選ぶ（TRUE=スクリプトが決めた。FALSE=使えないので C++ の選び方へ） */
 	void	DropTarget		(BOOL bGiveUp = FALSE);					/* ターゲットを解除して帰り始める */
 	BOOL	IsTargetValid	(PCHARINFO pCharTmp);					/* ターゲットがまだ追える状態か */
 	BOOL	CanStep			(PCHARINFO pCharTmp, int x, int y, PDWORD pdwBlockPC = NULL);	/* そのマスへ1歩進めるか */
@@ -60,6 +63,12 @@ protected:
 	BOOL	m_bMarch;									/* 拠点防衛の行進中（道さがしが開いた扉を通れるものとして見る） */
 	DWORD	m_dwMarchProgress;							/* 行進で最後に進んだ・戦った時間（進めない時間を数える） */
 	DWORD	m_dwMarchDetourEnd;							/* 回り込み（道さがしの道をたどる）を続ける終わりの時間 */
+	DWORD	m_dwLastPickID;								/* スクリプトの候補の「前に狙っていた相手」（最後に狙った相手） */
+	int		m_nBrainFail;								/* 狙い選びのスクリプト：続けて失敗した回数 */
+	BOOL	m_bBrainOff;								/* 失敗が続いたので、この敵ではスクリプトを使わない */
+	DWORD	m_dwBrainGen;								/* 最後に見たスクリプトの世代（書き換えを知る） */
+	DWORD	m_dwBrainKey;								/* スクリプトの記憶（mem）の引き出し */
+	BOOL	m_bBrainKeyed;								/* 記憶の引き出しを使った */
 	DWORD	m_dwMarchNextDetour;						/* 次に回り込みの道をさがせる時間 */
 	DWORD	m_dwMarchDiagUntil;							/* ななめにいる相手の前で止まって待つ締め切り（0=待っていない） */
 } CCharProcSEARCH, *PCCharProcSEARCH;

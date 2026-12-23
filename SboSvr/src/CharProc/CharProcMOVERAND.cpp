@@ -749,7 +749,7 @@ int CCharProcMOVERAND::ProcBrain(DWORD dwTime)
 	int nPcDir, nDirection;
 
 	pBrain = NpcBrainFor (m_pChar->dwNpcScriptID);
-	if (pBrain == NULL) {
+	if ((pBrain == NULL) || (pBrain->HasDecide () == FALSE)) {		/* decide の無いスクリプト（敵用の pick_target だけ）は村人では使えない */
 		m_bBrainWalk = FALSE;
 		return -1;
 	}
