@@ -58,6 +58,7 @@ extern BOOL SaveTrialRoomInfo(void);
 extern BOOL SaveAffixInfo(void);
 extern BOOL SaveRecipeInfo(void);
 extern BOOL SaveQuestInfo(void);
+extern int QuestChallengeDungeonID(DWORD dwMapNo, DWORD dwX, DWORD dwY);	/* 討伐チャレンジ（ダンジョン）の入口の行き先が入る番外編ダンジョンの番号（SboSvrQuest.cpp） */
 extern BOOL SaveFlagNameInfo(void);
 extern BOOL SaveTalkInfo(void);
 extern BOOL SaveSceneInfo(void);
@@ -611,7 +612,7 @@ static const DATAFIELD s_aFieldQuest[] = {
 	FLD (QUESTINFO, wRewardItem,		"報酬のアイテム",		FT_U16, 0, "item の番号（0=なし）。持ち物がいっぱいなら預かり所へ。どちらもいっぱいだと渡せずやり直し"),
 	FLD (QUESTINFO, wQuestItem,			"依頼の品",				FT_U16, 0, "item の番号（0=回収しない）。見えるNPC（宝箱）で渡し、ギルドで回収する。取り消した時は持ち物と預かり所から全部消す"),
 	FLD (QUESTINFO, byStepCount,		"段の数",				FT_U8, 0, "1〜4。受けた時は 0 段目。最後の段（段の数-1）に進み、依頼の品を持っていればギルドで渡せる。足す時に省くと 1"),
-	FLD (QUESTINFO, byChallenge,		"討伐チャレンジ",		FT_U8, 0, "0=ふつうの依頼 1=異空間の討伐チャレンジ 2=闘技場の討伐チャレンジ（闘技場は戦う様子をほかの人が観戦できる。観客は見えるだけで手は出せず、同じ依頼は一度に 1 組。異空間は挑戦中の組にだけ見え、何組でも同時に。入口の見えるNPCに乗ると、近くで同じ依頼を受けた仲間と一緒に行き先へ移り、全員が貸し出しセットの状態になる。出ている敵を全部倒すと元に戻って最後の段へ。倒れる・パーティを抜ける・切断・行き先のマップから出ると、その人だけ中断して元に戻る。報酬は初めてクリアした時だけで、2 回目からは記録だけ）"),
+	FLD (QUESTINFO, byChallenge,		"討伐チャレンジ",		FT_U8, 0, "0=ふつうの依頼 1=異空間の討伐チャレンジ 2=闘技場の討伐チャレンジ（闘技場は戦う様子をほかの人が観戦できる。観客は見えるだけで手は出せず、同じ依頼は一度に 1 組。異空間は挑戦中の組にだけ見え、何組でも同時に。入口の見えるNPCに乗ると、近くで同じ依頼を受けた仲間と一緒に行き先へ移り、全員が貸し出しセットの状態になる。出ている敵を全部倒すと元に戻って最後の段へ。倒れる・パーティを抜ける・切断・行き先のマップから出ると、その人だけ中断して元に戻る。報酬は初めてクリアした時だけで、2 回目からは記録だけ） 3=ダンジョンの討伐チャレンジ（入口の行き先を番外編ダンジョンの範囲の中にする。入口に乗ると、そのダンジョンを組ごとに新しく作った空間へ全員が貸し出しセットの姿で入る。敵・ゴール・クリア条件・拠点防衛はダンジョン（サブゲーム）側の設定のまま。クリアすると最後の段＋成功の印。見えるNPCの敵（5）は置けない。日替わりの記録・順位には入らない）"),
 	FLD (QUESTINFO, wLoanStTmp,			"貸し出しセット",		FT_U16, 0, "討伐チャレンジの時。stTmp（ステータステンプレート）の id。レベル・能力・最大HP/Mana・特技・持ち物・お金・属性をこれにする。持ち物の武器・鎧などは種類ごとに最初の 1 つを自動で装備する。職業と見た目はそのまま"),
 	FLD (QUESTINFO, byMemberMin,		"必要な人数",			FT_U8, 0, "討伐チャレンジの時。0・1=一人でもよい。2 以上はパーティを組んでいないと受けられず、受けると近く（同じマップの 8 マス以内）の仲間全員が一緒に受ける。後から入った仲間は参加できない"),
 	FLDA(QUESTINFO, awDoneSetFlag,		"完了した時に立てる印",	FT_U16ARR, WORD, FF_PADMAX, "キャラのフラグの印の番号（0〜1023）を最大 2 つ。65535=無し（足す時に省くと 2 つとも無し。短い配列は残りが無しになる）。ギルドで依頼を完了して報酬を受け取った時に立てる（討伐チャレンジの 2 回目からは動かさない）。名前は flag で付ける"),
@@ -7150,12 +7151,21 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebDataApply(const char *pszKind,
 					goto Exit;
 				}
 				if (((pN->byKind == QUESTNPCKIND_GATE) || (pN->byKind == QUESTNPCKIND_ENEMY)) && (Info.byChallenge == QUESTCHALLENGE_NONE)) {
-					strErr = strName + "入口（4）・敵（5）は討伐チャレンジ（byChallenge 1・2）の依頼にだけ置けます";
+					strErr = strName + "入口（4）・敵（5）は討伐チャレンジ（byChallenge 1〜3）の依頼にだけ置けます";
+					goto Exit;
+				}
+				if ((Info.byChallenge == QUESTCHALLENGE_DUNGEON) && (pN->byKind == QUESTNPCKIND_ENEMY)) {
+					strErr = strName + "byChallenge 3（ダンジョン）では敵（5）は置けません（敵はダンジョン側の設定で出ます）";
+					goto Exit;
+				}
+				if ((Info.byChallenge == QUESTCHALLENGE_DUNGEON) && (pN->byKind == QUESTNPCKIND_GATE) &&
+					(QuestChallengeDungeonID((DWORD)GetMapNo(pN->dwDestMapID), pN->byDestX, pN->byDestY) < 0)) {
+					strErr = strName + "byChallenge 3（ダンジョン）の入口は、行き先（dwDestMapID・byDestX・byDestY）が番外編ダンジョン（テーマで作る／固定の形）の範囲の中でなければなりません";
 					goto Exit;
 				}
 			}
 			if (Info.byChallenge >= QUESTCHALLENGE_MAX) {
-				strErr = "byChallenge は 0（ふつう）・1（異空間の討伐チャレンジ）・2（闘技場の討伐チャレンジ）で指定してください";
+				strErr = "byChallenge は 0（ふつう）・1（異空間の討伐チャレンジ）・2（闘技場の討伐チャレンジ）・3（ダンジョンの討伐チャレンジ）で指定してください";
 				goto Exit;
 			}
 			if (Info.byChallenge != QUESTCHALLENGE_NONE) {
