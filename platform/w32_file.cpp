@@ -372,11 +372,6 @@ DWORD SizeofResource(HMODULE hModule, HRSRC hRes)
 	return (DWORD)pRes->aData.size();
 }
 
-BOOL FreeResource(HGLOBAL)
-{
-	return TRUE;
-}
-
 /* リソースの元ファイルのパス（Web版の差し替え実装から使う） */
 const char *W32GetResourcePath(HRSRC hRes)
 {
@@ -571,16 +566,6 @@ DWORD GetFileSize(HANDLE hFile, LPDWORD pdwHigh)
 	return (DWORD)lSize;
 }
 
-BOOL SetEndOfFile(HANDLE hFile)
-{
-	W32File *pFile = CheckFile(hFile);
-	if (pFile == NULL) {
-		return FALSE;
-	}
-	fflush(pFile->fp);
-	return (ftruncate(fileno(pFile->fp), ftell(pFile->fp)) == 0) ? TRUE : FALSE;
-}
-
 BOOL FlushFileBuffers(HANDLE hFile)
 {
 	W32File *pFile = CheckFile(hFile);
@@ -667,36 +652,6 @@ DWORD GetFileAttributes(LPCSTR pszName)
 		return INVALID_FILE_ATTRIBUTES;
 	}
 	return S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
-}
-
-DWORD GetCurrentDirectory(DWORD nSize, LPSTR pszBuffer)
-{
-	std::string strDir = BaseDir();
-	if (pszBuffer && nSize) {
-		lstrcpyn(pszBuffer, strDir.c_str(), (int)nSize);
-	}
-	return (DWORD)strDir.size();
-}
-
-BOOL SetCurrentDirectory(LPCSTR)
-{
-	return TRUE;
-}
-
-UINT GetWindowsDirectory(LPSTR pszBuffer, UINT nSize)
-{
-	if (pszBuffer && nSize) {
-		lstrcpyn(pszBuffer, "/tmp", (int)nSize);
-	}
-	return 4;
-}
-
-DWORD GetTempPath(DWORD nSize, LPSTR pszBuffer)
-{
-	if (pszBuffer && nSize) {
-		lstrcpyn(pszBuffer, "/tmp/", (int)nSize);
-	}
-	return 5;
 }
 
 /* ------------------------------------------------------------------------- */

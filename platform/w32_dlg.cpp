@@ -49,14 +49,6 @@ static const W32MenuEntry *FindMenu(LPCSTR pszName)
 	return NULL;
 }
 
-/* ------------------------------------------------------------------------- */
-/* ダイアログ																 */
-/* ------------------------------------------------------------------------- */
-LONG GetDialogBaseUnits(void)
-{
-	return MAKELONG(6, 12);
-}
-
 BOOL MapDialogRect(HWND, LPRECT pRect)
 {
 	if (pRect == NULL) {
@@ -199,11 +191,6 @@ LRESULT CALLBACK W32DialogWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lP
 	return DefDlgProc(hWnd, uMsg, wParam, lParam);
 }
 
-BOOL IsDialogMessage(HWND, LPMSG)
-{
-	return FALSE;
-}
-
 UINT GetDlgItemText(HWND hDlg, int nID, LPSTR pszText, int nMax)
 {
 	return (UINT)GetWindowText(GetDlgItem(hDlg, nID), pszText, nMax);
@@ -252,19 +239,6 @@ BOOL CheckDlgButton(HWND hDlg, int nID, UINT uCheck)
 UINT IsDlgButtonChecked(HWND hDlg, int nID)
 {
 	return (UINT)SendMessage(GetDlgItem(hDlg, nID), BM_GETCHECK, 0, 0);
-}
-
-BOOL CheckRadioButton(HWND hDlg, int nFirst, int nLast, int nCheck)
-{
-	for (int i = nFirst; i <= nLast; i ++) {
-		CheckDlgButton(hDlg, i, (i == nCheck) ? BST_CHECKED : BST_UNCHECKED);
-	}
-	return TRUE;
-}
-
-HWND GetNextDlgTabItem(HWND, HWND, BOOL)
-{
-	return NULL;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -322,44 +296,12 @@ HMENU LoadMenu(HINSTANCE, LPCSTR pszName)
 	return (HMENU)pMenu;
 }
 
-HMENU CreateMenu(void)
-{
-	return (HMENU)NewMenu();
-}
-
-HMENU CreatePopupMenu(void)
-{
-	return (HMENU)NewMenu();
-}
-
-BOOL DestroyMenu(HMENU hMenu)
-{
-	/* 使っているウィンドウがあるかもしれないので解放はしない */
-	return W32GetMenu(hMenu) ? TRUE : FALSE;
-}
-
 static void RefreshMenuBar(W32Menu *pMenu)
 {
 	W32Wnd *p = pMenu ? W32GetWnd(pMenu->hWnd) : NULL;
 	if (p) {
 		W32HtmlMenu(p);
 	}
-}
-
-BOOL AppendMenu(HMENU hMenu, UINT uFlags, UINT_PTR uIDNewItem, LPCSTR pszNewItem)
-{
-	W32Menu *pMenu = W32GetMenu(hMenu);
-	if (pMenu == NULL) {
-		return FALSE;
-	}
-	W32MenuItem item;
-	item.uFlags = uFlags;
-	item.uID = (uFlags & MF_POPUP) ? 0 : (UINT)uIDNewItem;
-	item.pSub = (uFlags & MF_POPUP) ? W32GetMenu((HMENU)uIDNewItem) : NULL;
-	item.strText = (pszNewItem && !(uFlags & MF_SEPARATOR)) ? pszNewItem : "";
-	pMenu->aItem.push_back(item);
-	RefreshMenuBar(pMenu);
-	return TRUE;
 }
 
 /* 項目を探す（サブメニューの中も） */
@@ -408,53 +350,6 @@ static void RefreshMenuOwner(W32Menu *pMenu)
 	}
 }
 
-BOOL CheckMenuItem(HMENU hMenu, UINT uID, UINT uCheck)
-{
-	W32Menu *pMenu = W32GetMenu(hMenu);
-	W32MenuItem *pItem = FindMenuItem(pMenu, uID, uCheck);
-	if (pItem == NULL) {
-		return (BOOL)-1;
-	}
-	BOOL bOld = (pItem->uFlags & MF_CHECKED) ? MF_CHECKED : MF_UNCHECKED;
-	pItem->uFlags = (pItem->uFlags & ~MF_CHECKED) | (uCheck & MF_CHECKED);
-	RefreshMenuOwner(pMenu);
-	return bOld;
-}
-
-BOOL EnableMenuItem(HMENU hMenu, UINT uID, UINT uEnable)
-{
-	W32Menu *pMenu = W32GetMenu(hMenu);
-	W32MenuItem *pItem = FindMenuItem(pMenu, uID, uEnable);
-	if (pItem == NULL) {
-		return (BOOL)-1;
-	}
-	BOOL bOld = pItem->uFlags & (MF_GRAYED | MF_DISABLED);
-	pItem->uFlags = (pItem->uFlags & ~(MF_GRAYED | MF_DISABLED)) | (uEnable & (MF_GRAYED | MF_DISABLED));
-	RefreshMenuOwner(pMenu);
-	return bOld;
-}
-
-UINT GetMenuState(HMENU hMenu, UINT uID, UINT uFlags)
-{
-	W32MenuItem *pItem = FindMenuItem(W32GetMenu(hMenu), uID, uFlags);
-	return pItem ? (pItem->uFlags & (MF_CHECKED | MF_GRAYED | MF_DISABLED | MF_SEPARATOR | MF_POPUP)) : (UINT)-1;
-}
-
-HMENU GetSubMenu(HMENU hMenu, int nPos)
-{
-	W32Menu *pMenu = W32GetMenu(hMenu);
-	if (pMenu == NULL || nPos < 0 || nPos >= (int)pMenu->aItem.size()) {
-		return NULL;
-	}
-	return (HMENU)pMenu->aItem[nPos].pSub;
-}
-
-int GetMenuItemCount(HMENU hMenu)
-{
-	W32Menu *pMenu = W32GetMenu(hMenu);
-	return pMenu ? (int)pMenu->aItem.size() : -1;
-}
-
 BOOL SetMenu(HWND hWnd, HMENU hMenu)
 {
 	W32Wnd *p = W32GetWnd(hWnd);
@@ -468,21 +363,6 @@ BOOL SetMenu(HWND hWnd, HMENU hMenu)
 	}
 	W32HtmlMenu(p);
 	W32HtmlUpdate(p);
-	return TRUE;
-}
-
-HMENU GetMenu(HWND hWnd)
-{
-	W32Wnd *p = W32GetWnd(hWnd);
-	return p ? p->hMenu : NULL;
-}
-
-BOOL DrawMenuBar(HWND hWnd)
-{
-	W32Wnd *p = W32GetWnd(hWnd);
-	if (p) {
-		W32HtmlMenu(p);
-	}
 	return TRUE;
 }
 

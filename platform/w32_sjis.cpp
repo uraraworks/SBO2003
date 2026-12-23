@@ -61,29 +61,6 @@ static int Utf8CharLen(const BYTE *p)
 	return nLen;
 }
 
-LPSTR CharNext(LPCSTR psz)
-{
-	if (psz == NULL || *psz == 0) {
-		return (LPSTR)psz;
-	}
-	return (LPSTR)(psz + Utf8CharLen((const BYTE *)psz));
-}
-
-LPSTR CharPrev(LPCSTR pszStart, LPCSTR psz)
-{
-	if (psz <= pszStart) {
-		return (LPSTR)pszStart;
-	}
-	/* 先頭から数えて直前の文字の位置を探す */
-	LPCSTR p = pszStart;
-	LPCSTR pPrev = pszStart;
-	while (p < psz && *p) {
-		pPrev = p;
-		p = CharNext(p);
-	}
-	return (LPSTR)pPrev;
-}
-
 void W32SjisToUcs(const char *pszSjis, int nLen, std::vector<unsigned short> &aOut)
 {
 	aOut.clear();
