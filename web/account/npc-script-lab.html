@@ -179,6 +179,7 @@
 	table.t td.cmd-step { color: #8fe07a; }
 	table.t td.cmd-face { color: #6fb3ff; }
 	table.t td.cmd-wait { color: var(--sub); }
+	table.t td.cmd-effect { color: #e8a0ff; }
 	table.t td.cmd-fallback { color: var(--ng); }
 	table.t tr.sel td { background: #3a3f2a; }
 	.cmdwrap { max-height: 320px; overflow: auto; }
@@ -256,6 +257,9 @@
 						<option value="magic-heal-first">回復優先（pick_magic）</option>
 						<option value="battle1-default">今までの戦い方（battle_decide）</option>
 						<option value="battle1-flee-low-hp">HP が減ったら終える（battle_decide）</option>
+						<option value="still-look-around">動かない NPC が見回す（decide）</option>
+						<option value="stoprand-interval">止まるかランダムが一定間隔で効果を変える（decide）</option>
+						<option value="search-low-hp">追尾の敵が HP の低い相手を狙う（pick_target）</option>
 					</select>
 				</div>
 				<span class="sub" id="bytes"></span>
@@ -270,7 +274,7 @@
 				<div>
 					<label class="f" for="hook">試すフック</label>
 					<select id="hook">
-						<option value="decide">decide（村人の動き）</option>
+						<option value="decide">decide（村人・動かない NPC・止まるかランダム）</option>
 						<option value="pick_target">pick_target（敵：狙い選び）</option>
 						<option value="should_giveup">should_giveup（敵：あきらめ）</option>
 						<option value="pick_move">pick_move（敵：追う 1 歩）</option>
@@ -278,6 +282,7 @@
 						<option value="battle_decide">battle_decide（戦闘 1：戦い方）</option>
 					</select>
 				</div>
+				<div><label class="f" for="ntype">NPC の種類</label><select id="ntype"></select></div>
 				<div><label class="f" for="seed">seed（同じなら同じ結果）</label><input type="number" id="seed" min="0" max="4294967295" value="1" style="width:9em"></div>
 			</div>
 

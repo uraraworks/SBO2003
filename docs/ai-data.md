@@ -546,11 +546,11 @@ NPC（`char`）の台詞（`szNpcSpeech`）を **`@t` + 番号**（例 `@t012`�
 
 ### NPC の動きのスクリプト（`npcScript`）
 
-ランダム移動（`byNpcType=2`）の村人の動き（`decide`）、戦闘1（`byNpcType=11`）の敵が戦っている間の判断（`battle_decide`）と戦闘2（`byNpcType=13`）の敵の狙い選び（`pick_target`）・あきらめ判断（`should_giveup`）・追う 1 歩の向き（`pick_move`）・特技の枠選び（`pick_magic`）を、**再起動・サーバー更新なしに** Lua スクリプトで変えられます（書き方・観測・命令・安全装置は `docs/npc-brain.md`、見本は `docs/npc-brain-*.lua`）。
+ランダム移動（`byNpcType=2`）の村人の動き（`decide`）、動かない（1）・通り抜け可の動かない（14）・止まるかランダム（8）の NPC（`decide`。見た目の効果は `effect(n)`）、追尾（12）・戦闘1（`byNpcType=11`）の敵が戦っている間の判断（`battle_decide`）と戦闘2（`byNpcType=13`）の敵の狙い選び（`pick_target`。追尾も同じ）・あきらめ判断（`should_giveup`）・追う 1 歩の向き（`pick_move`）・特技の枠選び（`pick_magic`）を、**再起動・サーバー更新なしに** Lua スクリプトで変えられます（書き方・観測・命令・安全装置は `docs/npc-brain.md`、見本は `docs/npc-brain-*.lua`）。
 
 - スクリプトは `npcScript` の記録：`byState`（0=使わない・1=使う。足す時に省くと 1）・`szName`（管理用のメモ。空にできない）・`szScript`（Lua。16384 バイトまで。インデントは空白）。`wID`（スクリプト番号）は読むだけで、足した時に決まる（配列の番号+1。変わらない）。削除は `byState=0`（枠だけ残る）。最大 256 本。保存先は `SBODATA/SboDataNpcScript.dat`（無ければ 0 件）。
 - 使う（`byState=1`）時は保存前に構文とフック関数（`decide`・`pick_target`・`should_giveup`・`pick_move`・`pick_magic`・`battle_decide` の少なくとも 1 つ）の有無を確かめ、だめなら断ります（理由は `npc:行番号: …`）。使わない間は書きかけでも保存できます。
-- 村人（`char`）の `dwNpcScriptID` に `wID` を入れると、その村人の動きをそのスクリプトの `decide(obs)` が決めます（0=なし。**先に `npcScript` を足す**。入れられるのは `byNpcType=2` の村人と、`byNpcType=11`（戦闘1）・`byNpcType=13`（戦闘2）の敵（`byNpcType=5` の NPC発生に入れると、出てくる戦闘1・戦闘2の子が引き継ぐ）。戦闘1の敵は戦っている間の判断（終える・続ける・向く）を `battle_decide(obs)` が決める（追いかけない）。敵は狙い選びを `pick_target(obs)`、追っている間のあきらめを `should_giveup(obs)`、追う時の 1 歩の向きを `pick_move(obs)`、使う特技の枠を `pick_magic(obs)` が決める＝`docs/npc-brain.md` の「敵のフック」）。スクリプトが無い・使わない・失敗した時は今までの動きに戻り、スクリプトの無い村人・敵は今まで通りです。
+- 村人（`char`）の `dwNpcScriptID` に `wID` を入れると、その村人の動きをそのスクリプトの `decide(obs)` が決めます（0=なし。**先に `npcScript` を足す**。入れられるのは `byNpcType=2` の村人、`byNpcType=1`・`14`（動かない）・`8`（止まるかランダム）の NPC（`decide` が `face`・`wait`・`effect` などの使える命令だけで決める）、`byNpcType=11`（戦闘1）・`12`（追尾）・`13`（戦闘2）の敵（`byNpcType=5` の NPC発生に入れると、出てくる戦闘1・追尾・戦闘2の子が引き継ぐ）。戦闘1の敵は戦っている間の判断（終える・続ける・向く）を `battle_decide(obs)` が決める（追いかけない）。敵は狙い選びを `pick_target(obs)`、追っている間のあきらめを `should_giveup(obs)`、追う時の 1 歩の向きを `pick_move(obs)`、使う特技の枠を `pick_magic(obs)` が決める＝`docs/npc-brain.md` の「敵のフック」）。スクリプトが無い・使わない・失敗した時は今までの動きに戻り、スクリプトの無い村人・敵は今まで通りです。
 - 履歴・しおりに載ります。追加したものは元に戻すと `byState=0` になります。
 
 ### 寸劇（`scene`）

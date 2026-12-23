@@ -10,7 +10,8 @@
  *     function decide(obs)
  *         return step(DIR.RIGHT)        -- step(向き) / face(向き) / wait(ミリ秒) のどれか 1 つを return
  *     end
- * 敵（戦闘 2）のスクリプトは、狙い選びの関数 pick_target を定義する（段階 2a）：
+ * 動かない NPC・止まるかランダムの NPC も decide を使い、見た目の効果は effect(0〜7) で変える（使える命令は種別ごと。段階 3a）。
+ * 敵（戦闘 2・追尾）のスクリプトは、狙い選びの関数 pick_target を定義する（段階 2a）：
  *     function pick_target(obs)
  *         return obs.candidates[1].id        -- 候補の id か nil（狙わない）を return
  *     end
@@ -168,6 +169,7 @@ static const char s_szPrelude[] =
 	"function step(d) return {kind = 'step', dir = d} end\n"
 	"function face(d) return {kind = 'face', dir = d} end\n"
 	"function wait(ms) return {kind = 'wait', ms = ms} end\n"
+	"function effect(n) return {kind = 'effect', n = n} end\n"
 	"WAIT = {kind = 'wait', ms = 0}\n"
 	"NONE = {kind = 'none'}\n"
 	"END = {kind = 'end'}\n"
@@ -216,7 +218,7 @@ static int OpenSandbox(lua_State *L)
 /* ------------------------------------------------------------------------- */
 
 NpcBrain::NpcBrain()
-	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_dwKey (0), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
+	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
 	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_bHasMagic (false), m_bHasBattle (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
@@ -397,8 +399,16 @@ static void PushObs(lua_State *L, const NPCBRAINOBS &O, unsigned long dwDt)
 	lua_pushinteger (L, O.nDir);			lua_setfield (L, -2, "dir");
 	lua_pushinteger (L, O.nStartX);			lua_setfield (L, -2, "startX");
 	lua_pushinteger (L, O.nStartY);			lua_setfield (L, -2, "startY");
-	lua_pushinteger (L, O.nAreaX);			lua_setfield (L, -2, "areaX");
-	lua_pushinteger (L, O.nAreaY);			lua_setfield (L, -2, "areaY");
+	if (!O.bNoArea) {
+		lua_pushinteger (L, O.nAreaX);		lua_setfield (L, -2, "areaX");
+		lua_pushinteger (L, O.nAreaY);		lua_setfield (L, -2, "areaY");
+	}
+	if (O.bHasEffect) {
+		lua_pushinteger (L, O.nEffect);		lua_setfield (L, -2, "effect");
+		if (O.nEffectMax > 0) {
+			lua_pushinteger (L, O.nEffectMax);	lua_setfield (L, -2, "effectMax");
+		}
+	}
 	lua_pushinteger (L, O.nMapW);			lua_setfield (L, -2, "mapW");
 	lua_pushinteger (L, O.nMapH);			lua_setfield (L, -2, "mapH");
 	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
@@ -445,8 +455,8 @@ static int RunDecide(lua_State *L)
 	lua_Integer nKey = (lua_Integer)pBrain->m_dwKey;
 	const char *pszKind;
 	int bOk = 0;
-	lua_Integer nDir = 0, nMs = 0;
-	int nKind;
+	lua_Integer nDir = 0, nMs = 0, nEffect = 0;
+	int nKind, nAllow = pBrain->m_nAllow;
 
 	lua_getglobal (L, "decide");
 	if (!lua_isfunction (L, -1)) {
@@ -458,10 +468,10 @@ static int RunDecide(lua_State *L)
 	lua_call (L, 1, 1);
 
 	if (lua_type (L, -1) != LUA_TTABLE) {
-		return luaL_error (L, "decide が命令を返しませんでした（return step(DIR.RIGHT) ・ return face(DIR.UP) ・ return wait(1000) のどれかを書いてください）");
+		return luaL_error (L, "decide が命令を返しませんでした（return step(DIR.RIGHT) ・ return face(DIR.UP) ・ return wait(1000) ・ return effect(3) のどれかを書いてください）");
 	}
 	if (lua_getfield (L, -1, "kind") != LUA_TSTRING) {
-		return luaL_error (L, "decide が返した値は命令ではありません（step(…)・face(…)・wait(…) を return してください）");
+		return luaL_error (L, "decide が返した値は命令ではありません（step(…)・face(…)・wait(…)・effect(…) を return してください）");
 	}
 	pszKind = lua_tostring (L, -1);
 	if (strcmp (pszKind, "step") == 0) {
@@ -470,10 +480,32 @@ static int RunDecide(lua_State *L)
 		nKind = NPCCMD_FACE;
 	} else if (strcmp (pszKind, "wait") == 0) {
 		nKind = NPCCMD_WAIT;
+	} else if (strcmp (pszKind, "effect") == 0) {
+		nKind = NPCCMD_EFFECT;
 	} else {
-		return luaL_error (L, "知らない命令です: %s（step・face・wait のどれか）", pszKind);
+		return luaL_error (L, "知らない命令です: %s（step・face・wait・effect のどれか）", pszKind);
 	}
-	if (nKind != NPCCMD_WAIT) {
+	/* この NPC の種別で使えない命令は不正（村人は step・face・wait、動かない NPC は face・wait・effect、止まるかランダムは effect・wait） */
+	{
+		int nBit = (nKind == NPCCMD_STEP) ? NPCALLOW_STEP : (nKind == NPCCMD_FACE) ? NPCALLOW_FACE : (nKind == NPCCMD_WAIT) ? NPCALLOW_WAIT : NPCALLOW_EFFECT;
+
+		if ((nAllow & nBit) == 0) {
+			std::string strOk;
+
+			if (nAllow & NPCALLOW_STEP)		strOk += (strOk.empty () ? "" : "・") + std::string ("step");
+			if (nAllow & NPCALLOW_FACE)		strOk += (strOk.empty () ? "" : "・") + std::string ("face");
+			if (nAllow & NPCALLOW_WAIT)		strOk += (strOk.empty () ? "" : "・") + std::string ("wait");
+			if (nAllow & NPCALLOW_EFFECT)	strOk += (strOk.empty () ? "" : "・") + std::string ("effect");
+			return luaL_error (L, "この種別の NPC では %s は使えません（使えるのは %s だけ）", pszKind, strOk.c_str ());
+		}
+	}
+	if (nKind == NPCCMD_EFFECT) {
+		lua_getfield (L, -2, "n");
+		nEffect = lua_tointegerx (L, -1, &bOk);
+		if (!bOk || (nEffect < 0) || (nEffect > NPCEFFECT_MAX)) {
+			return luaL_error (L, "effect の番号は 0〜%d の整数で指定してください（例: effect(3)）", (int)NPCEFFECT_MAX);
+		}
+	} else if (nKind != NPCCMD_WAIT) {
 		lua_getfield (L, -2, "dir");
 		nDir = lua_tointegerx (L, -1, &bOk);						/* 3・3.0・"3" は通る。2.5・nil は通らない */
 		if (!bOk || (nDir < 0) || (nDir > 3)) {
@@ -502,7 +534,8 @@ static int RunDecide(lua_State *L)
 	lua_pushinteger (L, nKind);
 	lua_pushinteger (L, nDir);
 	lua_pushinteger (L, nMs);
-	return 3;
+	lua_pushinteger (L, nEffect);
+	return 4;
 }
 
 /* 同じ NPC の前回からの経過（ミリ秒）を返し、今回の時刻を覚える。初回は 0。時計は 32 ビットで回るので引き算は 32 ビットで行い、
@@ -521,13 +554,14 @@ unsigned long NpcBrain::TakeDt(std::map<unsigned long, unsigned long> &mapLast, 
 	return dwDt;
 }
 
-bool NpcBrain::Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &Cmd, std::string &strErr)
+bool NpcBrain::Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &Cmd, std::string &strErr, int nAllow)
 {
 	int nRet;
 
 	Cmd.nKind = NPCCMD_WAIT;
 	Cmd.nDir = 0;
 	Cmd.nWaitMs = 0;
+	Cmd.nEffect = 0;
 	m_Stat.nCalls ++;
 	if ((m_pL == NULL) || m_Stat.bDisabled || !m_bHasDecide) {
 		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (m_bHasDecide ? "頭脳が使えません" : "decide 関数がありません") : m_Stat.strLastError;
@@ -536,12 +570,13 @@ bool NpcBrain::Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &
 	}
 	m_pObs = &Obs;
 	m_dwKey = dwKey;
+	m_nAllow = nAllow;
 	m_dwDt = TakeDt (m_mapLastDecide, dwKey, Obs.dwNow);
 	m_nInsn = 0;
 	m_nInsnLimit = NPCBRAIN_INSN_MAX;
 	lua_settop (m_pL, 0);
 	lua_pushcfunction (m_pL, RunDecide);
-	nRet = lua_pcall (m_pL, 0, 3, 0);
+	nRet = lua_pcall (m_pL, 0, 4, 0);
 	if (nRet != LUA_OK) {
 		strErr = PopError (m_pL, nRet);
 	}
@@ -556,6 +591,7 @@ bool NpcBrain::Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &
 		Cmd.nKind = (int)lua_tointeger (m_pL, 1);
 		Cmd.nDir = (int)lua_tointeger (m_pL, 2);
 		Cmd.nWaitMs = (int)lua_tointeger (m_pL, 3);
+		Cmd.nEffect = (int)lua_tointeger (m_pL, 4);
 		lua_settop (m_pL, 0);
 		m_nFailRun = 0;
 		return true;

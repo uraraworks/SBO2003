@@ -12,7 +12,10 @@
  * ・村人の decide は、CCharProcMOVERAND::ProcBrain の決まり（1 歩の間隔 320ms・休みの判定 500ms・壁と範囲・向かい合い・wait・範囲外は開始位置へ）を
  *   簡易に再現して盤面の上を動かす。敵のフックは、盤面から作った観測（手直しできる）で 1 回呼ぶ（pick_move だけは相手が動く連続も試せる）。
  *
- * 入力（JSON）：{hook, script, seed?, now?, board:{w,h,walls:[[x,y]…],self:{x,y,dir},start?:{x,y},areaX?,areaY?,pc?:{x,y,dir}},
+ * 動かない（1）・通り抜け可の動かない（14）・止まるかランダム（8）も decide で試せる（npcType）。盤面は村人と同じで、使える命令だけが種別で変わる
+ * （step は不正＝退避。effect(n) の結果は命令の列と終わりの効果に出る）。追尾（12）は戦闘 2（13）と同じ敵のフック（pick_magic だけ対象外）。
+ *
+ * 入力（JSON）：{hook, npcType?（decide＝2 村人（既定）・1・14・8。pick_target・should_giveup・pick_move＝13（既定）・12。pick_magic＝13。battle_decide＝11）, script, seed?, now?, board:{w,h,walls:[[x,y]…],self:{x,y,dir},start?:{x,y},areaX?,areaY?,pc?:{x,y,dir}},
  *               steps?（decide。1〜200）, mode?（"run"（既定）か "obs"＝その盤面の観測の初期値だけ返す）, obs?（敵のフックの観測の手直し）,
  *               chain?:{n（1〜50）, pcDir（-1〜3。相手が動く向き）}（pick_move だけ）}
  * 出力（JSON）：{ok:true,…} か {ok:false,error,line?,reason?}
@@ -42,6 +45,8 @@ using DungeonGen::JVal;
 #define LAB_STEPTIME		(320)									/* CharProcMOVERAND.cpp の MOVERAND_STEPTIME */
 #define LAB_RESTTIME		(500)									/* 同 MOVERAND_RESTTIME */
 #define LAB_TALKREST		(3000)									/* 同 MOVERAND_TALKREST */
+#define LAB_STILLTIME		(500)									/* CharProcNOMOVE.cpp の NOMOVE_BRAINTIME（動かない NPC の判断の間隔） */
+#define LAB_STOPRANDTIME	(150)									/* CharProcSTOPRAND.cpp の処理の間隔（止まるかランダムの判断の間隔） */
 
 namespace {
 
@@ -380,7 +385,7 @@ bool LabCanWalk(void *pCtx, int x, int y)
 }
 
 /* 記録の 1 件 */
-JVal Entry(int nNo, unsigned long dwT, const char *pszCmd, int nDir, int nMs, int nFX, int nFY, int nX, int nY, int nDirAfter, bool bMoved, const std::string &strNote, long long nInsn, size_t nMem)
+JVal Entry(int nNo, unsigned long dwT, const char *pszCmd, int nDir, int nMs, int nFX, int nFY, int nX, int nY, int nDirAfter, bool bMoved, const std::string &strNote, long long nInsn, size_t nMem, int nEffect = -1)
 {
 	JVal o = JObj ();
 
@@ -398,11 +403,19 @@ JVal Entry(int nNo, unsigned long dwT, const char *pszCmd, int nDir, int nMs, in
 	Put (o, "note", JStr (strNote));
 	Put (o, "insn", JNum ((double)nInsn));
 	Put (o, "mem", JNum ((double)nMem));
+	Put (o, "eff", JNum (nEffect));
 	return o;
 }
 
-std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, unsigned long dwNow0, int nSteps)
+/* 種別ごとの decide の決まり：2＝村人（歩く）、1＝動かない（向き直り・待つ・効果）、14＝通り抜け可の動かない（向かい合いは見ない）、8＝止まるかランダム（効果・待つだけ。150ms 間隔） */
+std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, unsigned long dwNow0, int nSteps, int nType)
 {
+	const bool bVillager = (nType == 2);
+	const bool bTalkable = (nType == 2) || (nType == 1);					/* 向かい合うプレイヤーに気づく種別 */
+	const int nAllow = bVillager ? NPCALLOW_VILLAGER : (nType == 8) ? NPCALLOW_STOPRAND : NPCALLOW_STILL;
+	const unsigned long dwRestTime = (nType == 8) ? LAB_STOPRANDTIME : LAB_RESTTIME;
+	int nEffect = 0, nEffects = 0;
+
 	DecideCtx Ctx;
 	LabRand Rand (dwSeed);
 	JVal Out = JObj (), Ents = JArr (), Trail = JArr (), P;
@@ -418,7 +431,12 @@ std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, 
 	Ctx.nX = B.nSelfX;
 	Ctx.nY = B.nSelfY;
 	Ctx.nDir = B.nSelfDir;
-	dwWaitEnd = dwNow0 + (unsigned long)(Rand.Next () % 3000);			/* 最初の休み（みんなが同時に歩き出さないよう 0〜3 秒ばらける） */
+	if (bVillager) {
+		dwWaitEnd = dwNow0 + (unsigned long)(Rand.Next () % 3000);		/* 最初の休み（みんなが同時に歩き出さないよう 0〜3 秒ばらける） */
+	} else {
+		dwWaitEnd = dwNow0;												/* 動かない NPC・止まるかランダムは最初の休みなしで、すぐ判断を呼ぶ */
+		bWait = false;
+	}
 	P = JArr ();
 	P.a.push_back (JNum (Ctx.nX));
 	P.a.push_back (JNum (Ctx.nY));
@@ -447,7 +465,7 @@ std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, 
 			nFX = Ctx.nX;
 			nFY = Ctx.nY;
 			/* 目の前で向かい合っているプレイヤー（CheckTalkPC） */
-			if (B.bPc && (B.nPcX + s_anAddX[B.nPcDir] == Ctx.nX) && (B.nPcY + s_anAddY[B.nPcDir] == Ctx.nY)) {
+			if (bTalkable && B.bPc && (B.nPcX + s_anAddX[B.nPcDir] == Ctx.nX) && (B.nPcY + s_anAddY[B.nPcDir] == Ctx.nY)) {
 				bPc = true;
 				nPcDir = B.nPcDir;
 			}
@@ -472,7 +490,7 @@ std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, 
 				bWait = false;
 			}
 			/* 移動範囲の外にいたら開始位置へ戻す（本番と同じ。範囲 255 は見ない） */
-			if (B.nAreaX && (B.nAreaX != 255) && ((abs (B.nStartX - Ctx.nX) > B.nAreaX) || (abs (B.nStartY - Ctx.nY) > B.nAreaY))) {
+			if (bVillager && B.nAreaX && (B.nAreaX != 255) && ((abs (B.nStartX - Ctx.nX) > B.nAreaX) || (abs (B.nStartY - Ctx.nY) > B.nAreaY))) {
 				Ctx.nX = B.nStartX;
 				Ctx.nY = B.nStartY;
 				dwLastDot = dwNow;
@@ -496,8 +514,12 @@ std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, 
 			Obs.nDir		= Ctx.nDir;
 			Obs.nStartX		= B.nStartX;
 			Obs.nStartY		= B.nStartY;
-			Obs.nAreaX		= B.nAreaX;
-			Obs.nAreaY		= B.nAreaY;
+			Obs.nAreaX		= bVillager ? B.nAreaX : 0;
+			Obs.nAreaY		= bVillager ? B.nAreaY : 0;
+			Obs.bNoArea		= !bVillager;
+			Obs.bHasEffect	= !bVillager;
+			Obs.nEffect		= nEffect;
+			Obs.nEffectMax	= (nType == 8) ? 8 : 0;
 			Obs.nMapW		= B.nW;
 			Obs.nMapH		= B.nH;
 			Obs.dwNow		= dwNow;
@@ -509,11 +531,11 @@ std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, 
 			Obs.pCtx		= &Ctx;
 
 			nCalls ++;
-			if (!Brain.Decide (dwKey, Obs, Cmd, strErr)) {
-				/* 失敗：本番は今までの C++ の動きへ退避する。試験場はその回を記録して 0.5 秒休むだけ（C++ の既定のランダム歩きは再現しない） */
+			if (!Brain.Decide (dwKey, Obs, Cmd, strErr, nAllow)) {
+				/* 失敗：本番は今までの C++ の動きへ退避する。試験場はその回を記録して 0.5 秒（止まるかランダムは 0.15 秒）休むだけ（C++ の既定のランダム歩き・ランダムな効果は再現しない） */
 				bWalk = false;
 				bWait = true;
-				dwWaitEnd = dwNow + LAB_RESTTIME;
+				dwWaitEnd = dwNow + dwRestTime;
 				nFail ++;
 				nFallbacks ++;
 				if (Ents.a.size () < (size_t)LAB_ENTRY_MAX) {
@@ -521,7 +543,7 @@ std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, 
 				}
 				if (nFail >= NPCBRAIN_FAIL_MAX) {
 					bOff = true;
-					strStop = "続けて " + std::to_string ((long long)NPCBRAIN_FAIL_MAX) + " 回失敗したので、本番ならこの村人にはスクリプトを使わなくなります（試験を打ち切りました）";
+					strStop = "続けて " + std::to_string ((long long)NPCBRAIN_FAIL_MAX) + " 回失敗したので、本番ならこの NPC にはスクリプトを使わなくなります（試験を打ち切りました）";
 				}
 				continue;
 			}
@@ -576,6 +598,12 @@ std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, 
 				pszCmd = "face";
 				Ctx.nDir = Cmd.nDir;
 				break;
+			case NPCCMD_EFFECT:
+				pszCmd = "effect";
+				nEffect = Cmd.nEffect;
+				nEffects ++;
+				strNote = "効果を " + std::to_string ((long long)nEffect) + " にした（byEfect = " + std::to_string ((long long)(nEffect | 0x80)) + "）";
+				break;
 			default:
 				if (Cmd.nWaitMs > 0) {
 					bWait = true;
@@ -584,7 +612,7 @@ std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, 
 				break;
 			}
 			if (Ents.a.size () < (size_t)LAB_ENTRY_MAX) {
-				Ents.a.push_back (Entry (nCalls, dwNow - dwNow0, pszCmd, Cmd.nDir, Cmd.nWaitMs, nFX, nFY, Ctx.nX, Ctx.nY, Ctx.nDir, bMoved, strNote, Brain.m_nInsn, Brain.m_nMemUsed));
+				Ents.a.push_back (Entry (nCalls, dwNow - dwNow0, pszCmd, Cmd.nDir, Cmd.nWaitMs, nFX, nFY, Ctx.nX, Ctx.nY, Ctx.nDir, bMoved, strNote, Brain.m_nInsn, Brain.m_nMemUsed, (Cmd.nKind == NPCCMD_EFFECT) ? Cmd.nEffect : -1));
 			} else {
 				bTruncated = true;
 			}
@@ -599,7 +627,7 @@ std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, 
 		if (bExit) {
 			break;
 		}
-		dwT = dwNow + (bWalk ? LAB_STEPTIME : LAB_RESTTIME);			/* 次の判定の時刻（歩いている間は 1 歩の間隔、休んでいる間は休みの間隔） */
+		dwT = dwNow + (bWalk ? LAB_STEPTIME : (bVillager ? LAB_RESTTIME : ((nType == 8) ? LAB_STOPRANDTIME : LAB_STILLTIME)));			/* 次の判定の時刻（歩いている間は 1 歩の間隔、休んでいる間は休みの間隔。動かない NPC は 0.5 秒、止まるかランダムは 0.15 秒） */
 	}
 	if (strStop.empty () && (nCalls < nSteps) && (nTicks >= LAB_TICK_MAX)) {
 		strStop = "仮想時計の刻みの上限に達したので打ち切りました（wait が長すぎませんか）";
@@ -607,6 +635,7 @@ std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, 
 
 	Put (Out, "ok", JBool (true));
 	Put (Out, "hook", JStr ("decide"));
+	Put (Out, "npcType", JNum (nType));
 	Put (Out, "steps", Ents);
 	Put (Out, "trail", Trail);
 	Put (Out, "truncated", JBool (bTruncated));
@@ -628,6 +657,8 @@ std::string RunDecide(NpcBrain &Brain, const LabBoard &B, unsigned long dwSeed, 
 		Put (Sum, "endX", JNum (Ctx.nX));
 		Put (Sum, "endY", JNum (Ctx.nY));
 		Put (Sum, "endDir", JNum (Ctx.nDir));
+		Put (Sum, "effects", JNum (nEffects));
+		Put (Sum, "endEffect", JNum (nEffect));
 		Put (Out, "summary", Sum);
 	}
 	Put (Out, "stats", StatJson (Brain, nCalls));
@@ -1435,6 +1466,7 @@ std::string NpcBrainLabRunJson(const char *pszRequest)
 	std::string strHook, strScript, strErr, strOut, strMode = "run";
 	const JVal *p;
 	long long lSeed = 1, lNow = LAB_NOW_DEFAULT, lSteps = 1, l;
+	int nType = 2;
 	std::shared_ptr<NpcBrain> pBrain;
 
 	if ((pszRequest == NULL) || (strlen (pszRequest) > (size_t)LAB_REQ_MAX) || !DungeonGen::ParseJson (pszRequest, v) || (v.t != JVal::OBJ)) {
@@ -1446,6 +1478,33 @@ std::string NpcBrainLabRunJson(const char *pszRequest)
 		return ErrJson ("hook は decide・pick_target・should_giveup・pick_move・pick_magic・battle_decide のどれかで指定してください");
 	}
 	strHook = p->s;
+	/* NPC の種別（フックごとに選べる種別が決まっている。本番の byNpcType） */
+	{
+		long long lType = 0;
+		const long long lDefault = (strHook == "decide") ? 2 : (strHook == "battle_decide") ? 11 : 13;
+
+		if (!RdIntOpt (v, "npcType", 0, 255, lDefault, lType, strErr, "")) {
+			return ErrJson (strErr);
+		}
+		bool bOk = false;
+
+		if (strHook == "decide") {
+			bOk = (lType == 2) || (lType == 1) || (lType == 14) || (lType == 8);
+		} else if ((strHook == "pick_target") || (strHook == "should_giveup") || (strHook == "pick_move")) {
+			bOk = (lType == 13) || (lType == 12);
+		} else if (strHook == "pick_magic") {
+			if (lType == 12) {
+				return ErrJson ("追尾（byNpcType=12）の敵は特技を使わないので、pick_magic は試せません（本番でも呼ばれません）");
+			}
+			bOk = (lType == 13);
+		} else {
+			bOk = (lType == 11);
+		}
+		if (!bOk) {
+			return ErrJson ("npcType " + std::to_string (lType) + " では " + strHook + " は使えません（decide＝2 村人・1 動かない・14 通り抜け可の動かない・8 止まるかランダム／pick_target・should_giveup・pick_move＝13 戦闘2・12 追尾／pick_magic＝13／battle_decide＝11）");
+		}
+		nType = (int)lType;
+	}
 	p = v.Get ("mode");
 	if (p != NULL) {
 		if ((p->t != JVal::STR) || ((p->s != "run") && (p->s != "obs"))) {
@@ -1488,7 +1547,7 @@ std::string NpcBrainLabRunJson(const char *pszRequest)
 		return strOut;
 	}
 	if (strHook == "decide") {
-		return RunDecide (*pBrain, B, (unsigned long)lSeed, (unsigned long)lNow, (int)lSteps);
+		return RunDecide (*pBrain, B, (unsigned long)lSeed, (unsigned long)lNow, (int)lSteps, nType);
 	}
 	p = v.Get ("chain");
 	if ((p != NULL) && (p->t == JVal::OBJ)) {

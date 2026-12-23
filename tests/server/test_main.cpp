@@ -38,6 +38,8 @@
 #include "CharProcSEARCH2.h"
 #include "CharProcSEARCH.h"
 #include "CharProcMOVERAND.h"
+#include "CharProcNOMOVE.h"
+#include "CharProcSTOPRAND.h"
 #include "SboSvrNpcBrain.h"
 #include "DungeonGen/MiniJson.h"
 #include "CharProcSOCCER.h"
@@ -7329,6 +7331,7 @@ static void TestNpcBrainMove(const std::vector<int> &aLogin);
 static void TestNpcBrainMagic(const std::vector<int> &aLogin);
 static void TestNpcBrainBattle1(const std::vector<int> &aLogin);
 static void TestNpcBrainLab(void);
+static void TestNpcBrainStill(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -8075,6 +8078,8 @@ static void TestWorld(void)
 	TestNpcBrainBattle1(aLogin);
 	/* BG. NPC の Lua の試験場（試験用の入口。ゲームの本物のキャラ・マップには触らない） */
 	TestNpcBrainLab();
+	/* BH. 動かない・止まるかランダム・追尾の敵の Lua フック（段階 3a。ゲームの乱数を使うので最後） */
+	TestNpcBrainStill(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -32049,7 +32054,7 @@ static void TestNpcBrainEnemy(const std::vector<int> &aLogin)
 	std::string strDefault = TestScriptReadFile("docs/npc-brain-pick-target-default.lua");
 	std::string strLowHp = TestScriptReadFile("docs/npc-brain-pick-target-lowest-hp.lua");
 
-	/* ② データ API：pick_target だけのスクリプトも保存できる（decide が無くてもよい）・どちらも無いものは断る・戦闘 2・戦闘 1（段階 2e から）の敵に入れられる／動かない NPC は断る */
+	/* ② データ API：pick_target だけのスクリプトも保存できる（decide が無くてもよい）・どちらも無いものは断る・戦闘 2・戦闘 1（段階 2e から）の敵に入れられる／動かない NPC（byNpcType=1）も段階 3a から入れられる */
 	DWORD dwDefault = AddScript("今まで", strDefault, "1");
 	DWORD dwNoMiss = AddScript("見逃しなし", Replace(strDefault, "local MISS = 30", "local MISS = 0"), "1");
 	DWORD dwLow = AddScript("最低HP", strLowHp, "1");
@@ -33263,7 +33268,7 @@ static void TestNpcBrainBattle1(const std::vector<int> &aLogin)
 	/* 保存の検査：battle_decide だけでも保存できる／フックが無いものは断る */
 	printf("bf save only=%d nohook=%d\n", (int)(AddScript("戦闘1だけ", "function battle_decide(obs) return nil end") != 0), (int)(AddScript("フックなし", "x = 1") != 0));
 
-	/* データ API：戦闘 1 の敵に番号を入れられる・村人と戦闘 2 も入れられる・動かない NPC は断る・0 に戻せる */
+	/* データ API：戦闘 1 の敵に番号を入れられる・村人と戦闘 2 も入れられる・動かない NPC も段階 3a から入れられる（BH 節に種別ごとの確認）・0 に戻せる */
 	{
 		PCHARINFO pN = NULL;
 		for (int i = 0; i < nChar && pN == NULL; i ++) {
@@ -33677,4 +33682,689 @@ static void TestNpcBrainLab(void)
 
 	/* 7. 本番の頭脳の表・NPC の記憶には残らない（試験は使い捨て） */
 	printf("lab no_trace calls=%d\n", NpcBrainStatOf(1) ? NpcBrainStatOf(1)->nCalls : 0);
+}
+
+/* ========================================================================= */
+/* 関数名：	TestNpcBrainStill ほか										 */
+/* 内容：	BH. 動かない(1)・通り抜け可の動かない(14)・止まるかランダム(8)の Lua フック decide と、追尾(12)の敵のフック（docs/npc-brain.md「種別ごとの対応表」。段階 3a） */
+/* ========================================================================= */
+
+/* 試験の舞台：16×16 の草原・歩ける人 2 人（pPC・pPC2。リストの最後に -1）・NPC 1 体（pNpc）・NPC 発生の親子（pPut・pKid）。
+   スクリプトを使わない部分（BhPrintPlain）は、スクリプト機能を足す前の main と出力を比べられるように、NpcBrain を使わない */
+struct BhEnv {
+	MAPINFO Map;
+	WORD awMap[16 * 16];
+	DWORD adwPC[3], adwNPC[2];
+	CHARINFO *aChar;
+	int nMap, nChar;
+	WORD wFloor;
+	PCHARINFO pNpc, pPC, pPC2, pPut, pKid;
+	DWORD dwBase;
+};
+
+static void BhEnvInit(BhEnv &E)
+{
+	memset(&E.Map, 0, sizeof(E.Map));
+	E.aChar = new CHARINFO[5]();
+	E.nMap = g_aMapInfo.GetSize();
+	E.nChar = g_aCharInfo.GetSize();
+	E.wFloor = 0;
+	for (int i = 0; i < g_wCountMapParts; i ++) {
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE) E.wFloor = (WORD)i;
+	}
+	std::fill(E.awMap, E.awMap + 16 * 16, E.wFloor);
+	E.Map.dwID = E.nMap;
+	E.Map.nCX = E.Map.nCY = 16;
+	E.Map.pwMap = E.awMap;
+	E.Map.paTblNoPC = E.adwPC;
+	E.Map.dwCountTblNoPC = 1;
+	E.Map.paTblNoNPC = E.adwNPC;
+	E.Map.dwCountTblNoNPC = 1;
+	g_aMapInfo.Add(&E.Map);
+	for (int i = 0; i < 5; i ++) {
+		PCHARINFO p = &E.aChar[i];
+		p->dwTblID = E.nChar + i; p->dwMapID = E.nMap;
+		p->wHP = p->wMaxHP = 10; p->byGameState = GAMESTATE_MOVE;
+		p->wGrpMain = CHARGRP_MAIN_NORMAL;
+		p->dwTargetTblID = (DWORD)-1;
+		g_aCharInfo.Add(p);
+	}
+	E.pNpc = &E.aChar[0]; E.pPC = &E.aChar[1]; E.pPC2 = &E.aChar[2]; E.pPut = &E.aChar[3]; E.pKid = &E.aChar[4];
+	E.adwPC[0] = E.pPC->dwTblID; E.adwPC[1] = (DWORD)-1; E.adwPC[2] = (DWORD)-1;
+	E.adwNPC[0] = E.pNpc->dwTblID; E.adwNPC[1] = (DWORD)-1;
+	E.dwBase = 7000000;
+}
+
+static void BhEnvFree(BhEnv &E)
+{
+	g_aCharInfo.RemoveAt(E.nChar, 5);
+	g_aMapInfo.RemoveAt(E.nMap);
+	delete [] E.aChar;
+	E.aChar = NULL;
+}
+
+/* 動かない(1)・通り抜け可の動かない(14)の NPC：向かい合うプレイヤーが来る・去る・誰もいないマップ、を順に流した時の状態の hash（nCalls に pCalls）。
+   フェーズ（100 ティック＝10 秒ごと）：0 遠い 1 向かい合い 2 遠い 3 誰もいない 4 向かい合い 5 遠い */
+static unsigned long BhRunStill(BhEnv &E, int nType, DWORD dwScript, unsigned long &dwRand, int nVariant = 0)
+{
+	unsigned long h = 2166136261UL;
+	PCHARINFO p = E.pNpc;
+
+	sgenrand(6161 + nVariant);
+	p->byNpcType = (BYTE)nType; p->dwNpcScriptID = dwScript;
+	p->dwX = p->dwStartX = 8; p->dwY = p->dwStartY = 8; p->dwStartMapID = E.nMap;
+	p->byDirection = 1; p->byEfect = 0; p->dwLastDotMove = 0; p->byRouteCount = 0; p->byFlg = 0;
+	E.pPC->dwX = 1; E.pPC->dwY = 1; E.pPC->byDirection = 1;
+	CCharProcNOMOVE Proc;
+	Proc.Create(p);
+	DWORD dwNow = E.dwBase;
+	for (int t = 0; t < 600; t ++) {
+		int c = t / 100;
+		dwNow += 100; g_dwTime = dwNow;
+		if ((c == 1) || (c == 4)) { E.pPC->dwX = 9; E.pPC->dwY = 8; E.pPC->byDirection = 2; }
+		else { E.pPC->dwX = 1; E.pPC->dwY = 1; E.pPC->byDirection = 1; }
+		E.Map.dwCountTblNoPC = (c == 3) ? 0 : 1;
+		BOOL bRet = Proc.Proc(dwNow);
+		h = NbHash(h, bRet ? 1 : 0); h = NbHash(h, (int)p->byDirection); h = NbHash(h, (int)p->byEfect);
+		h = NbHash(h, (int)p->dwX); h = NbHash(h, (int)p->dwY); h = NbHash(h, (int)(p->byFlg & CHARINFOFLG_DIRECTION));
+		p->byFlg = 0;
+	}
+	E.Map.dwCountTblNoPC = 1;
+	E.dwBase += 1000000;
+	dwRand = (unsigned long)genrand();
+	return h;
+}
+
+/* 止まるかランダム(8)：75ms ごとに 800 回流す。200〜300 回目は「止まっている」状態（話しかけた後）。pszSpeech＝台詞（効果の個数の上限）。
+   pSeq に、効果の値（下位 7 ビット）が変わった時の（時刻 ms・値）を入れる */
+static unsigned long BhRunStopRand(BhEnv &E, DWORD dwScript, const char *pszSpeech, unsigned long &dwRand, std::vector<std::pair<int, int> > *pSeq = NULL, int nStartEffect = 0)
+{
+	unsigned long h = 2166136261UL;
+	PCHARINFO p = E.pNpc;
+	static char s_szSpeech[8];
+
+	sgenrand(7171);
+	if (pszSpeech) { strcpy(s_szSpeech, pszSpeech); p->pszNpcSpeech = s_szSpeech; } else { p->pszNpcSpeech = NULL; }
+	p->byNpcType = NPCTYPE_STOPRAND; p->dwNpcScriptID = dwScript;
+	p->dwX = p->dwStartX = 8; p->dwY = p->dwStartY = 8; p->dwStartMapID = E.nMap;
+	p->byDirection = 1; p->byEfect = (BYTE)(nStartEffect | 0x80); p->dwLastDotMove = 0; p->byFlg = 0;
+	CCharProcSTOPRAND Proc;
+	Proc.Create(p);
+	DWORD dwNow = E.dwBase;
+	int nPrev = p->byEfect & 0x7F;
+	for (int t = 0; t < 800; t ++) {
+		dwNow += 75; g_dwTime = dwNow;
+		if (t == 200) p->byEfect &= 0x7F;
+		if (t == 300) p->byEfect |= 0x80;
+		Proc.Proc(dwNow);
+		h = NbHash(h, (int)p->byEfect);
+		if (pSeq && ((int)(p->byEfect & 0x7F) != nPrev)) pSeq->push_back(std::make_pair(t * 75, (int)(p->byEfect & 0x7F)));
+		nPrev = p->byEfect & 0x7F;
+	}
+	p->pszNpcSpeech = NULL;
+	E.dwBase += 1000000;
+	dwRand = (unsigned long)genrand();
+	return h;
+}
+
+/* 追尾(12)・戦闘 2(13)：相手が決まった並びで動き、ときどき狙いを外して選び直させる。狙い・向き・位置の hash */
+static unsigned long BhRunChase(BhEnv &E, int nType, DWORD dwScript, unsigned long &dwRand)
+{
+	unsigned long h = 2166136261UL;
+	PCHARINFO p = E.pNpc;
+	static const int s_aPos[6][2] = { { 12, 8 }, { 8, 3 }, { 3, 8 }, { 8, 12 }, { 14, 14 }, { 1, 1 } };
+
+	sgenrand(8181);
+	p->byNpcType = (BYTE)nType; p->dwNpcScriptID = dwScript;
+	p->dwX = p->dwStartX = 8; p->dwY = p->dwStartY = 8; p->dwStartMapID = E.nMap;
+	p->bySearchCx = p->bySearchCy = 15; p->byMoveProbabilityX = p->byMoveProbabilityY = 50; p->byAreaX = p->byAreaY = 0;
+	p->byDirection = 1; p->dwLastDotMove = 0; p->dwLastBattle = 0; p->dwTargetTblID = (DWORD)-1; p->wHP = p->wMaxHP = 10;
+	E.pPC->wHP = E.pPC->wMaxHP = 10;
+	CCharProcSEARCH Proc;
+	Proc.Create(p);
+	DWORD dwNow = E.dwBase;
+	for (int t = 0; t < 600; t ++) {
+		dwNow += 260; g_dwTime = dwNow;
+		if (t % 50 == 0) { E.pPC->dwX = s_aPos[(t / 50) % 6][0]; E.pPC->dwY = s_aPos[(t / 50) % 6][1]; }
+		if (t % 40 == 20) p->dwTargetTblID = (DWORD)-1;				/* 選び直させる（pick_target を呼ばせる） */
+		Proc.Proc(dwNow);
+		h = NbHash(h, (int)p->dwX); h = NbHash(h, (int)p->dwY); h = NbHash(h, (int)p->byDirection); h = NbHash(h, (int)p->dwTargetTblID);
+	}
+	E.dwBase += 1000000;
+	dwRand = (unsigned long)genrand();
+	return h;
+}
+
+/* 村人(2)：effect は村人では不正なので、スクリプトなしと同じになる事の確認用 */
+static unsigned long BhRunVillager(BhEnv &E, DWORD dwScript, unsigned long &dwRand)
+{
+	unsigned long h = 2166136261UL;
+	PCHARINFO p = E.pNpc;
+
+	sgenrand(9191);
+	p->byNpcType = NPCTYPE_MOVERAND; p->dwNpcScriptID = dwScript;
+	p->dwX = p->dwStartX = 8; p->dwY = p->dwStartY = 8; p->dwStartMapID = E.nMap;
+	p->byDirection = 1; p->dwLastDotMove = 0; p->byAreaX = p->byAreaY = 0; p->byRouteCount = 0; p->dwLastBattle = 0; p->byFlg = 0;
+	p->byMoveProbabilityX = p->byMoveProbabilityY = 50;
+	E.pPC->dwX = 1; E.pPC->dwY = 1; E.pPC->byDirection = 1;
+	CCharProcMOVERAND Proc;
+	Proc.Create(p);
+	DWORD dwNow = E.dwBase;
+	for (int t = 0; t < 400; t ++) {
+		dwNow += 200; g_dwTime = dwNow;
+		BOOL bRet = Proc.Proc(dwNow);
+		h = NbHash(h, bRet ? 1 : 0); h = NbHash(h, (int)p->dwX); h = NbHash(h, (int)p->dwY); h = NbHash(h, (int)p->byDirection);
+		p->byFlg = 0;
+	}
+	E.dwBase += 1000000;
+	dwRand = (unsigned long)genrand();
+	return h;
+}
+
+/* スクリプトを使わない各種別の出力（段階 3a の前の main と同じ値になるはずのもの。NpcBrain を使わない） */
+static void BhPrintPlain(BhEnv &E)
+{
+	unsigned long r1, r14, r8, r83, r12, r13, r2;
+	unsigned long h1 = BhRunStill(E, NPCTYPE_NOMOVE, 0, r1), h14 = BhRunStill(E, NPCTYPE_NOBLOCK, 0, r14);
+	unsigned long h8 = BhRunStopRand(E, 0, NULL, r8), h83 = BhRunStopRand(E, 0, "3", r83);
+	unsigned long h12 = BhRunChase(E, NPCTYPE_SEARCH, 0, r12), h13 = BhRunChase(E, NPCTYPE_BATTLE2, 0, r13);
+	unsigned long h2 = BhRunVillager(E, 0, r2);
+	printf("bh plain nomove hash=%lu rand=%lu noblock hash=%lu rand=%lu\n", h1, r1, h14, r14);
+	printf("bh plain stoprand hash=%lu rand=%lu speech3 hash=%lu rand=%lu\n", h8, r8, h83, r83);
+	printf("bh plain search hash=%lu rand=%lu battle2 hash=%lu rand=%lu villager hash=%lu rand=%lu\n", h12, r12, h13, r13, h2, r2);
+}
+
+static void TestNpcBrainStill(const std::vector<int> &aLogin)
+{
+	(void)aLogin;
+	printf("== BH. NpcBrainStill ==\n");
+	const DWORD dwTimeBack = g_dwTime;
+	BhEnv E;
+	BhEnvInit(E);
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+
+	auto AddScript = [&](const char *pszName, const std::string &strLua) -> DWORD {
+		int nNo = g_aNpcScriptInfo.GetSize();
+		std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":1,\"szScript\":\"";
+		for (size_t i = 0; i < strLua.size(); i ++) {
+			char c = strLua[i];
+			if (c == '\n') strJson += "\\n";
+			else if (c == '"') strJson += "\\\"";
+			else if (c == '\\') strJson += "\\\\";
+			else strJson += c;
+		}
+		strJson += "\"}";
+		const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+		return (psz && strstr(psz, "\"ok\":true")) ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+	};
+	auto Calls = [&](DWORD dwScript) -> int { const NPCBRAINSTAT *p = dwScript ? NpcBrainStatOf(dwScript) : NULL; return p ? p->nCalls : 0; };
+	auto Errors = [&](DWORD dwScript) -> int { const NPCBRAINSTAT *p = dwScript ? NpcBrainStatOf(dwScript) : NULL; return p ? p->nErrors : 0; };
+
+	/* (1) スクリプトなしの各種別（出力は段階 3a の前の main と同じ値） */
+	BhPrintPlain(E);
+	unsigned long rP1 = 0, rP14 = 0, rP8 = 0, rP12 = 0, rP13 = 0, rP2 = 0;
+	unsigned long hP1 = BhRunStill(E, NPCTYPE_NOMOVE, 0, rP1), hP14 = BhRunStill(E, NPCTYPE_NOBLOCK, 0, rP14);
+	unsigned long hP8 = BhRunStopRand(E, 0, NULL, rP8), hP12 = BhRunChase(E, NPCTYPE_SEARCH, 0, rP12), hP13 = BhRunChase(E, NPCTYPE_BATTLE2, 0, rP13), hP2 = BhRunVillager(E, 0, rP2);
+
+	/* 存在しない番号・decide の無いスクリプト（敵用の pick_target だけ）・値を変えない decide は、スクリプトなしと同じ */
+	DWORD dwNoDecide = AddScript("敵用だけ", "function pick_target(obs) return nil end");
+	DWORD dwWait0 = AddScript("何もしない", "function decide(obs) return wait(0) end");
+	{
+		unsigned long r;
+		printf("bh same nomove bad_id=%d nodecide=%d wait0=%d noblock bad_id=%d nodecide=%d\n",
+			(int)(BhRunStill(E, NPCTYPE_NOMOVE, 999, r) == hP1 && r == rP1), (int)(BhRunStill(E, NPCTYPE_NOMOVE, dwNoDecide, r) == hP1 && r == rP1), (int)(BhRunStill(E, NPCTYPE_NOMOVE, dwWait0, r) == hP1 && r == rP1),
+			(int)(BhRunStill(E, NPCTYPE_NOBLOCK, 999, r) == hP14 && r == rP14), (int)(BhRunStill(E, NPCTYPE_NOBLOCK, dwNoDecide, r) == hP14 && r == rP14));
+		printf("bh same stoprand bad_id=%d nodecide=%d villager nodecide=%d search bad_id=%d\n",
+			(int)(BhRunStopRand(E, 999, NULL, r) == hP8 && r == rP8), (int)(BhRunStopRand(E, dwNoDecide, NULL, r) == hP8 && r == rP8), (int)(BhRunVillager(E, dwNoDecide, r) == hP2 && r == rP2),
+			(int)(BhRunChase(E, NPCTYPE_SEARCH, 999, r) == hP12 && r == rP12));
+		printf("bh wait0 calls_nomove>0=%d errors=%d\n", (int)(Calls(dwWait0) > 0), Errors(dwWait0));
+	}
+
+	/* (2) 見本が効く */
+	std::string strLook = TestScriptReadFile("docs/npc-brain-still-look-around.lua");
+	std::string strInterval = TestScriptReadFile("docs/npc-brain-stoprand-interval.lua");
+	std::string strLowSearch = TestScriptReadFile("docs/npc-brain-search-target-low-hp.lua");
+	printf("bh samples loaded look=%d interval=%d search=%d\n", (int)(strLook.size() > 100), (int)(strInterval.size() > 100), (int)(strLowSearch.size() > 100));
+	DWORD dwLook = AddScript("見回す", strLook), dwInterval = AddScript("一定間隔", strInterval), dwLowSearch = AddScript("HP低い相手", strLowSearch);
+	printf("bh samples saved look=%d interval=%d search=%d\n", (int)(dwLook != 0), (int)(dwInterval != 0), (int)(dwLowSearch != 0));
+	{
+		/* 動かない・通り抜け可：向きが 4 方向を巡る・位置と効果は変わらない・スクリプトなしと違う軌跡 */
+		for (int k = 0; k < 2; k ++) {
+			int nType = k ? NPCTYPE_NOBLOCK : NPCTYPE_NOMOVE;
+			unsigned long r;
+			unsigned long h = BhRunStill(E, nType, dwLook, r);
+			printf("bh look type=%d differs=%d calls>0=%d errors=%d pos=(%d,%d) efect=%d\n", nType, (int)(h != (k ? hP14 : hP1)), (int)(Calls(dwLook) > 0), Errors(dwLook), (int)E.pNpc->dwX, (int)E.pNpc->dwY, (int)E.pNpc->byEfect);
+		}
+		/* 向きの巡り：向かい合う人のいない 1 回目のフェーズ（0〜10 秒）で、向きが上→右→下→左の順に何度も変わる */
+		std::string strDirs;
+		{
+			PCHARINFO p = E.pNpc;
+			sgenrand(1);
+			p->byNpcType = NPCTYPE_NOMOVE; p->dwNpcScriptID = dwLook;
+			p->dwX = p->dwStartX = 8; p->dwY = p->dwStartY = 8; p->byDirection = 1; p->byEfect = 0; p->dwLastDotMove = 0; p->byRouteCount = 0;
+			E.pPC->dwX = 1; E.pPC->dwY = 1; E.pPC->byDirection = 1;
+			CCharProcNOMOVE Proc;
+			Proc.Create(p);
+			DWORD dwNow = E.dwBase; E.dwBase += 1000000;
+			int nPrev = -1;
+			for (int t = 0; t < 400; t ++) {
+				dwNow += 100; g_dwTime = dwNow;
+				Proc.Proc(dwNow);
+				if ((int)p->byDirection != nPrev && strDirs.size() < 12) strDirs += (char)('0' + p->byDirection);
+				nPrev = p->byDirection;
+			}
+			/* 向かい合い：人が目の前に来たら、その人の方を向く（人は右隣で左向き → 自分は右向き＝3） */
+			E.pPC->dwX = 9; E.pPC->dwY = 8; E.pPC->byDirection = 2;
+			for (int t = 0; t < 60; t ++) { dwNow += 100; g_dwTime = dwNow; Proc.Proc(dwNow); }
+			printf("bh look dirs=%s facing_pc=%d\n", strDirs.c_str(), (int)p->byDirection);
+		}
+		/* 止まるかランダム：効果が順番に変わる（初期は 7 から。0,1,2,…）・0x80 が付いたまま・間隔 */
+		for (int k = 0; k < 2; k ++) {
+			std::vector<std::pair<int, int> > aSeq;
+			unsigned long r;
+			unsigned long h = BhRunStopRand(E, dwInterval, k ? "3" : NULL, r, &aSeq, k ? 2 : 7);
+			std::string strSeq;
+			int nMinGap = 999999, nMaxGap = 0, nBad = 0;
+			for (size_t i = 0; i < aSeq.size(); i ++) {
+				if (i < 12) strSeq += std::to_string((long long)aSeq[i].second);
+				if (i > 0 && aSeq[i].first - aSeq[i - 1].first < 1000) {
+					int g = aSeq[i].first - aSeq[i - 1].first;
+					nMinGap = g < nMinGap ? g : nMinGap; nMaxGap = g > nMaxGap ? g : nMaxGap;
+				}
+			}
+			nBad = (E.pNpc->byEfect & 0x80) ? 0 : 1;
+			printf("bh interval %s seq=%s changes=%d gap_ms=%d..%d flag_kept=%d differs=%d errors=%d\n", k ? "speech3" : "plain", strSeq.c_str(), (int)aSeq.size(), nMinGap, nMaxGap, 1 - nBad,
+				(int)(h != (k ? 0 : hP8)), Errors(dwInterval));
+		}
+		/* 止まっている間（200〜300 回目の 75ms ごと）は呼ばれない：呼ばれた回数が、止まっていない間の回数を超えない */
+		int nCallsBefore = Calls(dwInterval);
+		unsigned long r;
+		BhRunStopRand(E, dwInterval, NULL, r);
+		int nDelta = Calls(dwInterval) - nCallsBefore;
+		printf("bh interval calls<=400=%d (150ms おき・止まっている 100 回ぶんは呼ばない)\n", (int)(nDelta > 0 && nDelta <= 400));
+	}
+	{
+		/* 追尾(12)の敵が HP の低い相手を狙う：近くて HP 満タンの人と、少し遠くて HP の低い人 */
+		PCHARINFO p = E.pNpc;
+		E.Map.dwCountTblNoPC = 2; E.adwPC[0] = E.pPC->dwTblID; E.adwPC[1] = E.pPC2->dwTblID; E.adwPC[2] = (DWORD)-1;
+		E.pPC->dwX = 10; E.pPC->dwY = 8; E.pPC->wHP = E.pPC->wMaxHP = 10; E.pPC->byDirection = 1;
+		E.pPC2->dwX = 12; E.pPC2->dwY = 8; E.pPC2->wMaxHP = 10; E.pPC2->wHP = 3; E.pPC2->byDirection = 1;
+		auto Pick = [&](int nType, DWORD dwScript, int &nLow, int &nNear) {
+			nLow = nNear = 0;
+			for (int i = 0; i < 40; i ++) {
+				p->byNpcType = (BYTE)nType; p->dwNpcScriptID = dwScript;
+				p->dwX = p->dwStartX = 8; p->dwY = p->dwStartY = 8; p->dwStartMapID = E.nMap; p->bySearchCx = p->bySearchCy = 8;
+				p->byDirection = 1; p->dwLastDotMove = 0; p->dwLastBattle = 0; p->dwTargetTblID = (DWORD)-1; p->byAreaX = p->byAreaY = 0;
+				CCharProcSEARCH Proc;
+				Proc.Create(p);
+				g_dwTime = E.dwBase + i * 1000;
+				Proc.Proc(E.dwBase + i * 1000);
+				nLow += (p->dwTargetTblID == E.pPC2->dwTblID) ? 1 : 0;
+				nNear += (p->dwTargetTblID == E.pPC->dwTblID) ? 1 : 0;
+			}
+			E.dwBase += 1000000;
+		};
+		int nLow12, nNear12, nLow12p, nNear12p, nLow13, nNear13;
+		Pick(NPCTYPE_SEARCH, dwLowSearch, nLow12, nNear12);
+		Pick(NPCTYPE_SEARCH, 0, nLow12p, nNear12p);
+		Pick(NPCTYPE_BATTLE2, dwLowSearch, nLow13, nNear13);
+		printf("bh search lowhp type12 low=%d near=%d plain_low=%d plain_near_gt0=%d type13 low=%d errors=%d\n", nLow12, nNear12, nLow12p, (int)(nNear12p > 0), nLow13, Errors(dwLowSearch));
+		/* 追尾(12)以外の種別（NPC 発生・村人など）では pick_target は呼ばれない */
+		int nBefore = Calls(dwLowSearch);
+		int nL, nN;
+		Pick(NPCTYPE_MOVERAND, dwLowSearch, nL, nN);
+		printf("bh search lowhp other_type calls=%d\n", Calls(dwLowSearch) - nBefore);
+		E.Map.dwCountTblNoPC = 1; E.adwPC[0] = E.pPC->dwTblID; E.adwPC[1] = (DWORD)-1;
+		E.pPC->dwX = 1; E.pPC->dwY = 1;
+	}
+
+	/* (4) 追尾(12)が戦闘 2(13)と同じ軌跡：C++ の既定を再現する見本（あきらめ・追う 1 歩）を付けても付けなくても同じ軌跡と乱数 */
+	{
+		std::string strGive = TestScriptReadFile("docs/npc-brain-giveup-default.lua"), strMove = TestScriptReadFile("docs/npc-brain-move-default.lua");
+		DWORD dwRepro = AddScript("既定の再現", strGive + "\n" + strMove);
+		DWORD dwNilAll = AddScript("全部 nil", "function should_giveup(obs) return nil end\nfunction pick_move(obs) return nil end");
+		unsigned long r12, r13, r12n, r13n;
+		unsigned long h12 = BhRunChase(E, NPCTYPE_SEARCH, dwRepro, r12), h13 = BhRunChase(E, NPCTYPE_BATTLE2, dwRepro, r13);
+		int nCallsRepro = Calls(dwRepro);
+		unsigned long h12n = BhRunChase(E, NPCTYPE_SEARCH, dwNilAll, r12n), h13n = BhRunChase(E, NPCTYPE_BATTLE2, dwNilAll, r13n);
+		printf("bh chase same repro type12=%d type13=%d nil type12=%d type13=%d calls>0=%d errors=%d nil_calls>0=%d\n",
+			(int)(h12 == hP12 && r12 == rP12), (int)(h13 == hP13 && r13 == rP13), (int)(h12n == hP12 && r12n == rP12), (int)(h13n == hP13 && r13n == rP13),
+			(int)(nCallsRepro > 0), Errors(dwRepro), (int)(Calls(dwNilAll) > 0));
+		/* 追尾(12)でも戦闘 2(13)でも、スクリプトで変わる事（pick_move が常に WAIT なら、歩かない） */
+		DWORD dwStay = AddScript("歩かない", "function pick_move(obs) return WAIT end");
+		unsigned long r;
+		unsigned long hS12 = BhRunChase(E, NPCTYPE_SEARCH, dwStay, r);
+		unsigned long hS13 = BhRunChase(E, NPCTYPE_BATTLE2, dwStay, r);
+		printf("bh chase stay type12 differs=%d type13 differs=%d calls>0=%d\n", (int)(hS12 != hP12), (int)(hS13 != hP13), (int)(Calls(dwStay) > 0));
+	}
+
+	/* (3) 不正な命令（種別で使えない命令・effect の範囲外）・エラー・無限ループは、その回だけ今までの動きへ退避：スクリプトなしと同じ軌跡・乱数、エラーが数えられる */
+	{
+		struct Bad { const char *pszName; const char *pszLua; };
+		static const Bad aStill[] = {
+			{ "step命令", "function decide(obs) return step(DIR.UP) end" },
+			{ "effectが範囲外8", "function decide(obs) return effect(8) end" },
+			{ "effectが負", "function decide(obs) return effect(-1) end" },
+			{ "effectが小数", "function decide(obs) return effect(1.5) end" },
+			{ "effectがnil", "function decide(obs) return effect(nil) end" },
+			{ "effectが文字", "function decide(obs) return effect('a') end" },
+			{ "nil", "function decide(obs) return nil end" },
+			{ "知らない命令", "function decide(obs) return {kind = 'jump'} end" },
+			{ "エラー", "function decide(obs) error('こわれた') end" },
+			{ "無限ループ", "function decide(obs) while true do end end" },
+			{ "メモリ", "function decide(obs) local t = {} for i = 1, 100000000 do t[i] = {i} end return wait(1) end" },
+		};
+		static const Bad aStop[] = {
+			{ "step命令", "function decide(obs) return step(DIR.UP) end" },
+			{ "face命令", "function decide(obs) return face(DIR.UP) end" },
+			{ "effectが範囲外8", "function decide(obs) return effect(8) end" },
+			{ "effectが負", "function decide(obs) return effect(-1) end" },
+			{ "エラー", "function decide(obs) error('こわれた') end" },
+			{ "無限ループ", "function decide(obs) while true do end end" },
+		};
+		int nSame = 0, nErr = 0, nAll = 0;
+		for (size_t b = 0; b < sizeof(aStill) / sizeof(aStill[0]); b ++) {
+			DWORD dwBad = AddScript(aStill[b].pszName, aStill[b].pszLua);
+			unsigned long r1, r14;
+			unsigned long h1 = BhRunStill(E, NPCTYPE_NOMOVE, dwBad, r1), h14 = BhRunStill(E, NPCTYPE_NOBLOCK, dwBad, r14);
+			bool bSame = (h1 == hP1 && r1 == rP1 && h14 == hP14 && r14 == rP14);
+			bool bErr = Errors(dwBad) > 0;
+			printf("bh bad still %s: saved=%d same_as_none=%d errors>0=%d\n", aStill[b].pszName, (int)(dwBad != 0), (int)bSame, (int)bErr);
+			nSame += bSame ? 1 : 0; nErr += bErr ? 1 : 0; nAll ++;
+		}
+		for (size_t b = 0; b < sizeof(aStop) / sizeof(aStop[0]); b ++) {
+			DWORD dwBad = AddScript(aStop[b].pszName, aStop[b].pszLua);
+			unsigned long r, r3;
+			unsigned long h = BhRunStopRand(E, dwBad, NULL, r), h3 = BhRunStopRand(E, dwBad, "3", r3);
+			unsigned long rr3;
+			unsigned long hP83 = BhRunStopRand(E, 0, "3", rr3);
+			bool bSame = (h == hP8 && r == rP8 && h3 == hP83 && r3 == rr3);
+			bool bErr = Errors(dwBad) > 0;
+			printf("bh bad stoprand %s: saved=%d same_as_none=%d errors>0=%d\n", aStop[b].pszName, (int)(dwBad != 0), (int)bSame, (int)bErr);
+			nSame += bSame ? 1 : 0; nErr += bErr ? 1 : 0; nAll ++;
+		}
+		printf("bh bad total same=%d errors=%d of %d\n", nSame, nErr, nAll);
+		/* 村人(2)で effect は不正（村人の命令は step・face・wait だけ） */
+		DWORD dwEff = AddScript("村人でeffect", "function decide(obs) return effect(1) end");
+		DWORD dwErrV = AddScript("村人でエラー", "function decide(obs) error('x') end");
+		unsigned long rv, rve;
+		unsigned long hv = BhRunVillager(E, dwEff, rv), hve = BhRunVillager(E, dwErrV, rve);
+		printf("bh bad villager effect same_as_error=%d errors>0=%d\n", (int)(hv == hve && rv == rve), (int)(Errors(dwEff) > 0));
+		/* 戦闘 1 の battle_decide・敵のフックでも effect は不正（フックごとの直接呼び出し） */
+		std::shared_ptr<NpcBrain> pB = NpcBrain::Create(3);
+		std::string strErr;
+		bool bLoad = pB->Load("function battle_decide(obs) return effect(1) end\nfunction pick_target(obs) return effect(1) end\nfunction pick_move(obs) return effect(1) end\nfunction should_giveup(obs) return effect(1) end\n", strErr);
+		NPCBATTLEOBS BO; ZeroMemory(&BO, sizeof(BO)); BO.nDefaultAction = NPCBATTLE_ANS_CONTINUE; BO.nDefaultDir = -1;
+		int nAns = 0, nDir = 0;
+		bool bBattle = pB->BattleDecide(1, BO, nAns, nDir, strErr);
+		NPCPICKOBS PO; PO.nMapW = PO.nMapH = 16;
+		unsigned long dwPick;
+		bool bPick = pB->PickTarget(1, PO, dwPick, strErr);
+		NPCGIVEUPOBS GO; ZeroMemory(&GO, sizeof(GO));
+		bool bGive = pB->ShouldGiveUp(1, GO, nAns, strErr);
+		printf("bh bad effect_in_other_hooks load=%d battle_rejected=%d pick_rejected=%d giveup_rejected=%d\n", (int)bLoad, (int)!bBattle, (int)!bPick, (int)!bGive);
+	}
+
+	/* 使える命令の表（Decide の nAllow）：村人は step・face・wait、動かない 2 種は face・wait・effect、止まるかランダムは effect・wait */
+	{
+		std::shared_ptr<NpcBrain> pB = NpcBrain::Create(5);
+		std::string strErr;
+		pB->Load("function decide(obs)\n  local k = obs.mem.k or 0\n  local want = obs.now\n  if want == 1 then return step(DIR.UP) elseif want == 2 then return face(DIR.LEFT) elseif want == 3 then return wait(1234) elseif want == 4 then return effect(5) elseif want == 5 then return effect(7) elseif want == 6 then return effect(0) end\n  return nil\nend\n", strErr);
+		NPCBRAINOBS O; ZeroMemory(&O, sizeof(O)); O.nMapW = O.nMapH = 16;
+		NPCBRAINCMD C;
+		static const int s_aAllow[3] = { NPCALLOW_VILLAGER, NPCALLOW_STILL, NPCALLOW_STOPRAND };
+		static const char *s_apszName[3] = { "villager", "still", "stoprand" };
+		for (int a = 0; a < 3; a ++) {
+			std::string strRow;
+			for (int w = 1; w <= 6; w ++) {
+				O.dwNow = (unsigned long)w;
+				bool bOk = pB->Decide(1, O, C, strErr, s_aAllow[a]);
+				strRow += bOk ? (C.nKind == NPCCMD_STEP ? "S" : C.nKind == NPCCMD_FACE ? "F" : C.nKind == NPCCMD_WAIT ? "W" : "E") : "-";
+				if (bOk && (C.nKind == NPCCMD_EFFECT)) strRow += std::to_string((long long)C.nEffect);
+			}
+			printf("bh allow %s step,face,wait,eff5,eff7,eff0 = %s\n", s_apszName[a], strRow.c_str());
+		}
+		O.dwNow = 1;
+		pB->Decide(1, O, C, strErr, NPCALLOW_STILL);
+		printf("bh allow reason=%s\n", strErr.c_str());
+		bool bDefault = pB->Decide(1, O, C, strErr);
+		printf("bh allow default_is_villager step=%d\n", (int)bDefault);
+	}
+
+	/* obs：動かない・止まるかランダムは行動範囲系が無く、effect（止まるかランダムは effectMax も）が付く */
+	{
+		auto Spy = [&](int nType, const char *pszSpeech, int nEff, int nExtra) -> std::string {
+			std::string strLua = "local n = 0\nfunction decide(obs)\n  n = n + 1\n  if n == 1 then log(string.format('area=%s,%s eff=%s max=%s x=%d y=%d dir=%d sx=%d mapw=%d pc=%s pcdir=%d rest=%d walk=%d route=%s dt=%d now>0=%s mem=%s', tostring(obs.areaX), tostring(obs.areaY), tostring(obs.effect), tostring(obs.effectMax), obs.x, obs.y, obs.dir, obs.startX, obs.mapW, tostring(obs.pc), obs.pcDir, obs.restLeft, obs.walkLeft, tostring(obs.route), obs.dt, tostring(obs.now > 0), type(obs.mem))) end\n  return wait(60000)\nend\n";
+			DWORD dwSpy = AddScript("観測", strLua);
+			unsigned long r;
+			if (nType == NPCTYPE_STOPRAND) {
+				E.pNpc->byEfect = (BYTE)(nEff | 0x80);
+				BhRunStopRand(E, dwSpy, pszSpeech, r, NULL, nEff);
+			} else {
+				BhRunStill(E, nType, dwSpy, r, nExtra);
+			}
+			const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwSpy);
+			return (pSt && !pSt->aLog.empty()) ? pSt->aLog[0] : std::string("(no log)");
+		};
+		printf("bh obs nomove %s\n", Spy(NPCTYPE_NOMOVE, NULL, 0, 0).c_str());
+		printf("bh obs noblock %s\n", Spy(NPCTYPE_NOBLOCK, NULL, 0, 0).c_str());
+		printf("bh obs stoprand %s\n", Spy(NPCTYPE_STOPRAND, NULL, 5, 0).c_str());
+		printf("bh obs stoprand speech4 %s\n", Spy(NPCTYPE_STOPRAND, "4", 2, 0).c_str());
+		printf("bh obs stoprand speech0 %s\n", Spy(NPCTYPE_STOPRAND, "0", 1, 0).c_str());
+	}
+
+	/* 呼ぶ間隔・条件：動かない NPC は 0.5 秒おき・誰もいないマップでは呼ばない・wait の間は呼ばない・向かい合いの間は wait が 3 秒以上に延びる。止まるかランダムは 150ms おき・止まっている間は呼ばない */
+	{
+		DWORD dwCount = AddScript("数える", "function decide(obs) return wait(0) end");
+		PCHARINFO p = E.pNpc;
+		auto Count = [&](int nType, int nPcCount, int nTicks, int nTickMs, bool bFacing) -> int {
+			p->byNpcType = (BYTE)nType; p->dwNpcScriptID = dwCount;
+			p->dwX = p->dwStartX = 8; p->dwY = p->dwStartY = 8; p->byDirection = 1; p->byEfect = 0x80; p->dwLastDotMove = 0; p->byRouteCount = 0;
+			E.pPC->dwX = bFacing ? 9 : 1; E.pPC->dwY = bFacing ? 8 : 1; E.pPC->byDirection = bFacing ? 2 : 1;
+			E.Map.dwCountTblNoPC = nPcCount;
+			int nBefore = Calls(dwCount);
+			DWORD dwNow = E.dwBase; E.dwBase += 1000000;
+			if (nType == NPCTYPE_STOPRAND) {
+				CCharProcSTOPRAND Proc; Proc.Create(p);
+				for (int t = 0; t < nTicks; t ++) { dwNow += nTickMs; g_dwTime = dwNow; Proc.Proc(dwNow); }
+			} else {
+				CCharProcNOMOVE Proc; Proc.Create(p);
+				for (int t = 0; t < nTicks; t ++) { dwNow += nTickMs; g_dwTime = dwNow; Proc.Proc(dwNow); }
+			}
+			E.Map.dwCountTblNoPC = 1;
+			return Calls(dwCount) - nBefore;
+		};
+		/* 10 秒を 100ms 刻みで流す：動かない＝0.5 秒おきで約 20 回、誰もいない＝0 回 */
+		int nStill = Count(NPCTYPE_NOMOVE, 1, 100, 100, false), nEmpty = Count(NPCTYPE_NOMOVE, 0, 100, 100, false), nBlock = Count(NPCTYPE_NOBLOCK, 1, 100, 100, false);
+		int nFast = Count(NPCTYPE_NOMOVE, 1, 100, 20, false);						/* 刻みが細かくても 0.5 秒おき（10 秒 → 2 秒ぶん＝約 4 回） */
+		int nStop = Count(NPCTYPE_STOPRAND, 1, 100, 75, false);						/* 7.5 秒を 75ms 刻みで：150ms おきで約 50 回 */
+		printf("bh interval nomove_calls=%d empty_map=%d noblock=%d fine_tick=%d stoprand=%d\n", nStill, nEmpty, nBlock, nFast, nStop);
+		/* wait の間は呼ばない：wait(3000) を返すスクリプトは 10 秒で 4 回前後 */
+		DWORD dwW3 = AddScript("3秒待つ", "function decide(obs) return wait(3000) end");
+		dwCount = dwW3;
+		int nW = Count(NPCTYPE_NOMOVE, 1, 100, 100, false), nWs = Count(NPCTYPE_STOPRAND, 1, 100, 75, false);
+		printf("bh interval wait3000 nomove=%d stoprand=%d\n", nW, nWs);
+		/* 向かい合いの間（動かない 1 だけ）：wait(1000) の最中に向かい合うと、そちらを向いて wait を延ばす → 呼ばれる回数が減り、向きは右（3）になる */
+		DWORD dwW1 = AddScript("1秒待つ", "function decide(obs) return wait(1000) end");
+		dwCount = dwW1;
+		int nTalk1 = Count(NPCTYPE_NOMOVE, 1, 100, 100, true);
+		int nDir1 = (int)p->byDirection;
+		int nTalk14 = Count(NPCTYPE_NOBLOCK, 1, 100, 100, true);
+		int nDir14 = (int)p->byDirection;
+		int nNoTalk = Count(NPCTYPE_NOMOVE, 1, 100, 100, false);
+		printf("bh interval talk nomove_calls=%d dir=%d noblock_calls=%d dir=%d no_talk_calls=%d\n", nTalk1, nDir1, nTalk14, nDir14, nNoTalk);
+		/* 止まっている間は呼ばない（byEfect の 0x80 が無い） */
+		dwCount = AddScript("数える2", "function decide(obs) return wait(0) end");
+		p->byEfect = 0;
+		{
+			int nBefore = Calls(dwCount);
+			p->byNpcType = NPCTYPE_STOPRAND; p->dwNpcScriptID = dwCount;
+			CCharProcSTOPRAND Proc; Proc.Create(p);
+			DWORD dwNow = E.dwBase; E.dwBase += 1000000;
+			for (int t = 0; t < 40; t ++) { dwNow += 150; g_dwTime = dwNow; Proc.Proc(dwNow); }
+			printf("bh interval stoprand_stopped calls=%d\n", Calls(dwCount) - nBefore);
+		}
+		/* 同じ処理を使う別の種別（爆弾ゲームのアイテム・依頼の見える NPC）には、スクリプトを付けても呼ばれない */
+		int nBomb = Count(NPCTYPE_BOMBITEM, 1, 100, 100, false), nQuest = Count(NPCTYPE_QUESTNPC, 1, 100, 100, false);
+		printf("bh interval other_types bombitem=%d questnpc=%d\n", nBomb, nQuest);
+		p->byEfect = 0;
+	}
+
+	/* 続けて 20 回失敗した NPC は、スクリプトが変わるまで使わない（呼ばれた数が 20 で止まる）。書き換えると戻る */
+	{
+		DWORD dwErr = AddScript("失敗が続く", "function decide(obs) error('x') end");
+		unsigned long r;
+		BhRunStill(E, NPCTYPE_NOMOVE, dwErr, r);
+		int nCalls = Calls(dwErr);
+		printf("bh bad off_after_20 nomove calls=%d\n", nCalls);
+		unsigned long r2;
+		BhRunStopRand(E, dwErr, NULL, r2);
+		printf("bh bad off_after_20 stoprand calls=%d\n", Calls(dwErr) - nCalls);
+	}
+
+	/* 保存の検査：effect だけの decide も保存できる／構文エラー・フックなしは断る */
+	printf("bh save effect=%d syntax=%d nohook=%d\n", (int)(AddScript("効果だけ", "function decide(obs) return effect(3) end") != 0), (int)(AddScript("構文エラー", "function decide(obs) return effect( end") != 0), (int)(AddScript("フックなし", "x = effect(1)") != 0));
+
+	/* データ API：動かない(1)・通り抜け可の動かない(14)・止まるかランダム(8)・追尾(12) に番号を入れられる。そのほかの種別（押せる 3 など）は断る・0 に戻せる */
+	{
+		PCHARINFO pN = NULL;
+		for (int i = 0; i < E.nChar && pN == NULL; i ++) {
+			PCHARINFO p = g_aCharInfo[i];
+			if (p->byNpcType == NPCTYPE_MOVERAND && p->dwNpcID != 0 && p->dwParentTblID == (DWORD)-1 && p->szAcc[0] == 0) pN = p;	/* 本物の村人を借りる（確かめるだけで変えない） */
+		}
+		if (pN) {
+			char szJ[128];
+			int nNo = (int)pN->dwTblID;
+			DWORD dwS = AddScript("割り当て用", "function decide(obs) return wait(1000) end");
+			static const int s_aType[] = { 2, 1, 14, 8, 12, 11, 13, 5, 3, 9, 15, 0 };
+			std::string strRes;
+			for (int k = 0; k < 12; k ++) {
+				snprintf(szJ, sizeof(szJ), "{\"byNpcType\":%d,\"dwNpcScriptID\":%u}", s_aType[k], dwS);
+				const char *pszR = SboWebDataApply("char", nNo, szJ, 0, "テスト");
+				strRes += std::to_string((long long)s_aType[k]) + (pszR && strstr(pszR, "\"ok\":true") ? ":ok " : ":ng ");
+			}
+			printf("bh api %s\n", strRes.c_str());
+		} else {
+			printf("bh api no npc\n");
+		}
+	}
+
+	/* (5) NPC 発生（byNpcType=5）の子：テンプレートの種別が追尾(12)なら番号を引き継ぐ。戦闘 1・2 も引き継ぐ。止まるかランダム・動かない・村人は 0 */
+	{
+		int nSt = g_aStTmpInfo.GetSize();
+		static const BYTE s_abyType[7] = { NPCTYPE_SEARCH, NPCTYPE_BATTLE2, NPCTYPE_BATTLE1, NPCTYPE_STOPRAND, NPCTYPE_NOMOVE, NPCTYPE_NOBLOCK, NPCTYPE_MOVERAND };
+		for (int i = 0; i < 7; i ++) {
+			PSTATUSTEMPLATEINFO t = new STATUSTEMPLATEINFO;
+			ZeroMemory(t, sizeof(*t));
+			strcpy(t->szName, "発生の敵"); t->byLevel = 3; t->wMaxHP = 20; t->byNpcType = s_abyType[i];
+			g_aStTmpInfo.Add(t);
+		}
+		DWORD dwS = AddScript("発生用", "function pick_target(obs) return nil end");
+		PCHARINFO pPut = E.pPut, pKid = E.pKid;
+		pPut->byNpcType = NPCTYPE_PUT;
+		pPut->byGameState = GAMESTATE_LOGIN;	/* MOVE 未満なら CHARINFO を送らない（テストのキャラは送信先を持たない） */
+		pPut->wMaxHP = pPut->wHP = 10;
+		pPut->dwNpcScriptID = dwS;
+		pKid->dwParentTblID = pPut->dwTblID;
+		pKid->byGameState = GAMESTATE_LOGIN;
+		for (int i = 0; i < 4; i ++) pKid->waEqu[i] = pPut->waEqu[i] = 0xFFFF;
+		for (int i = 0; i < 7; i ++) {
+			pPut->dwStTmplateID = nSt + i;
+			pKid->dwNpcScriptID = 777;
+			PutCharSetStatus(pPut, pKid);
+			printf("bh put template type=%d child_type=%d script_same=%d script0=%d\n", (int)s_abyType[i], (int)pKid->byNpcType, (int)(pKid->dwNpcScriptID == dwS), (int)(pKid->dwNpcScriptID == 0));
+		}
+		pPut->dwStTmplateID = nSt;
+		pPut->dwNpcScriptID = 0;
+		RenewPutChildChar(pPut);
+		printf("bh put renew to none child=%d\n", (int)pKid->dwNpcScriptID);
+		pKid->dwParentTblID = 0; pKid->byGameState = GAMESTATE_MOVE; pPut->byGameState = GAMESTATE_MOVE; pKid->dwNpcScriptID = 0; pPut->dwNpcScriptID = 0; pPut->dwStTmplateID = (DWORD)-1;
+		for (int i = g_aStTmpInfo.GetSize() - 1; i >= nSt; i --) { delete g_aStTmpInfo[i]; g_aStTmpInfo.RemoveAt(i); }
+	}
+
+	/* 試験場（/npc-script-lab）：動かない(1)・通り抜け可の動かない(14)・止まるかランダム(8)の decide と、追尾(12)の敵のフック */
+	{
+		using DungeonGen::JVal;
+		auto Q = [](const std::string &s) -> std::string {
+			std::string o = "\"";
+			for (size_t i = 0; i < s.size(); i ++) {
+				char c = s[i];
+				if (c == '"' || c == '\\') { o += '\\'; o += c; }
+				else if (c == '\n') { o += "\\n"; }
+				else if (c == '\r') { o += "\\r"; }
+				else { o += c; }
+			}
+			return o + "\"";
+		};
+		auto Parse = [](const std::string &s) -> JVal { JVal v; if (!DungeonGen::ParseJson(s.c_str(), v)) { v = JVal(); } return v; };
+		auto Num = [](const JVal &v, const char *k, double d = -999) -> double { const JVal *p = v.Get(k); return (p && p->t == JVal::NUM) ? p->n : d; };
+		auto Bool = [](const JVal &v, const char *k) -> int { const JVal *p = v.Get(k); return (p && p->t == JVal::BOOL_ && p->b) ? 1 : 0; };
+		auto Str = [](const JVal &v, const char *k) -> std::string { const JVal *p = v.Get(k); return (p && p->t == JVal::STR) ? p->s : std::string(); };
+		const std::string strBoard = "{\"w\":9,\"h\":7,\"walls\":[],\"self\":{\"x\":4,\"y\":3,\"dir\":1},\"areaX\":2,\"areaY\":2,\"pc\":null}";
+		auto Req = [&](const char *pszHook, int nType, const std::string &strLua, const char *pszExtra) -> std::string {
+			char sz[64];
+			snprintf(sz, sizeof(sz), "%d", nType);
+			return std::string("{\"hook\":\"") + pszHook + "\"" + (nType >= 0 ? std::string(",\"npcType\":") + sz : std::string()) + ",\"script\":" + Q(strLua) + ",\"seed\":7,\"board\":" + strBoard + (pszExtra[0] ? std::string(",") + pszExtra : std::string()) + "}";
+		};
+		auto Summ = [&](const JVal &v, const char *k) -> int { const JVal *p = v.Get("summary"); return p ? (int)Num(*p, k) : -1; };
+
+		/* 動かない(1)：face と wait は通る・step は退避（エラーの理由に step）・効果は変わらない */
+		JVal a = Parse(NpcBrainLabRunJson(Req("decide", 1, strLook, "\"steps\":12").c_str()));
+		printf("bh lab nomove look ok=%d type=%d calls=%d fallbacks=%d moves=%d effects=%d\n", Bool(a, "ok"), (int)Num(a, "npcType"), Summ(a, "calls"), Summ(a, "fallbacks"), Summ(a, "moves"), Summ(a, "effects"));
+		JVal b = Parse(NpcBrainLabRunJson(Req("decide", 1, "function decide(obs) return step(DIR.UP) end", "\"steps\":5").c_str()));
+		const JVal *pSt = b.Get("stats");
+		printf("bh lab nomove step ok=%d calls=%d fallbacks=%d moves=%d error_has_step=%d\n", Bool(b, "ok"), Summ(b, "calls"), Summ(b, "fallbacks"), Summ(b, "moves"), (int)(pSt && Str(*pSt, "lastError").find("step") != std::string::npos));
+		/* 通り抜け可(14)・止まるかランダム(8)：effect の結果（終わりの効果・回数）が出る。範囲外は退避 */
+		JVal c = Parse(NpcBrainLabRunJson(Req("decide", 14, "function decide(obs) return effect(3) end", "\"steps\":4").c_str()));
+		printf("bh lab noblock effect ok=%d effects=%d end_effect=%d fallbacks=%d\n", Bool(c, "ok"), Summ(c, "effects"), Summ(c, "endEffect"), Summ(c, "fallbacks"));
+		JVal d = Parse(NpcBrainLabRunJson(Req("decide", 8, strInterval, "\"steps\":40").c_str()));
+		const JVal *pEn = d.Get("steps");
+		std::string strSeq;
+		if (pEn) for (size_t i = 0; i < pEn->a.size() && strSeq.size() < 10; i ++) if (Str(pEn->a[i], "cmd") == "effect") strSeq += std::to_string((long long)Num(pEn->a[i], "eff"));
+		printf("bh lab stoprand interval ok=%d seq=%s effects=%d fallbacks=%d end_effect=%d\n", Bool(d, "ok"), strSeq.c_str(), Summ(d, "effects"), Summ(d, "fallbacks"), Summ(d, "endEffect"));
+		JVal e = Parse(NpcBrainLabRunJson(Req("decide", 8, "function decide(obs) return effect(8) end", "\"steps\":3").c_str()));
+		JVal f = Parse(NpcBrainLabRunJson(Req("decide", 8, "function decide(obs) return face(DIR.UP) end", "\"steps\":3").c_str()));
+		printf("bh lab stoprand bad effect8 fallbacks=%d face fallbacks=%d\n", Summ(e, "fallbacks"), Summ(f, "fallbacks"));
+		JVal g = Parse(NpcBrainLabRunJson(Req("decide", 2, "function decide(obs) return effect(1) end", "\"steps\":3").c_str()));
+		printf("bh lab villager effect fallbacks=%d\n", Summ(g, "fallbacks"));
+		/* 村人（種別を省く＝既定）は今までどおり歩く */
+		JVal h = Parse(NpcBrainLabRunJson(Req("decide", -1, "function decide(obs) return step(DIR.RIGHT) end", "\"steps\":3").c_str()));
+		printf("bh lab default_type ok=%d type=%d moves=%d\n", Bool(h, "ok"), (int)Num(h, "npcType"), Summ(h, "moves"));
+		/* obs：動かない・止まるかランダムには行動範囲（areaX）が無く、止まるかランダムには effectMax が付く */
+		const char *pszSpy = "function decide(obs) log(tostring(obs.areaX) .. '/' .. tostring(obs.effect) .. '/' .. tostring(obs.effectMax)) return wait(100000) end";
+		JVal s1 = Parse(NpcBrainLabRunJson(Req("decide", 1, pszSpy, "\"steps\":1").c_str()));
+		JVal s8 = Parse(NpcBrainLabRunJson(Req("decide", 8, pszSpy, "\"steps\":1").c_str()));
+		JVal s2 = Parse(NpcBrainLabRunJson(Req("decide", 2, pszSpy, "\"steps\":1").c_str()));
+		auto FirstLog = [&](const JVal &v) -> std::string { const JVal *p = v.Get("stats"); const JVal *l = p ? p->Get("log") : NULL; return (l && !l->a.empty() && l->a[0].t == JVal::STR) ? l->a[0].s : std::string("(none)"); };
+		printf("bh lab obs nomove=%s stoprand=%s villager=%s\n", FirstLog(s1).c_str(), FirstLog(s8).c_str(), FirstLog(s2).c_str());
+		/* 同じ入力・同じ seed なら同じ結果 */
+		std::string strA = NpcBrainLabRunJson(Req("decide", 8, strInterval, "\"steps\":40").c_str());
+		std::string strB = NpcBrainLabRunJson(Req("decide", 8, strInterval, "\"steps\":40").c_str());
+		printf("bh lab same_seed=%d\n", (int)(strA == strB));
+		/* 追尾(12)の敵のフック：戦闘 2(13) と同じ結果・pick_magic は 12 では断る・合わない種別は断る */
+		JVal p12 = Parse(NpcBrainLabRunJson(Req("pick_target", 12, strLowSearch, "").c_str()));
+		JVal p13 = Parse(NpcBrainLabRunJson(Req("pick_target", 13, strLowSearch, "").c_str()));
+		JVal pd = Parse(NpcBrainLabRunJson(Req("pick_target", -1, strLowSearch, "").c_str()));
+		printf("bh lab search pick_target type12 ok=%d type13 ok=%d default ok=%d\n", Bool(p12, "ok"), Bool(p13, "ok"), Bool(pd, "ok"));
+		JVal m12 = Parse(NpcBrainLabRunJson(Req("pick_move", 12, "function pick_move(obs) return nil end", "").c_str()));
+		JVal g12 = Parse(NpcBrainLabRunJson(Req("should_giveup", 12, "function should_giveup(obs) return nil end", "").c_str()));
+		JVal mg12 = Parse(NpcBrainLabRunJson(Req("pick_magic", 12, "function pick_magic(obs) return nil end", "").c_str()));
+		JVal mg13 = Parse(NpcBrainLabRunJson(Req("pick_magic", 13, "function pick_magic(obs) return nil end", "").c_str()));
+		printf("bh lab search pick_move=%d should_giveup=%d pick_magic12=%d (%s) pick_magic13=%d\n", Bool(m12, "ok"), Bool(g12, "ok"), Bool(mg12, "ok"), Str(mg12, "error").find("追尾") != std::string::npos ? "追尾" : Str(mg12, "error").c_str(), Bool(mg13, "ok"));
+		JVal x1 = Parse(NpcBrainLabRunJson(Req("decide", 13, "function decide(obs) return wait(1) end", "").c_str()));
+		JVal x2 = Parse(NpcBrainLabRunJson(Req("pick_target", 2, "function pick_target(obs) return nil end", "").c_str()));
+		JVal x3 = Parse(NpcBrainLabRunJson(Req("battle_decide", 13, "function battle_decide(obs) return nil end", "").c_str()));
+		JVal x4 = Parse(NpcBrainLabRunJson(Req("decide", 300, "function decide(obs) return wait(1) end", "").c_str()));
+		printf("bh lab bad_type decide13=%d pick_target2=%d battle_decide13=%d decide300=%d\n", Bool(x1, "ok"), Bool(x2, "ok"), Bool(x3, "ok"), Bool(x4, "ok"));
+	}
+
+	/* 片付け */
+	g_dwTime = dwTimeBack;
+	E.pNpc->dwNpcScriptID = 0;
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+	BhEnvFree(E);
 }

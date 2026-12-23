@@ -20,6 +20,9 @@ public:
 	CCharProcNOMOVE();									/* コンストラクタ */
 
 	BOOL Proc		(DWORD dwTime);								/* 処理 */
+
+protected:
+	BOOL ProcBrain	(DWORD dwTime);								/* 動きのスクリプト(Lua)に判断させる（動かない・通り抜け可の動かない NPC だけ。TRUE=動いた・向きや効果を変えた） */
 } CCharProcNOMOVE, *PCCharProcNOMOVE;
 
 /* Copyright(C)URARA-works 2006 */

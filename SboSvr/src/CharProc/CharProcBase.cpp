@@ -9,6 +9,7 @@
 #include "stdafx.h"
 #include "SboSvrRecvCmd.h"
 #include "IncludeCharProc.h"
+#include "SboSvrNpcBrain.h"
 
 /* ========================================================================= */
 /* 関数名：	CCharProcBase::CCharProcBase									 */
@@ -22,6 +23,7 @@ CCharProcBase::CCharProcBase()
 	m_nPosY				= 0;
 	m_dwLastTimeProc	= 0;
 	m_pChar				= NULL;
+	ZeroMemory (&m_Brain, sizeof (m_Brain));
 }
 
 
@@ -33,6 +35,10 @@ CCharProcBase::CCharProcBase()
 
 CCharProcBase::~CCharProcBase()
 {
+	/* 動きのスクリプトに預けていた記憶(mem)を捨てる */
+	if (m_Brain.bKeyed) {
+		NpcBrainForgetChar (m_Brain.dwKey);
+	}
 }
 
 
@@ -72,6 +78,99 @@ BOOL CCharProcBase::Proc(DWORD dwTime)
 	bRet = TRUE;
 Exit:
 	return bRet;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcBase::TalkPCScan										 */
+/* 内容：	目の前で向かい合っているプレイヤーがいるか（村人の CheckTalkPC と同じ判定）	 */
+/* ========================================================================= */
+
+BOOL CCharProcBase::TalkPCScan(BOOL bApply, int *pnPcDir)
+{
+	int i, j, x, y;
+	PMAPINFO pMap;
+	PDWORD pData;
+	PCHARINFO pCharTmp;
+
+	pMap = g_aMapInfo[m_pChar->dwMapID];
+	pData = pMap->paTblNoPC;
+	for (j = 0; j < (int)pMap->dwCountTblNoPC; j ++) {
+		if (pData[j] == -1) {
+			break;
+		}
+		pCharTmp = g_aCharInfo[pData[j]];
+		if (pCharTmp->byDirection >= 4) {
+			continue;
+		}
+		/* 別の空間にいる人には気づかない */
+		if (!IsSameSpace (m_pChar, pCharTmp)) {
+			continue;
+		}
+		/* プレイヤーの目の前が自分？ */
+		x = (int)pCharTmp->dwX + anPosAddTblX[pCharTmp->byDirection];
+		y = (int)pCharTmp->dwY + anPosAddTblY[pCharTmp->byDirection];
+		if ((x != (int)m_pChar->dwX) || (y != (int)m_pChar->dwY)) {
+			continue;
+		}
+		if (pnPcDir) {
+			*pnPcDir = (int)pCharTmp->byDirection;
+		}
+		/* プレイヤーの方を向く */
+		if (bApply) {
+			i = abyDirectionTbl[pCharTmp->byDirection];
+			if (m_pChar->byDirection != (BYTE)i) {
+				m_pChar->byDirection = (BYTE)i;
+				m_pChar->byFlg |= CHARINFOFLG_DIRECTION;
+			}
+		}
+		return TRUE;
+	}
+
+	return FALSE;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcBase::BrainDecide										 */
+/* 内容：	動きのスクリプト(Lua)の decide に聞く（動かない・止まるかランダムの NPC 用）	 */
+/*			スクリプトが無い・decide が無い・使えない（失敗が続いた）・失敗した時は FALSE（呼び側が今までの動きのまま）	 */
+/* ========================================================================= */
+
+BOOL CCharProcBase::BrainDecide(NPCBRAINOBS &Obs, int nAllow, NPCBRAINCMD &Cmd)
+{
+	NpcBrain *pBrain;
+	std::string strErr;
+
+	if (m_pChar->dwNpcScriptID == 0) {
+		return FALSE;
+	}
+	pBrain = NpcBrainFor (m_pChar->dwNpcScriptID);
+	if ((pBrain == NULL) || (pBrain->HasDecide () == false)) {
+		return FALSE;
+	}
+	if (m_Brain.dwGen != (DWORD)pBrain->Gen ()) {
+		/* スクリプトが読み込み直された（書き換え）：失敗の数えを戻す */
+		m_Brain.dwGen = (DWORD)pBrain->Gen ();
+		m_Brain.nFail = 0;
+		m_Brain.bOff = FALSE;
+	}
+	if (m_Brain.bOff) {
+		return FALSE;
+	}
+	m_Brain.dwKey = m_pChar->dwTblID;
+	m_Brain.bKeyed = TRUE;
+	if (pBrain->Decide (m_Brain.dwKey, Obs, Cmd, strErr, nAllow) == false) {
+		/* 失敗：今までの動きへ退避（続けて失敗した NPC はスクリプトが変わるまで使わない） */
+		m_Brain.bWait = FALSE;
+		m_Brain.nFail ++;
+		if (m_Brain.nFail >= NPCBRAIN_FAIL_MAX) {
+			m_Brain.bOff = TRUE;
+		}
+		return FALSE;
+	}
+	m_Brain.nFail = 0;
+	return TRUE;
 }
 
 

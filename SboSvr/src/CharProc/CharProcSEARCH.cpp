@@ -84,6 +84,12 @@
 /* 追う時の道さがし（FindPathStep）を実行した回数（テスト用。pick_move が path_dir() を呼ばない時は増えない事の確認） */
 unsigned long g_dwSearchPathCalls = 0;
 
+/* 動きのスクリプト(Lua)の敵のフック（pick_target・should_giveup・pick_move）を使える種別：戦闘２と追尾（段階 3a。追尾は特技を使わないので pick_magic は対象外） */
+static inline BOOL IsScriptEnemy(PCHARINFO pChar)
+{
+	return (pChar->byNpcType == NPCTYPE_BATTLE2) || (pChar->byNpcType == NPCTYPE_SEARCH);
+}
+
 /* ========================================================================= */
 /* 関数名：	CCharProcSEARCH::CCharProcSEARCH								 */
 /* 内容：	コンストラクタ													 */
@@ -210,7 +216,7 @@ BOOL CCharProcSEARCH::Proc(DWORD dwTime)
 	}
 
 	/* 探索範囲で一番近いプレイヤーを探す（スクリプトを持つ敵は pick_target が決める。使えない時は今までの選び方） */
-	if ((m_pChar->dwNpcScriptID == 0) || (m_pChar->byNpcType != NPCTYPE_BATTLE2) || (PickByScript (dwTime, dwTblID) == FALSE)) {
+	if ((m_pChar->dwNpcScriptID == 0) || !IsScriptEnemy (m_pChar) || (PickByScript (dwTime, dwTblID) == FALSE)) {
 		dwTblID = FindTarget ();
 		if ((dwTblID != -1) && (genrand () % 100 < SEARCH_MISSRATE)) {
 			dwTblID = (DWORD)-1;							/* 見逃す */
@@ -385,7 +391,7 @@ BOOL CCharProcSEARCH::ProcTarget(DWORD dwTime)
 	} else if ((m_pChar->byAreaX != 255) && (m_pChar->byAreaY != 255) && ((DWORD)(dwTime - m_dwStuckTime) >= SEARCH_STUCKTIME)) {
 		nReason = 3;
 	}
-	if ((m_pChar->dwNpcScriptID != 0) && (m_pChar->byNpcType == NPCTYPE_BATTLE2)) {
+	if ((m_pChar->dwNpcScriptID != 0) && IsScriptEnemy (m_pChar)) {
 		/* スクリプトの should_giveup に聞く（無い・使えない時は今までの判断。計時は C++ のまま） */
 		if (nReason != 0) {
 			if (m_bDefGiveUp == FALSE) {
@@ -890,7 +896,7 @@ BOOL CCharProcSEARCH::StepToward(PCHARINFO pCharTmp, int nX, int nY)
 		}
 	}
 	/* 相手を追う戦闘２の敵がスクリプトを持つ時は、その pick_move に1歩の向きを聞く（無い・使えない・nil は今までのまま） */
-	if (pCharTmp && (m_pChar->dwNpcScriptID != 0) && (m_pChar->byNpcType == NPCTYPE_BATTLE2) &&
+	if (pCharTmp && (m_pChar->dwNpcScriptID != 0) && IsScriptEnemy (m_pChar) &&
 		MoveByScript (pCharTmp, nDX, nDY, nDirMain, nDirSub, bStepped)) {
 		return bStepped;
 	}
