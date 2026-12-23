@@ -588,6 +588,8 @@ BOOL FlushFileBuffers(HANDLE hFile)
 		return FALSE;
 	}
 	fflush(pFile->fp);
+	/* 保存データの置き換え前にディスクへ流す（途中で落ちても壊れにくくする） */
+	fsync(fileno(pFile->fp));
 	return TRUE;
 }
 
