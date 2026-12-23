@@ -7323,6 +7323,7 @@ static std::string NpcBrainDtLogs(NpcBrain *pB)
 
 static void TestNpcBrain(const std::vector<int> &aLogin);
 static void TestNpcBrainEnemy(const std::vector<int> &aLogin);
+static void TestNpcBrainGiveUp(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -8059,6 +8060,8 @@ static void TestWorld(void)
 	TestNpcBrain(aLogin);
 	/* BB. 敵（戦闘 2）の狙い選びの Lua フック（段階 2a。docs/npc-brain.md。これもゲームの乱数を使うので最後） */
 	TestNpcBrainEnemy(aLogin);
+	/* BC. 敵（戦闘 2）のあきらめの Lua フック（段階 2b） */
+	TestNpcBrainGiveUp(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -32313,6 +32316,208 @@ static void TestNpcBrainEnemy(const std::vector<int> &aLogin)
 		printf("enemypick bench decisions=%d\n", nOk);
 		printf("BENCH npcbrain pick 1600 decisions %.2f ms\n", (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6);
 	}
+
+	/* 片付け */
+	g_dwTime = dwTimeBack;
+	g_aCharInfo.RemoveAt(nChar, 1 + PCS);
+	g_aMapInfo.RemoveAt(nMap);
+	delete [] aChar;
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+}
+
+/* ========================================================================= */
+/* 関数名：	TestNpcBrainGiveUp											 */
+/* 内容：	BC. 敵（戦闘 2）のあきらめの Lua フック should_giveup（docs/npc-brain.md「敵のフック（段階 2b）」） */
+/* ========================================================================= */
+
+static void TestNpcBrainGiveUp(const std::vector<int> &aLogin)
+{
+	(void)aLogin;
+	printf("== BC. NpcBrainGiveUp ==\n");
+	const DWORD dwTimeBack = g_dwTime;
+	MAPINFO Map = {};
+	WORD awMap[16 * 16];
+	const int PCS = 4;
+	DWORD adwPC[PCS], adwNPC[1];
+	CHARINFO *aChar = new CHARINFO[1 + PCS]();
+	int nMap = g_aMapInfo.GetSize(), nChar = g_aCharInfo.GetSize();
+	WORD wFloor = 0, wWall = 0;
+	for (int i = 0; i < g_wCountMapParts; i ++) {
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE) wFloor = (WORD)i;
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_BLOCK1) wWall = (WORD)i;
+	}
+	std::fill(awMap, awMap + 16 * 16, wFloor);
+	Map.dwID = nMap;
+	Map.nCX = Map.nCY = 16;
+	Map.pwMap = awMap;
+	Map.paTblNoPC = adwPC;
+	Map.dwCountTblNoPC = PCS;
+	Map.paTblNoNPC = adwNPC;
+	Map.dwCountTblNoNPC = 1;
+	g_aMapInfo.Add(&Map);
+	for (int i = 0; i < 1 + PCS; i ++) {
+		PCHARINFO p = &aChar[i];
+		p->dwTblID = nChar + i; p->dwMapID = nMap;
+		p->wHP = p->wMaxHP = 10; p->byGameState = GAMESTATE_MOVE;
+		p->wGrpMain = CHARGRP_MAIN_NORMAL;
+		p->dwTargetTblID = (DWORD)-1;
+		g_aCharInfo.Add(p);
+	}
+	PCHARINFO pEnemy = &aChar[0];
+	PCHARINFO apPC[PCS];
+	for (int i = 0; i < PCS; i ++) { apPC[i] = &aChar[1 + i]; adwPC[i] = apPC[i]->dwTblID; }
+	adwNPC[0] = pEnemy->dwTblID;
+
+	auto AddScript = [&](const char *pszName, const std::string &strLua) -> DWORD {
+		int nNo = g_aNpcScriptInfo.GetSize();
+		std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":1,\"szScript\":\"";
+		for (size_t i = 0; i < strLua.size(); i ++) {
+			char c = strLua[i];
+			if (c == '\n') strJson += "\\n";
+			else if (c == '"') strJson += "\\\"";
+			else if (c == '\\') strJson += "\\\\";
+			else strJson += c;
+		}
+		strJson += "\"}";
+		const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+		return (psz && strstr(psz, "\"ok\":true")) ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+	};
+	std::string strDefault = TestScriptReadFile("docs/npc-brain-giveup-default.lua");
+	std::string strLowHp = TestScriptReadFile("docs/npc-brain-giveup-low-hp.lua");
+
+	/* 場面：1=見失い（動かない敵・相手は範囲の外） 2=離れすぎ（開始位置から遠い） 3=詰まり（壁で進めない） 4=離れすぎが続く（動かない敵） */
+	struct Result { unsigned long dwHash; int nDropMs; };
+	auto Run = [&](int nKind, DWORD dwScript, int nHp) -> Result {
+		Result R;
+		unsigned long h = 2166136261UL;
+		std::fill(awMap, awMap + 16 * 16, wFloor);
+		if (nKind == 3) for (int y = 0; y < 16; y ++) awMap[6 + y * 16] = wWall;
+		sgenrand(777);
+		for (int i = 0; i < PCS; i ++) { apPC[i]->wHP = apPC[i]->wMaxHP = 10; apPC[i]->dwX = 0; apPC[i]->dwY = 15; apPC[i]->byDirection = 1; }
+		apPC[1]->wHP = apPC[2]->wHP = apPC[3]->wHP = 0;			/* 追う相手は 1 人だけ */
+		pEnemy->byNpcType = NPCTYPE_BATTLE2;
+		pEnemy->dwX = pEnemy->dwStartX = 5; pEnemy->dwY = pEnemy->dwStartY = 8;
+		pEnemy->dwStartMapID = nMap;
+		pEnemy->bySearchCx = pEnemy->bySearchCy = 4;
+		pEnemy->byMoveProbabilityX = pEnemy->byMoveProbabilityY = 100;
+		pEnemy->byAreaX = pEnemy->byAreaY = 0;
+		pEnemy->byDirection = 1; pEnemy->dwLastDotMove = 0; pEnemy->dwLastBattle = 0;
+		pEnemy->wHP = (WORD)nHp; pEnemy->wMaxHP = 10;
+		pEnemy->dwNpcScriptID = dwScript;
+		if (nKind == 1) {
+			pEnemy->byAreaX = pEnemy->byAreaY = 255;
+			apPC[0]->dwX = 13; apPC[0]->dwY = 8;
+		} else if ((nKind == 2) || (nKind == 4)) {
+			if (nKind == 4) pEnemy->byAreaX = pEnemy->byAreaY = 255;		/* 動かない敵（追いつけず、離れすぎの状態が続く） */
+			pEnemy->dwStartX = 1; pEnemy->dwStartY = 1; pEnemy->dwX = 14; pEnemy->dwY = 14;
+			apPC[0]->dwX = 14; apPC[0]->dwY = 11;
+		} else {
+			apPC[0]->dwX = 8; apPC[0]->dwY = 8;
+		}
+		pEnemy->dwTargetTblID = apPC[0]->dwTblID;
+		CCharProcSEARCH Proc;
+		Proc.Create(pEnemy);
+		DWORD dwNow = 5000000, dwStart = dwNow;
+		bool bHad = true;										/* 最初から追っている */
+		R.nDropMs = -1;
+		for (int t = 0; t < 700; t ++) {
+			dwNow += 130;
+			g_dwTime = dwNow;
+			Proc.Proc(dwNow);
+			h = NbHash(h, (int)pEnemy->dwX); h = NbHash(h, (int)pEnemy->dwY); h = NbHash(h, (int)pEnemy->byDirection);
+			h = NbHash(h, (int)pEnemy->dwTargetTblID);
+			if (pEnemy->dwTargetTblID != (DWORD)-1) bHad = true;
+			else if (bHad && R.nDropMs < 0) R.nDropMs = (int)(dwNow - dwStart);
+		}
+		R.dwHash = h;
+		std::fill(awMap, awMap + 16 * 16, wFloor);
+		return R;
+	};
+	static const char *s_apszKind[] = { "", "lost", "leash", "stuck", "leash-still" };
+
+	/* (1)(2) スクリプトなし・フックなしの敵と、再現見本を付けた敵は同じ諦め方（乱数の消費順も同じ＝並びの hash が同じ） */
+	DWORD dwDefault = AddScript("既定の再現", strDefault);
+	DWORD dwLow = AddScript("早めに諦める", strLowHp);
+	DWORD dwPickOnly = AddScript("狙いだけ", "function pick_target(obs) return nil end");
+	for (int k = 1; k <= 3; k ++) {
+		Result Plain = Run(k, 0, 10), Bad = Run(k, 999, 10), PickOnly = Run(k, dwPickOnly, 10), Def = Run(k, dwDefault, 10);
+		printf("giveup %s plain drop_ms=%d hash=%lu\n", s_apszKind[k], Plain.nDropMs, Plain.dwHash);
+		printf("giveup %s plain same_as_noscript=%d no_hook=%d\n", s_apszKind[k], (int)(Plain.dwHash == Bad.dwHash && Plain.nDropMs == Bad.nDropMs), (int)(Plain.dwHash == PickOnly.dwHash));
+		printf("giveup %s default_sample same=%d drop_same=%d\n", s_apszKind[k], (int)(Plain.dwHash == Def.dwHash), (int)(Plain.nDropMs == Def.nDropMs && Plain.nDropMs > 0));
+	}
+	{
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwDefault);
+		printf("giveup default calls>0=%d errors=%d\n", (int)(pSt && pSt->nCalls > 0), pSt ? pSt->nErrors : -1);
+	}
+
+	/* (3) HP 見本：HP が半分以下の時だけ早く諦める（HP が多い間は既定どおり） */
+	for (int k = 1; k <= 3; k += 2) {
+		Result Plain = Run(k, 0, 10), Low = Run(k, dwLow, 4), Full = Run(k, dwLow, 10), Edge = Run(k, dwLow, 5);
+		printf("giveup lowhp %s earlier=%d full_hp_same=%d half_hp_earlier=%d\n", s_apszKind[k], (int)(Low.nDropMs > 0 && Low.nDropMs < Plain.nDropMs), (int)(Full.dwHash == Plain.dwHash), (int)(Edge.nDropMs > 0 && Edge.nDropMs < Plain.nDropMs));
+	}
+
+	/* (4) false を返し続けても、C++ の既定で諦める状態が 30 秒続くと諦める（見失いは 3 秒＋30 秒、詰まりは 10 秒＋30 秒） */
+	DWORD dwNever = AddScript("諦めない", "function should_giveup(obs) return false end");
+	for (int k = 1; k <= 3; k += 2) {
+		Result Plain = Run(k, 0, 10), Never = Run(k, dwNever, 10);
+		int nBase = Plain.nDropMs;
+		printf("giveup never %s late=%d limit_30s=%d\n", s_apszKind[k], (int)(Never.nDropMs > nBase), (int)(Never.nDropMs >= nBase + 30000 - 300 && Never.nDropMs <= nBase + 30000 + 600));
+	}
+	{
+		/* 離れすぎが続く間も、false を返す間は諦めず、30 秒で諦める */
+		Result Plain = Run(4, 0, 10), Never = Run(4, dwNever, 10);
+		printf("giveup never leash plain_drop=%d late=%d limit_30s=%d\n", (int)(Plain.nDropMs > 0), (int)(Never.nDropMs > Plain.nDropMs), (int)(Never.nDropMs >= 30000 - 300 && Never.nDropMs <= 30000 + 600));
+	}
+	/* true を返すと、既定が諦めない状態でもすぐ諦める（スクリプトが先に諦められる）。nil は既定どおり */
+	{
+		DWORD dwAlways = AddScript("すぐ諦める", "function should_giveup(obs) return true end");
+		DWORD dwNil = AddScript("nil", "function should_giveup(obs) return nil end");
+		Result Plain = Run(3, 0, 10), Always = Run(3, dwAlways, 10), Nil = Run(3, dwNil, 10);
+		printf("giveup true early=%d nil_same=%d\n", (int)(Always.nDropMs >= 0 && Always.nDropMs < Plain.nDropMs), (int)(Nil.dwHash == Plain.dwHash));
+	}
+	/* obs の中身（lostMs・stuckMs・reason・距離・HP%・dt・mem）を記録して確かめる */
+	{
+		DWORD dwSpy = AddScript("観測", "local n = 0\nfunction should_giveup(obs)\n  n = n + 1\n  obs.mem.c = (obs.mem.c or 0) + 1\n  if n == 1 then log(string.format('first r=%s lost=%d stuck=%d dx=%d dy=%d hx=%d hy=%d ax=%d ax2=%d sc=%d,%d t=%d hp=%d thp=%d dt=%d mc=%d', tostring(obs.reason), obs.lostMs, obs.stuckMs, obs.distX, obs.distY, obs.homeDistX, obs.homeDistY, obs.areaX, obs.areaY, obs.searchCx, obs.searchCy, obs.targetId, obs.hpPct, obs.targetHpPct, obs.dt, obs.mem.c)) end\n  if n == 2 then log(string.format('second dt=%d mc=%d', obs.dt, obs.mem.c)) end\n  return nil\nend\n");
+		Run(1, dwSpy, 7);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwSpy);
+		std::string strLog;
+		if (pSt) for (size_t i = 0; i < pSt->aLog.size() && i < 2; i ++) strLog += pSt->aLog[i] + "|";
+		printf("giveup obs %s\n", strLog.c_str());
+	}
+
+	/* (5) 壊れた返り値・エラー・無限ループは、その回だけ C++ の既定へ退避する（スクリプトなしの敵と同じ並びになる） */
+	{
+		struct Bad { const char *pszName; const char *pszLua; };
+		static const Bad aBad[] = {
+			{ "文字列", "function should_giveup(obs) return 'abc' end" },
+			{ "数", "function should_giveup(obs) return 1 end" },
+			{ "表", "function should_giveup(obs) return {} end" },
+			{ "エラー", "function should_giveup(obs) error('こわれた') end" },
+			{ "無い関数", "function should_giveup(obs) return nothing_here(1) end" },
+			{ "無限ループ", "function should_giveup(obs) while true do end end" },
+			{ "末尾呼び出しの無限ループ", "function f() return f() end\nfunction should_giveup(obs) return f() end" },
+			{ "メモリ", "function should_giveup(obs) local t = {} for i = 1, 100000000 do t[i] = {i} end return nil end" },
+		};
+		int nSame = 0, nErr = 0;
+		for (size_t b = 0; b < sizeof(aBad) / sizeof(aBad[0]); b ++) {
+			DWORD dwBad = AddScript(aBad[b].pszName, aBad[b].pszLua);
+			int nSameK = 0;
+			for (int k = 1; k <= 3; k ++) {
+				Result Plain = Run(k, 0, 10), R = Run(k, dwBad, 10);
+				nSameK += (R.dwHash == Plain.dwHash && R.nDropMs == Plain.nDropMs) ? 1 : 0;
+			}
+			NpcBrain *pB = NpcBrainFor(dwBad);
+			int nE = pB ? pB->Stat().nErrors : -1;
+			printf("giveup bad %s: saved=%d same_as_none=%d/3 errors>0=%d\n", aBad[b].pszName, (int)(dwBad != 0), nSameK, (int)(nE > 0));
+			nSame += (nSameK == 3) ? 1 : 0;
+			nErr += (nE > 0) ? 1 : 0;
+		}
+		printf("giveup bad total same=%d errors=%d of %d\n", nSame, nErr, (int)(sizeof(aBad) / sizeof(aBad[0])));
+	}
+	/* 保存時の検査：should_giveup だけでも保存できる／フックが無いものは断る */
+	printf("giveup save only=%d nohook=%d\n", (int)(AddScript("あきらめだけ", "function should_giveup(obs) return nil end") != 0), (int)(AddScript("フックなし", "x = 1") != 0));
 
 	/* 片付け */
 	g_dwTime = dwTimeBack;

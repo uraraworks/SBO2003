@@ -13,6 +13,9 @@
  * サーバーが除外（見える・同じ空間・隠れていない等）を済ませた候補の中から、狙う相手の id か nil（狙わない）を返す。
  * 1 本のスクリプトに decide（村人用）と pick_target（敵用）の両方があってよい。必要なフックだけ定義すればよい。
  *
+ * 段階 2b：敵のスクリプトの should_giveup(obs) は、追っている間の「あきらめる」判断（見失い・離れすぎ・詰まり）を決める。
+ * true＝あきらめる、false＝続ける、nil＝C++ の既定どおり。計時は C++ のままで、C++ の既定で諦める状態が一定時間続いたら Lua の返り値に関わらず諦める。
+ *
  * 安全の考え方は SboSvrSoccerBrain.h と同じ（サンドボックス・命令数の上限・メモリの上限・時計なし・失敗したら退避）。
  * サッカーの頭脳とは別の部品として作った（サッカー側の挙動を変えないため。割り当て関数・フック・使える関数の表は写しを持つ）。
  *
@@ -100,6 +103,23 @@ typedef struct _NPCPICKOBS {
 	std::vector<NPCPICKCAND>	aCand;								/* 候補（C++ の最寄り選びと同じ並び＝マップの人の並び順） */
 } NPCPICKOBS;
 
+/* 観測（should_giveup 用。戦闘 2 の敵が追っている間の「あきらめる」判断。段階 2b） */
+#define NPCGIVEUP_NONE		(0)										/* 既定の判断は「あきらめない」 */
+#define NPCGIVEUP_LOST		(1)										/* 見失い（範囲外・隠れが続いた） */
+#define NPCGIVEUP_LEASH		(2)										/* 開始位置から離れすぎ */
+#define NPCGIVEUP_STUCK		(3)										/* 進めない状態が続いた */
+typedef struct _NPCGIVEUPOBS {
+	int		nReason;												/* C++ の既定の判断が諦める理由（NPCGIVEUP_*。0=諦めない） */
+	int		nLostMs, nStuckMs;										/* 範囲外が続いている時間（範囲内なら 0）・進めない時間 */
+	int		nDistX, nDistY;											/* 相手との差（相手 - 自分） */
+	int		nHomeDistX, nHomeDistY;									/* 開始位置からの差（自分 - 開始位置） */
+	int		nAreaX, nAreaY;											/* 行動範囲（0=制限なし 255=動かない） */
+	int		nSearchCx, nSearchCy;									/* 索敵の範囲（マス） */
+	unsigned long	dwTargetID;										/* 追っている相手のテーブル番号 */
+	int		nHpPct, nTargetHpPct;									/* 自分・相手の HP（%） */
+	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
+} NPCGIVEUPOBS;
+
 /* 頭脳 1 つ分（スクリプト 1 本）の記録（テスト・調べもの用） */
 typedef struct _NPCBRAINSTAT {
 	int			nLoads;												/* 読み込んだ回数（スクリプトが変わるたび 1 ずつ） */
@@ -136,9 +156,14 @@ public:
 	   FALSE=だめ（pick_target が無い・エラー・上限超え・候補に無い値。理由は strErr。呼び側が今までの C++ の選び方へ退避する） */
 	bool PickTarget(unsigned long dwKey, const NPCPICKOBS &Obs, unsigned long &dwPickID, std::string &strErr);
 
-	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び */
+	/* 敵の「あきらめる」判断（段階 2b）。nAnswer：1=あきらめる（true） 0=あきらめず続ける（false） -1=何も返さない（C++ の既定どおり）。
+	   FALSE=だめ（should_giveup が無い・エラー・上限超え・真偽でも nil でもない返り値。呼び側が C++ の既定へ退避する） */
+	bool ShouldGiveUp(unsigned long dwKey, const NPCGIVEUPOBS &Obs, int &nAnswer, std::string &strErr);
+
+	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び、should_giveup=敵のあきらめ */
 	bool HasDecide(void) const { return m_bHasDecide; }
 	bool HasPickTarget(void) const { return m_bHasPick; }
+	bool HasShouldGiveUp(void) const { return m_bHasGiveUp; }
 
 	/* その NPC の記憶（mem）を捨てる（NPC が消えた時・失敗した時） */
 	void Forget(unsigned long dwKey);
@@ -149,6 +174,7 @@ public:
 	/* 内部（Lua から呼ばれる関数が使う） */
 	const NPCBRAINOBS		*m_pObs;
 	const NPCPICKOBS		*m_pPickObs;
+	const NPCGIVEUPOBS		*m_pGiveUpObs;
 	unsigned long			m_dwKey;
 	unsigned long			m_dwDt;											/* 今の呼び出しの dt（obs.dt） */
 	unsigned long			m_dwRand;
@@ -171,18 +197,19 @@ private:
 	std::string			m_strScript;
 	unsigned long		m_dwSeed;
 	unsigned long		m_dwGen;
-	bool				m_bHasDecide, m_bHasPick;
+	bool				m_bHasDecide, m_bHasPick, m_bHasGiveUp;
 	int					m_nFailRun;									/* 成功なしで続けて失敗した回数（スクリプト全体） */
 	int					m_nLogged;									/* ログに出したエラーの数（出しすぎない） */
 	std::string			m_strLabel;
 	bool				m_bQuiet;
 	std::map<unsigned long, unsigned long>	m_mapLastDecide;		/* NPC ごとの、前回 decide を呼んだ時刻（mem と同じ寿命。読み込み直し・失敗・NPC が消えたら捨てる） */
 	std::map<unsigned long, unsigned long>	m_mapLastPick;			/* 同、pick_target */
+	std::map<unsigned long, unsigned long>	m_mapLastGiveUp;		/* 同、should_giveup */
 	unsigned long		TakeDt(std::map<unsigned long, unsigned long> &mapLast, unsigned long dwKey, unsigned long dwNow);
 	NPCBRAINSTAT		m_Stat;
 };
 
-/* スクリプトの検査（保存時用）：長さ・構文・最上位の実行・フック関数（decide・pick_target）が少なくとも 1 つあるか。だめなら FALSE で理由（"npc:行番号: …"） */
+/* スクリプトの検査（保存時用）：長さ・構文・最上位の実行・フック関数（decide・pick_target・should_giveup）が少なくとも 1 つあるか。だめなら FALSE で理由（"npc:行番号: …"） */
 extern bool NpcBrainCheck(const std::string &strScript, std::string &strErr);
 
 /* スクリプト番号（NPCSCRIPTINFO の wID）から、使える頭脳を返す（スクリプトが無い・byState=0・読み込み失敗・止めた時は NULL。

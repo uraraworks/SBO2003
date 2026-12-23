@@ -79,6 +79,8 @@
 #define SEARCH_PATHMAX			(40)
 /* 囲まれている時、行動するたびにとなりの別のプレイヤーへ狙いを変える確率(%) */
 #define SEARCH_SWITCHRATE		(50)
+/* スクリプトの should_giveup が false を返し続けても、C++ の既定で諦める状態がこれだけ続いたら諦める(ms) */
+#define SEARCH_GIVEUPMAX		(30000)
 
 /* ========================================================================= */
 /* 関数名：	CCharProcSEARCH::CCharProcSEARCH								 */
@@ -109,6 +111,8 @@ CCharProcSEARCH::CCharProcSEARCH()
 	m_dwBrainGen		= 0;
 	m_dwBrainKey		= 0;
 	m_bBrainKeyed		= FALSE;
+	m_bDefGiveUp		= FALSE;
+	m_dwDefGiveUpSince	= 0;
 }
 
 
@@ -260,9 +264,9 @@ Exit:
 
 BOOL CCharProcSEARCH::ProcTarget(DWORD dwTime)
 {
-	int nX, nY, nDX, nDY, nRate;
+	int nX, nY, nDX, nDY, nRate, nReason, nAnswer;
 	BYTE byDirection;
-	BOOL bFlg, bActed;
+	BOOL bFlg, bActed, bLostDrop;
 	DWORD dwTblID;
 	PCHARINFO pCharTmp;
 
@@ -273,6 +277,7 @@ BOOL CCharProcSEARCH::ProcTarget(DWORD dwTime)
 		m_dwTargetLast	= m_pChar->dwTargetTblID;
 		m_dwStuckTime	= dwTime;
 		m_dwLostTime	= 0;
+		m_bDefGiveUp	= FALSE;
 		m_bGoHome		= FALSE;
 		m_bGiveUp		= FALSE;
 		m_bDetour		= FALSE;
@@ -355,6 +360,7 @@ BOOL CCharProcSEARCH::ProcTarget(DWORD dwTime)
 	/* 探索範囲から外れた？ */
 	nDX = (int)pCharTmp->dwX - (int)m_pChar->dwX;
 	nDY = (int)pCharTmp->dwY - (int)m_pChar->dwY;
+	bLostDrop = FALSE;
 	if ((abs (nDX) > m_pChar->bySearchCx + SEARCH_LOSTMARGIN) ||
 		(abs (nDY) > m_pChar->bySearchCy + SEARCH_LOSTMARGIN) ||
 		IsHideOutOfSight (m_pChar, pCharTmp)) {	/* 隠れた人は、半分の範囲より外なら見失う */
@@ -362,15 +368,45 @@ BOOL CCharProcSEARCH::ProcTarget(DWORD dwTime)
 			m_dwLostTime = dwTime;
 		} else if ((DWORD)(dwTime - m_dwLostTime) >= SEARCH_LOSTTIME) {
 			/* 見失ったのであきらめる */
-			DropTarget (TRUE);
-			return FALSE;
+			bLostDrop = TRUE;
 		}
 	} else {
 		m_dwLostTime = 0;
 	}
 
-	/* 開始位置から離れすぎた？ */
-	if (IsOverLeash ()) {
+	/* あきらめる理由（C++ の既定の判断。見失い→離れすぎ→詰まりの順。動かない設定は詰まりを数えない） */
+	nReason = 0;
+	if (bLostDrop) {
+		nReason = 1;
+	} else if (IsOverLeash ()) {
+		nReason = 2;
+	} else if ((m_pChar->byAreaX != 255) && (m_pChar->byAreaY != 255) && ((DWORD)(dwTime - m_dwStuckTime) >= SEARCH_STUCKTIME)) {
+		nReason = 3;
+	}
+	if ((m_pChar->dwNpcScriptID != 0) && (m_pChar->byNpcType == NPCTYPE_BATTLE2)) {
+		/* スクリプトの should_giveup に聞く（無い・使えない時は今までの判断。計時は C++ のまま） */
+		if (nReason != 0) {
+			if (m_bDefGiveUp == FALSE) {
+				m_bDefGiveUp = TRUE;
+				m_dwDefGiveUpSince = dwTime;
+			}
+		} else {
+			m_bDefGiveUp = FALSE;
+		}
+		if (m_bDefGiveUp && ((DWORD)(dwTime - m_dwDefGiveUpSince) >= SEARCH_GIVEUPMAX)) {
+			/* 既定で諦める状態が長く続いた：スクリプトが続けさせても諦める */
+			DropTarget (TRUE);
+			return FALSE;
+		}
+		if (GiveUpByScript (dwTime, nReason, nDX, nDY, nAnswer) && (nAnswer >= 0)) {
+			if (nAnswer == 1) {
+				DropTarget (TRUE);
+				return FALSE;
+			}
+			nReason = 0;											/* 続ける */
+		}
+	}
+	if (nReason != 0) {
 		DropTarget (TRUE);
 		return FALSE;
 	}
@@ -378,12 +414,6 @@ BOOL CCharProcSEARCH::ProcTarget(DWORD dwTime)
 	/* 動かない設定？ */
 	if ((m_pChar->byAreaX == 255) || (m_pChar->byAreaY == 255)) {
 		m_dwStuckTime = dwTime;
-		return FALSE;
-	}
-
-	/* しばらく進めない？（くじに外れて止まっている間も数える） */
-	if ((DWORD)(dwTime - m_dwStuckTime) >= SEARCH_STUCKTIME) {
-		DropTarget (TRUE);
 		return FALSE;
 	}
 
@@ -669,6 +699,68 @@ BOOL CCharProcSEARCH::PickByScript(DWORD dwTime, DWORD &dwTblID)
 
 
 /* ========================================================================= */
+/* 関数名：	CCharProcSEARCH::GiveUpByScript									 */
+/* 内容：	敵のスクリプトの should_giveup にあきらめるかを聞く（段階 2b）	 */
+/*			nReason＝C++ の既定の判断が諦める理由（0=諦めない 1=見失い 2=離れすぎ 3=詰まり）。 */
+/*			返り値 TRUE＝答えがあった（nAnswer 1=あきらめる 0=続ける -1=nil＝既定どおり）。 */
+/*			FALSE＝使えない・失敗したので呼び側が今までの判断のまま		 */
+/* ========================================================================= */
+
+BOOL CCharProcSEARCH::GiveUpByScript(DWORD dwTime, int nReason, int nDX, int nDY, int &nAnswer)
+{
+	NpcBrain *pBrain;
+	NPCGIVEUPOBS Obs;
+	PCHARINFO pCharTmp;
+	std::string strErr;
+
+	nAnswer = -1;
+	pBrain = NpcBrainFor (m_pChar->dwNpcScriptID);
+	if ((pBrain == NULL) || (pBrain->HasShouldGiveUp () == false)) {
+		return FALSE;
+	}
+	if (m_dwBrainGen != (DWORD)pBrain->Gen ()) {
+		/* スクリプトが読み込み直された（書き換え）：失敗の数えを戻す */
+		m_dwBrainGen = (DWORD)pBrain->Gen ();
+		m_nBrainFail = 0;
+		m_bBrainOff = FALSE;
+	}
+	if (m_bBrainOff) {
+		return FALSE;
+	}
+	pCharTmp = g_aCharInfo[m_pChar->dwTargetTblID];
+	Obs.nReason		= nReason;
+	Obs.nLostMs		= m_dwLostTime ? (int)(dwTime - m_dwLostTime) : 0;
+	Obs.nStuckMs	= ((m_pChar->byAreaX == 255) || (m_pChar->byAreaY == 255)) ? 0 : (int)(dwTime - m_dwStuckTime);
+	Obs.nDistX		= nDX;
+	Obs.nDistY		= nDY;
+	Obs.nHomeDistX	= (int)m_pChar->dwX - (int)m_pChar->dwStartX;
+	Obs.nHomeDistY	= (int)m_pChar->dwY - (int)m_pChar->dwStartY;
+	Obs.nAreaX		= (int)m_pChar->byAreaX;
+	Obs.nAreaY		= (int)m_pChar->byAreaY;
+	Obs.nSearchCx	= (int)m_pChar->bySearchCx;
+	Obs.nSearchCy	= (int)m_pChar->bySearchCy;
+	Obs.dwTargetID	= m_pChar->dwTargetTblID;
+	Obs.nHpPct		= (m_pChar->wMaxHP > 0) ? (int)((DWORD)m_pChar->wHP * 100 / m_pChar->wMaxHP) : 100;
+	Obs.nTargetHpPct = (pCharTmp->wMaxHP > 0) ? (int)((DWORD)pCharTmp->wHP * 100 / pCharTmp->wMaxHP) : 100;
+	Obs.dwNow		= dwTime;
+
+	m_dwBrainKey = m_pChar->dwTblID;
+	m_bBrainKeyed = TRUE;
+	if (pBrain->ShouldGiveUp (m_dwBrainKey, Obs, nAnswer, strErr) == false) {
+		/* 失敗：今までの判断へ退避（続けて失敗した敵はスクリプトが変わるまで使わない） */
+		nAnswer = -1;
+		m_nBrainFail ++;
+		if (m_nBrainFail >= NPCBRAIN_FAIL_MAX) {
+			m_bBrainOff = TRUE;
+		}
+		return FALSE;
+	}
+	m_nBrainFail = 0;
+	return TRUE;
+}
+
+
+/* ========================================================================= */
 /* 関数名：	CCharProcSEARCH::DropTarget										 */
 /* 内容：	ターゲットを解除して帰り始める									 */
 /* 日付：	2026/11/06														 */
@@ -681,6 +773,7 @@ void CCharProcSEARCH::DropTarget(BOOL bGiveUp)
 	m_dwTargetLast	= (DWORD)-1;
 	m_dwLostTime	= 0;
 	m_dwStuckTime	= m_dwLastTimeProc;
+	m_bDefGiveUp	= FALSE;
 	m_bGoHome		= TRUE;
 	m_bDetour		= FALSE;
 	/* 追うのをあきらめた時は、しばらく新しく探さずに帰り、着いたらHPを戻す。
@@ -1208,6 +1301,7 @@ void CCharProcSEARCH::ChangeTarget(DWORD dwTblID, DWORD dwTime)
 	m_dwStuckTime	= dwTime;
 	m_dwLostTime	= 0;
 	m_bDetour		= FALSE;
+	m_bDefGiveUp	= FALSE;
 }
 
 
