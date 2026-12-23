@@ -1408,7 +1408,8 @@ BOOL SaveMapPartsInfo(void)
 	}
 	strcat (szName, "SBODATA/SboDataMapPartsInfo.dat");
 
-	hFile = CreateFile (szName, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+	char szTmpAtomic[MAX_PATH + 8];
+	hFile = AtomicFileCreate (szName, szTmpAtomic);	/* 別名に書いて最後に置き換える */
 	if (hFile == INVALID_HANDLE_VALUE) {
 		return FALSE;
 	}
@@ -1441,8 +1442,7 @@ BOOL SaveMapPartsInfo(void)
 
 	delete pSave;
 
-	CloseHandle (hFile);
-	return TRUE;
+	return AtomicFileCommit (hFile, szName, szTmpAtomic, TRUE);
 }
 
 /* ========================================================================= */
@@ -1562,7 +1562,8 @@ BOOL SaveMapInfo(void)
 		pMap = g_aMapInfo[i];
 		ZeroMemory (szNameTmp, sizeof (szNameTmp));
 		wsprintf (szNameTmp, "%sSBODATA/SboDataMapInfo%03d.dat", szName, i);
-		hFile = CreateFile (szNameTmp, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+		char szTmpAtomic[MAX_PATH + 8];
+		hFile = AtomicFileCreate (szNameTmp, szTmpAtomic);	/* 別名に書いて最後に置き換える */
 		if (hFile == INVALID_HANDLE_VALUE) {
 			return FALSE;
 		}
@@ -1803,7 +1804,9 @@ BOOL SaveMapInfo(void)
 			WriteFile (hFile, &byTmp, 1, &dwBytes, NULL);	/* 区切り */
 		}
 
-		CloseHandle (hFile);
+		if (!AtomicFileCommit (hFile, szNameTmp, szTmpAtomic, TRUE)) {
+			return FALSE;
+		}
 	}
 
 	return TRUE;
@@ -2378,7 +2381,8 @@ BOOL SaveLeaveInfo(void)
 	}
 	strcat (szName, "SBODATA/SboDataLeaveInfo.dat");
 
-	hFile = CreateFile (szName, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+	char szTmpAtomic[MAX_PATH + 8];
+	hFile = AtomicFileCreate (szName, szTmpAtomic);	/* 別名に書いて最後に置き換える */
 	if (hFile == INVALID_HANDLE_VALUE) {
 		return FALSE;
 	}
@@ -2390,9 +2394,8 @@ BOOL SaveLeaveInfo(void)
 
 		WriteFile (hFile, pTmp, sizeof (LEAVEINFO), &dwBytes, NULL);
 	}
-	CloseHandle (hFile);
 
-	return TRUE;
+	return AtomicFileCommit (hFile, szName, szTmpAtomic, TRUE);
 }
 
 
