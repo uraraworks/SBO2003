@@ -15,7 +15,9 @@
 		'random-walk': 'npc-brain-random-walk.lua',
 		'look-around': 'npc-brain-look-around.lua',
 		'patrol': 'npc-brain-patrol.lua',
-		'plaza': 'npc-brain-plaza.lua'
+		'plaza': 'npc-brain-plaza.lua',
+		'pick-default': 'npc-brain-pick-target-default.lua',
+		'pick-lowest-hp': 'npc-brain-pick-target-lowest-hp.lua'
 	};
 	var STARTER = '-- 新しいスクリプト（1 秒休むだけ）\nfunction decide(obs)\n  return wait(1000)\nend\n';
 	var PAGE = 100;
@@ -177,11 +179,11 @@
 				]));
 			});
 			out.appendChild(h('div', { class: 'tablewrap' }, [h('table', { class: 't', id: 'list-table' }, [
-				h('thead', {}, [h('tr', {}, [h('th', { class: 'num', text: '番号' }), h('th', { text: '名前' }), h('th', { text: '状態' }), h('th', { class: 'num', text: '使っている村人' }), h('th', { class: 'num', text: '大きさ' }), h('th', { text: '' })])]),
+				h('thead', {}, [h('tr', {}, [h('th', { class: 'num', text: '番号' }), h('th', { text: '名前' }), h('th', { text: '状態' }), h('th', { class: 'num', text: '使っている NPC' }), h('th', { class: 'num', text: '大きさ' }), h('th', { text: '' })])]),
 				tb
 			])]));
 		}
-		$('list-info').textContent = d.scripts.length + ' / ' + d.maxCount + ' 本・ランダム移動の村人は全部で ' + d.villagers + ' 体';
+		$('list-info').textContent = d.scripts.length + ' / ' + d.maxCount + ' 本・ランダム移動の村人は ' + d.villagers + ' 体・戦闘2の敵は ' + (d.enemies || 0) + ' 体';
 		fillScriptSelects();
 	}
 	function loadList() {
@@ -199,7 +201,7 @@
 	}
 	function toggleState(s) {
 		var on = s.byState === 1, word = on ? '使わない' : '使う';
-		if (on && s.users && !window.confirm('「' + s.name + '」を使っている ' + s.users + ' 体の村人は、今までの動きに戻ります。使わなくしますか？')) { return; }
+		if (on && s.users && !window.confirm('「' + s.name + '」を使っている ' + s.users + ' 体の NPC は、今までの動きに戻ります。使わなくしますか？')) { return; }
 		setBusy(true);
 		api('/api/admin/npcscript/save', { id: s.id, byState: on ? 0 : 1, note: word + 'にした' }).then(function (r) {
 			setBusy(false);
@@ -328,7 +330,7 @@
 			var st = (r.data.scripts || []).filter(function (x) { return x.id === S.cur; })[0];
 			box.textContent = '';
 			if (!st) {
-				box.appendChild(h('div', { class: 'sub', text: '動きの記録：まだ使われていません（村人に割り当てると記録が出ます）。' }));
+				box.appendChild(h('div', { class: 'sub', text: '動きの記録：まだ使われていません（NPC に割り当てると記録が出ます）。' }));
 				return;
 			}
 			var kids = [
@@ -347,6 +349,7 @@
 	/* ---- 村人の割り当て ---- */
 	function filterBody(offset) {
 		var b = { offset: offset, limit: PAGE };
+		b.npcType = Number($('f-type').value);
 		if ($('f-map').value !== '') { b.mapId = Number($('f-map').value); }
 		if ($('f-q').value.trim()) { b.q = $('f-q').value.trim(); }
 		if ($('f-script').value !== '') { b.scriptId = Number($('f-script').value); }
@@ -404,7 +407,7 @@
 	}
 	function assign(sid) {
 		var picked = Object.keys(S.picked).map(function (k) { return S.picked[k]; });
-		if (!picked.length) { setMsg('warn', '村人を選んでください。'); return; }
+		if (!picked.length) { setMsg('warn', 'NPC を選んでください。'); return; }
 		if (sid > 0 && !$('assign-to').value) { setMsg('warn', '設定するスクリプトを選んでください。'); return; }
 		var name = sid ? ($('assign-to').selectedOptions[0] || {}).textContent : '';
 		if (!window.confirm(sid ? picked.length + ' 体に「' + name + '」を設定します。よいですか？' : picked.length + ' 体のスクリプトを解除して、今までの動きに戻します。よいですか？')) { return; }
@@ -412,7 +415,7 @@
 		api('/api/admin/npcscript/assign', { scriptId: sid, npcs: picked, note: '' }).then(function (r) {
 			setBusy(false);
 			if (r.status !== 200) { setMsg('ng', errText(r)); return; }
-			setMsg('ok', r.data.changed ? r.data.changed + ' 体を' + (sid ? '設定' : '解除') + 'しました（履歴 ' + r.data.historyId + '）。' : '変わった村人はいません（もうその状態でした）。');
+			setMsg('ok', r.data.changed ? r.data.changed + ' 体を' + (sid ? '設定' : '解除') + 'しました（履歴 ' + r.data.historyId + '）。' : '変わった NPC はいません（もうその状態でした）。');
 			var keep = S.vil.length;
 			S.picked = {};
 			Promise.all([loadList(), loadVillagers(false)]).then(function () { void keep; loadStatus(); });
@@ -432,6 +435,7 @@
 			if (dirty() && !window.confirm('書き換えを捨てて、保存済みの版に戻します。よいですか？')) { return; }
 			openScript(S.cur, true);
 		});
+		$('f-type').addEventListener('change', function () { $('f-map').value = ''; loadVillagers(false); });
 		$('f-go').addEventListener('click', function () { loadVillagers(false); });
 		$('f-q').addEventListener('keydown', function (e) { if (e.key === 'Enter') { loadVillagers(false); } });
 		$('v-more').addEventListener('click', function () { loadVillagers(true); });

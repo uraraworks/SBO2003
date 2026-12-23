@@ -9,6 +9,10 @@
  * このスクリプトの decide(obs) に「次にやること」を決めさせる。スクリプトが返すのは意図（step・face・wait）だけで、
  * 実際の移動（1 歩の間隔・壁・行動範囲・イベントのマス・他のキャラとの重なり）はサーバーが今までと同じ決まりで適用する。
  *
+ * 段階 2a：戦闘 2（CCharProcSEARCH）の敵も同じ dwNpcScriptID でスクリプトを持てる。敵のスクリプトの pick_target(obs) は、
+ * サーバーが除外（見える・同じ空間・隠れていない等）を済ませた候補の中から、狙う相手の id か nil（狙わない）を返す。
+ * 1 本のスクリプトに decide（村人用）と pick_target（敵用）の両方があってよい。必要なフックだけ定義すればよい。
+ *
  * 安全の考え方は SboSvrSoccerBrain.h と同じ（サンドボックス・命令数の上限・メモリの上限・時計なし・失敗したら退避）。
  * サッカーの頭脳とは別の部品として作った（サッカー側の挙動を変えないため。割り当て関数・フック・使える関数の表は写しを持つ）。
  *
@@ -39,6 +43,7 @@
 #define NPCBRAIN_LOG_MAX			(16)							/* スクリプトの log() の控えの数（新しい方を残す） */
 #define NPCBRAIN_WAIT_MAX			(60000)							/* wait(ms) の上限（ミリ秒。これより長い指定は丸める） */
 #define NPCBRAIN_ROUTE_MAX			(16)							/* 観測に載せる巡回の道しるべの数の上限 */
+#define NPCBRAIN_CAND_MAX			(48)							/* pick_target の観測に載せる狙いの候補の数の上限（超えたら近い方から残す） */
 
 /* スクリプトが返す命令 */
 enum {
@@ -73,6 +78,27 @@ typedef struct _NPCBRAINOBS {
 	void	*pCtx;
 } NPCBRAINOBS;
 
+/* 狙いの候補 1 人分（敵の pick_target の obs.candidates の 1 項目。サーバーが除外を済ませたもの） */
+typedef struct _NPCPICKCAND {
+	unsigned long	dwID;											/* キャラのテーブル番号（pick_target はこの値を返す） */
+	int		nX, nY;													/* 位置 */
+	int		nDist;													/* 距離（自分との |dx|+|dy|。C++ の最寄り選びと同じ物差し） */
+	int		nHP, nHPMax;											/* HP・最大 HP */
+	bool	bCurrent;												/* 前に狙っていた相手 */
+	bool	bMerc;													/* 傭兵 */
+} NPCPICKCAND;
+
+/* 観測（pick_target 用。敵 1 体の状況と、見える・狙える候補の一覧） */
+typedef struct _NPCPICKOBS {
+	int		nX, nY, nDir;											/* 自分の位置・向き */
+	int		nStartX, nStartY;										/* 開始位置 */
+	int		nSearchCx, nSearchCy;									/* 索敵の範囲（マス） */
+	int		nHP, nHPMax;											/* 自分の HP・最大 HP */
+	int		nMapW, nMapH;											/* マップの幅・高さ（マス） */
+	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
+	std::vector<NPCPICKCAND>	aCand;								/* 候補（C++ の最寄り選びと同じ並び＝マップの人の並び順） */
+} NPCPICKOBS;
+
 /* 頭脳 1 つ分（スクリプト 1 本）の記録（テスト・調べもの用） */
 typedef struct _NPCBRAINSTAT {
 	int			nLoads;												/* 読み込んだ回数（スクリプトが変わるたび 1 ずつ） */
@@ -105,6 +131,14 @@ public:
 	/* 1 回の判断。dwKey は NPC の識別（mem の引き出し。キャラのテーブル番号）。TRUE=命令を受け取った。FALSE=だめ（理由は strErr。呼び側が退避する） */
 	bool Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &Cmd, std::string &strErr);
 
+	/* 敵の狙い選び。dwKey は NPC の識別。TRUE=スクリプトが決めた（dwPickID は選んだ候補の dwID。(unsigned long)-1 は「狙わない」）。
+	   FALSE=だめ（pick_target が無い・エラー・上限超え・候補に無い値。理由は strErr。呼び側が今までの C++ の選び方へ退避する） */
+	bool PickTarget(unsigned long dwKey, const NPCPICKOBS &Obs, unsigned long &dwPickID, std::string &strErr);
+
+	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び */
+	bool HasDecide(void) const { return m_bHasDecide; }
+	bool HasPickTarget(void) const { return m_bHasPick; }
+
 	/* その NPC の記憶（mem）を捨てる（NPC が消えた時・失敗した時） */
 	void Forget(unsigned long dwKey);
 
@@ -113,6 +147,7 @@ public:
 
 	/* 内部（Lua から呼ばれる関数が使う） */
 	const NPCBRAINOBS		*m_pObs;
+	const NPCPICKOBS		*m_pPickObs;
 	unsigned long			m_dwKey;
 	unsigned long			m_dwRand;
 	long					m_nInsn, m_nInsnLimit;
@@ -134,6 +169,7 @@ private:
 	std::string			m_strScript;
 	unsigned long		m_dwSeed;
 	unsigned long		m_dwGen;
+	bool				m_bHasDecide, m_bHasPick;
 	int					m_nFailRun;									/* 成功なしで続けて失敗した回数（スクリプト全体） */
 	int					m_nLogged;									/* ログに出したエラーの数（出しすぎない） */
 	std::string			m_strLabel;
@@ -141,7 +177,7 @@ private:
 	NPCBRAINSTAT		m_Stat;
 };
 
-/* スクリプトの検査（保存時用）：長さ・構文・最上位の実行・decide 関数の有無。だめなら FALSE で理由（"npc:行番号: …"） */
+/* スクリプトの検査（保存時用）：長さ・構文・最上位の実行・フック関数（decide・pick_target）が少なくとも 1 つあるか。だめなら FALSE で理由（"npc:行番号: …"） */
 extern bool NpcBrainCheck(const std::string &strScript, std::string &strErr);
 
 /* スクリプト番号（NPCSCRIPTINFO の wID）から、使える頭脳を返す（スクリプトが無い・byState=0・読み込み失敗・止めた時は NULL。

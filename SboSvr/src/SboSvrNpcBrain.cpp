@@ -10,6 +10,10 @@
  *     function decide(obs)
  *         return step(DIR.RIGHT)        -- step(向き) / face(向き) / wait(ミリ秒) のどれか 1 つを return
  *     end
+ * 敵（戦闘 2）のスクリプトは、狙い選びの関数 pick_target を定義する（段階 2a）：
+ *     function pick_target(obs)
+ *         return obs.candidates[1].id        -- 候補の id か nil（狙わない）を return
+ *     end
  * decide は NPC の処理間隔が来た時（wait の間は呼ばれない）に、NPC 1 体ごとに呼ばれる。最上位に書いた変数は全 NPC で共有されるので、
  * NPC ごとの記憶は obs.mem（NPC ごとの表）に書く。スクリプトが変わると Lua の状態ごと作り直す（記憶は消える）。
  *
@@ -186,8 +190,8 @@ static int OpenSandbox(lua_State *L)
 /* ------------------------------------------------------------------------- */
 
 NpcBrain::NpcBrain()
-	: m_pObs (NULL), m_dwKey (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
-	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
+	: m_pObs (NULL), m_pPickObs (NULL), m_dwKey (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
+	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
 
@@ -261,6 +265,9 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_strScript = strScript;
 	m_dwGen ++;
 	m_nFailRun = 0;
+	m_bHasDecide = false;
+	m_bHasPick = false;
+	m_pPickObs = NULL;
 	m_nLogged = 0;
 	m_nMemUsed = 0;
 	m_nMemMax = 0;
@@ -309,15 +316,18 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 		return false;
 	}
 	lua_getglobal (m_pL, "decide");
-	if (!lua_isfunction (m_pL, -1)) {
-		lua_pop (m_pL, 1);
-		strErr = "decide 関数がありません（function decide(obs) … end を書いてください）";
+	m_bHasDecide = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	lua_getglobal (m_pL, "pick_target");
+	m_bHasPick = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	if (!m_bHasDecide && !m_bHasPick) {
+		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end を書いてください）";
 		m_Stat.strLastError = strErr;
 		LogError ("読み込み失敗", strErr);
 		Close ();
 		return false;
 	}
-	lua_pop (m_pL, 1);
 	lua_gc (m_pL, LUA_GCGEN, 0, 0);									/* 世代別（毎回の観測の表がすぐ捨てられるので速い） */
 	m_Stat.bDisabled = false;
 	m_Stat.strLastError.clear ();
@@ -360,6 +370,20 @@ static void PushObs(lua_State *L, const NPCBRAINOBS &O)
 	}
 }
 
+/* この NPC の mem の表をスタックに積む（無ければ作る） */
+static void PushMem(lua_State *L, lua_Integer nKey)
+{
+	lua_getfield (L, LUA_REGISTRYINDEX, "npcmem");
+	lua_rawgeti (L, -1, nKey);
+	if (lua_type (L, -1) != LUA_TTABLE) {
+		lua_pop (L, 1);
+		lua_newtable (L);
+		lua_pushvalue (L, -1);
+		lua_rawseti (L, -3, nKey);
+	}
+	lua_remove (L, -2);												/* npcmem の表を外す */
+}
+
 /* lua_pcall の中で動く本体：観測を作る → mem を付ける → decide を呼ぶ → 返り値を (kind, dir, ms) の 3 つの整数にして返す */
 static int RunDecide(lua_State *L)
 {
@@ -376,16 +400,7 @@ static int RunDecide(lua_State *L)
 		return luaL_error (L, "decide が関数ではなくなっています（上書きしていませんか）");
 	}
 	PushObs (L, O);
-	/* この NPC の mem（無ければ作る） */
-	lua_getfield (L, LUA_REGISTRYINDEX, "npcmem");
-	lua_rawgeti (L, -1, nKey);
-	if (lua_type (L, -1) != LUA_TTABLE) {
-		lua_pop (L, 1);
-		lua_newtable (L);
-		lua_pushvalue (L, -1);
-		lua_rawseti (L, -3, nKey);
-	}
-	lua_remove (L, -2);												/* npcmem の表を外す */
+	PushMem (L, nKey);
 	lua_setfield (L, -2, "mem");
 	lua_call (L, 1, 1);
 
@@ -445,8 +460,8 @@ bool NpcBrain::Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &
 	Cmd.nDir = 0;
 	Cmd.nWaitMs = 0;
 	m_Stat.nCalls ++;
-	if ((m_pL == NULL) || m_Stat.bDisabled) {
-		strErr = m_Stat.strLastError.empty () ? std::string ("頭脳が使えません") : m_Stat.strLastError;
+	if ((m_pL == NULL) || m_Stat.bDisabled || !m_bHasDecide) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (m_bHasDecide ? "頭脳が使えません" : "decide 関数がありません") : m_Stat.strLastError;
 		m_Stat.nErrors ++;
 		return false;
 	}
@@ -482,6 +497,131 @@ bool NpcBrain::Decide(unsigned long dwKey, const NPCBRAINOBS &Obs, NPCBRAINCMD &
 	m_Stat.strLastError = strErr;
 	m_nFailRun ++;
 	LogError ("判断に失敗（今までの動きへ退避）", strErr);
+	if (m_nFailRun >= NPCBRAIN_SCRIPT_FAIL_MAX) {
+		m_Stat.bDisabled = true;
+		LogError ("失敗が続いたので、このスクリプトは使いません（書き直すと使えます）", strErr, true);
+	}
+	return false;
+}
+
+/* ------------------------------------------------------------------------- */
+/* 敵の狙い選び（pick_target）												 */
+/* ------------------------------------------------------------------------- */
+
+/* 観測の表を作ってスタックに積む（lua_pcall の中から呼ぶ） */
+static void PushPickObs(lua_State *L, const NPCPICKOBS &O)
+{
+	size_t i;
+
+	lua_createtable (L, 0, 16);
+	lua_pushinteger (L, O.nX);				lua_setfield (L, -2, "x");
+	lua_pushinteger (L, O.nY);				lua_setfield (L, -2, "y");
+	lua_pushinteger (L, O.nDir);			lua_setfield (L, -2, "dir");
+	lua_pushinteger (L, O.nStartX);			lua_setfield (L, -2, "startX");
+	lua_pushinteger (L, O.nStartY);			lua_setfield (L, -2, "startY");
+	lua_pushinteger (L, O.nSearchCx);		lua_setfield (L, -2, "searchCx");
+	lua_pushinteger (L, O.nSearchCy);		lua_setfield (L, -2, "searchCy");
+	lua_pushinteger (L, O.nHP);				lua_setfield (L, -2, "hp");
+	lua_pushinteger (L, O.nHPMax);			lua_setfield (L, -2, "hpMax");
+	lua_pushinteger (L, O.nMapW);			lua_setfield (L, -2, "mapW");
+	lua_pushinteger (L, O.nMapH);			lua_setfield (L, -2, "mapH");
+	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_createtable (L, (int)O.aCand.size (), 0);
+	for (i = 0; i < O.aCand.size (); i ++) {
+		const NPCPICKCAND &C = O.aCand[i];
+
+		lua_createtable (L, 0, 8);
+		lua_pushinteger (L, (lua_Integer)C.dwID);	lua_setfield (L, -2, "id");
+		lua_pushinteger (L, C.nX);					lua_setfield (L, -2, "x");
+		lua_pushinteger (L, C.nY);					lua_setfield (L, -2, "y");
+		lua_pushinteger (L, C.nDist);				lua_setfield (L, -2, "dist");
+		lua_pushinteger (L, C.nHP);					lua_setfield (L, -2, "hp");
+		lua_pushinteger (L, C.nHPMax);				lua_setfield (L, -2, "hpMax");
+		lua_pushboolean (L, C.bCurrent ? 1 : 0);	lua_setfield (L, -2, "current");
+		lua_pushboolean (L, C.bMerc ? 1 : 0);		lua_setfield (L, -2, "merc");
+		lua_rawseti (L, -2, (lua_Integer)i + 1);
+	}
+	lua_setfield (L, -2, "candidates");
+}
+
+/* lua_pcall の中で動く本体：観測を作る → mem を付ける → pick_target を呼ぶ → 返り値（候補の id か nil）を整数 1 つにして返す（nil は -1） */
+static int RunPick(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	const NPCPICKOBS &O = *pBrain->m_pPickObs;
+	int bOk = 0;
+	lua_Integer nId;
+	size_t i;
+
+	lua_getglobal (L, "pick_target");
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "pick_target が関数ではなくなっています（上書きしていませんか）");
+	}
+	PushPickObs (L, O);
+	PushMem (L, (lua_Integer)pBrain->m_dwKey);
+	lua_setfield (L, -2, "mem");
+	lua_call (L, 1, 1);
+
+	if (lua_isnil (L, -1)) {
+		lua_pushinteger (L, -1);
+		return 1;
+	}
+	nId = lua_tointegerx (L, -1, &bOk);
+	if ((lua_type (L, -1) != LUA_TNUMBER) || !bOk) {
+		return luaL_error (L, "pick_target は候補の id（整数）か nil（狙わない）を return してください");
+	}
+	for (i = 0; i < O.aCand.size (); i ++) {
+		if ((lua_Integer)O.aCand[i].dwID == nId) {
+			lua_pushinteger (L, nId);
+			return 1;
+		}
+	}
+	return luaL_error (L, "pick_target が返した id（%d）は候補にありません（obs.candidates[n].id を返してください）", (int)nId);
+}
+
+bool NpcBrain::PickTarget(unsigned long dwKey, const NPCPICKOBS &Obs, unsigned long &dwPickID, std::string &strErr)
+{
+	int nRet;
+
+	dwPickID = (unsigned long)-1;
+	m_Stat.nCalls ++;
+	if ((m_pL == NULL) || m_Stat.bDisabled || !m_bHasPick) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (m_bHasPick ? "頭脳が使えません" : "pick_target 関数がありません") : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pPickObs = &Obs;
+	m_dwKey = dwKey;
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunPick);
+	nRet = lua_pcall (m_pL, 0, 1, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pPickObs = NULL;
+	if (m_nInsn > m_Stat.nInsnMax) {
+		m_Stat.nInsnMax = (int)m_nInsn;
+	}
+	if ((int)m_nMemMax > m_Stat.nMemMax) {
+		m_Stat.nMemMax = (int)m_nMemMax;
+	}
+	if (nRet == LUA_OK) {
+		lua_Integer n = lua_tointeger (m_pL, 1);
+
+		dwPickID = (n < 0) ? (unsigned long)-1 : (unsigned long)n;
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	/* 失敗：その NPC の記憶は捨てる。呼び側が今までの C++ の選び方へ退避する */
+	lua_settop (m_pL, 0);
+	Forget (dwKey);
+	m_Stat.nErrors ++;
+	m_Stat.strLastError = strErr;
+	m_nFailRun ++;
+	LogError ("狙い選びに失敗（今までの選び方へ退避）", strErr);
 	if (m_nFailRun >= NPCBRAIN_SCRIPT_FAIL_MAX) {
 		m_Stat.bDisabled = true;
 		LogError ("失敗が続いたので、このスクリプトは使いません（書き直すと使えます）", strErr, true);

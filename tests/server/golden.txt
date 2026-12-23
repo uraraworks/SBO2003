@@ -3818,4 +3818,41 @@ npcbrain doc patrol noroute x=3 y=12
 npcbrain charinfo user ret=1 scriptid=0
 npcbrain charinfo admin ret=1 scriptid=1
 npcbrain load decisions=1600 mem_kb_ok=1
+== BB. NpcBrainEnemy ==
+enemy plain trace hash=3888171237 targets=8
+enemy plain bad id same=1
+enemy decide-only script same=1
+enemyscript api pick only ok=1/1/1 no hook ok=0 both ok=1
+enemyscript char battle2 ok=1
+enemyscript char battle1 ok=0
+enemyscript char nomove ok=0
+enemyscript hooks default decide=0 pick=1 both decide=1 pick=1
+enemypick default==FindTarget boards=400 ok=400 same=400 targeted=1 none=1
+enemypick default miss_rate_ok=1 hit+miss=3000 fail=0
+enemypick lowhp lowest=1 nearest_is=1 far_wall_ignored=1
+enemypick lowhp dead_skipped=1
+enemypick lowhp tie_near=1
+enemypick lowhp proc target=1
+enemypick lowhp always=50
+enemypick nil no_target=1 errors=0
+enemypick bad 候補にない id: saved=1 same_as_none=1 errors>0=1
+enemypick bad 文字列: saved=1 same_as_none=1 errors>0=1
+enemypick bad 真偽値: saved=1 same_as_none=1 errors>0=1
+enemypick bad 小数: saved=1 same_as_none=1 errors>0=1
+enemypick bad 表: saved=1 same_as_none=1 errors>0=1
+enemypick bad エラー: saved=1 same_as_none=1 errors>0=1
+enemypick bad 無い関数: saved=1 same_as_none=1 errors>0=1
+enemypick bad 無限ループ: saved=1 same_as_none=1 errors>0=1
+enemypick bad 末尾呼び出しの無限ループ: saved=1 same_as_none=1 errors>0=1
+enemypick bad メモリ: saved=1 same_as_none=1 errors>0=1
+enemypick bad total same=10 errors=10 of 10
+enemypick loop returned_true=0 calls=20 (20 回で止まる)
+enemypick loop fixed save=1 ok=5
+enemypick pick-only on villager moved=1 calls=0 errors=0
+enemyput child battle2 type=13 script_same=1
+enemyput renew child script_changed=1
+enemyput renew to none child=0
+enemyput template battle1 type=11 child=0
+enemyput no template type=11 child=0
+enemypick bench decisions=1600
 == done ==

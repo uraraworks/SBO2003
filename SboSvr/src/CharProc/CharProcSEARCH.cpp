@@ -51,6 +51,7 @@
 #include "SboSvrQuest.h"
 #include "SboSvrCharInfoTimerProc.h"
 #include "CharProcSEARCH.h"
+#include "SboSvrNpcBrain.h"
 #include "CharProcMERCENARY.h"
 #include <algorithm>
 
@@ -102,6 +103,26 @@ CCharProcSEARCH::CCharProcSEARCH()
 	m_dwMarchDetourEnd	= 0;
 	m_dwMarchNextDetour	= 0;
 	m_dwMarchDiagUntil	= 0;
+	m_dwLastPickID		= (DWORD)-1;
+	m_nBrainFail		= 0;
+	m_bBrainOff			= FALSE;
+	m_dwBrainGen		= 0;
+	m_dwBrainKey		= 0;
+	m_bBrainKeyed		= FALSE;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcSEARCH::~CCharProcSEARCH								 */
+/* 内容：	デストラクタ													 */
+/* ========================================================================= */
+
+CCharProcSEARCH::~CCharProcSEARCH()
+{
+	/* 狙い選びのスクリプトに預けていた記憶(mem)を捨てる */
+	if (m_bBrainKeyed) {
+		NpcBrainForgetChar (m_dwBrainKey);
+	}
 }
 
 
@@ -182,11 +203,17 @@ BOOL CCharProcSEARCH::Proc(DWORD dwTime)
 		goto Exit;
 	}
 
-	/* 探索範囲で一番近いプレイヤーを探す */
-	dwTblID = FindTarget ();
-	if ((dwTblID != -1) && (genrand () % 100 >= SEARCH_MISSRATE)) {
+	/* 探索範囲で一番近いプレイヤーを探す（スクリプトを持つ敵は pick_target が決める。使えない時は今までの選び方） */
+	if ((m_pChar->dwNpcScriptID == 0) || (m_pChar->byNpcType != NPCTYPE_BATTLE2) || (PickByScript (dwTime, dwTblID) == FALSE)) {
+		dwTblID = FindTarget ();
+		if ((dwTblID != -1) && (genrand () % 100 < SEARCH_MISSRATE)) {
+			dwTblID = (DWORD)-1;							/* 見逃す */
+		}
+	}
+	if (dwTblID != -1) {
 		pCharTmp = g_aCharInfo[dwTblID];
 		m_pChar->dwTargetTblID = dwTblID;
+		m_dwLastPickID = dwTblID;
 		m_bGoHome	= FALSE;
 		m_bGiveUp	= FALSE;
 		if (m_pChar->byNpcType == NPCTYPE_BATTLE2) {
@@ -474,6 +501,32 @@ BOOL CCharProcSEARCH::ProcGoHome(DWORD dwTime)
 /* 日付：	2026/11/06														 */
 /* ========================================================================= */
 
+/* 狙い選びの候補になれるか：生きて見える・同じ空間・BOT でない・索敵の範囲の中・隠れていない（見通しは別。距離は nDX・nDY に返す） */
+BOOL CCharProcSEARCH::IsFindCandidate(PCHARINFO pCharTmp, int &nDX, int &nDY)
+{
+	if (pCharTmp->bDefSpectator || (pCharTmp->wHP == 0) || (pCharTmp->byGameState < GAMESTATE_MOVE)) {
+		return FALSE;
+	}
+	/* ボスは BOT宣言したキャラ（と BOT の傭兵）には気づかない */
+	if (BossIgnores (m_pChar, pCharTmp)) {
+		return FALSE;
+	}
+	/* 別の空間にいる人・自分（印で見えない敵）が見えない人には気づかない */
+	if (!IsSameSpace (m_pChar, pCharTmp) || !IsCharSeenBy (m_pChar, pCharTmp)) {
+		return FALSE;
+	}
+	nDX = abs ((int)pCharTmp->dwX - (int)m_pChar->dwX);
+	nDY = abs ((int)pCharTmp->dwY - (int)m_pChar->dwY);
+	if ((nDX > m_pChar->bySearchCx) || (nDY > m_pChar->bySearchCy)) {
+		return FALSE;
+	}
+	/* 隠れている人は、索敵範囲の半分の中でしか見つけられない */
+	if (IsHideOutOfSight (m_pChar, pCharTmp)) {
+		return FALSE;
+	}
+	return TRUE;
+}
+
 DWORD CCharProcSEARCH::FindTarget(void)
 {
 	int j, nDX, nDY, nDistance, nDistanceMin;
@@ -492,24 +545,7 @@ DWORD CCharProcSEARCH::FindTarget(void)
 			break;
 		}
 		pCharTmp = g_aCharInfo[pData[j]];
-		if (pCharTmp->bDefSpectator || (pCharTmp->wHP == 0) || (pCharTmp->byGameState < GAMESTATE_MOVE)) {
-			continue;
-		}
-		/* ボスは BOT宣言したキャラ（と BOT の傭兵）には気づかない */
-		if (BossIgnores (m_pChar, pCharTmp)) {
-			continue;
-		}
-		/* 別の空間にいる人・自分（印で見えない敵）が見えない人には気づかない */
-		if (!IsSameSpace (m_pChar, pCharTmp) || !IsCharSeenBy (m_pChar, pCharTmp)) {
-			continue;
-		}
-		nDX = abs ((int)pCharTmp->dwX - (int)m_pChar->dwX);
-		nDY = abs ((int)pCharTmp->dwY - (int)m_pChar->dwY);
-		if ((nDX > m_pChar->bySearchCx) || (nDY > m_pChar->bySearchCy)) {
-			continue;
-		}
-		/* 隠れている人は、索敵範囲の半分の中でしか見つけられない */
-		if (IsHideOutOfSight (m_pChar, pCharTmp)) {
+		if (IsFindCandidate (pCharTmp, nDX, nDY) == FALSE) {
 			continue;
 		}
 		nDistance = nDX + nDY;
@@ -525,6 +561,110 @@ DWORD CCharProcSEARCH::FindTarget(void)
 	}
 
 	return dwRet;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcSEARCH::PickByScript									 */
+/* 内容：	敵のスクリプトの pick_target で狙いを選ぶ（段階 2a）				 */
+/*			候補＝FindTarget と同じ除外を済ませ、見通せる人（見える・同じ空間・ */
+/*			隠れていない・BOT 等でない）。返り値 TRUE＝スクリプトが決めた	 */
+/*			（dwTblID は選んだ相手か -1＝狙わない。「見逃し」もスクリプト任せ）。 */
+/*			FALSE＝使えない・失敗したので呼び側が今までの選び方（FindTarget と */
+/*			30% の見逃し）へ退避する										 */
+/* ========================================================================= */
+
+BOOL CCharProcSEARCH::PickByScript(DWORD dwTime, DWORD &dwTblID)
+{
+	int j, nDX, nDY;
+	NpcBrain *pBrain;
+	NPCPICKOBS Obs;
+	NPCPICKCAND Cand;
+	std::string strErr;
+	unsigned long dwPick;
+	PMAPINFO pMap;
+	PDWORD pData;
+	PCHARINFO pCharTmp;
+
+	pBrain = NpcBrainFor (m_pChar->dwNpcScriptID);
+	if ((pBrain == NULL) || (pBrain->HasPickTarget () == false)) {
+		return FALSE;
+	}
+	if (m_dwBrainGen != (DWORD)pBrain->Gen ()) {
+		/* スクリプトが読み込み直された（書き換え）：失敗の数えを戻す */
+		m_dwBrainGen = (DWORD)pBrain->Gen ();
+		m_nBrainFail = 0;
+		m_bBrainOff = FALSE;
+	}
+	if (m_bBrainOff) {
+		return FALSE;
+	}
+
+	pMap = g_aMapInfo[m_pChar->dwMapID];
+	Obs.nX			= (int)m_pChar->dwX;
+	Obs.nY			= (int)m_pChar->dwY;
+	Obs.nDir		= (int)m_pChar->byDirection;
+	Obs.nStartX		= (int)m_pChar->dwStartX;
+	Obs.nStartY		= (int)m_pChar->dwStartY;
+	Obs.nSearchCx	= (int)m_pChar->bySearchCx;
+	Obs.nSearchCy	= (int)m_pChar->bySearchCy;
+	Obs.nHP			= (int)m_pChar->wHP;
+	Obs.nHPMax		= (int)m_pChar->wMaxHP;
+	Obs.nMapW		= pMap->nCX;
+	Obs.nMapH		= pMap->nCY;
+	Obs.dwNow		= dwTime;
+	pData = pMap->paTblNoPC;
+	for (j = 0; j < (int)pMap->dwCountTblNoPC; j ++) {
+		if (pData[j] == -1) {
+			break;
+		}
+		pCharTmp = g_aCharInfo[pData[j]];
+		if ((IsFindCandidate (pCharTmp, nDX, nDY) == FALSE) || (IsInSight (pCharTmp) == FALSE)) {
+			continue;
+		}
+		Cand.dwID		= pCharTmp->dwTblID;
+		Cand.nX			= (int)pCharTmp->dwX;
+		Cand.nY			= (int)pCharTmp->dwY;
+		Cand.nDist		= nDX + nDY;
+		Cand.nHP		= (int)pCharTmp->wHP;
+		Cand.nHPMax		= (int)pCharTmp->wMaxHP;
+		Cand.bCurrent	= (pCharTmp->dwTblID == m_dwLastPickID);
+		Cand.bMerc		= IsMercenary (pCharTmp) ? true : false;
+		Obs.aCand.push_back (Cand);
+	}
+	/* 候補が多すぎる時は、近い方から NPCBRAIN_CAND_MAX 人（同じ距離なら並びの早い方）だけ渡す（並びは元のまま） */
+	if (Obs.aCand.size () > (size_t)NPCBRAIN_CAND_MAX) {
+		std::vector<int> anDist;
+		std::vector<NPCPICKCAND> aKeep;
+		size_t i;
+		int nLimit;
+
+		for (i = 0; i < Obs.aCand.size (); i ++) {
+			anDist.push_back (Obs.aCand[i].nDist);
+		}
+		std::sort (anDist.begin (), anDist.end ());
+		nLimit = anDist[NPCBRAIN_CAND_MAX - 1];
+		for (i = 0; i < Obs.aCand.size (); i ++) {
+			if ((Obs.aCand[i].nDist < nLimit) || ((Obs.aCand[i].nDist == nLimit) && ((int)aKeep.size () < NPCBRAIN_CAND_MAX))) {
+				aKeep.push_back (Obs.aCand[i]);
+			}
+		}
+		Obs.aCand.swap (aKeep);
+	}
+
+	m_dwBrainKey = m_pChar->dwTblID;
+	m_bBrainKeyed = TRUE;
+	if (pBrain->PickTarget (m_dwBrainKey, Obs, dwPick, strErr) == false) {
+		/* 失敗：今までの選び方へ退避（続けて失敗した敵はスクリプトが変わるまで使わない） */
+		m_nBrainFail ++;
+		if (m_nBrainFail >= NPCBRAIN_FAIL_MAX) {
+			m_bBrainOff = TRUE;
+		}
+		return FALSE;
+	}
+	m_nBrainFail = 0;
+	dwTblID = (DWORD)dwPick;
+	return TRUE;
 }
 
 
