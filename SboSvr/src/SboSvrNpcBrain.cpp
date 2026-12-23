@@ -14,6 +14,7 @@
  *     function pick_target(obs)
  *         return obs.candidates[1].id        -- 候補の id か nil（狙わない）を return
  *     end
+ * 敵のあきらめの関数 should_giveup は、追っている間の判断で true（あきらめる）・false（続ける）・nil（既定どおり）を return する（段階 2b）。
  * decide は NPC の処理間隔が来た時（wait の間は呼ばれない）に、NPC 1 体ごとに呼ばれる。最上位に書いた変数は全 NPC で共有されるので、
  * NPC ごとの記憶は obs.mem（NPC ごとの表）に書く。スクリプトが変わると Lua の状態ごと作り直す（記憶は消える）。
  *
@@ -191,7 +192,7 @@ static int OpenSandbox(lua_State *L)
 
 NpcBrain::NpcBrain()
 	: m_pObs (NULL), m_pPickObs (NULL), m_dwKey (0), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
-	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
+	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
 
@@ -267,10 +268,13 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_nFailRun = 0;
 	m_bHasDecide = false;
 	m_bHasPick = false;
+	m_bHasGiveUp = false;
 	m_pPickObs = NULL;
+	m_pGiveUpObs = NULL;
 	m_nLogged = 0;
 	m_mapLastDecide.clear ();
 	m_mapLastPick.clear ();
+	m_mapLastGiveUp.clear ();
 	m_nMemUsed = 0;
 	m_nMemMax = 0;
 	m_dwRand = m_dwSeed ? m_dwSeed : 0x2545F491UL;					/* xorshift は 0 では止まる */
@@ -323,8 +327,11 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	lua_getglobal (m_pL, "pick_target");
 	m_bHasPick = lua_isfunction (m_pL, -1) ? true : false;
 	lua_pop (m_pL, 1);
-	if (!m_bHasDecide && !m_bHasPick) {
-		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end を書いてください）";
+	lua_getglobal (m_pL, "should_giveup");
+	m_bHasGiveUp = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp) {
+		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end を書いてください）";
 		m_Stat.strLastError = strErr;
 		LogError ("読み込み失敗", strErr);
 		Close ();
@@ -651,6 +658,111 @@ bool NpcBrain::PickTarget(unsigned long dwKey, const NPCPICKOBS &Obs, unsigned l
 	return false;
 }
 
+/* ------------------------------------------------------------------------- */
+/* 敵のあきらめ（should_giveup）												 */
+/* ------------------------------------------------------------------------- */
+
+static void PushGiveUpObs(lua_State *L, const NPCGIVEUPOBS &O, unsigned long dwDt)
+{
+	static const char *s_apszReason[] = { NULL, "lost", "leash", "stuck" };
+
+	lua_createtable (L, 0, 20);
+	if ((O.nReason > 0) && (O.nReason <= 3)) {
+		lua_pushstring (L, s_apszReason[O.nReason]);
+		lua_setfield (L, -2, "reason");
+	}
+	lua_pushinteger (L, O.nLostMs);			lua_setfield (L, -2, "lostMs");
+	lua_pushinteger (L, O.nStuckMs);		lua_setfield (L, -2, "stuckMs");
+	lua_pushinteger (L, O.nDistX);			lua_setfield (L, -2, "distX");
+	lua_pushinteger (L, O.nDistY);			lua_setfield (L, -2, "distY");
+	lua_pushinteger (L, O.nHomeDistX);		lua_setfield (L, -2, "homeDistX");
+	lua_pushinteger (L, O.nHomeDistY);		lua_setfield (L, -2, "homeDistY");
+	lua_pushinteger (L, O.nAreaX);			lua_setfield (L, -2, "areaX");
+	lua_pushinteger (L, O.nAreaY);			lua_setfield (L, -2, "areaY");
+	lua_pushinteger (L, O.nSearchCx);		lua_setfield (L, -2, "searchCx");
+	lua_pushinteger (L, O.nSearchCy);		lua_setfield (L, -2, "searchCy");
+	lua_pushinteger (L, (lua_Integer)O.dwTargetID);	lua_setfield (L, -2, "targetId");
+	lua_pushinteger (L, O.nHpPct);			lua_setfield (L, -2, "hpPct");
+	lua_pushinteger (L, O.nTargetHpPct);	lua_setfield (L, -2, "targetHpPct");
+	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwDt);	lua_setfield (L, -2, "dt");
+}
+
+/* lua_pcall の中で動く本体：観測を作る → mem を付ける → should_giveup を呼ぶ → 返り値（true=1 false=0 nil=-1）を整数 1 つにして返す */
+static int RunGiveUp(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	const NPCGIVEUPOBS &O = *pBrain->m_pGiveUpObs;
+
+	lua_getglobal (L, "should_giveup");
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "should_giveup が関数ではなくなっています（上書きしていませんか）");
+	}
+	PushGiveUpObs (L, O, pBrain->m_dwDt);
+	PushMem (L, (lua_Integer)pBrain->m_dwKey);
+	lua_setfield (L, -2, "mem");
+	lua_call (L, 1, 1);
+
+	if (lua_isnil (L, -1)) {
+		lua_pushinteger (L, -1);
+		return 1;
+	}
+	if (lua_type (L, -1) != LUA_TBOOLEAN) {
+		return luaL_error (L, "should_giveup は true（あきらめる）・false（続ける）・nil（既定どおり）のどれかを return してください");
+	}
+	lua_pushinteger (L, lua_toboolean (L, -1) ? 1 : 0);
+	return 1;
+}
+
+bool NpcBrain::ShouldGiveUp(unsigned long dwKey, const NPCGIVEUPOBS &Obs, int &nAnswer, std::string &strErr)
+{
+	int nRet;
+
+	nAnswer = -1;
+	m_Stat.nCalls ++;
+	if ((m_pL == NULL) || m_Stat.bDisabled || !m_bHasGiveUp) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (m_bHasGiveUp ? "頭脳が使えません" : "should_giveup 関数がありません") : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pGiveUpObs = &Obs;
+	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastGiveUp, dwKey, Obs.dwNow);
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunGiveUp);
+	nRet = lua_pcall (m_pL, 0, 1, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pGiveUpObs = NULL;
+	if (m_nInsn > m_Stat.nInsnMax) {
+		m_Stat.nInsnMax = (int)m_nInsn;
+	}
+	if ((int)m_nMemMax > m_Stat.nMemMax) {
+		m_Stat.nMemMax = (int)m_nMemMax;
+	}
+	if (nRet == LUA_OK) {
+		nAnswer = (int)lua_tointeger (m_pL, 1);
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	/* 失敗：その NPC の記憶は捨てる。呼び側が C++ の既定の判断へ退避する */
+	lua_settop (m_pL, 0);
+	Forget (dwKey);
+	m_Stat.nErrors ++;
+	m_Stat.strLastError = strErr;
+	m_nFailRun ++;
+	LogError ("あきらめ判断に失敗（今までの判断へ退避）", strErr);
+	if (m_nFailRun >= NPCBRAIN_SCRIPT_FAIL_MAX) {
+		m_Stat.bDisabled = true;
+		LogError ("失敗が続いたので、このスクリプトは使いません（書き直すと使えます）", strErr, true);
+	}
+	return false;
+}
+
 static int ForgetMem(lua_State *L)
 {
 	lua_Integer nKey = lua_tointeger (L, 1);
@@ -665,6 +777,7 @@ void NpcBrain::Forget(unsigned long dwKey)
 {
 	m_mapLastDecide.erase (dwKey);
 	m_mapLastPick.erase (dwKey);
+	m_mapLastGiveUp.erase (dwKey);
 	if (m_pL == NULL) {
 		return;
 	}

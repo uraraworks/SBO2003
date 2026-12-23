@@ -34,6 +34,7 @@ protected:
 	BOOL	ProcGoHome		(DWORD dwTime);							/* 開始位置へ歩いて戻る */
 	DWORD	FindTarget		(void);									/* 探索範囲で一番近いプレイヤーを探す */
 	BOOL	IsFindCandidate	(PCHARINFO pCharTmp, int &nDX, int &nDY);	/* 狙い選びの候補になれるか（見える・同じ空間・隠れていない等。見通しは別） */
+	BOOL	GiveUpByScript	(DWORD dwTime, int nReason, int nDX, int nDY, int &nAnswer);	/* 敵のスクリプトの should_giveup に聞く（TRUE=答えがあった。nAnswer 1=あきらめる 0=続ける -1=既定どおり。FALSE=使えない） */
 	BOOL	PickByScript	(DWORD dwTime, DWORD &dwTblID);			/* 敵のスクリプトの pick_target で狙いを選ぶ（TRUE=スクリプトが決めた。FALSE=使えないので C++ の選び方へ） */
 	void	DropTarget		(BOOL bGiveUp = FALSE);					/* ターゲットを解除して帰り始める */
 	BOOL	IsTargetValid	(PCHARINFO pCharTmp);					/* ターゲットがまだ追える状態か */
@@ -69,6 +70,8 @@ protected:
 	DWORD	m_dwBrainGen;								/* 最後に見たスクリプトの世代（書き換えを知る） */
 	DWORD	m_dwBrainKey;								/* スクリプトの記憶（mem）の引き出し */
 	BOOL	m_bBrainKeyed;								/* 記憶の引き出しを使った */
+	BOOL	m_bDefGiveUp;								/* C++ の既定では諦める状態が続いている（should_giveup が false を返し続けても諦めさせる） */
+	DWORD	m_dwDefGiveUpSince;							/* その状態になった時間 */
 	DWORD	m_dwMarchNextDetour;						/* 次に回り込みの道をさがせる時間 */
 	DWORD	m_dwMarchDiagUntil;							/* ななめにいる相手の前で止まって待つ締め切り（0=待っていない） */
 } CCharProcSEARCH, *PCCharProcSEARCH;

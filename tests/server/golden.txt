@@ -3860,4 +3860,32 @@ enemyput no template type=11 child=0
 enemypick dt load=1 logs=p0,d0,p0,d300,p750,p0,p512
 enemypick dt after_fail ok=0 tail=12,p0
 enemypick bench decisions=1600
+== BC. NpcBrainGiveUp ==
+giveup lost plain drop_ms=3250 hash=518677221
+giveup lost plain same_as_noscript=1 no_hook=1
+giveup lost default_sample same=1 drop_same=1
+giveup leash plain drop_ms=130 hash=2603149109
+giveup leash plain same_as_noscript=1 no_hook=1
+giveup leash default_sample same=1 drop_same=1
+giveup stuck plain drop_ms=10530 hash=3935943413
+giveup stuck plain same_as_noscript=1 no_hook=1
+giveup stuck default_sample same=1 drop_same=1
+giveup default calls>0=1 errors=0
+giveup lowhp lost earlier=1 full_hp_same=1 half_hp_earlier=1
+giveup lowhp stuck earlier=1 full_hp_same=1 half_hp_earlier=1
+giveup never lost late=1 limit_30s=1
+giveup never stuck late=1 limit_30s=1
+giveup never leash plain_drop=1 late=1 limit_30s=1
+giveup true early=1 nil_same=1
+giveup obs first r=nil lost=0 stuck=0 dx=8 dy=0 hx=0 hy=0 ax=255 ax2=255 sc=4,4 t=13354 hp=70 thp=100 dt=0 mc=1|second dt=520 mc=2|
+giveup bad 文字列: saved=1 same_as_none=3/3 errors>0=1
+giveup bad 数: saved=1 same_as_none=3/3 errors>0=1
+giveup bad 表: saved=1 same_as_none=3/3 errors>0=1
+giveup bad エラー: saved=1 same_as_none=3/3 errors>0=1
+giveup bad 無い関数: saved=1 same_as_none=3/3 errors>0=1
+giveup bad 無限ループ: saved=1 same_as_none=3/3 errors>0=1
+giveup bad 末尾呼び出しの無限ループ: saved=1 same_as_none=3/3 errors>0=1
+giveup bad メモリ: saved=1 same_as_none=3/3 errors>0=1
+giveup bad total same=8 errors=8 of 8
+giveup save only=1 nohook=0
 == done ==
