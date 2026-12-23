@@ -38,3 +38,4 @@
 extern long genrand();				/* 乱数取得 */
 
 /* Copyright(C)URARA-works 2003-2005 */
+#include "SaveLoad/AtomicFile.h"
