@@ -1292,8 +1292,8 @@ static void CreateNpc(PCHARINFO pOwner, PQUESTINFO pQuest, int nIdx, DWORD dwKey
 	pNew->dwXBack = pNew->dwX = pNew->dwStartX = pDef->byX;
 	pNew->dwYBack = pNew->dwY = pNew->dwStartY = pDef->byY;
 	/* 話しかけた時にクライアントがサーバーへ知らせる目印（台詞の中身は話した時にサーバーが送る） */
-	pNew->pszNpcSpeech = new char[3];
-	strcpy (pNew->pszNpcSpeech, "@q");
+	pNew->pszNpcSpeech = new char[4];
+	strcpy (pNew->pszNpcSpeech, ((pDef->byKind == QUESTNPCKIND_PERSON) || (pDef->byKind == QUESTNPCKIND_CHEST)) ? "@qp" : "@q");
 
 	pNew = AddChar (pNew);
 	pNew->pID = pNew->dwTblID + 1;
@@ -1842,6 +1842,43 @@ static PCHARINFO FindOwnQuestNpcAt(PCHARINFO pChar, PCHARINFO pNpc)
 	return pNpc;
 }
 
+/* 見えるNPC の台詞を出す。人（PERSON）は会話データNPCと同じメッセージ窓、それ以外は流れるシステムメッセージ */
+static void QuestNpcSay(PCHARINFO pChar, PCHARINFO pNpc, PQUESTNPCINFO pDef)
+{
+	char szTmp[512];
+
+	if (pDef->byKind == QUESTNPCKIND_PERSON) {
+		char szSpeech[MAX_TALKMSG + 4];	/* 最後に @2 を足せるよう少し余分に */
+
+		SboTextCopy (szSpeech, MAX_TALKMSG - 2, pDef->szSpeech);
+		ItemMsgAddWait (szSpeech, sizeof (szSpeech));
+		SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szSpeech);
+		return;
+	}
+	snprintf (szTmp, sizeof (szTmp), "%s「%s」", pNpc->szName, pDef->szSpeech);
+	SendCmdSYSMSG (pChar->pID, szTmp, SPEECHCMD_BATTLE1);
+}
+
+/* 見えるNPC が、見えている人にぶつかる（体がある）か。人（PERSON）と宝箱（CHEST）だけ */
+BOOL QuestNpcIsSolid(PCHARINFO pNpc)
+{
+	std::map<DWORD, QNPCENTRY>::iterator it;
+	PQUESTINFO pQuest;
+
+	if (!IsQuestNpc (pNpc)) {
+		return FALSE;
+	}
+	it = s_mapNpc.find (pNpc->dwTblID);
+	if (it == s_mapNpc.end ()) {
+		return FALSE;
+	}
+	pQuest = FindQuest (it->second.wQuestID);
+	if ((pQuest == NULL) || (it->second.nIdx >= MAX_QUESTNPC)) {
+		return FALSE;
+	}
+	return (pQuest->aNpc[it->second.nIdx].byKind == QUESTNPCKIND_PERSON) || (pQuest->aNpc[it->second.nIdx].byKind == QUESTNPCKIND_CHEST);
+}
+
 /* 見えるNPC に話しかけた */
 void QuestNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 {
@@ -1883,8 +1920,7 @@ void QuestNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 		}
 	} else if (pDef->szSpeech[0]) {
 		/* 台詞は話した人にだけ出す */
-		snprintf (szTmp, sizeof (szTmp), "%s「%s」", pNpc->szName, pDef->szSpeech);
-		SendCmdSYSMSG (pChar->pID, szTmp, SPEECHCMD_BATTLE1);
+		QuestNpcSay (pChar, pNpc, pDef);
 	}
 
 	/* ポータルは、見えている人（受けた人・仲間）なら誰でも通れる。段を進めるのは受けた人だけ */
@@ -1930,8 +1966,7 @@ void QuestNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 			return;
 		}
 		if (pDef->szSpeech[0]) {
-			snprintf (szTmp, sizeof (szTmp), "%s「%s」", pNpc->szName, pDef->szSpeech);
-			SendCmdSYSMSG (pChar->pID, szTmp, SPEECHCMD_BATTLE1);
+			QuestNpcSay (pChar, pNpc, pDef);
 		}
 		if (pDef->wItem != 0) {
 			SendBagState (pChar);

@@ -3069,7 +3069,7 @@ DWORD CheckCharBlockNPC(DWORD dwMapID, DWORD dwX, DWORD dwY, DWORD dwSpaceID, PC
 		}
 		/* 依頼の見えるNPC・別の空間にいるキャラは、ぶつからない（すり抜けられる）。
 		   動く本人（pViewer）に見えない条件付きNPCも、居ないのと同じでぶつからない */
-		if (IsQuestNpc (pCharTmp) || (pCharTmp->dwSpaceID != dwSpaceID) || ((pViewer != NULL) && !IsCharSeenBy (pCharTmp, pViewer))) {
+		if ((IsQuestNpc (pCharTmp) && !QuestNpcIsSolid (pCharTmp)) || (pCharTmp->dwSpaceID != dwSpaceID) || ((pViewer != NULL) && !IsCharSeenBy (pCharTmp, pViewer))) {
 			continue;
 		}
 		/* キャラと重なる？ */
@@ -3110,7 +3110,7 @@ DWORD CheckCharBlockNPC2(DWORD dwTblID, DWORD dwMapID, DWORD dwX, DWORD dwY, DWO
 		}
 		/* 依頼の見えるNPC・別の空間にいるキャラは、ぶつからない（すり抜けられる）。
 		   動く本人（pViewer）に見えない条件付きNPCも、居ないのと同じでぶつからない */
-		if (IsQuestNpc (pCharTmp) || (pCharTmp->dwSpaceID != dwSpaceID) || ((pViewer != NULL) && !IsCharSeenBy (pCharTmp, pViewer))) {
+		if ((IsQuestNpc (pCharTmp) && !QuestNpcIsSolid (pCharTmp)) || (pCharTmp->dwSpaceID != dwSpaceID) || ((pViewer != NULL) && !IsCharSeenBy (pCharTmp, pViewer))) {
 			continue;
 		}
 		/* キャラと重なる？ */
