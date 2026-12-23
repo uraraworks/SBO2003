@@ -16,6 +16,7 @@
  *     end
  * 敵のあきらめの関数 should_giveup は、追っている間の判断で true（あきらめる）・false（続ける）・nil（既定どおり）を return する（段階 2b）。
  * 敵が相手を追う 1 歩の関数 pick_move は、向き（DIR.*）か WAIT（この回は歩かない）か nil（既定どおり）を return する。道さがしは path_dir() で（段階 2c）。
+ * 敵の特技の枠選びの関数 pick_magic は、枠番号（0〜15）か NONE（特技を使わず殴る）か nil（既定どおり）を return する（段階 2d）。
  * decide は NPC の処理間隔が来た時（wait の間は呼ばれない）に、NPC 1 体ごとに呼ばれる。最上位に書いた変数は全 NPC で共有されるので、
  * NPC ごとの記憶は obs.mem（NPC ごとの表）に書く。スクリプトが変わると Lua の状態ごと作り直す（記憶は消える）。
  *
@@ -166,7 +167,8 @@ static const char s_szPrelude[] =
 	"function step(d) return {kind = 'step', dir = d} end\n"
 	"function face(d) return {kind = 'face', dir = d} end\n"
 	"function wait(ms) return {kind = 'wait', ms = ms} end\n"
-	"WAIT = {kind = 'wait', ms = 0}\n";
+	"WAIT = {kind = 'wait', ms = 0}\n"
+	"NONE = {kind = 'none'}\n";
 
 /* ライブラリを開いて、使えない関数を外す（lua_pcall の中で呼ぶ） */
 static int OpenSandbox(lua_State *L)
@@ -211,8 +213,8 @@ static int OpenSandbox(lua_State *L)
 /* ------------------------------------------------------------------------- */
 
 NpcBrain::NpcBrain()
-	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_dwKey (0), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
-	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
+	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_dwKey (0), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
+	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_bHasMagic (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
 
@@ -290,14 +292,17 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_bHasPick = false;
 	m_bHasGiveUp = false;
 	m_bHasMove = false;
+	m_bHasMagic = false;
 	m_pPickObs = NULL;
 	m_pGiveUpObs = NULL;
 	m_pMoveObs = NULL;
+	m_pMagicObs = NULL;
 	m_nLogged = 0;
 	m_mapLastDecide.clear ();
 	m_mapLastPick.clear ();
 	m_mapLastGiveUp.clear ();
 	m_mapLastMove.clear ();
+	m_mapLastMagic.clear ();
 	m_nMemUsed = 0;
 	m_nMemMax = 0;
 	m_dwRand = m_dwSeed ? m_dwSeed : 0x2545F491UL;					/* xorshift は 0 では止まる */
@@ -356,8 +361,11 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	lua_getglobal (m_pL, "pick_move");
 	m_bHasMove = lua_isfunction (m_pL, -1) ? true : false;
 	lua_pop (m_pL, 1);
-	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove) {
-		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end を書いてください）";
+	lua_getglobal (m_pL, "pick_magic");
+	m_bHasMagic = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic) {
+		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end を書いてください）";
 		m_Stat.strLastError = strErr;
 		LogError ("読み込み失敗", strErr);
 		Close ();
@@ -904,6 +912,140 @@ bool NpcBrain::PickMove(unsigned long dwKey, NPCMOVEOBS &Obs, int &nAnswer, std:
 	return false;
 }
 
+/* ------------------------------------------------------------------------- */
+/* 敵の特技の枠選び（pick_magic）												 */
+/* ------------------------------------------------------------------------- */
+
+static void PushMagicObs(lua_State *L, const NPCMAGICOBS &O, unsigned long dwDt)
+{
+	int i;
+
+	lua_createtable (L, 0, 14);
+	lua_createtable (L, NPCMAGIC_SLOTS, 0);									/* slots[1..16]（slot は 0〜15） */
+	for (i = 0; i < NPCMAGIC_SLOTS; i ++) {
+		lua_createtable (L, 0, 5);
+		lua_pushinteger (L, O.aSlot[i].nSlot);		lua_setfield (L, -2, "slot");
+		lua_pushinteger (L, O.aSlot[i].nID);		lua_setfield (L, -2, "id");
+		lua_pushboolean (L, O.aSlot[i].bHeal ? 1 : 0);		lua_setfield (L, -2, "heal");
+		lua_pushboolean (L, O.aSlot[i].bNeedHeal ? 1 : 0);	lua_setfield (L, -2, "needHeal");
+		lua_pushboolean (L, O.aSlot[i].bReach ? 1 : 0);		lua_setfield (L, -2, "reach");
+		lua_rawseti (L, -2, i + 1);
+	}
+	lua_setfield (L, -2, "slots");
+	lua_pushboolean (L, O.bRange ? 1 : 0);	lua_setfield (L, -2, "range");
+	lua_pushinteger (L, O.nHpPct);			lua_setfield (L, -2, "hpPct");
+	lua_pushinteger (L, O.nManaPct);		lua_setfield (L, -2, "manaPct");
+	lua_pushinteger (L, O.nTargetHpPct);	lua_setfield (L, -2, "targetHpPct");
+	lua_pushinteger (L, (lua_Integer)O.dwTargetID);	lua_setfield (L, -2, "targetId");
+	lua_pushinteger (L, O.nDistance);		lua_setfield (L, -2, "distance");
+	lua_pushinteger (L, O.nAllyHpMinPct);	lua_setfield (L, -2, "allyHpMinPct");
+	lua_pushinteger (L, O.nDefaultSlot);	lua_setfield (L, -2, "defaultSlot");
+	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwDt);	lua_setfield (L, -2, "dt");
+}
+
+/* lua_pcall の中で動く本体：観測を作る → mem を付ける → pick_magic を呼ぶ → 返り値を検める（枠 0〜15・NONE=-1・nil=-2）。不正な枠はエラー（defaultSlot と同じ枠は検めずに通す） */
+static int RunMagic(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	const NPCMAGICOBS &O = *pBrain->m_pMagicObs;
+	int bOk = 0;
+	lua_Integer nSlot;
+	const NPCMAGICSLOT *pSlot;
+
+	lua_getglobal (L, "pick_magic");
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "pick_magic が関数ではなくなっています（上書きしていませんか）");
+	}
+	PushMagicObs (L, O, pBrain->m_dwDt);
+	PushMem (L, (lua_Integer)pBrain->m_dwKey);
+	lua_setfield (L, -2, "mem");
+	lua_call (L, 1, 1);
+
+	if (lua_isnil (L, -1)) {
+		lua_pushinteger (L, NPCMAGIC_ANS_NIL);
+		return 1;
+	}
+	if (lua_type (L, -1) == LUA_TTABLE) {
+		/* NONE＝特技を使わず普通に殴る */
+		if ((lua_getfield (L, -1, "kind") == LUA_TSTRING) && (strcmp (lua_tostring (L, -1), "none") == 0)) {
+			lua_pushinteger (L, NPCMAGIC_ANS_NONE);
+			return 1;
+		}
+		return luaL_error (L, "pick_magic は枠番号（0〜15）・NONE・nil のどれかを return してください（step(…)・wait(…) などは使えません）");
+	}
+	nSlot = lua_tointegerx (L, -1, &bOk);
+	if ((lua_type (L, -1) != LUA_TNUMBER) || !bOk || (nSlot < 0) || (nSlot >= NPCMAGIC_SLOTS)) {
+		return luaL_error (L, "pick_magic は枠番号（0〜15）・NONE・nil のどれかを return してください");
+	}
+	if (nSlot == O.nDefaultSlot) {
+		/* C++ の既定の結果そのもの（defaultSlot）はそのまま通す（既定には、離れた番でも HP が少ない時は回復系を選ぶ等、下の検めに掛かる結果も含まれる。使えるかは呼び側の実行時の判定） */
+		lua_pushinteger (L, nSlot);
+		return 1;
+	}
+	pSlot = &O.aSlot[nSlot];
+	if (pSlot->nID == 0) {
+		return luaL_error (L, "pick_magic が空の枠 %d を返しました（obs.slots の id が 0 の枠は使えません）", (int)nSlot);
+	}
+	if (O.bRange && (pSlot->bHeal || !pSlot->bReach)) {
+		return luaL_error (L, "pick_magic が、離れた相手に届かない枠 %d を返しました（obs.range の時は reach が true の枠だけ）", (int)nSlot);
+	}
+	if (pSlot->bHeal && !pSlot->bNeedHeal) {
+		return luaL_error (L, "pick_magic が、回復が要らないのに回復系の枠 %d を返しました（needHeal が true の時だけ）", (int)nSlot);
+	}
+	lua_pushinteger (L, nSlot);
+	return 1;
+}
+
+bool NpcBrain::PickMagic(unsigned long dwKey, const NPCMAGICOBS &Obs, int &nAnswer, std::string &strErr)
+{
+	int nRet;
+
+	nAnswer = NPCMAGIC_ANS_NIL;
+	m_Stat.nCalls ++;
+	if ((m_pL == NULL) || m_Stat.bDisabled || !m_bHasMagic) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (m_bHasMagic ? "頭脳が使えません" : "pick_magic 関数がありません") : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pMagicObs = &Obs;
+	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastMagic, dwKey, Obs.dwNow);
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunMagic);
+	nRet = lua_pcall (m_pL, 0, 1, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pMagicObs = NULL;
+	if (m_nInsn > m_Stat.nInsnMax) {
+		m_Stat.nInsnMax = (int)m_nInsn;
+	}
+	if ((int)m_nMemMax > m_Stat.nMemMax) {
+		m_Stat.nMemMax = (int)m_nMemMax;
+	}
+	if (nRet == LUA_OK) {
+		nAnswer = (int)lua_tointeger (m_pL, 1);
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	/* 失敗：その NPC の記憶は捨てる。呼び側が C++ の既定の選び方の結果へ退避する */
+	lua_settop (m_pL, 0);
+	Forget (dwKey);
+	m_Stat.nErrors ++;
+	m_Stat.strLastError = strErr;
+	m_nFailRun ++;
+	LogError ("特技の枠選びに失敗（今までの選び方へ退避）", strErr);
+	if (m_nFailRun >= NPCBRAIN_SCRIPT_FAIL_MAX) {
+		m_Stat.bDisabled = true;
+		LogError ("失敗が続いたので、このスクリプトは使いません（書き直すと使えます）", strErr, true);
+	}
+	return false;
+}
+
 static int ForgetMem(lua_State *L)
 {
 	lua_Integer nKey = lua_tointeger (L, 1);
@@ -920,6 +1062,7 @@ void NpcBrain::Forget(unsigned long dwKey)
 	m_mapLastPick.erase (dwKey);
 	m_mapLastGiveUp.erase (dwKey);
 	m_mapLastMove.erase (dwKey);
+	m_mapLastMagic.erase (dwKey);
 	if (m_pL == NULL) {
 		return;
 	}
