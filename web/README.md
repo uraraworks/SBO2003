@@ -113,7 +113,7 @@ https のページから開いた時は `wss://` になります。
 ## メッセージログ
 
 Windows 版のメッセージログウィンドウは、ブラウザ版ではページの HTML のチャット欄で代用します
-（`web/replace/SboCliMsgLogWindow_web.cpp`）。PC は画面右下のパネル、スマホは上のとおりです。
+（`web/client_impl/SboCliMsgLogWindow_web.cpp`）。PC は画面右下のパネル、スマホは上のとおりです。
 ログはファイルには保存しません。
 
 ## 更新履歴（/changes）
@@ -177,7 +177,7 @@ out/web/src
    ▼
 platform/     … Win32 互換層（サーバーと共通）
 web/          … ブラウザ専用の部分（HTML 部品・入口）
-web/replace   … Windows 専用クラスの Web 版（Windows 版の実装は削除済み）
+web/client_impl   … Windows 専用クラスの Web 版（Windows 版の実装は削除済み）
 ```
 
 - **文字コード**: ソースもゲーム内部の文字列も UTF-8 です（サーバーとの通信・データファイルも UTF-8）。
@@ -212,7 +212,7 @@ web/replace   … Windows 専用クラスの Web 版（Windows 版の実装は�
 | `web/w32_html.cpp` | EDIT / BUTTON を HTML 部品で代用 |
 | `web/w32_perf.cpp` | 処理時間の計測（`?perf=1`） |
 | `web/web_main.cpp` | 入口（IndexedDB を読み込んでから `SboCliMain` を呼ぶ） |
-| `web/replace/` | CDXAudio（Web Audio）、CUraraSockTCP（WebSocket）、LibMusic・MAC アドレス・管理画面の代わり |
+| `web/client_impl/` | CDXAudio（Web Audio）、CUraraSockTCP（WebSocket）、LibMusic・MAC アドレス・管理画面の代わり |
 | `web/shell/sbocli.html` | ページの HTML（キー・マウスの受け渡しもここ） |
 | `web/shell/img/` | ログイン前ホーム画面の背景（ロゴ入り・人物なしの 1 枚絵。縦長は 1024 幅、PC 横長は 2240x1280（中央 512/1792 がスマホ絵と同じ列）。縦長 `loginbg-mobile.webp`・横長 `loginbg-wide.webp`）。ビルドで `/login/` に置く |
 | `web/changes/` | 更新履歴のページ（`/changes`）と最初の中身 `changes.json` |

@@ -63,6 +63,7 @@
  *   /api/admin/ai/bookmark・bookmarks・rollback {session, ...} → 上のしおりと同じ
  *   /api/admin/data/list   {session, kind, offset?, limit?}   → 上の list と同じ（マップ資料の書き出し用。読むだけ）
  *   /api/admin/data/tiles  {session, id, x?, y?, w?, h?}      → 上の tiles と同じ
+ *   /api/admin/talk/save   {session, id(talk の配列番号), lines:[...], note?} → 会話セットの行を丸ごと置き換える（履歴 1 件、元に戻せる。管理ページの「シナリオ確認」）
  *   /api/admin/mapedit/partsambient/save {session, id(パーツ番号), ambient(0〜10)} → パーツ共通の音の種類を変える（全マップに効く。履歴 1 件、元に戻せる）
  *   /api/admin/mapedit/apply {session, id, cells:[[x, y, 前, 後]], note?, force?} → マップ確認の編集を反映（履歴 1 件）
  *   /api/admin/mapedit/swaps/save {session, id, swaps:[...]} → 印で変わるマス・宝箱・リサイクル箱をそのマップの分だけ置き換える（履歴 1 件。読むのは /api/admin/data/list の fields:["swaps"]、宝箱の一覧は /api/admin/data/chests）
@@ -2214,6 +2215,8 @@ Module['sboData'] = (function () {
 		'/api/admin/data/market': function (body) { adminWho(body); return opMarket(body); },
 		/* 作り手・レシピの保存（管理ページの「レシピ」）。読む方は /api/admin/data/list */
 		'/api/admin/recipe/save': apiAdminRecipeSave,
+		/* 会話セットの行の保存（管理ページの「シナリオ確認」） */
+		'/api/admin/talk/save': apiAdminTalkSave,
 		/* NPC の巡回ルートを決める（管理ページの「NPCの巡回」） */
 		'/api/admin/npcroute/set': apiAdminNpcRouteSet,
 		/* NPC の動きのスクリプトのエディタ（/npc-script。docs/npc-brain.md「管理画面のエディタ」） */
@@ -2275,6 +2278,34 @@ Module['sboData'] = (function () {
 		var e = addHistory({ op: added ? 'add' : 'update', kind: kind, by: who.label, note: '', items: aDone });
 		log(who.label + ' が ' + kind + ' の ' + id + ' 番を' + (added ? '追加' : '変更') + '（履歴 ' + e.historyId + '）');
 		return { ok: true, id: id, added: added, historyId: e.historyId, record: aDone[0].after };
+	}
+
+	/*
+	 * 会話セット（talk）の行の置き換え（管理ページの「シナリオ確認」）。{session, id, lines, note?}。
+	 * lines は配列で丸ごと置き換える。検証は更新処理（applyC）に任せ、AI 用の変更履歴（元に戻せる）に残して即反映する。
+	 */
+	function apiAdminTalkSave(body) {
+		var who = adminWho(body);
+		var id = checkId(body.id);
+		if (id >= count('talk')) {
+			fail(400, 'id', 'talk に ' + id + ' 番はありません');
+		}
+		if (!Array.isArray(body.lines)) {
+			fail(400, 'lines', 'lines は行の配列で指定してください');
+		}
+		var before = getRecord('talk', id);
+		if (!before) {
+			fail(404, 'not_found', 'talk の ' + id + ' 番は空きです');
+		}
+		var changes = { lines: body.lines };
+		var r = applyC('talk', id, changes, false);
+		if (!r.ok) {
+			fail(400, 'invalid', r.error);
+		}
+		var aDone = applyAll('talk', [{ id: id, changes: changes }], who);
+		var e = addHistory({ op: 'update', kind: 'talk', by: who.label, note: String(body.note || '').slice(0, 500), items: aDone });
+		log(who.label + ' が talk の ' + id + ' 番の行を変更（履歴 ' + e.historyId + '）');
+		return { ok: true, id: id, historyId: e.historyId, record: aDone[0].after };
 	}
 
 	/* NPC の巡回ルート設定（管理ページの「NPCの巡回」）。C 側の SboWebNpcRouteSet に渡す */

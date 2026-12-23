@@ -5,7 +5,7 @@ import sys
 
 root, output = map(pathlib.Path, sys.argv[1:])
 automap = (root / 'SboCli/src/SboCliAutoMap.cpp').read_text()
-transport = (root / 'web/replace/CUraraSockTCP_web.cpp').read_text()
+transport = (root / 'web/client_impl/CUraraSockTCP_web.cpp').read_text()
 # 関数の境界で切り、ロジック自体は変更しない。
 state = automap[automap.index('static DWORD s_dwSpace'):automap.index('/* ========================================================================= */\n/* 関数名：AutoMapIsAvailable')]
 recv = transport[transport.index('void CUraraSockTCP::OnWsMessage'):transport.index('void CUraraSockTCP::OnWsClose')]

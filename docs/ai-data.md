@@ -825,6 +825,7 @@ HTTP では `/api/data/parts/dex`・`/api/data/parts/samples`・`/api/data/parts
 | `server/node/sbosvr_mapdesign.js` | パーツ図鑑・配置案（同じキー・同じ MCP にツールを足す） |
 | `web/account/admin-design.js` | 管理ページの「パーツ図鑑」「配置案」タブ |
 | `web/account/admin-recipe.js` | 管理ページの「レシピ」タブ（作り手とレシピを決める。保存は `/api/admin/recipe/save`） |
+| `web/account/admin-scenario.js` | 管理ページの「シナリオ確認」タブ。会話の行の編集は `/api/admin/talk/save`（`{session, id, lines, note?}` で行を丸ごと置き換え。履歴に残り元に戻せる） |
 | `web/account/admin-npcroute.js` | 前の「NPCの巡回」タブ（今は管理ページから外している。保存 API `/api/admin/npcroute/set` は残してある） |
 | `web/account/parts-dex-seed.json` | パーツ図鑑の最初の下書き |
 | `web/account/admin.html` | 管理ページの「AI連携」タブ |

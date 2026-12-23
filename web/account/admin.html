@@ -24,6 +24,7 @@
 	                   戻す時は、このタブを入れたコミットの前の admin.html から tab-npcroute の部分を持ってきて、admin-npcroute.js を読み込む
 	                   （API /api/admin/npcroute/set はサーバーに残してある）。
 	  ・ダンジョン生成 … ランダムダンジョンのテーマ（床・壁・9分割の部屋・飾り）を登録し、お試し作成で見る（admin-dungeon.js。仕様は docs/dungeon-gen.md。API は server/node/sbosvr_dungeon.js）
+	  ・シナリオ確認 … 印・数値・会話番号・NPC・マップの仕掛けのつながりを一覧にして、立てるだけ／見るだけの印を知らせる（読むだけ。admin-scenario.js）
 	  ・レシピ       … 町の作り手（料理人など）と、作ってもらえるレシピ（できる物・材料・手数料）を決める（admin-recipe.js。API は sbosvr_data.js の /api/admin/recipe/save）
 	  ・付与         … 装備に付く「鋭い」「の加護」などの接頭辞・接尾辞の表を決める（admin-affix.js。API は /api/admin/recipe/save の kind=affix。仕様は docs/item-affix.md）
 	  ・ドット絵工房 … みんなでゲームのドット絵を描き合う仕組み（/kobo）の管理。お題を出す・案の系譜とコメントを見る・採用して
@@ -612,6 +613,7 @@
 		<button type="button" data-tab="plans">配置案</button>
 		<button type="button" data-tab="mapview">マップ確認</button>
 		<button type="button" data-tab="recipe">レシピ</button>
+		<button type="button" data-tab="scenario">シナリオ確認</button>
 		<button type="button" data-tab="dungeon">ダンジョン生成</button>
 		<button type="button" data-tab="affix">付与</button>
 		<button type="button" data-tab="market">取引所</button>
@@ -1283,6 +1285,44 @@
 		<div id="dg-root"></div>
 	</section>
 
+	<section id="tab-scenario" hidden>
+		<p class="sub-text">
+			ミニシナリオの印・数値・会話番号・NPC・マップの仕掛けがつながっているかを、全データから読んで一覧にします（読むだけで、何も変えません）。
+			「印の関係表」は、印・数値ごとに「どこが立てる／消す／見る」を並べます。立てるだけで誰も見ない印や、見るだけで誰も立てない印は赤く出て、「注意」にも書きます。
+			「会話の道すじ」は、選んだ印のグループに関わる会話セットの行を、順位・条件・話した後の動きで並べます。
+		</p>
+		<div class="msg" id="sc-msg"></div>
+		<div class="sc-bar">
+			<label>印のグループ <select id="sc-group"><option value="">（すべて）</option></select></label>
+			<label>絞り込み <input type="text" id="sc-filter" placeholder="言葉・番号"></label>
+			<button type="button" id="sc-reload">読み込み直す</button>
+			<button type="button" id="sc-copy">表をコピー（Markdown）</button>
+		</div>
+		<h3 id="sc-warn-title">注意</h3>
+		<ul id="sc-warns"></ul>
+		<h3>印の関係表</h3>
+		<div class="sc-scroll"><table class="sc-tbl">
+			<thead><tr><th>番号</th><th>名前</th><th>立てる</th><th>消す</th><th>見る（あり）</th><th>見る（なし）</th></tr></thead>
+			<tbody id="sc-flags"></tbody>
+		</table></div>
+		<h3>会話の道すじ</h3>
+		<div id="sc-talks"></div>
+		<style>
+			#tab-scenario .sc-bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 8px 0; }
+			#tab-scenario .sc-scroll { overflow-x: auto; }
+			#tab-scenario .sc-tbl { border-collapse: collapse; font-size: 13px; width: 100%; }
+			#tab-scenario .sc-tbl th, #tab-scenario .sc-tbl td { border: 1px solid #8884; padding: 3px 6px; vertical-align: top; text-align: left; }
+			#tab-scenario .sc-none { opacity: .55; }
+			#tab-scenario .sc-fld { display: block; margin: 4px 0; }
+			#tab-scenario .sc-fld input, #tab-scenario .sc-fld textarea { width: 24em; max-width: 90%; }
+			#tab-scenario .sc-diff { white-space: pre-wrap; font-size: 12px; }
+			#tab-scenario .sc-no { white-space: nowrap; }
+			#tab-scenario tr.sc-bad td { background: #e5484d22; }
+			#tab-scenario details { margin: 6px 0; }
+			#tab-scenario summary { cursor: pointer; }
+		</style>
+	</section>
+
 	<section id="tab-recipe" hidden>
 		<p class="sub-text">
 			町の作り手（料理人・鍛冶屋など）に頼んで、材料から物を作ってもらう仕組みを決めます。
@@ -1457,6 +1497,7 @@
 <script src="admin-design.js"></script>
 <script src="admin-mapview.js"></script>
 <script src="admin-recipe.js"></script>
+<script src="admin-scenario.js"></script>
 <script src="admin-dungeon.js"></script>
 <script src="admin-affix.js"></script>
 <script>
@@ -1534,6 +1575,7 @@
 		$('tab-plans').hidden = true;
 		$('tab-mapview').hidden = true;
 		$('tab-recipe').hidden = true;
+		$('tab-scenario').hidden = true;
 		$('tab-affix').hidden = true;
 		$('tab-recycle').hidden = true;
 		$('tab-market').hidden = true;
@@ -1549,7 +1591,7 @@
 		selectTab(location.hash === '#online' ? 'online' : location.hash === '#recover' ? 'recover' : location.hash === '#feedback' ? 'feedback' :
 			location.hash === '#changes' ? 'changes' : location.hash === '#lab' ? 'lab' : location.hash === '#ai' ? 'ai' : location.hash === '#mapdoc' ? 'mapdoc' :
 			location.hash === '#parts' ? 'parts' : location.hash === '#plans' ? 'plans' :
-			(location.hash === '#mapview' || location.hash === '#npcroute') ? 'mapview' : location.hash === '#recipe' ? 'recipe' : location.hash === '#dungeon' ? 'dungeon' : location.hash === '#affix' ? 'affix' : location.hash === '#recycle' ? 'recycle' : location.hash === '#market' ? 'market' : location.hash === '#dot' ? 'dot' :
+			(location.hash === '#mapview' || location.hash === '#npcroute') ? 'mapview' : location.hash === '#recipe' ? 'recipe' : location.hash === '#scenario' ? 'scenario' : location.hash === '#dungeon' ? 'dungeon' : location.hash === '#affix' ? 'affix' : location.hash === '#recycle' ? 'recycle' : location.hash === '#market' ? 'market' : location.hash === '#dot' ? 'dot' :
 			location.hash === '#kobo' ? 'kobo' : location.hash === '#pinball' ? 'pinball' : 'search');
 		if (location.hash === '#online') {
 			loadEnvStats();
@@ -1682,6 +1724,7 @@
 		$('tab-plans').hidden = name !== 'plans';
 		$('tab-mapview').hidden = name !== 'mapview';
 		$('tab-recipe').hidden = name !== 'recipe';
+		$('tab-scenario').hidden = name !== 'scenario';
 		$('tab-dungeon').hidden = name !== 'dungeon';
 		$('tab-affix').hidden = name !== 'affix';
 		$('tab-recycle').hidden = name !== 'recycle';
@@ -1722,6 +1765,8 @@
 				openMapView();
 			} else if (b.dataset.tab === 'recipe') {
 				openRecipe();
+			} else if (b.dataset.tab === 'scenario') {
+				openScenario();
 			} else if (b.dataset.tab === 'dungeon') {
 				openDungeon();
 			} else if (b.dataset.tab === 'affix') {
@@ -3176,6 +3221,18 @@
 			return;
 		}
 		window.SboRecipe.open(function (url, body) {
+			body.session = session;
+			return api(url, body);
+		});
+	}
+
+	/* ---- シナリオ確認（admin-scenario.js が作る） ---- */
+	function openScenario() {
+		if (!window.SboScenario) {
+			setMsg($('sc-msg'), 'シナリオ確認のファイル（admin-scenario.js）が読めませんでした。');
+			return;
+		}
+		window.SboScenario.open(function (url, body) {
 			body.session = session;
 			return api(url, body);
 		});
