@@ -13,6 +13,9 @@
  * サーバーが除外（見える・同じ空間・隠れていない等）を済ませた候補の中から、狙う相手の id か nil（狙わない）を返す。
  * 1 本のスクリプトに decide（村人用）と pick_target（敵用）の両方があってよい。必要なフックだけ定義すればよい。
  *
+ * 段階 2c：敵のスクリプトの pick_move(obs) は、相手を追う時の 1 歩の向きを決める。向き（DIR.*）＝その向きへ 1 歩試す（だめなら歩かない）、WAIT＝この回は歩かない、nil＝C++ の既定どおり。
+ * 道さがしは関数 path_dir() を呼んだ時だけ行う（1 回の判断で最大 1 回）。
+ *
  * 段階 2b：敵のスクリプトの should_giveup(obs) は、追っている間の「あきらめる」判断（見失い・離れすぎ・詰まり）を決める。
  * true＝あきらめる、false＝続ける、nil＝C++ の既定どおり。計時は C++ のままで、C++ の既定で諦める状態が一定時間続いたら Lua の返り値に関わらず諦める。
  *
@@ -120,6 +123,24 @@ typedef struct _NPCGIVEUPOBS {
 	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
 } NPCGIVEUPOBS;
 
+/* 観測（pick_move 用。戦闘 2 の敵が相手を追う時の「1 歩の向き」。段階 2c）。
+   道さがしの結果は高いので観測には入れず、スクリプトが path_dir() を呼んだ時だけ pfnPathDir で調べる（1 回の判断で最大 1 回。2 回目からは同じ答え） */
+#define NPCMOVE_ANS_NIL		(-1)									/* nil＝C++ の既定どおり */
+#define NPCMOVE_ANS_WAIT	(4)										/* この回は歩かない（WAIT） */
+typedef struct _NPCMOVEOBS {
+	int		nX, nY, nDir;											/* 自分の位置・向き */
+	int		nDX, nDY;												/* 相手との差（相手 - 自分） */
+	int		nMainDir, nSubDir;										/* C++ の既定の遠い軸・もう一方の軸の向き（無ければ -1） */
+	bool	abCanStep[4];											/* 上下左右へ 1 歩進めるか（CanStep） */
+	bool	bDetour;												/* 回り込み中か */
+	unsigned long	dwTargetID;										/* 追っている相手のテーブル番号 */
+	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
+	int		(*pfnPathDir)(void *pCtx);								/* path_dir() の元（道さがし。向き 0〜3 か -1） */
+	void	*pCtx;
+	bool	bPathCalled;											/* （出力）path_dir() を呼んだ */
+	int		nPathDir;												/* （出力）その答え */
+} NPCMOVEOBS;
+
 /* 頭脳 1 つ分（スクリプト 1 本）の記録（テスト・調べもの用） */
 typedef struct _NPCBRAINSTAT {
 	int			nLoads;												/* 読み込んだ回数（スクリプトが変わるたび 1 ずつ） */
@@ -160,10 +181,15 @@ public:
 	   FALSE=だめ（should_giveup が無い・エラー・上限超え・真偽でも nil でもない返り値。呼び側が C++ の既定へ退避する） */
 	bool ShouldGiveUp(unsigned long dwKey, const NPCGIVEUPOBS &Obs, int &nAnswer, std::string &strErr);
 
-	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び、should_giveup=敵のあきらめ */
+	/* 敵の「追う 1 歩の向き」（段階 2c）。nAnswer：0〜3=その向きへ 1 歩試す・NPCMOVE_ANS_WAIT=この回は歩かない・NPCMOVE_ANS_NIL=何も返さない（C++ の既定どおり）。
+	   FALSE=だめ（pick_move が無い・エラー・上限超え・向きでも WAIT でも nil でもない返り値。呼び側が C++ の既定へ退避する） */
+	bool PickMove(unsigned long dwKey, NPCMOVEOBS &Obs, int &nAnswer, std::string &strErr);
+
+	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び、should_giveup=敵のあきらめ、pick_move=敵の追う 1 歩 */
 	bool HasDecide(void) const { return m_bHasDecide; }
 	bool HasPickTarget(void) const { return m_bHasPick; }
 	bool HasShouldGiveUp(void) const { return m_bHasGiveUp; }
+	bool HasPickMove(void) const { return m_bHasMove; }
 
 	/* その NPC の記憶（mem）を捨てる（NPC が消えた時・失敗した時） */
 	void Forget(unsigned long dwKey);
@@ -175,6 +201,7 @@ public:
 	const NPCBRAINOBS		*m_pObs;
 	const NPCPICKOBS		*m_pPickObs;
 	const NPCGIVEUPOBS		*m_pGiveUpObs;
+	NPCMOVEOBS				*m_pMoveObs;
 	unsigned long			m_dwKey;
 	unsigned long			m_dwDt;											/* 今の呼び出しの dt（obs.dt） */
 	unsigned long			m_dwRand;
@@ -197,7 +224,7 @@ private:
 	std::string			m_strScript;
 	unsigned long		m_dwSeed;
 	unsigned long		m_dwGen;
-	bool				m_bHasDecide, m_bHasPick, m_bHasGiveUp;
+	bool				m_bHasDecide, m_bHasPick, m_bHasGiveUp, m_bHasMove;
 	int					m_nFailRun;									/* 成功なしで続けて失敗した回数（スクリプト全体） */
 	int					m_nLogged;									/* ログに出したエラーの数（出しすぎない） */
 	std::string			m_strLabel;
@@ -205,11 +232,12 @@ private:
 	std::map<unsigned long, unsigned long>	m_mapLastDecide;		/* NPC ごとの、前回 decide を呼んだ時刻（mem と同じ寿命。読み込み直し・失敗・NPC が消えたら捨てる） */
 	std::map<unsigned long, unsigned long>	m_mapLastPick;			/* 同、pick_target */
 	std::map<unsigned long, unsigned long>	m_mapLastGiveUp;		/* 同、should_giveup */
+	std::map<unsigned long, unsigned long>	m_mapLastMove;			/* 同、pick_move */
 	unsigned long		TakeDt(std::map<unsigned long, unsigned long> &mapLast, unsigned long dwKey, unsigned long dwNow);
 	NPCBRAINSTAT		m_Stat;
 };
 
-/* スクリプトの検査（保存時用）：長さ・構文・最上位の実行・フック関数（decide・pick_target・should_giveup）が少なくとも 1 つあるか。だめなら FALSE で理由（"npc:行番号: …"） */
+/* スクリプトの検査（保存時用）：長さ・構文・最上位の実行・フック関数（decide・pick_target・should_giveup・pick_move）が少なくとも 1 つあるか。だめなら FALSE で理由（"npc:行番号: …"） */
 extern bool NpcBrainCheck(const std::string &strScript, std::string &strErr);
 
 /* スクリプト番号（NPCSCRIPTINFO の wID）から、使える頭脳を返す（スクリプトが無い・byState=0・読み込み失敗・止めた時は NULL。

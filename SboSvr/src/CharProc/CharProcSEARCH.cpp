@@ -81,6 +81,8 @@
 #define SEARCH_SWITCHRATE		(50)
 /* スクリプトの should_giveup が false を返し続けても、C++ の既定で諦める状態がこれだけ続いたら諦める(ms) */
 #define SEARCH_GIVEUPMAX		(30000)
+/* 追う時の道さがし（FindPathStep）を実行した回数（テスト用。pick_move が path_dir() を呼ばない時は増えない事の確認） */
+unsigned long g_dwSearchPathCalls = 0;
 
 /* ========================================================================= */
 /* 関数名：	CCharProcSEARCH::CCharProcSEARCH								 */
@@ -865,6 +867,7 @@ BOOL CCharProcSEARCH::StepToward(PCHARINFO pCharTmp, int nX, int nY)
 {
 	int nDX, nDY, nDirMain, nDirSub, nDir;
 	DWORD dwBlockPC;
+	BOOL bStepped;
 
 	nDX = nX - (int)m_pChar->dwX;
 	nDY = nY - (int)m_pChar->dwY;
@@ -885,6 +888,11 @@ BOOL CCharProcSEARCH::StepToward(PCHARINFO pCharTmp, int nX, int nY)
 		if (nDX) {
 			nDirSub = (nDX < 0) ? 2 : 3;
 		}
+	}
+	/* 相手を追う戦闘２の敵がスクリプトを持つ時は、その pick_move に1歩の向きを聞く（無い・使えない・nil は今までのまま） */
+	if (pCharTmp && (m_pChar->dwNpcScriptID != 0) && (m_pChar->byNpcType == NPCTYPE_BATTLE2) &&
+		MoveByScript (pCharTmp, nDX, nDY, nDirMain, nDirSub, bStepped)) {
+		return bStepped;
 	}
 	/* 回り込み中は、道さがしの道を先にたどる（もう一方の軸の1歩で引き戻されないように） */
 	if (m_bDetour) {
@@ -928,6 +936,93 @@ BOOL CCharProcSEARCH::StepToward(PCHARINFO pCharTmp, int nX, int nY)
 
 
 /* ========================================================================= */
+/* 関数名：	CCharProcSEARCH::BrainPathDir									 */
+/* 内容：	スクリプトの path_dir()。追う相手へ向かう道さがし（FindPathStep）の	 */
+/*			最初の1歩の向き（無ければ -1）。呼ばれた時だけ調べる			 */
+/* ========================================================================= */
+
+int CCharProcSEARCH::BrainPathDir(void *pCtx)
+{
+	CCharProcSEARCH *pProc = (CCharProcSEARCH *)pCtx;
+	PCHARINFO pCharTmp = g_aCharInfo[pProc->m_pChar->dwTargetTblID];
+
+	return pProc->FindPathStep (pCharTmp, (int)pCharTmp->dwX, (int)pCharTmp->dwY);
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcSEARCH::MoveByScript									 */
+/* 内容：	敵のスクリプトの pick_move に追う1歩の向きを聞く（段階 2c）		 */
+/*			返り値 TRUE＝答えがあった（bStepped＝歩けたか。向きは StepDirection */
+/*			で1回試すだけ。もう一方の軸へは行かない。WAIT は歩かない）。	 */
+/*			FALSE＝使えない・失敗・nil なので呼び側が今までの歩き方のまま	 */
+/* ========================================================================= */
+
+BOOL CCharProcSEARCH::MoveByScript(PCHARINFO pCharTmp, int nDX, int nDY, int nDirMain, int nDirSub, BOOL &bStepped)
+{
+	int i, nAnswer;
+	NpcBrain *pBrain;
+	NPCMOVEOBS Obs;
+	std::string strErr;
+
+	bStepped = FALSE;
+	pBrain = NpcBrainFor (m_pChar->dwNpcScriptID);
+	if ((pBrain == NULL) || (pBrain->HasPickMove () == false)) {
+		return FALSE;
+	}
+	if (m_dwBrainGen != (DWORD)pBrain->Gen ()) {
+		/* スクリプトが読み込み直された（書き換え）：失敗の数えを戻す */
+		m_dwBrainGen = (DWORD)pBrain->Gen ();
+		m_nBrainFail = 0;
+		m_bBrainOff = FALSE;
+	}
+	if (m_bBrainOff) {
+		return FALSE;
+	}
+	Obs.nX			= (int)m_pChar->dwX;
+	Obs.nY			= (int)m_pChar->dwY;
+	Obs.nDir		= (int)m_pChar->byDirection;
+	Obs.nDX			= nDX;
+	Obs.nDY			= nDY;
+	Obs.nMainDir	= nDirMain;
+	Obs.nSubDir		= nDirSub;
+	for (i = 0; i < 4; i ++) {
+		Obs.abCanStep[i] = CanStep (pCharTmp, (int)m_pChar->dwX + anPosAddTblX[i], (int)m_pChar->dwY + anPosAddTblY[i]) ? true : false;
+	}
+	Obs.bDetour		= m_bDetour ? true : false;
+	Obs.dwTargetID	= pCharTmp->dwTblID;
+	Obs.dwNow		= g_dwTime;
+	Obs.pfnPathDir	= BrainPathDir;
+	Obs.pCtx		= this;
+	Obs.bPathCalled	= false;
+	Obs.nPathDir	= -1;
+
+	m_dwBrainKey = m_pChar->dwTblID;
+	m_bBrainKeyed = TRUE;
+	if (pBrain->PickMove (m_dwBrainKey, Obs, nAnswer, strErr) == false) {
+		/* 失敗：今までの歩き方へ退避（続けて失敗した敵はスクリプトが変わるまで使わない） */
+		m_nBrainFail ++;
+		if (m_nBrainFail >= NPCBRAIN_FAIL_MAX) {
+			m_bBrainOff = TRUE;
+		}
+		return FALSE;
+	}
+	m_nBrainFail = 0;
+	if (nAnswer == NPCMOVE_ANS_NIL) {
+		return FALSE;
+	}
+	if ((nAnswer >= 0) && (nAnswer <= 3) && StepDirection (pCharTmp, nAnswer)) {
+		bStepped = TRUE;
+		/* 道さがしの向きに進んだ時だけ「回り込み中」（今までの StepToward と同じ決まり） */
+		m_bDetour = (Obs.bPathCalled && (Obs.nPathDir == nAnswer)) ? TRUE : FALSE;
+	} else if (m_bDetour && Obs.bPathCalled) {
+		m_bDetour = FALSE;											/* 回り込みの道が使えなかった */
+	}
+	return TRUE;
+}
+
+
+/* ========================================================================= */
 /* 関数名：	CCharProcSEARCH::FindPathStep									 */
 /* 内容：	近くの範囲で道をさがして、最初の1歩の向きを返す(無ければ -1)	 */
 /*			追いかける時の行き先は「相手のとなりの空いているマス」、		 */
@@ -946,6 +1041,9 @@ int CCharProcSEARCH::FindPathStep(PCHARINFO pCharTmp, int nX, int nY)
 	short anPrev[SEARCH_PATHMAX * SEARCH_PATHMAX];
 	int anQueue[SEARCH_PATHMAX * SEARCH_PATHMAX];
 
+	if (pCharTmp) {
+		g_dwSearchPathCalls ++;												/* 追う時の道さがしだけ数える（帰る時は数えない） */
+	}
 	nRet = -1;
 	pMap = g_aMapInfo[m_pChar->dwMapID];
 

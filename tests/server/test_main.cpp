@@ -7324,6 +7324,7 @@ static std::string NpcBrainDtLogs(NpcBrain *pB)
 static void TestNpcBrain(const std::vector<int> &aLogin);
 static void TestNpcBrainEnemy(const std::vector<int> &aLogin);
 static void TestNpcBrainGiveUp(const std::vector<int> &aLogin);
+static void TestNpcBrainMove(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -8062,6 +8063,8 @@ static void TestWorld(void)
 	TestNpcBrainEnemy(aLogin);
 	/* BC. 敵（戦闘 2）のあきらめの Lua フック（段階 2b） */
 	TestNpcBrainGiveUp(aLogin);
+	/* BD. 敵（戦闘 2）の追う 1 歩の Lua フック（段階 2c） */
+	TestNpcBrainMove(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -32518,6 +32521,233 @@ static void TestNpcBrainGiveUp(const std::vector<int> &aLogin)
 	}
 	/* 保存時の検査：should_giveup だけでも保存できる／フックが無いものは断る */
 	printf("giveup save only=%d nohook=%d\n", (int)(AddScript("あきらめだけ", "function should_giveup(obs) return nil end") != 0), (int)(AddScript("フックなし", "x = 1") != 0));
+
+	/* 片付け */
+	g_dwTime = dwTimeBack;
+	g_aCharInfo.RemoveAt(nChar, 1 + PCS);
+	g_aMapInfo.RemoveAt(nMap);
+	delete [] aChar;
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+}
+
+/* ========================================================================= */
+/* 関数名：	TestNpcBrainMove											 */
+/* 内容：	BD. 敵（戦闘 2）の追う 1 歩の Lua フック pick_move（docs/npc-brain.md「敵のフック（段階 2c）」） */
+/* ========================================================================= */
+
+extern unsigned long g_dwSearchPathCalls;
+
+static void TestNpcBrainMove(const std::vector<int> &aLogin)
+{
+	(void)aLogin;
+	printf("== BD. NpcBrainMove ==\n");
+	const DWORD dwTimeBack = g_dwTime;
+	MAPINFO Map = {};
+	WORD awMap[16 * 16];
+	const int PCS = 4;
+	DWORD adwPC[PCS], adwNPC[1];
+	CHARINFO *aChar = new CHARINFO[1 + PCS]();
+	int nMap = g_aMapInfo.GetSize(), nChar = g_aCharInfo.GetSize();
+	WORD wFloor = 0, wWall = 0;
+	for (int i = 0; i < g_wCountMapParts; i ++) {
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_NONE) wFloor = (WORD)i;
+		if (g_aMapPartsInfo[i].byHitType == PARTSHIT_BLOCK1) wWall = (WORD)i;
+	}
+	std::fill(awMap, awMap + 16 * 16, wFloor);
+	Map.dwID = nMap;
+	Map.nCX = Map.nCY = 16;
+	Map.pwMap = awMap;
+	Map.paTblNoPC = adwPC;
+	Map.dwCountTblNoPC = PCS;
+	Map.paTblNoNPC = adwNPC;
+	Map.dwCountTblNoNPC = 1;
+	g_aMapInfo.Add(&Map);
+	for (int i = 0; i < 1 + PCS; i ++) {
+		PCHARINFO p = &aChar[i];
+		p->dwTblID = nChar + i; p->dwMapID = nMap;
+		p->wHP = p->wMaxHP = 10; p->byGameState = GAMESTATE_MOVE;
+		p->wGrpMain = CHARGRP_MAIN_NORMAL;
+		p->dwTargetTblID = (DWORD)-1;
+		g_aCharInfo.Add(p);
+	}
+	PCHARINFO pEnemy = &aChar[0];
+	PCHARINFO apPC[PCS];
+	for (int i = 0; i < PCS; i ++) { apPC[i] = &aChar[1 + i]; adwPC[i] = apPC[i]->dwTblID; }
+	adwNPC[0] = pEnemy->dwTblID;
+
+	auto AddScript = [&](const char *pszName, const std::string &strLua) -> DWORD {
+		int nNo = g_aNpcScriptInfo.GetSize();
+		std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":1,\"szScript\":\"";
+		for (size_t i = 0; i < strLua.size(); i ++) {
+			char c = strLua[i];
+			if (c == '\n') strJson += "\\n";
+			else if (c == '"') strJson += "\\\"";
+			else if (c == '\\') strJson += "\\\\";
+			else strJson += c;
+		}
+		strJson += "\"}";
+		const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+		return (psz && strstr(psz, "\"ok\":true")) ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+	};
+	std::string strDefault = TestScriptReadFile("docs/npc-brain-move-default.lua");
+	std::string strDiag = TestScriptReadFile("docs/npc-brain-move-diagonal.lua");
+
+	/* 場面：1=開けた場所 2=L 字の壁（縦の壁と横の壁。壁の向こうへ回り込む）。相手は 4 か所の目印を 60 回（260ms ずつ）ごとに順に移る（20 区間。敵の歩きは数百歩）。
+	   追う時の移動確率は 70%（乱数の消費順も確かめる） */
+	struct Result { unsigned long dwHash; int nReached, nMoved, nFinalX, nFinalY; unsigned long dwPath; std::string strTrace; };
+	auto Run = [&](int nKind, DWORD dwScript) -> Result {
+		Result R;
+		unsigned long h = 2166136261UL;
+		static const int s_aWpX[2][4] = { { 12, 3, 13, 8 }, { 11, 3, 12, 9 } };
+		static const int s_aWpY[2][4] = { { 8, 13, 2, 8 }, { 6, 13, 13, 8 } };
+		std::fill(awMap, awMap + 16 * 16, wFloor);
+		if (nKind == 2) {
+			for (int y = 2; y <= 11; y ++) awMap[7 + y * 16] = wWall;
+			for (int x = 7; x <= 13; x ++) awMap[x + 11 * 16] = wWall;
+		}
+		sgenrand(4242);
+		for (int i = 0; i < PCS; i ++) { apPC[i]->wHP = apPC[i]->wMaxHP = 10; apPC[i]->dwX = 0; apPC[i]->dwY = 15; apPC[i]->byDirection = 1; }
+		apPC[1]->wHP = apPC[2]->wHP = apPC[3]->wHP = 0;			/* 追う相手は 1 人だけ */
+		pEnemy->byNpcType = NPCTYPE_BATTLE2;
+		pEnemy->dwX = pEnemy->dwStartX = (nKind == 2) ? 3 : 2;
+		pEnemy->dwY = pEnemy->dwStartY = (nKind == 2) ? 6 : 2;
+		pEnemy->dwStartMapID = nMap;
+		pEnemy->bySearchCx = pEnemy->bySearchCy = 15;
+		pEnemy->byMoveProbabilityX = pEnemy->byMoveProbabilityY = 70;
+		pEnemy->byAreaX = pEnemy->byAreaY = 0;
+		pEnemy->byDirection = 1; pEnemy->dwLastDotMove = 0; pEnemy->dwLastBattle = 0;
+		pEnemy->wHP = pEnemy->wMaxHP = 10;
+		pEnemy->dwNpcScriptID = dwScript;
+		CCharProcSEARCH Proc;
+		Proc.Create(pEnemy);
+		DWORD dwNow = 6000000;
+		const unsigned long dwPathBack = g_dwSearchPathCalls;
+		R.nReached = R.nMoved = 0;
+		int nPrevX = (int)pEnemy->dwX, nPrevY = (int)pEnemy->dwY;
+		for (int t = 0; t < 1200; t ++) {
+			if ((t % 60) == 0) {
+				int w = (t / 60) % 4;
+				apPC[0]->dwX = s_aWpX[nKind - 1][w]; apPC[0]->dwY = s_aWpY[nKind - 1][w];
+				pEnemy->dwTargetTblID = apPC[0]->dwTblID;
+			}
+			apPC[0]->wHP = 10;
+			dwNow += 260;
+			g_dwTime = dwNow;
+			Proc.Proc(dwNow);
+			h = NbHash(h, (int)pEnemy->dwX); h = NbHash(h, (int)pEnemy->dwY); h = NbHash(h, (int)pEnemy->byDirection);
+			h = NbHash(h, (int)pEnemy->dwTargetTblID);
+			if (((int)pEnemy->dwX != nPrevX) || ((int)pEnemy->dwY != nPrevY)) {
+				R.nMoved ++;
+				if (R.strTrace.size() < 40) R.strTrace += std::to_string((int)pEnemy->dwX) + "," + std::to_string((int)pEnemy->dwY) + ";";
+				nPrevX = (int)pEnemy->dwX; nPrevY = (int)pEnemy->dwY;
+			}
+			if ((t % 60) == 59) {
+				int d = abs((int)pEnemy->dwX - (int)apPC[0]->dwX) + abs((int)pEnemy->dwY - (int)apPC[0]->dwY);
+				if (d <= 2) R.nReached ++;
+			}
+		}
+		R.dwHash = h;
+		R.nFinalX = (int)pEnemy->dwX; R.nFinalY = (int)pEnemy->dwY;
+		R.dwPath = g_dwSearchPathCalls - dwPathBack;
+		std::fill(awMap, awMap + 16 * 16, wFloor);
+		return R;
+	};
+	static const char *s_apszKind[] = { "", "open", "lwall" };
+
+	/* (1)(2) スクリプトなし・存在しない番号・pick_move の無いスクリプトの敵と、再現見本の敵は同じ軌跡（乱数の消費順も同じ＝並びの hash が同じ） */
+	DWORD dwDefault = AddScript("既定の再現", strDefault);
+	DWORD dwGiveUpOnly = AddScript("あきらめだけ", "function should_giveup(obs) return nil end");
+	DWORD dwNilOnly = AddScript("nil", "function pick_move(obs) return nil end");
+	for (int k = 1; k <= 2; k ++) {
+		Result Plain = Run(k, 0), Bad = Run(k, 999), NoHook = Run(k, dwGiveUpOnly), Def = Run(k, dwDefault), Nil = Run(k, dwNilOnly);
+		printf("move %s plain moved=%d reached=%d hash=%lu\n", s_apszKind[k], Plain.nMoved, Plain.nReached, Plain.dwHash);
+		printf("move %s plain same_as_noscript=%d no_hook=%d nil_same=%d\n", s_apszKind[k], (int)(Plain.dwHash == Bad.dwHash), (int)(Plain.dwHash == NoHook.dwHash), (int)(Plain.dwHash == Nil.dwHash));
+		printf("move %s default_sample same=%d reached_same=%d path_used=%d\n", s_apszKind[k], (int)(Plain.dwHash == Def.dwHash), (int)(Plain.nReached == Def.nReached && Plain.nReached > 0), (int)(k == 2 ? (Def.dwPath > 0) : 1));
+	}
+	{
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwDefault);
+		printf("move default calls>0=%d errors=%d\n", (int)(pSt && pSt->nCalls > 0), pSt ? pSt->nErrors : -1);
+	}
+
+	/* (3) 独自見本：ななめ見本は縦と横を交互に進み（開けた場所の最初の 8 歩）、壁の向こうにも着く。WAIT は歩かない。向きを返し続けるとその向きだけに進む（もう一方の軸へは行かない） */
+	{
+		DWORD dwDiag = AddScript("ななめ", strDiag);
+		Result Plain = Run(1, 0), Diag = Run(1, dwDiag), DiagL = Run(2, dwDiag);
+		std::vector<int> aAxis;
+		{
+			int px = 2, py = 2;
+			const char *p = Diag.strTrace.c_str();
+			int x, y, n;
+			while (sscanf(p, "%d,%d;%n", &x, &y, &n) == 2) { aAxis.push_back((x != px) ? 0 : 1); px = x; py = y; p += n; }
+		}
+		bool bAlt = aAxis.size() >= 8;
+		for (size_t i = 1; i < 8 && i < aAxis.size(); i ++) if (aAxis[i] == aAxis[i - 1]) bAlt = false;
+		printf("move diag open differs=%d alternates=%d reached=%d lwall_reached=%d\n", (int)(Diag.dwHash != Plain.dwHash), (int)bAlt, Diag.nReached, DiagL.nReached);
+		DWORD dwWait = AddScript("歩かない", "function pick_move(obs) return WAIT end");
+		DWORD dwWait2 = AddScript("wait命令", "function pick_move(obs) return wait(500) end");
+		Result W = Run(1, dwWait), W2 = Run(1, dwWait2);
+		printf("move wait stays=%d wait_cmd_stays=%d\n", (int)(W.nMoved == 0 && W.nFinalX == 2 && W.nFinalY == 2), (int)(W2.nMoved == 0));
+		DWORD dwRight = AddScript("右だけ", "function pick_move(obs) return DIR.RIGHT end");
+		Result Rt = Run(1, dwRight);
+		printf("move right_only y_same=%d x_moved=%d\n", (int)(Rt.nFinalY == 2), (int)(Rt.nFinalX > 2 && Rt.nMoved > 0));
+	}
+
+	/* obs の中身（位置・差・mainDir/subDir・canStep・detour・targetId・dt・mem）を記録して確かめる */
+	{
+		DWORD dwSpy = AddScript("観測", "local n = 0\nfunction pick_move(obs)\n  n = n + 1\n  obs.mem.c = (obs.mem.c or 0) + 1\n  if n <= 2 then log(string.format('x=%d y=%d dir=%d dx=%d dy=%d m=%d s=%d cs=%s%s%s%s det=%s t=%d dt=%d mc=%d', obs.x, obs.y, obs.dir, obs.dx, obs.dy, obs.mainDir, obs.subDir, tostring(obs.canStep[0] and 1 or 0), tostring(obs.canStep[1] and 1 or 0), tostring(obs.canStep[2] and 1 or 0), tostring(obs.canStep[3] and 1 or 0), tostring(obs.detour), obs.targetId, obs.dt, obs.mem.c)) end\n  return nil\nend\n");
+		Run(2, dwSpy);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwSpy);
+		std::string strLog;
+		if (pSt) for (size_t i = 0; i < pSt->aLog.size() && i < 2; i ++) strLog += pSt->aLog[i] + "|";
+		printf("move obs %s\n", strLog.c_str());
+	}
+
+	/* (4) 壊れた返り値・エラー・無限ループは、その回だけ C++ の既定へ退避する（スクリプトなしの敵と同じ軌跡になる） */
+	{
+		struct Bad { const char *pszName; const char *pszLua; };
+		static const Bad aBad[] = {
+			{ "文字列", "function pick_move(obs) return 'abc' end" },
+			{ "範囲外の数", "function pick_move(obs) return 4 end" },
+			{ "負の数", "function pick_move(obs) return -1 end" },
+			{ "小数", "function pick_move(obs) return 1.5 end" },
+			{ "真偽値", "function pick_move(obs) return true end" },
+			{ "step命令", "function pick_move(obs) return step(DIR.UP) end" },
+			{ "表", "function pick_move(obs) return {} end" },
+			{ "エラー", "function pick_move(obs) error('こわれた') end" },
+			{ "無い関数", "function pick_move(obs) return nothing_here(1) end" },
+			{ "無限ループ", "function pick_move(obs) while true do end end" },
+			{ "末尾呼び出しの無限ループ", "function f() return f() end\nfunction pick_move(obs) return f() end" },
+			{ "メモリ", "function pick_move(obs) local t = {} for i = 1, 100000000 do t[i] = {i} end return nil end" },
+		};
+		int nSame = 0, nErr = 0;
+		for (size_t b = 0; b < sizeof(aBad) / sizeof(aBad[0]); b ++) {
+			DWORD dwBad = AddScript(aBad[b].pszName, aBad[b].pszLua);
+			int nSameK = 0;
+			for (int k = 1; k <= 2; k ++) {
+				Result Plain = Run(k, 0), R = Run(k, dwBad);
+				nSameK += (R.dwHash == Plain.dwHash) ? 1 : 0;
+			}
+			NpcBrain *pB = NpcBrainFor(dwBad);
+			int nE = pB ? pB->Stat().nErrors : -1;
+			printf("move bad %s: saved=%d same_as_none=%d/2 errors>0=%d\n", aBad[b].pszName, (int)(dwBad != 0), nSameK, (int)(nE > 0));
+			nSame += (nSameK == 2) ? 1 : 0;
+			nErr += (nE > 0) ? 1 : 0;
+		}
+		printf("move bad total same=%d errors=%d of %d\n", nSame, nErr, (int)(sizeof(aBad) / sizeof(aBad[0])));
+	}
+
+	/* (5) path_dir() を呼ばない時は道さがし（FindPathStep）が走らない。呼んだ時は 1 回の判断で 1 回だけ（何度呼んでも同じ答え） */
+	{
+		DWORD dwNoPath = AddScript("道さがしなし", "function pick_move(obs)\n  if obs.canStep[obs.mainDir] then return obs.mainDir end\n  return WAIT\nend");
+		DWORD dwThrice = AddScript("3回呼ぶ", "function pick_move(obs)\n  local a = path_dir()\n  local b = path_dir()\n  local c = path_dir()\n  if a ~= b or b ~= c then error('答えが変わった') end\n  return WAIT\nend");
+		Result Plain = Run(2, 0), NoPath = Run(2, dwNoPath), Thrice = Run(2, dwThrice);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwThrice);
+		printf("move path plain_uses=%d nopath_calls=%lu thrice_once_per_decision=%d errors=%d\n", (int)(Plain.dwPath > 0), NoPath.dwPath, (int)(pSt && pSt->nCalls > 0 && Thrice.dwPath == (unsigned long)pSt->nCalls), pSt ? pSt->nErrors : -1);
+	}
+	/* 保存の検査：pick_move だけでも保存できる／フックが無いものは断る */
+	printf("move save only=%d nohook=%d\n", (int)(AddScript("追い方だけ", "function pick_move(obs) return nil end") != 0), (int)(AddScript("フックなし", "x = 1") != 0));
 
 	/* 片付け */
 	g_dwTime = dwTimeBack;

@@ -35,6 +35,8 @@ protected:
 	DWORD	FindTarget		(void);									/* 探索範囲で一番近いプレイヤーを探す */
 	BOOL	IsFindCandidate	(PCHARINFO pCharTmp, int &nDX, int &nDY);	/* 狙い選びの候補になれるか（見える・同じ空間・隠れていない等。見通しは別） */
 	BOOL	GiveUpByScript	(DWORD dwTime, int nReason, int nDX, int nDY, int &nAnswer);	/* 敵のスクリプトの should_giveup に聞く（TRUE=答えがあった。nAnswer 1=あきらめる 0=続ける -1=既定どおり。FALSE=使えない） */
+	BOOL	MoveByScript	(PCHARINFO pCharTmp, int nDX, int nDY, int nDirMain, int nDirSub, BOOL &bStepped);	/* 敵のスクリプトの pick_move に追う 1 歩の向きを聞く（TRUE=答えがあった。bStepped=歩いたか。FALSE=使えない・nil なので呼び側が既定のまま） */
+	static int	BrainPathDir	(void *pCtx);						/* スクリプトの path_dir()（FindPathStep の結果。向き 0〜3 か -1） */
 	BOOL	PickByScript	(DWORD dwTime, DWORD &dwTblID);			/* 敵のスクリプトの pick_target で狙いを選ぶ（TRUE=スクリプトが決めた。FALSE=使えないので C++ の選び方へ） */
 	void	DropTarget		(BOOL bGiveUp = FALSE);					/* ターゲットを解除して帰り始める */
 	BOOL	IsTargetValid	(PCHARINFO pCharTmp);					/* ターゲットがまだ追える状態か */
@@ -75,5 +77,7 @@ protected:
 	DWORD	m_dwMarchNextDetour;						/* 次に回り込みの道をさがせる時間 */
 	DWORD	m_dwMarchDiagUntil;							/* ななめにいる相手の前で止まって待つ締め切り（0=待っていない） */
 } CCharProcSEARCH, *PCCharProcSEARCH;
+
+extern unsigned long g_dwSearchPathCalls;			/* 道さがし（FindPathStep）を実行した回数（テスト用） */
 
 /* Copyright(C)URARA-works 2006 */

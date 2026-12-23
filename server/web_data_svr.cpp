@@ -582,7 +582,7 @@ static const DATAFIELD s_aFieldNpcScript[] = {
 	FLD (NPCSCRIPTINFO, byState,		"状態",					FT_U8, 0, "0=使わない（指している NPC は今までの動きに戻る。枠だけ残る） 1=使う。足す時に省くと 1"),
 	FLD (NPCSCRIPTINFO, wID,			"スクリプト番号",		FT_U16, FF_READONLY, "1〜。足した時に決まる（配列の番号+1）。char の dwNpcScriptID がこの番号を指す。あとから変えられない"),
 	FLDS(NPCSCRIPTINFO, szName,			"名前",					FT_STR, 0, "管理用のメモ（プレイヤーには出ない）。最大 63 バイト。空にできない"),
-	FLDS(NPCSCRIPTINFO, szScript,		"スクリプト",			FT_STR, FF_MULTILINE, "Lua。村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめ判断は function should_giveup(obs) … end（どれか 1 つ以上）を書く（書き方は docs/npc-brain.md）。最大 16384 バイト。インデントはタブでなく空白（制御文字は改行以外使えない）。使う（byState=1）時は構文とフック関数の有無を確かめる"),
+	FLDS(NPCSCRIPTINFO, szScript,		"スクリプト",			FT_STR, FF_MULTILINE, "Lua。村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめ判断は function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end（どれか 1 つ以上）を書く（書き方は docs/npc-brain.md）。最大 16384 バイト。インデントはタブでなく空白（制御文字は改行以外使えない）。使う（byState=1）時は構文とフック関数の有無を確かめる"),
 };
 
 /* 寸劇の役者（見た目と名前は npcId の NPC から借りるか、wGrpID・szName を直接） */

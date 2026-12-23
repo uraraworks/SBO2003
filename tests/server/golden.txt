@@ -3888,4 +3888,31 @@ giveup bad 末尾呼び出しの無限ループ: saved=1 same_as_none=3/3 errors
 giveup bad メモリ: saved=1 same_as_none=3/3 errors>0=1
 giveup bad total same=8 errors=8 of 8
 giveup save only=1 nohook=0
+== BD. NpcBrainMove ==
+move open plain moved=241 reached=20 hash=2751881209
+move open plain same_as_noscript=1 no_hook=1 nil_same=1
+move open default_sample same=1 reached_same=1 path_used=1
+move lwall plain moved=209 reached=16 hash=4055938741
+move lwall plain same_as_noscript=1 no_hook=1 nil_same=1
+move lwall default_sample same=1 reached_same=1 path_used=1
+move default calls>0=1 errors=0
+move diag open differs=1 alternates=1 reached=20 lwall_reached=10
+move wait stays=1 wait_cmd_stays=1
+move right_only y_same=1 x_moved=1
+move obs x=3 y=6 dir=1 dx=8 dy=0 m=3 s=-1 cs=1111 det=false t=13354 dt=0 mc=1|x=4 y=6 dir=3 dx=7 dy=0 m=3 s=-1 cs=1111 det=false t=13354 dt=1040 mc=2|
+move bad 文字列: saved=1 same_as_none=2/2 errors>0=1
+move bad 範囲外の数: saved=1 same_as_none=2/2 errors>0=1
+move bad 負の数: saved=1 same_as_none=2/2 errors>0=1
+move bad 小数: saved=1 same_as_none=2/2 errors>0=1
+move bad 真偽値: saved=1 same_as_none=2/2 errors>0=1
+move bad step命令: saved=1 same_as_none=2/2 errors>0=1
+move bad 表: saved=1 same_as_none=2/2 errors>0=1
+move bad エラー: saved=1 same_as_none=2/2 errors>0=1
+move bad 無い関数: saved=1 same_as_none=2/2 errors>0=1
+move bad 無限ループ: saved=1 same_as_none=2/2 errors>0=1
+move bad 末尾呼び出しの無限ループ: saved=1 same_as_none=2/2 errors>0=1
+move bad メモリ: saved=1 same_as_none=2/2 errors>0=1
+move bad total same=12 errors=12 of 12
+move path plain_uses=1 nopath_calls=0 thrice_once_per_decision=1 errors=0
+move save only=1 nohook=0
 == done ==

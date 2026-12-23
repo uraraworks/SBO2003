@@ -161,7 +161,7 @@
 	<a href="/admin">管理ページへ</a>
 </header>
 <main>
-	<p class="lead">ランダム移動の村人の動き（decide）と、戦闘2の敵の狙い選び（pick_target）・あきらめ判断（should_giveup）を Lua で書き、NPC に割り当てます。保存すると次の判断から効きます（サーバーの更新・再起動は要りません）。スクリプトが無い・使わない・失敗した村人は、今までの動きのままです。書き方は docs/npc-brain.md。</p>
+	<p class="lead">ランダム移動の村人の動き（decide）と、戦闘2の敵の狙い選び（pick_target）・あきらめ判断（should_giveup）・追う 1 歩の向き（pick_move）を Lua で書き、NPC に割り当てます。保存すると次の判断から効きます（サーバーの更新・再起動は要りません）。スクリプトが無い・使わない・失敗した村人は、今までの動きのままです。書き方は docs/npc-brain.md。</p>
 	<div id="msg" role="status"></div>
 
 	<section class="card" id="list-card">
@@ -219,7 +219,7 @@
 
 	<section class="card" id="assign-card">
 		<h2>③ NPC に割り当てる</h2>
-		<p class="sub" style="margin:0 0 6px">ランダム移動の村人（byNpcType=2。decide を使う）か、戦闘2の敵（byNpcType=13。pick_target・should_giveup を使う）を「NPC の種類」で切り替えて出します。選んだ NPC に「動きのスクリプト」（dwNpcScriptID）を設定・解除します（履歴 1 件。元に戻せます）。</p>
+		<p class="sub" style="margin:0 0 6px">ランダム移動の村人（byNpcType=2。decide を使う）か、戦闘2の敵（byNpcType=13。pick_target・should_giveup・pick_move を使う）を「NPC の種類」で切り替えて出します。選んだ NPC に「動きのスクリプト」（dwNpcScriptID）を設定・解除します（履歴 1 件。元に戻せます）。</p>
 		<div class="row">
 			<div><label class="f" for="f-type">NPC の種類</label><select id="f-type"><option value="2">ランダム移動の村人</option><option value="13">戦闘2の敵</option><option value="5">NPC発生（出てくる戦闘2の敵が引き継ぐ）</option></select></div>
 			<div><label class="f" for="f-map">マップ</label><select id="f-map"></select></div>
