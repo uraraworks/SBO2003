@@ -2708,10 +2708,39 @@ static PSTORYINFO FindStory(WORD wID)
 	return NULL;
 }
 
-/* 本に出るシナリオか（出す状態で、クリアした印が立っている） */
+/* クリアしていなくても、そのシナリオの印・数値が動いているか（途中の人。やり直しの数を数える数値は見ない） */
+static BOOL StoryIsStarted(PCHARINFO pChar, const STORYINFO *pStory)
+{
+	int j, k;
+
+	for (j = 0; j < MAX_STORYFLAGRANGE; j ++) {
+		if ((pStory->awFlagFrom[j] >= MAX_FLAGBIT) || (pStory->awFlagTo[j] >= MAX_FLAGBIT) || (pStory->awFlagFrom[j] > pStory->awFlagTo[j])) {
+			continue;
+		}
+		for (k = pStory->awFlagFrom[j]; k <= pStory->awFlagTo[j]; k ++) {
+			if (FlagBitGet (pChar->abyFlag, k)) {
+				return TRUE;
+			}
+		}
+	}
+	for (j = 0; j < MAX_STORYNUM; j ++) {
+		if ((pStory->abyNum[j] < MAX_FLAGNUM) && (pStory->abyNum[j] != pStory->byCountNum) && (FlagNumGet (pChar->abyFlagNum, pStory->abyNum[j]) != 0)) {
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/* 本に出るシナリオか（出す状態で、クリアした印が立っている。途中でも、印・数値が動いていれば出す＝詰んだ時にやり直せる） */
 static BOOL StoryIsShown(PCHARINFO pChar, const STORYINFO *pStory)
 {
-	return (pStory->byState == STORYSTATE_ON) && (pStory->wClearFlag < MAX_FLAGBIT) && FlagBitGet (pChar->abyFlag, pStory->wClearFlag);
+	if (pStory->byState != STORYSTATE_ON) {
+		return FALSE;
+	}
+	if ((pStory->wClearFlag < MAX_FLAGBIT) && FlagBitGet (pChar->abyFlag, pStory->wClearFlag)) {
+		return TRUE;
+	}
+	return StoryIsStarted (pChar, pStory);
 }
 
 /* 一覧の並べ替え */
@@ -2873,6 +2902,10 @@ void StoryTalk(PCHARINFO pChar, PCHARINFO pNpc)
 		Para.byIndex = (BYTE)i;
 		Para.wQuestID = pStory->wID;
 		CopyStr (Para.szName, sizeof (Para.szName), pStory->szName);
+		/* クリアしていない（途中の）お話は名前の後ろに「（とちゅう）」を付ける */
+		if (!((pStory->wClearFlag < MAX_FLAGBIT) && FlagBitGet (pChar->abyFlag, pStory->wClearFlag)) && (strlen (Para.szName) + 19 < sizeof (Para.szName))) {
+			strcat (Para.szName, "（とちゅう）");
+		}
 		CopyStr (Para.szExplain, sizeof (Para.szExplain), pStory->szExplain);
 		/* いっしょに最初に戻る続きのお話（まだ本に出ていないお話は教えない） */
 		StoryCollect (pStory->wID, aTree);
