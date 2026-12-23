@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SBO2003 バランス調整ダッシュボード</title>
+<meta name="claude:search" content="ゲームの戦闘バランスを調べる調整用ダッシュボード。職業・装備・敵・特技の数字を変えると、雑魚やボスに勝てる確率の表がその場で再計算され、元との差が出る。ダークテーマの表とカード。バランスシミュレータ、数値調整ツールとも呼べる。">
+<style>
+:root { color-scheme: dark; --bg:#14171c; --panel:#1d2229; --line:#323a45; --fg:#e6e9ee; --sub:#9aa4b2; --ok:#4cc38a; --ng:#ff6b6b; --warn:#f0b34a; --acc:#6aa9ff; --edit:#3a3420; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 system-ui, "Hiragino Sans", "Yu Gothic", sans-serif; }
+header { padding:12px 16px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; position:sticky; top:0; background:var(--bg); z-index:5; }
+header h1 { font-size:16px; margin:0; }
+header .sub { color:var(--sub); font-size:12px; }
+main { padding:12px 16px 80px; max-width:1280px; margin:0 auto; }
+section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:14px; }
+h2 { font-size:15px; margin:0 0 8px; }
+h3 { font-size:13px; margin:12px 0 4px; color:var(--sub); font-weight:600; }
+button, select, input { font:inherit; color:var(--fg); background:#262d36; border:1px solid var(--line); border-radius:5px; padding:3px 8px; }
+button { cursor:pointer; } button:hover { border-color:var(--acc); }
+button.primary { background:#244a7a; border-color:#3d6fae; }
+input[type=number] { width:64px; text-align:right; padding:2px 4px; }
+input.edited { background:var(--edit); border-color:var(--warn); }
+.bar { height:6px; background:#262d36; border-radius:3px; overflow:hidden; } .bar > i { display:block; height:100%; background:var(--acc); width:0; }
+.cards { display:flex; flex-wrap:wrap; gap:10px; }
+.card { background:#222931; border:1px solid var(--line); border-radius:6px; padding:8px 12px; min-width:170px; }
+.card b { font-size:20px; } .card .d { font-size:12px; color:var(--sub); }
+table { border-collapse:collapse; width:100%; } th, td { border-bottom:1px solid var(--line); padding:3px 6px; text-align:left; white-space:nowrap; }
+th { color:var(--sub); font-weight:normal; font-size:12px; } td.n { text-align:right; }
+.scroll { overflow-x:auto; }
+td.cell { text-align:center; cursor:pointer; } td.cell:hover { outline:1px solid var(--acc); }
+.ok { color:var(--ok); } .ng { color:var(--ng); font-weight:700; } .up { color:var(--ok); } .dn { color:var(--ng); } .mu { color:var(--sub); }
+td.cell small { display:block; font-size:11px; color:var(--sub); }
+.tabs { display:flex; gap:4px; margin-bottom:8px; flex-wrap:wrap; } .tabs button.on { background:#244a7a; border-color:#3d6fae; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0; }
+.boss { border:1px solid var(--line); border-radius:6px; padding:8px; margin-bottom:8px; }
+.boss h4 { margin:0 0 4px; font-size:13px; }
+.tag { display:inline-block; padding:0 6px; border-radius:9px; background:#262d36; margin:0 4px 2px 0; font-size:12px; }
+.tag.ng { background:#4a2327; color:#ffb3b3; } .tag.ok { background:#1f3a2c; color:#a9e8c6; }
+#detail { white-space:normal; } #msg { color:var(--warn); }
+.edits li { margin:2px 0; } .edits button { padding:0 6px; font-size:12px; }
+@media (max-width:700px) { main { padding:8px 8px 80px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>SBO2003 バランス調整ダッシュボード</h1>
+  <span class="sub" id="meta"></span>
+  <span class="row" style="margin:0">
+    試行回数 <select id="runs"><option value="100">100（速い）</option><option value="300" selected>300</option><option value="1000">1000（精密）</option></select>
+    <button id="reset">編集をぜんぶ戻す</button>
+  </span>
+  <div style="flex:1 1 220px"><div class="bar"><i id="prog"></i></div><div class="sub" id="status">じゅんび中…</div></div>
+</header>
+<main>
+<section>
+  <h2>いまの目標チェック <span class="sub" id="goalnote"></span></h2>
+  <div class="cards" id="summary"></div>
+  <p class="mu" style="margin:8px 0 0;font-size:12px">数字を変えると、変えた所に関係する戦いだけ回し直して差分（▲▼）を出します。サーバーと同じ戦闘のコード（common/BattleSim.h）をそのまま wasm で動かしています。回復道具・ジャスト・状態異常は未対応（README 参照）。</p>
+</section>
+
+<section>
+  <h2>直す候補リスト <span class="sub">（外れ幅 × 段階の重みの順。序盤ほど重い）</span></h2>
+  <div class="scroll" id="cands"></div>
+</section>
+
+<section>
+  <h2>1. 雑魚1体を1人で倒せるか <span class="sub">（勝率の最低／平均。表の枠をクリックで中身）</span></h2>
+  <div class="scroll" id="z-table"></div>
+  <div id="detail"></div>
+</section>
+
+<section>
+  <h2>2. ボス格を 2〜3人で倒せて、1人では厳しいか</h2>
+  <div id="boss"></div>
+</section>
+
+<section>
+  <h2>3. 数字を変えてみる</h2>
+  <div class="tabs" id="etabs"></div>
+  <div id="epanel"></div>
+</section>
+
+<section>
+  <h2>いまの変更 <span class="sub">（元のデータは書き換えません。本番に反映する時の覚え書きになります）</span></h2>
+  <div class="row"><button id="copyedits">変更をテキストでコピー</button><button id="copyjson">変更をJSONでコピー</button><span id="msg"></span></div>
+  <ul class="edits" id="edits"></ul>
+</section>
+</main>
+
+<script>/*SIMWASM*/</script>
+<script>
+"use strict";
+const SIMDATA = /*SIMDATA*/null;
+const GOAL = /*GOAL*/null;
+
+/* ================= 状態 ================= */
+const D0 = SIMDATA;                         // 元のデータ（本番の読み取り）
+let D = JSON.parse(JSON.stringify(D0));     // 編集中のデータ
+const edits = new Map();                    // key → {label, from, to, apply(D, v)}
+let wasm = null, gen = 0, busy = false;
+const cache = new Map();                    // 行のキー(runs込み) → 結果
+let base = null, cur = null;                // 元データ／編集後 の目標チェック結果
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pct = x => Math.round(x * 100) + '%';
+
+/* ================= 標準プレイヤー（tools/balance/report.py の World.player と同じ） ================= */
+function makeWorld(d) {
+  const stage = {}; d.stages.forEach(s => stage[s.key] = s);
+  const chk = {}; d.checks.forEach(c => chk[c.key] = c);
+  const jobs = d.jobs.map(j => j.name);
+  function player(job, lv, sk) {
+    const so = Math.min(stage[sk].order, 6);
+    const jt = d.jobTables.find(j => j.name === job), row = jt.rows[lv - 1];
+    const jid = d.jobs.find(j => j.name === job).id;
+    const best = slot => {
+      const c = d.equips.filter(e => e.slot === slot && e.jobs.includes(jid) && e.shopStage != null && e.shopStage <= so &&
+        e.kind === (slot === '武器' ? '攻撃力' : '守備力') && (slot !== '武器' || e.atk === '直接'));
+      c.sort((a, b) => b.eff - a.eff);
+      return c[0] || null;
+    };
+    const w = best('武器');
+    const armor = ['鎧', '盾', '兜', '靴'].map(best).filter(Boolean);
+    const hp = row.wMAXHP, mana = row.wMAXMANA;
+    const ok = m => m.kind === 'player' && m.jobs.includes(jid) && m.avg && m.mana <= mana && m.books.some(b => b.stage != null && b.stage <= so);
+    const heals = d.magics.filter(m => ok(m) && m.dmgType === 2).sort((a, b) => a.mana - b.mana);
+    const atks = d.magics.filter(m => ok(m) && m.dmgType !== 2 && !m.effect.includes('HPを')).sort((a, b) => b.avg - a.avg);
+    const h = heals[0], a = atks[0];
+    return { lv, hp, mana, at: row.byPW + (w ? w.val : 0), df: Math.floor(row.byST / 2) + armor.reduce((s, e) => s + e.val, 0),
+      dex: row.byDEX, wmin: w ? w.min : 0, hm: h ? h.mana : 0, ha: h ? Math.trunc(h.avg) : 0, ht: h ? h.time : 0,
+      am: a ? a.mana : 0, aa: a ? Math.trunc(a.avg) : 0, at_: a ? a.time : 0, aisat: a && a.isAT ? 1 : 0 };
+  }
+  return { d, stage, chk, jobs, player };
+}
+
+/* 敵の特技（tools/balance/enemyskill.py と同じ） */
+const DIRECT = [1, 9, 6, 10, 2];
+function flatSkill(m) {
+  let t = m.type, tt = m.tt;
+  if (t === 4 || t === 7) {
+    let c = m.child, n = 0;
+    while (c && (c.type === 4 || c.type === 7) && n < 4) { c = c.child; n++; }
+    if (!c || !DIRECT.includes(c.type)) return [99, 0, 0, tt, 1, m.area];
+    if (tt === 0 && m.d4) tt = 1;
+    return [c.type === 9 ? 1 : c.type, c.d1, c.d2, tt, c.tg, m.area];
+  }
+  if (DIRECT.includes(t)) return [t === 9 ? 1 : t, m.d1, m.d2, tt, m.tg, m.area];
+  return [99, 0, 0, tt, 1, m.area];
+}
+function skillCol(e) {
+  const cells = (e.skills || []).map(m => m ? flatSkill(m).join(',') : '');
+  return cells.some(Boolean) ? cells.join(';') : '-';
+}
+const plCols = p => [p.lv, p.hp, p.mana, p.at, p.df, p.dex, p.wmin, p.hm, p.ha, p.ht, p.am, p.aa, p.at_, p.aisat];
+function scenRow(p, e, allies) {
+  const moves = e.npcType === 13 ? 1 : 0;
+  const dist = moves ? Math.max(2, e.searchCx) : 3;
+  const cols = plCols(p).concat([e.hp, e.pw, Math.floor(e.st / 2), e.dex, 1, dist, moves, e.searchCx, e.moveX || 20]);
+  let row = cols.map(Math.trunc).join('\t') + '\t' + skillCol(e);
+  if (allies && allies.length) row += '\t' + allies.map(a => plCols(a).map(Math.trunc).join(',')).join('|');
+  return row;
+}
+
+/* ================= 目標チェックの対象を決める（report.py の goal_check と同じ） ================= */
+function goalTargets(w) {
+  const stages = GOAL.stages.filter(k => w.chk[k]);
+  const bossNames = new Set(GOAL.boss_override || []), treasure = new Set(GOAL.treasure_override || []);
+  const byName = n => w.d.enemies.find(e => e.name === n);
+  const uniq = names => { const seen = new Set(), out = []; names.forEach(n => { if (seen.has(n)) return; const e = byName(n); if (e) { out.push(e); seen.add(n); } }); return out; };
+  const zako = sk => uniq(w.chk[sk].zako).filter(e => !bossNames.has(e.name) && !treasure.has(e.name));
+  const boss = sk => {
+    const bs = uniq(w.chk[sk].boss.map(b => b.name)), have = new Set(bs.map(e => e.name));
+    uniq(w.chk[sk].zako).forEach(e => { if (bossNames.has(e.name) && !have.has(e.name)) bs.push(e); });
+    return bs;
+  };
+  const comps = [];
+  Object.keys(GOAL.parties).sort().forEach(n => GOAL.parties[n].forEach(c => comps.push([+n, c])));
+  return { stages, zako, boss, comps };
+}
+
+/* ================= 計算（行を集めて、まだ無い分だけ wasm で回す） ================= */
+const sleep = () => new Promise(r => setTimeout(r, 0));
+function runRows(rows, runs) {
+  const out = wasm.ccall('sbo_sim_run', 'string', ['string', 'number', 'number', 'number', 'number'], ['0\t' + rows, 1, runs, 0, 1]);
+  const c = out.split('\n')[1].split('\t');
+  if (out.startsWith('error')) throw new Error(out);
+  return { win: +c[1] / 100, hp: +c[2] / 100, sec: +c[3], heal: +c[4], v: c[5], dead: +c[8] };
+}
+async function ensure(keys, runs, myGen) {
+  const need = [...new Set(keys)].filter(k => !cache.has(runs + '|' + k));
+  for (let i = 0; i < need.length; i++) {
+    if (myGen !== gen) return false;
+    cache.set(runs + '|' + need[i], runRows(need[i], runs));
+    if (i % 20 === 19) { $('prog').style.width = Math.round((i + 1) / need.length * 100) + '%'; $('status').textContent = '計算中… ' + (i + 1) + ' / ' + need.length; await sleep(); }
+  }
+  $('prog').style.width = '0';
+  return true;
+}
+const R = (k, runs) => cache.get(runs + '|' + k);
+
+async function goalCheck(d, runs, myGen) {
+  const w = makeWorld(d), T = goalTargets(w);
+  const th1 = GOAL.zako_solo_win_min, thp = GOAL.boss_party_win_min, ths = GOAL.boss_solo_win_max;
+  const keys = [], plan = { z: [], b: [] };
+  T.stages.forEach(sk => {
+    const lv = w.chk[sk].lv, pl = {}; w.jobs.forEach(j => pl[j] = w.player(j, lv, sk));
+    w.jobs.forEach(job => T.zako(sk).forEach(e => { const k = scenRow(pl[job], e); keys.push(k); plan.z.push({ sk, job, e, k }); }));
+    T.boss(sk).forEach(e => {
+      const solo = {}, party = [];
+      w.jobs.forEach(job => { const k = scenRow(pl[job], e); keys.push(k); solo[job] = k; });
+      T.comps.forEach(([n, c]) => { const ps = c.map(j => pl[j]); const k = scenRow(ps[0], e, ps.slice(1)); keys.push(k); party.push({ n, c, k }); });
+      plan.b.push({ sk, e, solo, party });
+    });
+  });
+  if (!await ensure(keys, runs, myGen)) return null;
+  const z = {}; let zBad = 0, zTotal = 0;
+  plan.z.forEach(o => { const r = R(o.k, runs); ((z[o.sk] ||= {})[o.job] ||= []).push({ e: o.e.name, r }); });
+  Object.values(z).forEach(js => Object.keys(js).forEach(j => { const l = js[j]; const wins = l.map(x => x.r.win);
+    js[j] = { list: l, min: Math.min(...wins), mean: wins.reduce((a, b) => a + b, 0) / wins.length, nbad: wins.filter(x => x < th1).length };
+    zTotal++; if (js[j].nbad) zBad++; }));
+  let pBad = 0, sBad = 0;
+  const boss = plan.b.map(b => {
+    const solo = {}; w.jobs.forEach(j => solo[j] = R(b.solo[j], runs));
+    const party = b.party.map(p => ({ n: p.n, c: p.c, r: R(p.k, runs) }));
+    const med = {}; [...new Set(party.map(p => p.n))].sort().forEach(n => {
+      const v = party.filter(p => p.n === n).map(p => p.r.win).sort((a, c) => a - c), m = v.length;
+      med[n] = m % 2 ? v[(m - 1) / 2] : (v[m / 2 - 1] + v[m / 2]) / 2; if (med[n] < thp) pBad++; });
+    const checkSolo = w.stage[b.sk].order >= (GOAL.boss_solo_check_from_order || 1);
+    if (checkSolo) w.jobs.forEach(j => { if (solo[j].win > ths) sBad++; });
+    return { sk: b.sk, e: b.e, solo, party, med, checkSolo };
+  });
+  return { w, z, boss, zBad, zTotal, pBad, sBad, th1, thp, ths };
+}
+
+/* ================= 表示 ================= */
+function delta(a, b) { // 勝率の差分 HTML（a=今, b=元）
+  if (b == null) return '';
+  const d = Math.round((a - b) * 100); if (!d) return '';
+  return ' <span class="' + (d > 0 ? 'up' : 'dn') + '">' + (d > 0 ? '▲+' : '▼') + d + '</span>';
+}
+function renderSummary() {
+  const c = (t, v, bv, bad) => '<div class="card"><div class="d">' + t + '</div><b class="' + (v ? 'ng' : 'ok') + '">' + v + '</b>' + (bad || '') +
+    '<div class="d">' + (bv == null ? '' : '元は ' + bv + (v !== bv ? (v < bv ? ' <span class="up">（改善）</span>' : ' <span class="dn">（悪化）</span>') : '')) + '</div></div>';
+  $('summary').innerHTML =
+    c('目標1の外れ（職×段階 ' + cur.zTotal + ' 組中）', cur.zBad, base.zBad) +
+    c('目標3: 2人・3人で勝てない', cur.pBad, base.pBad) +
+    c('目標3: 1人で勝ててしまう', cur.sBad, base.sBad);
+  $('goalnote').textContent = '合格ライン: 雑魚1体 ' + pct(cur.th1) + '以上／ボス 2〜3人 ' + pct(cur.thp) + '以上・1人 ' + pct(cur.ths) + '以下（tools/balance/goal.json）';
+}
+let sel = null;
+function renderZ() {
+  const w = cur.w, jobs = w.jobs;
+  let h = '<table><tr><th>段階</th>' + jobs.map(j => '<th style="text-align:center">' + j + '</th>').join('') + '</tr>';
+  GOAL.stages.filter(k => cur.z[k]).forEach(sk => {
+    h += '<tr><th>' + esc(w.chk[sk].label) + '<br>Lv' + w.chk[sk].lv + '</th>';
+    jobs.forEach(j => { const c = cur.z[sk][j], b = base.z[sk] && base.z[sk][j];
+      h += '<td class="cell" data-sk="' + sk + '" data-job="' + j + '"><span class="' + (c.nbad ? 'ng' : 'ok') + '">' + pct(c.min) + '</span>' + delta(c.min, b && b.min) +
+        '<small>平均 ' + pct(c.mean) + (c.nbad ? '・' + c.nbad + '/' + c.list.length + '種' : '') + '</small></td>'; });
+    h += '</tr>';
+  });
+  $('z-table').innerHTML = h + '</table>';
+  $('z-table').querySelectorAll('td.cell').forEach(td => td.onclick = () => { sel = { sk: td.dataset.sk, job: td.dataset.job }; renderDetail(); });
+  renderDetail();
+}
+function renderDetail() {
+  if (!sel) { $('detail').innerHTML = ''; return; }
+  const c = cur.z[sel.sk][sel.job], b = base.z[sel.sk] && base.z[sel.sk][sel.job];
+  let h = '<h3>' + esc(cur.w.chk[sel.sk].label) + '／' + sel.job + '（Lv' + cur.w.chk[sel.sk].lv + '）の雑魚</h3><table><tr><th>敵</th><th>勝率</th><th>残HP</th><th>所要秒</th><th>回復回数</th><th>判定</th></tr>';
+  c.list.slice().sort((x, y) => x.r.win - y.r.win).forEach(x => { const bx = b && b.list.find(y => y.e === x.e);
+    h += '<tr><td>' + esc(x.e) + '</td><td class="n ' + (x.r.win < cur.th1 ? 'ng' : 'ok') + '">' + pct(x.r.win) + delta(x.r.win, bx && bx.r.win) + '</td><td class="n">' + pct(x.r.hp) + '</td><td class="n">' + x.r.sec.toFixed(1) + '</td><td class="n">' + x.r.heal.toFixed(1) + '</td><td>' + x.r.v + '</td></tr>'; });
+  $('detail').innerHTML = h + '</table>';
+}
+function renderBoss() {
+  let h = '';
+  cur.boss.forEach((b, i) => { const bb = base.boss[i];
+    h += '<div class="boss"><h4>' + esc(cur.w.chk[b.sk].label) + ' ／ ' + esc(b.e.name) + '（HP' + b.e.hp + '・攻撃' + b.e.pw + '・体力' + b.e.st + '）</h4>';
+    h += '<div class="mu" style="font-size:12px">1人' + (b.checkSolo ? '（目安 ' + pct(cur.ths) + ' 以下）' : '（序盤のボス。前衛なら1人で勝ててよい）') + '</div><div>';
+    Object.keys(b.solo).forEach(j => { const v = b.solo[j].win, ng = b.checkSolo && v > cur.ths;
+      h += '<span class="tag ' + (ng ? 'ng' : '') + '">' + j + ' ' + pct(v) + delta(v, bb && bb.solo[j].win) + '</span>'; });
+    h += '</div><div class="mu" style="font-size:12px;margin-top:4px">パーティ（目安 ' + pct(cur.thp) + ' 以上、人数ごとの中央値）</div><div>';
+    Object.keys(b.med).forEach(n => { const v = b.med[n]; h += '<span class="tag ' + (v < cur.thp ? 'ng' : 'ok') + '">' + n + '人の中央値 ' + pct(v) + delta(v, bb && bb.med[n]) + '</span>'; });
+    h += '</div><div>';
+    b.party.forEach((p, k) => { const v = p.r.win; h += '<span class="tag">' + p.c.join('＋') + ' ' + pct(v) + delta(v, bb && bb.party[k].r.win) + '</span>'; });
+    h += '</div></div>';
+  });
+  $('boss').innerHTML = h;
+}
+function renderCands() {
+  const w = cur.w, sw = sk => GOAL.stage_weight[String(Math.min(w.stage[sk].order, 6))] || 1, L = [];
+  GOAL.stages.filter(k => cur.z[k]).forEach(sk => w.jobs.forEach(j => { const c = cur.z[sk][j];
+    if (c.nbad) { const wo = c.list.reduce((a, x) => x.r.win < a.r.win ? x : a); const gap = cur.th1 - c.min;
+      L.push({ wt: gap * 100 * sw(sk), k: '目標1', what: w.chk[sk].label + '×' + j + ': 雑魚の最低 ' + pct(c.min) + '（' + wo.e + '）。' + c.nbad + '/' + c.list.length + '種が未達', gap: '%pt 不足'.replace('%', Math.round(gap * 100)) }); } }));
+  cur.boss.forEach(b => { const lab = w.chk[b.sk].label + ' ' + b.e.name;
+    Object.keys(b.med).forEach(n => { if (b.med[n] < cur.thp) { const gap = cur.thp - b.med[n]; L.push({ wt: gap * 100 * sw(b.sk), k: '目標3', what: lab + ': ' + n + '人の中央値 ' + pct(b.med[n]), gap: Math.round(gap * 100) + 'pt 不足' }); } });
+    if (b.checkSolo) Object.keys(b.solo).forEach(j => { if (b.solo[j].win > cur.ths) { const gap = b.solo[j].win - cur.ths; L.push({ wt: gap * 100 * sw(b.sk), k: '目標3', what: lab + ': ' + j + ' が1人で勝率 ' + pct(b.solo[j].win) + '（簡単すぎ）', gap: Math.round(gap * 100) + 'pt 超過' }); } }); });
+  L.sort((a, b) => b.wt - a.wt);
+  $('cands').innerHTML = L.length ? '<table><tr><th>順</th><th>目標</th><th>重さ</th><th>外れている所</th><th>外れ幅</th></tr>' + L.map((x, i) => '<tr><td class="n">' + (i + 1) + '</td><td>' + x.k + '</td><td class="n">' + Math.round(x.wt) + '</td><td>' + esc(x.what) + '</td><td>' + x.gap + '</td></tr>').join('') + '</table>' : '<span class="ok">外れている所はありません。</span>';
+}
+function renderResults() { renderSummary(); renderCands(); renderZ(); renderBoss(); }
+
+/* ================= 編集 ================= */
+function setEdit(key, label, from, to, apply) {
+  if (to === from) edits.delete(key); else edits.set(key, { label, from, to, apply });
+  renderEdits(); schedule();
+}
+function applyAll() {
+  D = JSON.parse(JSON.stringify(D0));
+  edits.forEach(e => e.apply(D, e.to));
+}
+function renderEdits() {
+  $('edits').innerHTML = edits.size ? [...edits].map(([k, e]) => '<li>' + esc(e.label) + '：' + e.from + ' → <b>' + e.to + '</b> <button data-k="' + esc(k) + '">戻す</button></li>').join('') : '<li class="mu">まだ変更していません。</li>';
+  $('edits').querySelectorAll('button').forEach(b => b.onclick = () => { edits.delete(b.dataset.k); renderEdits(); renderPanel(); schedule(); });
+}
+function numInput(key, label, orig, cur_, apply, w) {
+  const inp = document.createElement('input'); inp.type = 'number'; inp.value = cur_; if (w) inp.style.width = w;
+  if (cur_ !== orig) inp.classList.add('edited');
+  inp.onchange = () => { let v = Math.round(+inp.value); if (!isFinite(v)) v = orig; inp.value = v; inp.classList.toggle('edited', v !== orig); setEdit(key, label, orig, v, apply); };
+  return inp;
+}
+const val = (key, orig) => edits.has(key) ? edits.get(key).to : orig;
+let tab = 'job', fJob = null, fEq = '', fEqSlot = '', fEn = '', fEnStage = '', fMg = '';
+const TABS = [['job', '職業の成長表'], ['equip', '装備'], ['enemy', '敵'], ['magic', '特技']];
+function renderPanel() {
+  $('etabs').innerHTML = ''; TABS.forEach(([k, t]) => { const b = document.createElement('button'); b.textContent = t; b.className = k === tab ? 'on' : ''; b.onclick = () => { tab = k; renderPanel(); }; $('etabs').appendChild(b); });
+  const p = $('epanel'); p.innerHTML = '';
+  const bar = document.createElement('div'); bar.className = 'row'; p.appendChild(bar);
+  const sc = document.createElement('div'); sc.className = 'scroll'; sc.style.maxHeight = '420px'; sc.style.overflowY = 'auto'; p.appendChild(sc);
+  const mk = (cols, rows) => { const t = document.createElement('table'); const th = document.createElement('tr'); cols.forEach(c => { const e = document.createElement('th'); e.textContent = c; th.appendChild(e); }); t.appendChild(th); rows.forEach(r => { const tr = document.createElement('tr'); r.forEach(c => { const td = document.createElement('td'); if (c instanceof Node) { td.appendChild(c); } else td.textContent = c; tr.appendChild(td); }); t.appendChild(tr); }); sc.appendChild(t); };
+  const txt = (ph, get, set) => { const i = document.createElement('input'); i.placeholder = ph; i.value = get(); i.oninput = () => { set(i.value); renderPanel(); i.focus(); }; return i; };
+  const sel_ = (opts, get, set) => { const s = document.createElement('select'); opts.forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); }); s.value = get(); s.onchange = () => { set(s.value); renderPanel(); }; return s; };
+  if (tab === 'job') {
+    fJob = fJob || D0.jobs[0].name;
+    bar.appendChild(sel_(D0.jobs.map(j => [j.name, j.name]), () => fJob, v => fJob = v));
+    const lbl = document.createElement('span'); lbl.className = 'mu'; lbl.textContent = 'Lvごとの上限値。守備力は 体力÷2＋防具'; bar.appendChild(lbl);
+    const jt0 = D0.jobTables.find(j => j.name === fJob);
+    const F = [['wMAXHP', 'HP'], ['wMAXMANA', 'Mana'], ['byPW', '力'], ['byDEX', '素早さ'], ['byST', '体力']];
+    mk(['Lv'].concat(F.map(f => f[1])), jt0.rows.map((r, i) => [String(r.lv)].concat(F.map(([f, n]) => {
+      const key = 'job|' + fJob + '|' + r.lv + '|' + f;
+      return numInput(key, fJob + ' Lv' + r.lv + ' ' + n, r[f], val(key, r[f]), (d, v) => { d.jobTables.find(j => j.name === fJob0(key)).rows[i][f] = v; });
+    }))));
+  } else if (tab === 'equip') {
+    bar.appendChild(sel_([['', 'すべての部位']].concat(['武器', '鎧', '盾', '兜', '靴', '首飾り', '指輪'].map(s => [s, s])), () => fEqSlot, v => fEqSlot = v));
+    bar.appendChild(txt('名前で絞る', () => fEq, v => fEq = v));
+    const rows = D0.equips.filter(e => (!fEqSlot || e.slot === fEqSlot) && (!fEq || e.name.includes(fEq)));
+    mk(['名前', '部位', '売る段階', '効果値', '武器の減少値'], rows.map(e => {
+      const k1 = 'eq|' + e.id + '|val', k2 = 'eq|' + e.id + '|min', idx = D0.equips.indexOf(e);
+      return [e.name, e.slot, e.shopStage == null ? '—' : String(e.shopStage),
+        numInput(k1, e.name + ' 効果値', e.val, val(k1, e.val), (d, v) => { const q = d.equips[idx]; q.eff = e.val ? q.eff * v / e.val : v; q.val = v; }),
+        e.min == null ? '' : numInput(k2, e.name + ' 減少値', e.min, val(k2, e.min), (d, v) => { d.equips[idx].min = v; })];
+    }));
+  } else if (tab === 'enemy') {
+    bar.appendChild(sel_([['', 'すべての段階']].concat(D0.stages.map(s => [s.key, s.label])), () => fEnStage, v => fEnStage = v));
+    bar.appendChild(txt('名前で絞る', () => fEn, v => fEn = v));
+    const rows = D0.enemies.filter(e => (!fEnStage || (e.stages || []).includes(fEnStage)) && (!fEn || e.name.includes(fEn)));
+    mk(['名前', '段階', 'HP', '攻撃', '体力(守備÷2)', '素早さ'], rows.map(e => {
+      const idx = D0.enemies.indexOf(e);
+      const f = (fld, n) => { const k = 'en|' + e.id + '|' + fld; return numInput(k, e.name + ' ' + n, e[fld], val(k, e[fld]), (d, v) => { d.enemies[idx][fld] = v; }); };
+      return [e.name, (e.stages || []).join(','), f('hp', 'HP'), f('pw', '攻撃'), f('st', '体力'), f('dex', '素早さ')];
+    }));
+  } else {
+    bar.appendChild(txt('名前で絞る', () => fMg, v => fMg = v));
+    const rows = D0.magics.filter(m => m.kind === 'player' && m.avg && (!fMg || m.name.includes(fMg)));
+    mk(['特技', '職業', '平均ダメージ/回復', '消費Mana', '詠唱time'], rows.map(m => {
+      const idx = D0.magics.indexOf(m);
+      const f = (fld, n) => { const k = 'mg|' + m.id + '|' + fld; return numInput(k, m.name + ' ' + n, m[fld], val(k, m[fld]), (d, v) => { d.magics[idx][fld] = v; }); };
+      return [m.name, m.jobName || '', f('avg', '平均'), f('mana', 'Mana'), f('time', '詠唱time')];
+    }));
+  }
+}
+const fJob0 = key => key.split('|')[1];
+
+/* ================= 再計算 ================= */
+let timer = null;
+function schedule() { clearTimeout(timer); timer = setTimeout(recompute, 450); gen++; $('status').textContent = '変更を反映中…'; }
+async function recompute() {
+  const myGen = ++gen, runs = +$('runs').value;
+  applyAll();
+  try {
+    if (!base || base.runs !== runs) { $('status').textContent = '元の数字を計算中…'; const b = await goalCheck(D0, runs, myGen); if (!b) return; b.runs = runs; base = b; }
+    const c = edits.size ? await goalCheck(D, runs, myGen) : base;
+    if (!c) return;
+    cur = c; renderResults();
+    $('status').textContent = '計算ずみ（' + runs + ' 回ずつ、キャッシュ ' + cache.size + ' 件）';
+  } catch (err) { $('status').textContent = 'エラー: ' + err.message; }
+}
+
+/* ================= 起動 ================= */
+$('meta').textContent = 'データ: 本番 ' + D0.at + ' 時点（読み取りのみ）';
+$('runs').onchange = () => { cache.clear(); base = null; recompute(); };
+$('reset').onclick = () => { edits.clear(); renderEdits(); renderPanel(); schedule(); };
+$('copyedits').onclick = () => { const t = [...edits.values()].map(e => e.label + ': ' + e.from + ' → ' + e.to).join('\n') || '（変更なし）'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => $('msg').textContent = 'コピーしました', () => { $('msg').textContent = '下の一覧を選んでコピーしてください'; }); };
+$('copyjson').onclick = () => { const t = JSON.stringify([...edits].map(([k, e]) => { const a = k.split('|'); return { kind: { job: '職業表', eq: '装備', en: '敵', mg: '特技' }[a[0]], key: a.slice(1).join('|'), label: e.label, from: e.from, to: e.to }; }), null, 1); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => $('msg').textContent = 'JSONをコピーしました', () => { $('msg').textContent = 'コピーできませんでした'; }); };
+renderEdits(); renderPanel();
+SboSim().then(m => { wasm = m; recompute(); });
+</script>
+</body>
+</html>
