@@ -84,6 +84,7 @@ SboSvr/src/SboSvrSoccerScript.cpp
 SboSvr/src/SboSvrSoccerBrain.cpp
 SboSvr/src/SboSvrSoccerConfig.cpp
 SboSvr/src/SboSvrNpcBrain.cpp
+SboSvr/src/SboSvrNpcBrainLab.cpp
 SboSvr/src/SboSvrRecvCmd.cpp
 SboSvr/src/SboSvrSendCmd.cpp
 SboSvr/src/SboSvrSubGameProc.cpp

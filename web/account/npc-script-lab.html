@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Lua の試験場｜管理者｜スクラップブックオンライン</title>
+<!--
+	NPC の Lua スクリプト（docs/npc-brain.md）を、保存する前にブラウザで動かして確かめる「試験場」（/npc-script-lab。管理者専用）。
+	・認証は管理ページ（/admin）のログイン（Cookie sbo_admin）。ログインしていない時は案内だけ出す
+	・API は server/node/sbosvr_data.js の /api/admin/npcscript/lab/run（試験）と、同 list・get（保存済みスクリプトを選ぶ）。試験は本番と同じ NpcBrain（wasm）で、ゲーム中のキャラ・マップには触らない
+	・画面の動きは npc-script-lab.js。見た目は村人の動きのエディタ（npc-script.html）・頭脳エディタ（soccer-brain.html）と同じ暗い配色
+-->
+<style>
+	:root {
+		--bg: #1d1f24;
+		--fg: #e8e8e8;
+		--sub: #9aa0a6;
+		--panel: #272b33;
+		--field: #0f1217;
+		--border: #3a404a;
+		--accent: #f0b84a;
+		--accent-ink: #1d1f24;
+		--ok: #8fe07a;
+		--ng: #ff9b8a;
+		--ng-bg: #3a2420;
+		--warn: #f0c36a;
+		--team0: #e5534b;
+		--team1: #4c8dff;
+	}
+	* { box-sizing: border-box; }
+	[hidden] { display: none !important; }
+	html, body {
+		margin: 0;
+		padding: 0;
+		background: var(--bg);
+		color: var(--fg);
+		font: 14px/1.6 "BIZ UDGothic", "Hiragino Sans", "Meiryo", sans-serif;
+		-webkit-text-size-adjust: 100%;
+	}
+	body { min-height: 100vh; }
+	header {
+		position: sticky;
+		top: 0;
+		z-index: 5;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 8px 16px;
+		background: #14161a;
+		border-bottom: 1px solid var(--border);
+	}
+	header h1 { margin: 0; font-size: 16px; }
+	header a {
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		color: var(--fg);
+		padding: 4px 12px;
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	main { max-width: 960px; margin: 0 auto; padding: 12px 16px 48px; }
+	.lead { margin: 0 0 12px; color: var(--sub); font-size: 13px; }
+	section.card {
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 10px;
+		padding: 10px 14px 14px;
+		margin-bottom: 14px;
+	}
+	section.card h2 { margin: 0 0 6px; font-size: 15px; }
+	.sub { color: var(--sub); font-size: 12px; }
+	.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+	label.f { display: block; font-size: 12px; color: var(--sub); margin-bottom: 2px; }
+	select, input[type=text], input[type=number], textarea {
+		background: var(--field);
+		color: var(--fg);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		font: inherit;
+		padding: 5px 8px;
+		max-width: 100%;
+	}
+	input[type=number] { width: 9em; }
+	button.b {
+		background: none;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		color: var(--fg);
+		font: inherit;
+		padding: 5px 12px;
+		cursor: pointer;
+	}
+	button.b.main { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+	button.b.small { padding: 2px 8px; font-size: 12px; }
+	button.b:disabled { opacity: .45; cursor: default; }
+	.msg { border-radius: 8px; padding: 8px 12px; margin: 8px 0; border: 1px solid var(--border); background: var(--field); }
+	.msg.ok { border-color: var(--ok); color: var(--ok); }
+	.msg.ng { border-color: var(--ng); background: var(--ng-bg); color: var(--ng); }
+	.msg.warn { border-color: var(--warn); color: var(--warn); }
+	/* 行番号つきの編集欄 */
+	.editor { display: flex; border: 1px solid var(--border); border-radius: 6px; background: var(--field); overflow: hidden; }
+	.editor .gutter {
+		flex: 0 0 auto;
+		min-width: 3.2em;
+		padding: 6px 6px 6px 8px;
+		overflow: hidden;
+		text-align: right;
+		color: var(--sub);
+		background: #14161a;
+		border-right: 1px solid var(--border);
+		font: 12px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+		user-select: none;
+		white-space: pre;
+	}
+	.editor .gutter div.err { background: var(--ng-bg); color: var(--ng); font-weight: 700; }
+	.editor textarea {
+		flex: 1 1 auto;
+		min-width: 0;
+		height: 380px;
+		margin: 0;
+		border: 0;
+		border-radius: 0;
+		resize: vertical;
+		padding: 6px 8px;
+		font: 12px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+		white-space: pre;
+		overflow: auto;
+		tab-size: 2;
+	}
+	.scripterr { border: 1px solid var(--ng); background: var(--ng-bg); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+	.scripterr .where { font-weight: 700; color: var(--ng); }
+	pre.src { margin: 6px 0 0; padding: 4px 8px; background: var(--field); border-radius: 6px; overflow-x: auto; font: 12px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+	pre.src .ln { display: inline-block; min-width: 2.6em; color: var(--sub); }
+	table.t { border-collapse: collapse; width: 100%; font-size: 13px; }
+	table.t th, table.t td { border-bottom: 1px solid var(--border); padding: 3px 8px; text-align: left; vertical-align: top; }
+	table.t th { color: var(--sub); font-weight: 500; white-space: nowrap; }
+	.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+	.chip { border: 1px solid var(--border); border-radius: 999px; padding: 1px 10px; font-size: 12px; }
+	.chip.ok { border-color: var(--ok); color: var(--ok); }
+	.chip.ng { border-color: var(--ng); color: var(--ng); background: var(--ng-bg); }
+	.scoreline { font-size: 22px; font-weight: 700; margin: 4px 0; }
+	.scoreline .l { color: var(--team0); }
+	.scoreline .r { color: var(--team1); }
+	pre.log { margin: 4px 0; padding: 6px 8px; background: var(--field); border-radius: 6px; max-height: 160px; overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+	.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+	@media (max-width: 640px) { .cols { grid-template-columns: 1fr; } .editor textarea { height: 300px; } }
+	table.t tr.cur td { background: #323844; }
+	table.t td.num, table.t th.num { text-align: right; }
+	.tablewrap { overflow-x: auto; }
+	.chip.off { color: var(--sub); }
+	.sel-bar { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--border); padding: 6px 0 2px; margin-top: 6px; }
+	@media (max-width: 640px) { .sel-bar { position: static; } }
+
+	/* 試験場の追加分 */
+	header { flex-wrap: wrap; }
+	main { max-width: 1180px; }
+	.lab { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 14px; align-items: start; }
+	@media (max-width: 860px) { .lab { grid-template-columns: 1fr; } }
+	.tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+	.tools label { border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; cursor: pointer; background: var(--field); user-select: none; }
+	.tools label.on { border-color: var(--accent); color: var(--accent); }
+	.tools input { position: absolute; opacity: 0; pointer-events: none; }
+	.boardwrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; background: #0b0d11; padding: 4px; }
+	canvas#board { display: block; touch-action: none; cursor: crosshair; margin: 0 auto; }
+	.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--sub); margin: 4px 0; }
+	.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
+	.mini { width: 5.5em !important; }
+	.obsform { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 10px; margin: 6px 0; }
+	.obsform label.f { margin: 0; }
+	.obsform input[type=number], .obsform select { width: 100%; }
+	textarea.json { width: 100%; height: 140px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
+	.kv { display: grid; grid-template-columns: 12em 1fr; gap: 2px 8px; font-size: 13px; }
+	.kv dt { color: var(--sub); }
+	.kv dd { margin: 0; word-break: break-all; }
+	.same { color: var(--ok); font-weight: 700; }
+	.diff { color: var(--warn); font-weight: 700; }
+	table.t td.cmd-step { color: #8fe07a; }
+	table.t td.cmd-face { color: #6fb3ff; }
+	table.t td.cmd-wait { color: var(--sub); }
+	table.t td.cmd-fallback { color: var(--ng); }
+	table.t tr.sel td { background: #3a3f2a; }
+	.cmdwrap { max-height: 320px; overflow: auto; }
+	.hookonly[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header>
+	<h1>Lua の試験場</h1>
+	<span style="display:flex;gap:6px;flex-wrap:wrap">
+		<a href="/npc-script">村人の動きのエディタへ</a>
+		<a href="/admin">管理ページへ</a>
+	</span>
+</header>
+<main>
+	<p class="lead">NPC の Lua スクリプトを、<b>保存する前に</b>その場で動かして確かめます。本番と同じ仕組み（同じ命令数・メモリの上限、同じ道具）をサーバー側で動かしますが、ゲーム中の本物のキャラ・マップには一切触れません。盤面は試験用の小さなマップで、1 歩の間隔・壁・行動範囲・向かい合いの決まりを簡易に再現します（本番との違いは docs/npc-brain.md の「試験場」）。時刻は試験用の仮想時計です。同じ seed なら同じ結果になります。</p>
+	<div id="msg" role="status"></div>
+	<div class="lab">
+		<section class="card" id="board-card">
+			<h2>① 盤面</h2>
+			<div class="row">
+				<div><label class="f" for="bw">幅（1〜40）</label><input type="number" id="bw" class="mini" min="1" max="40" value="15"></div>
+				<div><label class="f" for="bh">高さ（1〜40）</label><input type="number" id="bh" class="mini" min="1" max="40" value="11"></div>
+				<button type="button" class="b small" id="b-resize">大きさを変える</button>
+				<button type="button" class="b small" id="b-clear">壁を全部消す</button>
+				<button type="button" class="b small" id="b-reset">初期配置に戻す</button>
+			</div>
+			<div class="tools" id="tools" role="radiogroup" aria-label="置くもの">
+				<label class="on"><input type="radio" name="tool" value="wall" checked>壁（置く・消す。なぞれます）</label>
+				<label><input type="radio" name="tool" value="self">自分を置く</label>
+				<label><input type="radio" name="tool" value="start">開始位置を置く</label>
+				<label><input type="radio" name="tool" value="pc">相手（PC）を置く</label>
+				<label><input type="radio" name="tool" value="nopc">相手を外す</label>
+			</div>
+			<div class="boardwrap"><canvas id="board" aria-label="盤面"></canvas></div>
+			<div class="legend">
+				<span><i style="background:#f0b84a"></i>自分</span>
+				<span><i style="background:#4c8dff"></i>相手（PC）</span>
+				<span><i style="background:transparent;border:2px solid #8fe07a"></i>開始位置</span>
+				<span><i style="background:#555b66"></i>壁</span>
+				<span><i style="background:rgba(143,224,122,.15);border:1px dashed #8fe07a"></i>行動範囲</span>
+				<span><i style="background:linear-gradient(90deg,#5a3d12,#ffcf70)"></i>軌跡（濃いほど後）</span>
+			</div>
+			<div class="row">
+				<div><label class="f" for="sdir">自分の向き</label><select id="sdir"><option value="0">上</option><option value="1" selected>下</option><option value="2">左</option><option value="3">右</option></select></div>
+				<div><label class="f" for="pdir">相手の向き</label><select id="pdir"><option value="0">上</option><option value="1">下</option><option value="2">左</option><option value="3">右</option></select></div>
+				<div><label class="f" for="areaX">行動範囲 X（0=制限なし・255=動かない）</label><input type="number" id="areaX" class="mini" min="0" max="255" value="0"></div>
+				<div><label class="f" for="areaY">行動範囲 Y</label><input type="number" id="areaY" class="mini" min="0" max="255" value="0"></div>
+			</div>
+			<div class="sub" id="board-info"></div>
+			<div class="sub">相手が自分の方を向いて目の前（となり）に立つと「向かい合い」になり、村人は歩き去らず振り向いて待ちます。敵のフックでは、相手は盤面の 1 人だけです（観測の候補は下で足し引きできます）。</div>
+		</section>
+
+		<section class="card" id="script-card">
+			<h2>② スクリプトとフック</h2>
+			<div class="row">
+				<div>
+					<label class="f" for="src">スクリプトを選ぶ</label>
+					<select id="src"><option value="">（読み込み中…）</option></select>
+				</div>
+				<div>
+					<label class="f" for="sample">見本</label>
+					<select id="sample">
+						<option value="">（選ぶ）</option>
+						<option value="random-walk">ランダムに歩く（decide）</option>
+						<option value="look-around">立ち止まって見回す（decide）</option>
+						<option value="plaza">広場の近くをうろうろする（decide）</option>
+						<option value="pick-default">今までの狙い方（pick_target）</option>
+						<option value="pick-lowest-hp">HP 最低を狙う（pick_target）</option>
+						<option value="giveup-default">今までのあきらめ方（should_giveup）</option>
+						<option value="giveup-low-hp">HP が半分以下で早く諦める（should_giveup）</option>
+						<option value="move-default">今までの追い方（pick_move）</option>
+						<option value="move-diagonal">ななめに近づく（pick_move）</option>
+						<option value="magic-default">今までの特技の選び方（pick_magic）</option>
+						<option value="magic-heal-first">回復優先（pick_magic）</option>
+						<option value="battle1-default">今までの戦い方（battle_decide）</option>
+						<option value="battle1-flee-low-hp">HP が減ったら終える（battle_decide）</option>
+					</select>
+				</div>
+				<span class="sub" id="bytes"></span>
+			</div>
+			<div class="editor">
+				<div class="gutter" id="gutter" aria-hidden="true"></div>
+				<textarea id="script" spellcheck="false" wrap="off" aria-label="Lua のスクリプト（保存していないテキストでも試せます）"></textarea>
+			</div>
+			<div class="sub">ここのテキストをそのまま試します（<b>保存はしません</b>。貼り付けも編集もできます）。タブキーは空白 2 つになります。</div>
+			<div id="script-err"></div>
+			<div class="row">
+				<div>
+					<label class="f" for="hook">試すフック</label>
+					<select id="hook">
+						<option value="decide">decide（村人の動き）</option>
+						<option value="pick_target">pick_target（敵：狙い選び）</option>
+						<option value="should_giveup">should_giveup（敵：あきらめ）</option>
+						<option value="pick_move">pick_move（敵：追う 1 歩）</option>
+						<option value="pick_magic">pick_magic（敵：特技の枠）</option>
+						<option value="battle_decide">battle_decide（戦闘 1：戦い方）</option>
+					</select>
+				</div>
+				<div><label class="f" for="seed">seed（同じなら同じ結果）</label><input type="number" id="seed" min="0" max="4294967295" value="1" style="width:9em"></div>
+			</div>
+
+			<div id="p-decide" class="hookonly">
+				<div class="row">
+					<button type="button" class="b main" id="d-one">1 歩進める</button>
+					<div><label class="f" for="d-n" style="display:inline">歩数</label> <input type="number" id="d-n" class="mini" min="1" max="200" value="30"></div>
+					<button type="button" class="b" id="d-run">N 歩実行</button>
+					<button type="button" class="b" id="d-reset">最初に戻す</button>
+				</div>
+				<div class="sub">「歩」は decide を 1 回呼んで返された命令 1 つです（step・face・wait のどれも 1 回と数えます。最大 200）。同じ seed で最初から数え直すので、「1 歩進める」を押すたびに 1 つずつ増えて同じ動きの続きが見えます。</div>
+			</div>
+
+			<div id="p-enemy" class="hookonly" hidden>
+				<div class="row">
+					<button type="button" class="b main" id="e-run">1 回呼ぶ</button>
+					<button type="button" class="b" id="e-regen">盤面から観測を作り直す</button>
+					<span class="sub" id="e-state"></span>
+				</div>
+				<div class="sub">観測 obs は盤面から作った初期値です。項目ごとに手直しするか、下の JSON を直接書き換えられます（obs.mem・dt はサーバーが付けます）。</div>
+				<div class="obsform" id="obsform"></div>
+				<details id="obsjson-d">
+					<summary class="sub" style="cursor:pointer">観測を JSON で直接編集（候補・特技の枠・canStep もここで）</summary>
+					<textarea id="obsjson" class="json" spellcheck="false" aria-label="観測の JSON"></textarea>
+					<div id="obsjson-err" class="sub"></div>
+				</details>
+				<div id="p-chain" class="hookonly" hidden>
+					<div class="row" style="margin-top:10px">
+						<div><label class="f" for="c-n">連続の回数（最大 50）</label><input type="number" id="c-n" class="mini" min="1" max="50" value="20"></div>
+						<div><label class="f" for="c-dir">相手が動く向き</label><select id="c-dir"><option value="-1">動かない</option><option value="0">上</option><option value="1">下</option><option value="2">左</option><option value="3">右</option></select></div>
+						<button type="button" class="b" id="c-run">連続で動かす</button>
+					</div>
+					<div class="sub">敵が毎回 pick_move に 1 歩を聞き、進める向きなら 1 歩進みます（相手は指定の向きへ 1 歩ずつ動き、壁に着くと止まります）。この時の観測は盤面から毎回作り直します。</div>
+				</div>
+			</div>
+		</section>
+	</div>
+
+	<section class="card" id="result-card" hidden>
+		<h2>③ 結果</h2>
+		<div id="result"></div>
+	</section>
+</main>
+<script src="npc-script-lab.js"></script>
+</body>
+</html>

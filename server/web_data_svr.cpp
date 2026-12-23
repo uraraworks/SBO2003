@@ -2942,6 +2942,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebNpcBrainStatus(void)
 	return s_strResult.c_str();
 }
 
+/* NPC の Lua スクリプトの試験場（管理者の /npc-script-lab。docs/npc-brain.md）。{hook, script, seed?, board, steps?, mode?, obs?, chain?} の JSON を渡すと、
+   その場のスクリプトを本番と同じ NpcBrain で試験用の盤面に対して動かした結果の JSON を返す（本物のキャラ・マップ・乱数・時計には触らない。同期で終わる）。{ok:true,…} か {ok:false,error,line?,reason?} */
+extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebNpcBrainLabRun(const char *pszRequest)
+{
+	s_strResult = NpcBrainLabRunJson(pszRequest);
+	return s_strResult.c_str();
+}
+
 /* 基本の作戦（番号 nID、0 以下なら名前）の元のスクリプト。{"ok":true,"id","name","script"} か {"ok":false,"error"}（ログイン不要の試し場用） */
 extern "C" EMSCRIPTEN_KEEPALIVE const char *SboWebSoccerBaseScript(int nID, const char *pszName)
 {

@@ -722,6 +722,10 @@ Module['sboNet'] = (function () {
 		if (url === '/npc-script') {
 			url = '/npc-script.html';
 		}
+		/* NPC の Lua スクリプトの試験場（管理者専用。保存していないスクリプトを本番と同じ NpcBrain で盤面に対して試す。API は /api/admin/npcscript/lab/run） */
+		if (url === '/npc-script-lab') {
+			url = '/npc-script-lab.html';
+		}
 		if (Module['sboFeedback'] && Module['sboFeedback'].handleHttp(req, res, url)) {
 			return;
 		}
