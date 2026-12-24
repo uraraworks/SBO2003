@@ -44,6 +44,9 @@ static char s_szCharName[64];									/* 見ているキャラの名前 */
 static BOOL s_bHave = FALSE;									/* このキャラのフラグが届いているか */
 static BYTE s_abyFlag[MAX_FLAGBITBYTE];							/* 届いている印 */
 static BYTE s_abyFlagNum[MAX_FLAGNUM];							/* 届いている数値 */
+static WORD s_wQuestID = 0;										/* 届いている受けている依頼の番号（0=受けていない） */
+static BYTE s_byQuestStep = 0;									/* 届いている依頼の段 */
+static WORD s_wQuestFlg = 0;									/* 届いている依頼内の旗 */
 static DWORD s_dwFlagSeqSeen = 0;								/* 描き直した時のキャラのフラグの更新番号 */
 static DWORD s_dwNameSeqSeen = 0;								/* 描き直した時の名前表の更新番号 */
 static DWORD s_dwGroupSeqSeen = 0;								/* グループの選択肢を作った時の更新番号 */
@@ -84,6 +87,9 @@ void ShowDlgCharFlag(HWND hWndParent, DWORD dwTblID, LPCSTR pszCharName)
 	s_bHave = FALSE;
 	ZeroMemory (s_abyFlag, sizeof (s_abyFlag));
 	ZeroMemory (s_abyFlagNum, sizeof (s_abyFlagNum));
+	s_wQuestID = 0;
+	s_byQuestStep = 0;
+	s_wQuestFlg = 0;
 	s_hWndParent = hWndParent;
 	s_hWndDlg = CreateDialog (NULL, (LPCTSTR)IDD_CHARFLAG, hWndParent, (DLGPROC)DlgProc);
 	if (s_hWndDlg == NULL) {
@@ -145,6 +151,7 @@ static void LoadFlag(void)
 	if (AdminCharFlagGet (&dwTblID, abyFlag, abyNum) && (dwTblID == s_dwTblID)) {
 		CopyMemory (s_abyFlag, abyFlag, sizeof (s_abyFlag));
 		CopyMemory (s_abyFlagNum, abyNum, sizeof (s_abyFlagNum));
+		AdminCharFlagGetQuest (&s_wQuestID, &s_byQuestStep, &s_wQuestFlg);
 		s_bHave = TRUE;
 	}
 }
@@ -278,6 +285,30 @@ static void OnCommand(HWND hWnd, int nID, HWND hWndCtl, UINT nCodeNotify)
 		AdminFlagNameRequest ();
 		AdminFlagGroupRequest ();
 		AdminCharFlagRequest (s_dwTblID);
+		break;
+
+	case IDC_CF_QSTEPSET:	/* 依頼の段を変える（受けていなければサーバーが断る） */
+		if (!AdminFlagGetValue (hWnd, hWnd, IDC_CF_QSTEP, MAX_QUESTSTEP - 1, "依頼の段", CHARFLAG_TITLE, ulVal)) {
+			break;
+		}
+		s_bPending = TRUE;
+		s_dwResultSeqSeen = AdminFlagTalkGetResult ()->dwSeq;
+		AdminCharFlagSetQuestStep (s_dwTblID, (BYTE)ulVal);
+		break;
+
+	case IDC_CF_QFLGON:		/* 依頼内の旗を立てる */
+	case IDC_CF_QFLGOFF:	/* 依頼内の旗を消す */
+		if (!AdminFlagGetValue (hWnd, hWnd, IDC_CF_QFLG, 16, "依頼内の旗", CHARFLAG_TITLE, ulVal)) {
+			break;
+		}
+		if (ulVal < 1) {
+			MessageBox (hWnd, "依頼内の旗の番号は 1〜16 で入れてください。", CHARFLAG_TITLE, MB_OK);
+			SetFocus (GetDlgItem (hWnd, IDC_CF_QFLG));
+			break;
+		}
+		s_bPending = TRUE;
+		s_dwResultSeqSeen = AdminFlagTalkGetResult ()->dwSeq;
+		AdminCharFlagSetQuestFlg (s_dwTblID, (WORD)ulVal, (nID == IDC_CF_QFLGON) ? TRUE : FALSE);
 		break;
 
 	case IDC_CF_CHEST:	/* 開けた宝箱の記録の画面を開く（印とは別の記録） */
@@ -584,6 +615,23 @@ static void RenewLists(void)
 		snprintf (szTmp, sizeof (szTmp), "取得しています…");
 	}
 	SetDlgItemText (s_hWndDlg, IDC_CF_MSG, szTmp);
+	/* 依頼の段・依頼内の旗 */
+	if (!s_bHave) {
+		szTmp[0] = 0;
+	} else if (s_wQuestID == 0) {
+		snprintf (szTmp, sizeof (szTmp), "依頼を受けていません");
+	} else {
+		char szFlg[96] = "", szOne[8];
+
+		for (i = 1; i <= 16; i ++) {
+			if (s_wQuestFlg & (1 << (i - 1))) {
+				snprintf (szOne, sizeof (szOne), "%s%d", szFlg[0] ? "," : "", i);
+				strcat (szFlg, szOne);
+			}
+		}
+		snprintf (szTmp, sizeof (szTmp), "依頼 %u・段 %u・立っている旗 %s", (unsigned)s_wQuestID, (unsigned)s_byQuestStep, szFlg[0] ? szFlg : "なし");
+	}
+	SetDlgItemText (s_hWndDlg, IDC_CF_QMSG, szTmp);
 	/* 選んでいる数値の欄の値も、届いた値に合わせる */
 	if ((nSelNum >= 0) && s_bHave) {
 		AdminFlagSetNo (s_hWndDlg, IDC_CF_NUMVAL, s_abyFlagNum[nSelNum], FALSE);

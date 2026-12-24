@@ -440,6 +440,12 @@
 #define IDC_CF_BITGROUP                   1394
 #define IDC_CF_NUMGROUP                   1395
 #define IDC_CF_CHEST                      1403
+#define IDC_CF_QMSG                       1712
+#define IDC_CF_QSTEP                      1713
+#define IDC_CF_QSTEPSET                   1714
+#define IDC_CF_QFLG                       1715
+#define IDC_CF_QFLGON                     1716
+#define IDC_CF_QFLGOFF                    1717
 #define IDC_CC_WHO                        1404
 #define IDC_CC_MSG                        1405
 #define IDC_CC_LIST                       1406
@@ -747,7 +753,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        264
 #define _APS_NEXT_COMMAND_VALUE         40038
-#define _APS_NEXT_CONTROL_VALUE         1712
+#define _APS_NEXT_CONTROL_VALUE         1718
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

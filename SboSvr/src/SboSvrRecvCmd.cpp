@@ -14970,6 +14970,9 @@ static void SendAdminCharFlagInfo(DWORD pID, PCHARINFO pChar)
 	pPara->dwTblID	= pChar->dwTblID;
 	CopyMemory (pPara->abyFlag, pChar->abyFlag, sizeof (pPara->abyFlag));
 	CopyMemory (pPara->abyFlagNum, pChar->abyFlagNum, sizeof (pPara->abyFlagNum));
+	pPara->wQuestID		= pChar->wQuestID;
+	pPara->byQuestStep	= pChar->byQuestStep;
+	pPara->wQuestFlg	= pChar->wQuestFlg;
 	svrSock.SendTo (pID, (PBYTE)pPara, sizeof (CMDPARA_ADMINCHARFLAG));
 	SAFE_DELETE (pPara);
 }
@@ -15009,7 +15012,7 @@ void RecvDataProcADMINCHARFLAG(PBYTE pData, DWORD dwDataSize)
 	if (s_dwRecvSize < sizeof (CMDPARA_ADMINCHARFLAG)) {
 		return;
 	}
-	if ((pPara->byCmdSub != ADMINCHARFLAG_GET) && (pPara->byCmdSub != ADMINCHARFLAG_SET)) {
+	if ((pPara->byCmdSub != ADMINCHARFLAG_GET) && (pPara->byCmdSub != ADMINCHARFLAG_SET) && (pPara->byCmdSub != ADMINCHARFLAG_SETQUEST)) {
 		return;
 	}
 	if (pPara->dwTblID >= (DWORD)g_aCharInfo.GetSize ()) {
@@ -15024,6 +15027,39 @@ void RecvDataProcADMINCHARFLAG(PBYTE pData, DWORD dwDataSize)
 	}
 
 	if (pPara->byCmdSub == ADMINCHARFLAG_GET) {
+		SendAdminCharFlagInfo (pID, pChar);
+		return;
+	}
+
+	/* 依頼の段・依頼内の旗の変更（管理者だけ） */
+	if (pPara->byCmdSub == ADMINCHARFLAG_SETQUEST) {
+		if (!s_bAdminRecv) {
+			return;
+		}
+		if (pChar->wQuestID == 0) {
+			SendAdminCharFlagResult (pID, pPara->dwTblID, 0, "依頼を受けていません。");
+			return;
+		}
+		if (pPara->wNo == 0) {
+			if (pPara->wValue >= MAX_QUESTSTEP) {
+				SendAdminCharFlagResult (pID, pPara->dwTblID, 0, "依頼の段は 0〜3 で指定してください。");
+				return;
+			}
+			pChar->byQuestStep = (BYTE)pPara->wValue;
+		} else if ((pPara->wNo <= 16) && (pPara->wValue <= 1)) {
+			if (pPara->wValue) {
+				pChar->wQuestFlg |= (WORD)(1 << (pPara->wNo - 1));
+			} else {
+				pChar->wQuestFlg &= (WORD)~(1 << (pPara->wNo - 1));
+			}
+		} else {
+			SendAdminCharFlagResult (pID, pPara->dwTblID, 0, "依頼内の旗の番号は 1〜16、値は 0（消す）か 1（立てる）で指定してください。");
+			return;
+		}
+		/* 本人に進み具合を送り、段・旗で見える・消えるNPCを出し入れする */
+		QuestSendState (pChar);
+		QuestSyncAll ();
+		SendAdminCharFlagResult (pID, pPara->dwTblID, 1, "");
 		SendAdminCharFlagInfo (pID, pChar);
 		return;
 	}
