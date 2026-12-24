@@ -1732,6 +1732,7 @@ void SendCmdCHARITEM(DWORD dwID)
 	pSendData->dwTblID = pChar->dwTblID;
 	CopyMemory (pSendData->waItem, pChar->waItem, sizeof (pChar->waItem));
 	CopyMemory (pSendData->waEqu, pChar->waEqu, sizeof (pChar->waEqu));
+	CopyMemory (pSendData->waImportant, pChar->waImportant, sizeof (pChar->waImportant));	/* 管理者の編集結果（サーバーは管理者からの分だけ使う） */
 
 	cliSock.Send ((PBYTE)pSendData, sizeof (CMDPARA_CHARITEM));
 	delete pSendData;

@@ -9284,7 +9284,14 @@ void RecvDataProcCHARITEM(PBYTE pData, DWORD dwDataSize)
 	pChar = g_aCharInfo[pPara->dwTblID];
 	CopyMemory (pChar->waItem, pPara->waItem, sizeof (pChar->waItem));
 	CopyMemory (pChar->waEqu, pPara->waEqu, sizeof (pChar->waEqu));
-	/* 管理者が足した手持ちの大事な物は、大事な物の欄へ移す（欄そのものは送られた値を使わない） */
+	/* 大事な物の欄は管理者（元に戻すを含む）からの分だけ使う。一般のキャラが送ってきた値は使わない */
+	if (s_bAdminRecv && (s_dwRecvSize >= sizeof (CMDPARA_CHARITEM))) {
+		for (int i = 0; i < MAX_IMPORTANT; i ++) {
+			WORD wItem = pPara->waImportant[i];
+			pChar->waImportant[i] = ((wItem != 0) && ItemIDValid (wItem)) ? wItem : 0;
+		}
+	}
+	/* 管理者が足した手持ちの大事な物は、大事な物の欄へ移す */
 	MoveImportantItems (pChar);
 	SendCmdCHGITEM (pChar->pID, pChar->dwTblID);
 	SendCmdCHARITEM (pChar->pID, pChar->dwTblID);
