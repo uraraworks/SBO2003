@@ -1858,6 +1858,11 @@ static void QuestNpcSay(PCHARINFO pChar, PCHARINFO pNpc, PQUESTNPCINFO pDef)
 		SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szSpeech);
 		return;
 	}
+	if (pDef->byKind == QUESTNPCKIND_CHEST) {
+		/* 宝箱の台詞は「宝箱「…」」と名前で包まず、見つけた様子の文としてそのまま流す */
+		SendCmdSYSMSG (pChar->pID, pDef->szSpeech, SPEECHCMD_BATTLE1);
+		return;
+	}
 	snprintf (szTmp, sizeof (szTmp), "%s「%s」", pNpc->szName, pDef->szSpeech);
 	SendCmdSYSMSG (pChar->pID, szTmp, SPEECHCMD_BATTLE1);
 }
