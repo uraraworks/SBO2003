@@ -1658,9 +1658,9 @@ quest accept id=1 step=0 copies=2
 quest sent charinfo owner=2 member=2 other=0 p4=0 other_calls=0 queststate owner>0=1 member>0=1
 quest member accept id=1 copies=4
 quest copy grp=1 vis owner=1 member=0 other=0 admin=1 block=-1
-quest copy grp=2 vis owner=1 member=0 other=0 admin=1 block=-1
+quest copy grp=2 vis owner=1 member=0 other=0 admin=1 block=4202
 quest copy grp=1 vis owner=0 member=1 other=0 admin=1 block=-1
-quest copy grp=2 vis owner=0 member=1 other=0 admin=1 block=-1
+quest copy grp=2 vis owner=0 member=1 other=0 admin=1 block=4202
 quest admin portal moved=0
 quest admin own portal moved=1
 quest chest full item=1 leave=0 flag1=1 step=1

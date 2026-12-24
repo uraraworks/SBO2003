@@ -4590,6 +4590,7 @@ enum {
 	ADMINCHARFLAG_INFO,											/* 取得の結果（サーバー→クライアント。dwTblID・abyFlag・abyFlagNum） */
 	ADMINCHARFLAG_SET,											/* 変更（クライアント→サーバー。byKind が印なら wNo の印を wValue(0/1) に、数値なら wNo の数値を wValue(0〜255) に。結果は INFO と RESULT） */
 	ADMINCHARFLAG_RESULT,										/* 変更の結果（サーバー→クライアント。byResult・szMsg） */
+	ADMINCHARFLAG_SETQUEST,										/* 依頼の段・依頼内の旗の変更（クライアント→サーバー。wNo=0 なら依頼の段を wValue(0〜MAX_QUESTSTEP-1) に、wNo=1〜16 なら依頼内の旗 wNo を wValue(0/1) に。依頼を受けていなければ断る。結果は RESULT と INFO） */
 };
 
 /* 管理者ウィンドウのキャラのフラグの取得・変更（送受信とも同じ形） */
@@ -4603,6 +4604,9 @@ typedef struct _CMDPARA_ADMINCHARFLAG {
 	WORD		wValue;												/* 値（SET） */
 	BYTE		abyFlag[MAX_FLAGBITBYTE];							/* 印（INFO） */
 	BYTE		abyFlagNum[MAX_FLAGNUM];							/* 数値（INFO） */
+	WORD		wQuestID;											/* 受けている依頼の番号（INFO。0=受けていない） */
+	BYTE		byQuestStep;										/* 依頼の段（INFO） */
+	WORD		wQuestFlg;											/* 依頼内の旗（INFO。ビット0=旗1〜ビット15=旗16） */
 	char		szMsg[MAX_ADMINQUESTMSG];							/* 結果の文（RESULT。うまくいかなかった理由） */
 } CMDPARA_ADMINCHARFLAG, *PCMDPARA_ADMINCHARFLAG;
 

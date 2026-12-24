@@ -68,6 +68,9 @@ extern void AdminCharFlagRequest(DWORD dwTblID);						/* そのキャラの印�
 extern void AdminCharFlagSetBit(DWORD dwTblID, WORD wNo, BOOL bOn);		/* 印を立てる・消す */
 extern void AdminCharFlagSetNum(DWORD dwTblID, WORD wNo, BYTE byVal);	/* 数値を変える */
 extern BOOL AdminCharFlagGet(DWORD *pdwTblID, BYTE *pbyFlag, BYTE *pbyFlagNum);	/* 届いている 1 人分（届いていなければ FALSE。各配列は MAX_FLAGBITBYTE・MAX_FLAGNUM バイト。NULL 可） */
+extern void AdminCharFlagSetQuestStep(DWORD dwTblID, BYTE byStep);		/* 依頼の段を変える（依頼を受けていなければサーバーが断る） */
+extern void AdminCharFlagSetQuestFlg(DWORD dwTblID, WORD wNo, BOOL bOn);	/* 依頼内の旗（1〜16）を立てる・消す */
+extern BOOL AdminCharFlagGetQuest(WORD *pwQuestID, BYTE *pbyStep, WORD *pwFlg);	/* 届いている依頼の番号（0=受けていない）・段・旗（ビット0=旗1。NULL 可） */
 extern DWORD AdminCharFlagGetSeq(void);									/* 更新番号 */
 
 /* キャラの開けた宝箱の記録（全宝箱の一覧と、プレイヤーのキャラ 1 人分の記録。印とは別） */

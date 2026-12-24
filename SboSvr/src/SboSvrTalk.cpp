@@ -488,6 +488,7 @@ void TalkViewFlush(PCHARINFO pChar)
 	if (pChar == NULL) {
 		return;
 	}
+	QuestSyncLaterFlush (pChar, TRUE);		/* 窓を閉じたので、保留していた依頼の見えるNPC の出し入れを反映 */
 	it = s_mapTalkView.find (pChar->dwTblID);
 	if (it == s_mapTalkView.end ()) {
 		return;
@@ -541,6 +542,7 @@ void TalkViewProc(PCHARINFO pChar)
 	if (pChar == NULL) {
 		return;
 	}
+	QuestSyncLaterFlush (pChar, FALSE);		/* 窓を閉じる知らせが届かなかった時の取りこぼし防止 */
 	it = s_mapTalkView.find (pChar->dwTblID);
 	if (it == s_mapTalkView.end ()) {
 		return;

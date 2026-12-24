@@ -1842,12 +1842,15 @@ static PCHARINFO FindOwnQuestNpcAt(PCHARINFO pChar, PCHARINFO pNpc)
 	return pNpc;
 }
 
-/* 見えるNPC の台詞を出す。人（PERSON）は会話データNPCと同じメッセージ窓、それ以外は流れるシステムメッセージ */
+/* 台詞の窓を閉じるまで保留している見えるNPC の出し入れ（話した人の表番号 → 保留した時刻） */
+static std::map<DWORD, DWORD> s_mapSyncLater;
+
+/* 見えるNPC の台詞を出す。人（PERSON）と宝箱（CHEST）は会話データNPCと同じメッセージ窓（宝箱の後の「手に入れました」は窓を閉じてから流れる）、それ以外は流れるシステムメッセージ */
 static void QuestNpcSay(PCHARINFO pChar, PCHARINFO pNpc, PQUESTNPCINFO pDef)
 {
 	char szTmp[512];
 
-	if (pDef->byKind == QUESTNPCKIND_PERSON) {
+	if ((pDef->byKind == QUESTNPCKIND_PERSON) || (pDef->byKind == QUESTNPCKIND_CHEST)) {
 		char szSpeech[MAX_TALKMSG + 4];	/* 最後に @2 を足せるよう少し余分に */
 
 		SboTextCopy (szSpeech, MAX_TALKMSG - 2, pDef->szSpeech);
@@ -1982,8 +1985,32 @@ void QuestNpcTalk(PCHARINFO pChar, PCHARINFO pNpc)
 	bChg = AdvanceQuest (pChar, pDef);
 	if (bChg) {
 		QuestSendState (pChar);
-		QuestSyncAll ();
+		if ((pDef->byKind == QUESTNPCKIND_PERSON) && pDef->szSpeech[0]) {
+			/* 台詞の窓を出している間は、段が進んで消える人もそのまま見せる（窓を閉じてから消す） */
+			s_mapSyncLater[pChar->dwTblID] = timeGetTime ();
+		} else {
+			QuestSyncAll ();
+		}
 	}
+}
+
+/* 台詞の窓を閉じた（または歩いた・時間が経った）ので、保留していた見えるNPC の出し入れを反映する */
+void QuestSyncLaterFlush(PCHARINFO pChar, BOOL bForce)
+{
+	std::map<DWORD, DWORD>::iterator it;
+
+	if (pChar == NULL) {
+		return;
+	}
+	it = s_mapSyncLater.find (pChar->dwTblID);
+	if (it == s_mapSyncLater.end ()) {
+		return;
+	}
+	if (!bForce && ((DWORD)(timeGetTime () - it->second) < 30000)) {
+		return;
+	}
+	s_mapSyncLater.erase (it);
+	QuestSyncAll ();
 }
 
 /* 歩いて見えるポータルに重なったら、話しかけた時と同じく移す

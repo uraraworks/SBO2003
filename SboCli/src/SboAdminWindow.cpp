@@ -315,6 +315,7 @@ void MakeAdminWndCharItem			(void);								/* キャラアイテム編集ウィ�
 void DeleteAdminWndCharItem			(void);								/* キャラアイテム編集ウィンドウ消去 */
 static void RenewCharItemCombo		(void);								/* キャラアイテム編集: 追加するアイテムの一覧を絞り込んで作り直す */
 static int GetCharItemComboID		(void);								/* キャラアイテム編集: 一覧で選んでいるアイテムID */
+static void AddCharItemImportantRows	(void);								/* キャラアイテム編集: 大事な物の欄を一覧の後ろへ足す */
 void MakeAdminWndSvrInfo			(void);								/* サーバー情報ウィンドウ作成 */
 void DeleteAdminWndSvrInfo			(void);								/* サーバー情報ウィンドウ消去 */
 void MakeAdminWndShopInfo			(void);								/* 店情報ウィンドウ作成 */
@@ -1133,6 +1134,8 @@ static LRESULT WndProcAdminWindowSub(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 				}
 				ListView_SetItem (m_hWndList1, &item);
 			}
+			/* 大事な物の欄（手持ちの下に続けて出す。選んで消せる） */
+			AddCharItemImportantRows ();
 			for (i = 0; i < MAX_EQUTYPE; i ++) {
 				if (m_pCharInfo->waEqu[i] == 0xFFFF) {
 					continue;
@@ -5065,6 +5068,7 @@ void AdminOnCommandCharItem(HWND hWnd, int id, HWND hWndCtl, UINT codeNotify)
 				pChar = g_aCharInfo[m_dwSelectID];
 			}
 			CopyMemory (pChar->waItem, m_pCharInfo->waItem, sizeof (pChar->waItem));
+			CopyMemory (pChar->waImportant, m_pCharInfo->waImportant, sizeof (pChar->waImportant));
 		}
 		SendCmdCHARITEM (m_dwSelectID);
 		m_dwSelectID = -1;
@@ -5120,7 +5124,14 @@ void AdminOnCommandCharItem(HWND hWnd, int id, HWND hWndCtl, UINT codeNotify)
 			item.iSubItem = 1;
 			item.pszText = g_aItemInfo[nItemID]->szName;
 			ListView_SetItem (m_hWndList1, &item);
-			m_pCharInfo->waItem[nSelect] = nItemID;
+			if (nSelect >= MAX_MYITEM) {
+				if (nSelect - MAX_MYITEM >= MAX_IMPORTANT) {
+					break;
+				}
+				m_pCharInfo->waImportant[nSelect - MAX_MYITEM] = nItemID;
+			} else {
+				m_pCharInfo->waItem[nSelect] = nItemID;
+			}
 		}
 		break;
 
@@ -5137,7 +5148,13 @@ void AdminOnCommandCharItem(HWND hWnd, int id, HWND hWndCtl, UINT codeNotify)
 			item.iItem = nSelect;
 			item.iSubItem = 1;
 			ListView_SetItem (m_hWndList1, &item);
-			m_pCharInfo->waItem[nSelect] = 0;
+			if (nSelect >= MAX_MYITEM) {
+				if (nSelect - MAX_MYITEM < MAX_IMPORTANT) {
+					m_pCharInfo->waImportant[nSelect - MAX_MYITEM] = 0;
+				}
+			} else {
+				m_pCharInfo->waItem[nSelect] = 0;
+			}
 		}
 		break;
 
@@ -5149,8 +5166,11 @@ void AdminOnCommandCharItem(HWND hWnd, int id, HWND hWndCtl, UINT codeNotify)
 				break;
 			}
 			PSTATUSTEMPLATEINFO pInfo = g_aStTmpInfo[nID];
+			WORD waImportant[MAX_IMPORTANT];
+			CopyMemory (waImportant, m_pCharInfo->waImportant, sizeof (waImportant));	/* テンプレートに大事な物は無い。今の欄はそのまま残す */
 			ListView_DeleteAllItems (m_hWndList1);
 			ZeroMemory (m_pCharInfo, sizeof (CHARINFO));
+			CopyMemory (m_pCharInfo->waImportant, waImportant, sizeof (waImportant));
 
 			int i;
 			LV_ITEM item;
@@ -5167,6 +5187,7 @@ void AdminOnCommandCharItem(HWND hWnd, int id, HWND hWndCtl, UINT codeNotify)
 				}
 				ListView_SetItem (m_hWndList1, &item);
 			}
+			AddCharItemImportantRows ();
 		}
 		break;
 
@@ -5198,6 +5219,32 @@ void AdminOnCommandCharItem(HWND hWnd, int id, HWND hWndCtl, UINT codeNotify)
 			RenewCharItemCombo ();
 		}
 		break;
+	}
+}
+
+/* ========================================================================= */
+/* 関数名：AddCharItemImportantRows											 */
+/* 内容：キャラアイテム編集: 大事な物の欄を一覧の手持ちの下へ足す			 */
+/* ========================================================================= */
+static void AddCharItemImportantRows(void)
+{
+	int i;
+	LV_ITEM item;
+
+	for (i = 0; i < MAX_IMPORTANT; i ++) {
+		ZeroMemory (&item, sizeof (item));
+		item.mask = LVIF_TEXT;
+		item.iItem = MAX_MYITEM + i;
+		item.iSubItem = 0;
+		item.pszText = "大事な物";
+		ListView_InsertItem (m_hWndList1, &item);
+		item.iSubItem = 1;
+		if (m_pCharInfo->waImportant[i] && (m_pCharInfo->waImportant[i] < g_aItemInfo.GetSize ())) {
+			item.pszText = g_aItemInfo[m_pCharInfo->waImportant[i]]->szName;
+		} else {
+			item.pszText = "";
+		}
+		ListView_SetItem (m_hWndList1, &item);
 	}
 }
 

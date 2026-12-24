@@ -40,6 +40,9 @@ static BOOL s_bCharFlag = FALSE;										/* キャラのフラグが届いて�
 static DWORD s_dwCharFlagTblID = 0;
 static BYTE s_abyCharFlag[MAX_FLAGBITBYTE];
 static BYTE s_abyCharFlagNum[MAX_FLAGNUM];
+static WORD s_wCharQuestID = 0;
+static BYTE s_byCharQuestStep = 0;
+static WORD s_wCharQuestFlg = 0;
 static DWORD s_dwCharFlagSeq = 0;
 
 static std::vector<ADMINCHESTROW> s_aChest;								/* サーバーから届いた全宝箱の一覧（宝箱番号の順） */
@@ -560,6 +563,9 @@ void AdminCharFlagOnRecv(const void *pData)
 		s_dwCharFlagTblID = pPara->dwTblID;
 		CopyMemory (s_abyCharFlag, pPara->abyFlag, sizeof (s_abyCharFlag));
 		CopyMemory (s_abyCharFlagNum, pPara->abyFlagNum, sizeof (s_abyCharFlagNum));
+		s_wCharQuestID = pPara->wQuestID;
+		s_byCharQuestStep = pPara->byQuestStep;
+		s_wCharQuestFlg = pPara->wQuestFlg;
 		s_dwCharFlagSeq ++;
 		break;
 
@@ -583,6 +589,33 @@ void AdminCharFlagSetBit(DWORD dwTblID, WORD wNo, BOOL bOn)
 void AdminCharFlagSetNum(DWORD dwTblID, WORD wNo, BYTE byVal)
 {
 	SendCmdADMINCHARFLAG (ADMINCHARFLAG_SET, dwTblID, FLAGKIND_NUM, wNo, byVal);
+}
+
+void AdminCharFlagSetQuestStep(DWORD dwTblID, BYTE byStep)
+{
+	SendCmdADMINCHARFLAG (ADMINCHARFLAG_SETQUEST, dwTblID, FLAGKIND_BIT, 0, byStep);
+}
+
+void AdminCharFlagSetQuestFlg(DWORD dwTblID, WORD wNo, BOOL bOn)
+{
+	SendCmdADMINCHARFLAG (ADMINCHARFLAG_SETQUEST, dwTblID, FLAGKIND_BIT, wNo, bOn ? 1 : 0);
+}
+
+BOOL AdminCharFlagGetQuest(WORD *pwQuestID, BYTE *pbyStep, WORD *pwFlg)
+{
+	if (!s_bCharFlag) {
+		return FALSE;
+	}
+	if (pwQuestID) {
+		*pwQuestID = s_wCharQuestID;
+	}
+	if (pbyStep) {
+		*pbyStep = s_byCharQuestStep;
+	}
+	if (pwFlg) {
+		*pwFlg = s_wCharQuestFlg;
+	}
+	return TRUE;
 }
 
 BOOL AdminCharFlagGet(DWORD *pdwTblID, BYTE *pbyFlag, BYTE *pbyFlagNum)
