@@ -1845,22 +1845,17 @@ static PCHARINFO FindOwnQuestNpcAt(PCHARINFO pChar, PCHARINFO pNpc)
 /* 台詞の窓を閉じるまで保留している見えるNPC の出し入れ（話した人の表番号 → 保留した時刻） */
 static std::map<DWORD, DWORD> s_mapSyncLater;
 
-/* 見えるNPC の台詞を出す。人（PERSON）は会話データNPCと同じメッセージ窓、それ以外は流れるシステムメッセージ */
+/* 見えるNPC の台詞を出す。人（PERSON）と宝箱（CHEST）は会話データNPCと同じメッセージ窓（宝箱の後の「手に入れました」は窓を閉じてから流れる）、それ以外は流れるシステムメッセージ */
 static void QuestNpcSay(PCHARINFO pChar, PCHARINFO pNpc, PQUESTNPCINFO pDef)
 {
 	char szTmp[512];
 
-	if (pDef->byKind == QUESTNPCKIND_PERSON) {
+	if ((pDef->byKind == QUESTNPCKIND_PERSON) || (pDef->byKind == QUESTNPCKIND_CHEST)) {
 		char szSpeech[MAX_TALKMSG + 4];	/* 最後に @2 を足せるよう少し余分に */
 
 		SboTextCopy (szSpeech, MAX_TALKMSG - 2, pDef->szSpeech);
 		ItemMsgAddWait (szSpeech, sizeof (szSpeech));
 		SendCmdTALKMSG (pChar->pID, pNpc->dwTblID, szSpeech);
-		return;
-	}
-	if (pDef->byKind == QUESTNPCKIND_CHEST) {
-		/* 宝箱の台詞は「宝箱「…」」と名前で包まず、見つけた様子の文としてそのまま流す */
-		SendCmdSYSMSG (pChar->pID, pDef->szSpeech, SPEECHCMD_BATTLE1);
 		return;
 	}
 	snprintf (szTmp, sizeof (szTmp), "%s「%s」", pNpc->szName, pDef->szSpeech);
