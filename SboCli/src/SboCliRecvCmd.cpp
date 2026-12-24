@@ -4486,6 +4486,8 @@ void RecvDataProcQUEST(PBYTE pData, DWORD dwDataSize)
 				g_WndInfo.Add (pWndMsg);
 				g_dwActiveMsgID = pWndMsg->dwID;
 				bMsgWnd = TRUE;
+				/* 達成のお礼は、読み終わったら（キャンセルでも）一覧の窓も閉じる */
+				g_dwQuestDoneMsgID = (pPara->byResult == QUESTRESULT_DONE) ? pWndMsg->dwID : 0;
 			}
 			if (!bMsgWnd && pPara->szMsg[0]) {
 				AddSysMsg (pPara->szMsg, (pPara->byResult == QUESTRESULT_NG) ? RGB (255, 200, 200) : RGB (255, 255, 255));
