@@ -3954,7 +3954,13 @@ void KeyProcMSG(PWNDINFO pWnd, BYTE byEvent, BYTE byCode)
 	/* 依頼の導入のお話：キャンセルで何も起きずに閉じて、一覧に戻る（受けるかの確認は出さない） */
 	if (pWnd->wMsgQuestIntro && (byEvent == KEY_UP) && ((byCode == 'B') || (byCode == VK_ESCAPE))) {
 		g_dwQuestIntroMsgID = 0;
+		BOOL bQuestDone = (g_dwQuestDoneMsgID == pWnd->dwID);
+		g_dwQuestDoneMsgID = 0;
 		EraseWindow (pWnd);
+		if (bQuestDone) {
+			/* 達成のお礼をキャンセルで閉じた時も、依頼の一覧の窓を閉じる */
+			EraseWindow (QuestFindWindow (QUESTWND_LIST));
+		}
 		g_bDraw = TRUE;
 		DXAudio.PlaySecoundary (&aSoundTbl[SOUND_PUSH51_C]);
 		return;
@@ -8616,6 +8622,15 @@ void QuestIntroEnd(DWORD dwMsgID)
 	PWNDINFO pWndList = QuestFindWindow (QUESTWND_LIST);
 	char szTmp[MAX_QUESTNAME + 64];
 
+	/* 達成のお礼を読み終わったら、依頼の一覧の窓も閉じる */
+	if ((g_dwQuestDoneMsgID != 0) && (g_dwQuestDoneMsgID == dwMsgID)) {
+		g_dwQuestDoneMsgID = 0;
+		if (pWndList != NULL) {
+			EraseWindow (pWndList);
+			g_bDraw = TRUE;
+		}
+		return;
+	}
 	if ((g_dwQuestIntroMsgID == 0) || (g_dwQuestIntroMsgID != dwMsgID)) {
 		return;
 	}
