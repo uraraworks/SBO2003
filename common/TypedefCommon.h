@@ -2071,6 +2071,7 @@ typedef struct _SUBGAME_MAZETABLEINFO {
 	char		szCpuName[MAX_CHARNAMEBUF];							/* CPUの名前表示（空なら「CPU」） */
 	WORD		wTicketItemID;										/* 参加チケットのアイテム番号（byTicketNum が 0 なら使わない） */
 	BYTE		byTicketNum;										/* 座る時に使うチケットの枚数（0=無料。席のマスでコマンド→道具→チケットを使うと座る。Sキーでは座れない） */
+	WORD		wCpuScriptID;										/* CPUの頭脳スクリプト番号（NPCSCRIPTINFO の wID。0=なし＝今までの C++ の CPU。docs/maze-attack.md。後ろに足した項目） */
 } SUBGAME_MAZETABLEINFO, *PSUBGAME_MAZETABLEINFO;
 
 /* サブゲーム：迷路対戦の台の情報(保存データ。実行用と同じ中身) */

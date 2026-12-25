@@ -58,6 +58,7 @@
 #include <vector>
 #include <memory>
 #include <map>
+#include <functional>
 
 #define NPCBRAIN_SCRIPT_MAX			(16384)							/* スクリプトの長さの上限（バイト） */
 #define NPCBRAIN_MEM_MAX			(2 * 1024 * 1024)				/* Lua の状態 1 つが使えるメモリの上限（バイト） */
@@ -269,33 +270,6 @@ typedef struct _NPCMERCITEMOBS {
 	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
 } NPCMERCITEMOBS;
 
-/* 土地取りすごろく（モノポリー風。docs/land-sugoroku.md・docs/land-brain.md）の CPU が「止まった空き地を買うか」を決める観測（land_buy。NPC ではなく、台 SUBGAME_SUGOROKUINFO::wLandScriptID が指すスクリプトを使う） */
-#define NPCLAND_ANS_NIL		(-1)									/* nil＝C++ の既定どおり */
-#define NPCLAND_ANS_NO		(0)										/* false＝買わない */
-#define NPCLAND_ANS_YES		(1)										/* true＝買う（所持金が足りなければ C++ が買わない扱いにする） */
-#define NPCLAND_PLAYERS_MAX	(4)										/* 席の数の上限（LAND_MAX_PLAYERS と同じ） */
-typedef struct _NPCLANDPLAYER {
-	int		nGold;													/* 所持金 */
-	int		nAssets;												/* 総資産（現金＋土地の値段。脱落者は 0） */
-	int		nLands;													/* 持っている土地の数 */
-	int		nLaps;													/* 回った周回数 */
-	int		nPos;													/* いるコマ（0〜27） */
-	bool	bAlive;													/* 遊んでいるか */
-	bool	bCpu;													/* CPU の席か */
-} NPCLANDPLAYER;
-typedef struct _NPCLANDBUYOBS {
-	int		nMe;													/* 自分の席の番号（0〜。players[] の添字+1 が Lua での番号） */
-	int		nPlayers;												/* 席の数（脱落者も数える） */
-	NPCLANDPLAYER	aPlayer[NPCLAND_PLAYERS_MAX];
-	int		nCell, nRegion;											/* 止まったコマ・その地方（0〜7） */
-	int		nPrice, nToll;											/* その土地の値段・通行料 */
-	int		nRegionLands, nRegionMine, nRegionOthers;				/* その地方の土地の数（3）・自分が持つ数・他人が持つ数 */
-	int		nReserve;												/* 既定の「残しておく所持金」（LAND_CPU_RESERVE） */
-	int		nRound, nMaxLaps;										/* 何周目か・終了する周回数 */
-	bool	bDefault;												/* C++ の既定の判断（買うなら true） */
-	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
-} NPCLANDBUYOBS;
-
 /* 頭脳 1 つ分（スクリプト 1 本）の記録（テスト・調べもの用） */
 typedef struct _NPCBRAINSTAT {
 	int			nLoads;												/* 読み込んだ回数（スクリプトが変わるたび 1 ずつ） */
@@ -360,10 +334,16 @@ public:
 	   FALSE=だめ（merc_use_item が無い・エラー・上限超え・SELF でも OWNER でも NONE でも nil でもない返り値・OWNER なのに bOwnerNear が false。呼び側が C++ の既定へ退避する） */
 	bool MercUseItem(unsigned long dwKey, const NPCMERCITEMOBS &Obs, int &nAnswer, std::string &strErr);
 
-	/* 土地取りすごろくの CPU の「買うか」（land_buy。docs/land-brain.md）。nAnswer：NPCLAND_ANS_YES（true）・NO（false）・NIL（nil＝C++ の既定どおり）。
-	   FALSE=だめ（land_buy が無い・エラー・上限超え・真偽でも nil でもない返り値。呼び側が C++ の既定［LAND_CPU_RESERVE 残るなら買う］へ退避する） */
-	bool LandBuy(unsigned long dwKey, const NPCLANDBUYOBS &Obs, int &nAnswer, std::string &strErr);
-	bool HasLandBuy(void) const { return m_bHasLandBuy; }
+	/* 汎用のフック（サブゲームの CPU など。サッカー・NPC の専用フックとは別に、名前で呼ぶ）。
+	   pszHook の関数（s_apszGenericHooks に載せた名前だけ）を、fnPush が積んだ観測の表（mem 付き）で呼び、返り値を fnParse に読ませる。
+	   fnPush：観測の表を 1 つ積む（lua_* だけ。エラーを投げない）。fnParse：スタックの一番上の返り値を読み、使えれば true・使えなければ false で strErr に理由
+	   （nil＝既定どおりの扱いは呼び側が決める。fnParse の中で luaL_error を呼ばないこと）。
+	   FALSE=だめ（その関数が無い・エラー・上限超え・fnParse が false。理由は strErr。呼び側が今までの C++ の動きへ退避する）。
+	   dwKey は mem の引き出し（NPC のテーブル番号と重ならない値にすること）、dwNow は obs.dt の計算用の時刻 */
+	typedef std::function<void(lua_State *)> NPCHOOKPUSH;
+	typedef std::function<bool(lua_State *, std::string &)> NPCHOOKPARSE;
+	bool CallHook(const char *pszHook, unsigned long dwKey, unsigned long dwNow, const NPCHOOKPUSH &fnPush, const NPCHOOKPARSE &fnParse, std::string &strErr);
+	bool HasHook(const char *pszHook);
 
 	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び、should_giveup=敵のあきらめ、pick_move=敵の追う 1 歩、pick_magic=敵の特技の枠選び、battle_decide=戦闘 1 の敵の戦い方 */
 	bool HasDecide(void) const { return m_bHasDecide; }
@@ -392,7 +372,9 @@ public:
 	const NPCMERCPICKOBS	*m_pMercPickObs;
 	const NPCMERCGIVEUPOBS	*m_pMercGiveUpObs;
 	const NPCMERCITEMOBS	*m_pMercItemObs;
-	const NPCLANDBUYOBS		*m_pLandBuyObs;
+	const NPCHOOKPUSH		*m_pGenPush;									/* CallHook の fnPush・fnParse・呼ぶ関数の名前・fnParse が返した理由（Run の中で使う） */
+	const NPCHOOKPARSE		*m_pGenParse;
+	std::string				m_strGenHook, m_strGenErr;
 	unsigned long			m_dwKey;
 	int						m_nAllow;										/* 今の decide で使える命令（NPCALLOW_*） */
 	unsigned long			m_dwDt;											/* 今の呼び出しの dt（obs.dt） */
@@ -416,7 +398,7 @@ private:
 	std::string			m_strScript;
 	unsigned long		m_dwSeed;
 	unsigned long		m_dwGen;
-	bool				m_bHasDecide, m_bHasPick, m_bHasGiveUp, m_bHasMove, m_bHasMagic, m_bHasBattle, m_bHasMercPick, m_bHasMercGiveUp, m_bHasMercItem, m_bHasLandBuy;
+	bool				m_bHasDecide, m_bHasPick, m_bHasGiveUp, m_bHasMove, m_bHasMagic, m_bHasBattle, m_bHasMercPick, m_bHasMercGiveUp, m_bHasMercItem, m_bHasGeneric;
 	int					m_nFailRun;									/* 成功なしで続けて失敗した回数（スクリプト全体） */
 	int					m_nLogged;									/* ログに出したエラーの数（出しすぎない） */
 	std::string			m_strLabel;
@@ -430,7 +412,7 @@ private:
 	std::map<unsigned long, unsigned long>	m_mapLastMercPick;		/* 同、merc_pick_enemy */
 	std::map<unsigned long, unsigned long>	m_mapLastMercGiveUp;	/* 同、merc_giveup */
 	std::map<unsigned long, unsigned long>	m_mapLastMercItem;		/* 同、merc_use_item */
-	std::map<unsigned long, unsigned long>	m_mapLastLandBuy;		/* 同、land_buy */
+	std::map<unsigned long, unsigned long>	m_mapLastGeneric;		/* 同、汎用のフック（CallHook） */
 	unsigned long		TakeDt(std::map<unsigned long, unsigned long> &mapLast, unsigned long dwKey, unsigned long dwNow);
 	NPCBRAINSTAT		m_Stat;
 };

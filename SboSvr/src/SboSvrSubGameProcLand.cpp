@@ -31,6 +31,9 @@
 #include "SboSvrRecvCmd.h"
 #include "SboSvrSubGameProcSugoroku.h"
 #include "SboSvrNpcBrain.h"
+extern "C" {
+#include "lua.h"
+}
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -1259,65 +1262,84 @@ static unsigned long LandBrainKey(PSUBGAME_SUGOROKUINFO pSugoroku, int nSeat)
 	return 0x80000000UL | ((((unsigned long)(size_t)pSugoroku) >> 4) & 0x00FFFFFFUL) * 8UL + (unsigned long)nSeat;		/* NPC のテーブル番号（小さい整数）と混ざらない */
 }
 
+/* land_buy(obs) に渡す観測の表（Lua の表を 1 つ積む。docs/land-brain.md） */
+static void LandPushBuyObs(lua_State *L, const LandGame &G, int nTurn, int nPlayers, bool bDefault, DWORD dwTime)
+{
+	const LandCellDef &C = G.Board.aCell[G.nAskCell];
+	int i, nRegionLands = 0, nRegionMine = 0, nRegionOthers = 0;
+
+	for (i = 0; i < LAND_CELLS; i ++) {
+		if ((G.Board.aCell[i].nKind != LANDCELL_TOWN) || (G.Board.aCell[i].nRegion != C.nRegion)) {
+			continue;
+		}
+		nRegionLands ++;
+		if (G.anOwner[i] == nTurn) {
+			nRegionMine ++;
+		} else if (G.anOwner[i] >= 0) {
+			nRegionOthers ++;
+		}
+	}
+	lua_createtable (L, 0, 20);
+	lua_pushinteger (L, nTurn + 1);			lua_setfield (L, -2, "me");						/* 自分の席（1〜。players[me]） */
+	lua_pushinteger (L, G.nAskCell);		lua_setfield (L, -2, "cell");
+	lua_pushinteger (L, C.nRegion);			lua_setfield (L, -2, "region");
+	lua_pushinteger (L, C.nPrice);			lua_setfield (L, -2, "price");
+	lua_pushinteger (L, C.nToll);			lua_setfield (L, -2, "toll");
+	lua_pushinteger (L, nRegionLands);		lua_setfield (L, -2, "regionLands");
+	lua_pushinteger (L, nRegionMine);		lua_setfield (L, -2, "regionMine");
+	lua_pushinteger (L, nRegionOthers);		lua_setfield (L, -2, "regionOthers");
+	lua_pushinteger (L, LAND_CPU_RESERVE);	lua_setfield (L, -2, "reserve");
+	lua_pushinteger (L, G.nRound);			lua_setfield (L, -2, "round");
+	lua_pushinteger (L, G.nMaxLaps);		lua_setfield (L, -2, "maxLaps");
+	lua_pushboolean (L, bDefault ? 1 : 0);	lua_setfield (L, -2, "defaultBuy");
+	lua_pushinteger (L, (lua_Integer)dwTime);	lua_setfield (L, -2, "now");
+	lua_createtable (L, nPlayers, 0);
+	for (i = 0; i < nPlayers; i ++) {
+		lua_createtable (L, 0, 7);
+		lua_pushinteger (L, G.aPlayer[i].nGold);	lua_setfield (L, -2, "gold");
+		lua_pushinteger (L, G.Assets (i));			lua_setfield (L, -2, "assets");
+		lua_pushinteger (L, G.OwnedCount (i));		lua_setfield (L, -2, "lands");
+		lua_pushinteger (L, G.aPlayer[i].nLaps);	lua_setfield (L, -2, "laps");
+		lua_pushinteger (L, G.aPlayer[i].nPos);		lua_setfield (L, -2, "pos");
+		lua_pushboolean (L, G.aPlayer[i].bAlive ? 1 : 0);	lua_setfield (L, -2, "alive");
+		lua_pushboolean (L, G.IsCpu (i) ? 1 : 0);	lua_setfield (L, -2, "cpu");
+		lua_rawseti (L, -2, i + 1);
+	}
+	lua_setfield (L, -2, "players");
+}
+
 static bool LandCpuDecideBuy(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nTurn, DWORD dwTime)
 {
 	LandGame &G = pL->Game;
 	bool bDefault = G.CpuWantsBuy (nTurn);
 	NpcBrain *pBrain;
-	NPCLANDBUYOBS O;
 	std::string strErr;
-	int i, nAns;
+	int nAns = -1;											/* -1=nil（既定どおり） 0=買わない 1=買う */
 
 	if (pSugoroku->wLandScriptID == 0) {
 		return bDefault;
 	}
 	pBrain = NpcBrainFor (pSugoroku->wLandScriptID);
-	if ((pBrain == NULL) || !pBrain->HasLandBuy () || (G.nAskCell < 0) || (G.nAskCell >= LAND_CELLS)) {
+	if ((pBrain == NULL) || !pBrain->HasHook ("land_buy") || (G.nAskCell < 0) || (G.nAskCell >= LAND_CELLS)) {
 		return bDefault;
 	}
-	memset (&O, 0, sizeof (O));
-	const LandCellDef &C = G.Board.aCell[G.nAskCell];
-	O.nMe = nTurn;
-	O.nPlayers = (G.nPlayers > NPCLAND_PLAYERS_MAX) ? NPCLAND_PLAYERS_MAX : G.nPlayers;
-	for (i = 0; i < O.nPlayers; i ++) {
-		O.aPlayer[i].nGold = G.aPlayer[i].nGold;
-		O.aPlayer[i].nAssets = G.Assets (i);
-		O.aPlayer[i].nLands = G.OwnedCount (i);
-		O.aPlayer[i].nLaps = G.aPlayer[i].nLaps;
-		O.aPlayer[i].nPos = G.aPlayer[i].nPos;
-		O.aPlayer[i].bAlive = G.aPlayer[i].bAlive;
-		O.aPlayer[i].bCpu = G.IsCpu (i);
+	if (!pBrain->CallHook ("land_buy", LandBrainKey (pSugoroku, nTurn), dwTime,
+			[&](lua_State *L) { LandPushBuyObs (L, G, nTurn, G.nPlayers, bDefault, dwTime); },
+			[&](lua_State *L, std::string &strMsg) {
+				if (lua_isnil (L, -1)) {
+					nAns = -1;
+				} else if (lua_type (L, -1) == LUA_TBOOLEAN) {
+					nAns = lua_toboolean (L, -1) ? 1 : 0;
+				} else {
+					strMsg = "land_buy は true（買う）・false（買わない）・nil（既定どおり）のどれかを return してください";
+					return false;
+				}
+				return true;
+			},
+			strErr)) {
+		return bDefault;									/* 失敗の理由は NpcBrain がログと記録に残す */
 	}
-	O.nCell = G.nAskCell;
-	O.nRegion = C.nRegion;
-	O.nPrice = C.nPrice;
-	O.nToll = C.nToll;
-	for (i = 0; i < LAND_CELLS; i ++) {
-		if ((G.Board.aCell[i].nKind != LANDCELL_TOWN) || (G.Board.aCell[i].nRegion != C.nRegion)) {
-			continue;
-		}
-		O.nRegionLands ++;
-		if (G.anOwner[i] == nTurn) {
-			O.nRegionMine ++;
-		} else if (G.anOwner[i] >= 0) {
-			O.nRegionOthers ++;
-		}
-	}
-	O.nReserve = LAND_CPU_RESERVE;
-	O.nRound = G.nRound;
-	O.nMaxLaps = G.nMaxLaps;
-	O.bDefault = bDefault;
-	O.dwNow = dwTime;
-	if (!pBrain->LandBuy (LandBrainKey (pSugoroku, nTurn), O, nAns, strErr)) {
-		return bDefault;
-	}
-	if (nAns == NPCLAND_ANS_YES) {
-		return true;
-	}
-	if (nAns == NPCLAND_ANS_NO) {
-		return false;
-	}
-	return bDefault;
+	return (nAns < 0) ? bDefault : (nAns == 1);
 }
 
 /* ========================================================================= */

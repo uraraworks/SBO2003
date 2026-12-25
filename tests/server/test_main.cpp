@@ -7335,6 +7335,7 @@ static void TestNpcBrainLab(void);
 static void TestNpcBrainStill(const std::vector<int> &aLogin);
 static void TestNpcBrainSearch2(const std::vector<int> &aLogin);
 static void TestNpcBrainMerc(const std::vector<int> &aLogin);
+static void TestMazeLua(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -8089,6 +8090,8 @@ static void TestWorld(void)
 	TestNpcBrainSearch2(aLogin);
 	/* BJ. 傭兵（雇われた NPC）の Lua フック（段階 3c。ゲームの乱数を使うので最後） */
 	TestNpcBrainMerc(aLogin);
+	/* MZL. 迷路対戦の CPU の Lua フック maze_choose（時計を進めるので最後） */
+	TestMazeLua(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -31214,6 +31217,8 @@ static void TestLandBrain(const std::vector<int> &aLogin)
 	WORD wNil = AddScript("land nil", "function land_buy(obs) return nil end\n");
 	WORD wErr = AddScript("land err", "function land_buy(obs) error(\"x\") end\n");
 	WORD wObs = AddScript("land obs", "function land_buy(obs)\n  local me = obs.players[obs.me]\n  return obs.price > 0 and #obs.players == 3 and obs.me >= 1 and obs.me <= 3 and obs.regionLands == 3\n    and type(obs.defaultBuy) == 'boolean' and me ~= nil and me.cpu == true and me.gold >= 0\nend\n");
+	WORD wDocDef = AddScript("land doc default", TestScriptReadFile("docs/land-cpu-default.lua"));
+	WORD wDocReg = AddScript("land doc region", TestScriptReadFile("docs/land-cpu-region.lua"));
 	printf("land brain scripts added=%d count=%d\n", (int)(wYes && wNo && wNil && wErr && wObs), g_aNpcScriptInfo.GetSize() - nScript0);
 
 	PSUBGAME_SUGOROKUINFO pSg = new SUBGAME_SUGOROKUINFO;
@@ -31299,6 +31304,10 @@ static void TestLandBrain(const std::vector<int> &aLogin)
 	printf("land brain id0 decide>0=%d same-as-default=%d\n", (int)(R.nDecide > 0), (int)(R.nDefOk == R.nDecide));
 	R = RunGame((WORD)(wObs + 500), 0);
 	printf("land brain missing-id decide>0=%d same-as-default=%d\n", (int)(R.nDecide > 0), (int)(R.nDefOk == R.nDecide));
+	R = RunGame(wDocDef, 0);
+	printf("land brain doc-default over=%d decide>0=%d same-as-default=%d\n", (int)R.bOver, (int)(R.nDecide > 0), (int)(R.nDefOk == R.nDecide));
+	R = RunGame(wDocReg, 0);
+	printf("land brain doc-region added=%d over=%d decide>0=%d never-short=%d\n", (int)(wDocReg != 0), (int)R.bOver, (int)(R.nDecide > 0), (int)(R.nNever == 0));
 	R = RunGame(wYes, 1);
 	printf("land brain short-gold yes decide>0=%d never-bought=%d\n", (int)(R.nDecide > 0), (int)(R.nBought == 0));
 	R = RunGame(wNo, 1);
@@ -35433,4 +35442,188 @@ static void TestNpcBrainMerc(const std::vector<int> &aLogin)
 	g_aNpcScriptInfo.RemoveAll();
 	BjTeardown(E);
 	BhEnvFree(E);
+}
+
+/* ------------------------------------------------------------------------- */
+/* MZL. 迷路対戦の CPU の Lua フック maze_choose（docs/maze-attack.md）		 */
+/*   CPU の台に wCpuScriptID でスクリプトを付けると、CPU の手の代わりにスクリプトの手を指す。	 */
+/*   go(向き)・put_wall(x,y,o) はその手を指す・nil/エラー/指せない手/関数なし/存在しない番号は C++ の CPU のまま	 */
+/*   （どの場合も CPU は合法の 1 手を指し、手番が人へ戻る）。obs の中身は log() で確かめる	 */
+/* ------------------------------------------------------------------------- */
+static void TestMazeLua(const std::vector<int> &aLogin)
+{
+	printf("== MZL. Maze CPU Lua ==\n");
+	if (aLogin.size() < 2) return;
+	s_pSpLogin = &aLogin;
+	PCHARINFO pA = g_aCharInfo[aLogin[0]], pB = g_aCharInfo[aLogin[1]];
+	int nConnA = DgTestConn(pA);
+	DWORD dwMapA = pA->dwMapID, dwXA = pA->dwX, dwYA = pA->dwY, dwMapB = pB->dwMapID, dwXB = pB->dwX, dwYB = pB->dwY;
+	BYTE byStateA = pA->byCharState, byStateB = pB->byCharState;
+	WORD wHPA = pA->wHP, wHPB = pB->wHP;
+	DWORD dwTimeBack = g_dwTime;
+
+	pA->byCharState = CHARSTATE_MOVE;
+	pB->byCharState = CHARSTATE_MOVE;
+	if (pA->wHP == 0) pA->wHP = 10;
+	if (pB->wHP == 0) pB->wHP = 10;
+	QuestMovePC(pB, (int)pA->dwMapID, (int)pA->dwX + 40, (int)pA->dwY);			/* B は同じマップの遠く */
+	DWORD dwMap = pA->dwMapID, dwX = pA->dwX, dwY = pA->dwY;
+	int nSubBase = g_aSubaGameInfo.GetSize();
+	int nScriptBase = g_aNpcScriptInfo.GetSize();
+	g_dwTime = (s_dwFakeNow = max(s_dwFakeNow, g_dwTime) + 1000);
+	MockTrace(1);
+
+	/* スクリプトを足す（データ API。足せたら番号 wID。失敗は 0） */
+	auto AddScript = [&](const char *pszName, const std::string &strLua) -> DWORD {
+		int nNo = g_aNpcScriptInfo.GetSize();
+		std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":1,\"szScript\":\"";
+		for (size_t i = 0; i < strLua.size(); i ++) {
+			char c = strLua[i];
+			if (c == '\n') strJson += "\\n";
+			else if (c == '"') strJson += "\\\"";
+			else if (c == '\\') strJson += "\\\\";
+			else strJson += c;
+		}
+		strJson += "\"}";
+		const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+		return (psz && strstr(psz, "\"ok\":true") != NULL) ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+	};
+	int nPlace = 0;
+	/* 1 局：CPU 強さ nLevel・スクリプト番号 wScript の台で A（席 1）が座って「はい」→ カウントダウン → A が上へ 1 歩 → CPU が考えて指す。nMoves 回くりかえす。
+	   最後の盤の状態（CPU のコマ・壁・手番）を返す。台は毎回新しく置く */
+	auto Play = [&](int nLevel, WORD wScript, int nMoves, const char *pszTag) -> std::string {
+		SUBGAME_MAZETABLEINFO Info;
+		MazeTableInfoDefault(&Info);
+		Info.byCpuLevel = (BYTE)nLevel;
+		Info.wCpuScriptID = wScript;
+		QuestMovePC(pA, (int)dwMap, (int)dwX + 4 * (nPlace ++), (int)dwY);
+		MazeNpcOpen(pA, MazeInfoAdd(Info));
+		PCHARINFO pC = s_aNearNpc.back();
+		DWORD dwC = pC->dwTblID;
+		MazeAdvance(1000);
+		MazeSitAsk(pA, pC, 0, TRUE, pszTag);
+		MazeAdvance(3000);
+		for (int i = 0; i < nMoves; i ++) {
+			MazeKeySend(pA, MAZEACT_MOVE, MAZE_UP);
+			MazeAdvance(100);
+			MazeAdvance(2100);
+		}
+		std::string str = MazeCpuBrief(nConnA, dwC);
+		MazeKeySend(pA, MAZEACT_LEAVE);
+		return str;
+	};
+	/* CPU が指した（手番が人へ戻っていて、CPU のコマか壁の数のどちらかが初期と違う）か */
+	auto Moved = [&](const std::string &strBrief) -> int {
+		return (strBrief.find("turn=0") != std::string::npos) && ((strBrief.find("p1=3,0") == std::string::npos) || (strBrief.find("walls=6/6") == std::string::npos)) ? 1 : 0;
+	};
+
+	/* 1. go(DIR.DOWN)：CPU は必ず下へ（強さ 2・3 でも C++ の判断より優先） */
+	{
+		DWORD dwID = AddScript("下へ", "function maze_choose(obs) return go(DIR.DOWN) end");
+		printf("mzl go id=%d\n", dwID != 0);
+		printf("mzl go lv1 %s\n", Play(1, (WORD)dwID, 1, "go1").c_str());
+		printf("mzl go lv2 %s\n", Play(2, (WORD)dwID, 1, "go2").c_str());
+		printf("mzl go lv3 %s\n", Play(3, (WORD)dwID, 1, "go3").c_str());
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf (dwID);
+		printf("mzl go stat calls=%d errors=%d\n", pSt ? pSt->nCalls : -1, pSt ? pSt->nErrors : -1);
+	}
+
+	/* 2. put_wall(2,4,WALL_H)：A（3,5）の前を塞ぐ壁。CPU の壁が 1 枚減る */
+	{
+		DWORD dwID = AddScript("壁", "function maze_choose(obs) return put_wall(2, 4, WALL_H) end");
+		printf("mzl wall %s\n", Play(2, (WORD)dwID, 1, "wall").c_str());
+	}
+
+	/* 3. obs の中身（log）：候補の数・最短手数・自分の席・強さ・壁の残り・default・defaultIndex・mem・dt。2 手目は mem が増え、go/wall の候補は同じ表の形で返せる */
+	{
+		DWORD dwID = AddScript("観測",
+			"function maze_choose(obs)\n"
+			"  obs.mem.n = (obs.mem.n or 0) + 1\n"
+			"  local c = obs.candidates[1]\n"
+			"  log('n=' .. #obs.candidates .. ' my=' .. obs.myDist .. ' opp=' .. obs.oppDist .. ' seat=' .. obs.seat .. ' lv=' .. obs.level .. ' wl=' .. obs.wallsLeft .. '/' .. obs.oppWallsLeft .. ' pos=' .. obs.x .. ',' .. obs.y .. '/' .. obs.oppX .. ',' .. obs.oppY .. ' goal=' .. obs.goalRow .. '/' .. obs.oppGoalRow .. ' walls=' .. #obs.walls .. ' di=' .. tostring(obs.defaultIndex ~= nil) .. ' dk=' .. obs.default.kind .. ' mem=' .. obs.mem.n .. ' c1=' .. c.kind .. ' size=' .. obs.size)\n"
+			"  return obs.candidates[#obs.candidates]\n"
+			"end\n");
+		printf("mzl obs %s\n", Play(2, (WORD)dwID, 2, "obs").c_str());
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf (dwID);
+		for (size_t i = 0; pSt && i < pSt->aLog.size (); i ++) {
+			std::string str = pSt->aLog[i];
+			size_t nDi = str.find (" di=");
+			printf("mzl obs log%d %s\n", (int)i, nDi == std::string::npos ? str.c_str () : (str.substr (0, nDi) + str.substr (str.find (" dk=") + 0)).c_str ());		/* di（既定が候補の何番目か）は乱数で変わるので出さない */
+		}
+		printf("mzl obs errors=%d\n", pSt ? pSt->nErrors : -1);
+	}
+
+	/* 4. 退避：nil・エラー・指せない手・形の違う返り値・向きの範囲外・関数なし・存在しない番号・停止中。どれも CPU は合法の 1 手を指す。nil 以外はスクリプトのエラーに数える */
+	{
+		struct { const char *pszName, *pszLua; int nErr; } aCase[] = {
+			{ "nil", "function maze_choose(obs) return nil end", 0 },
+			{ "既定", "function maze_choose(obs) return obs.default end", 0 },
+			{ "エラー", "function maze_choose(obs) error('x') end", 1 },
+			{ "無限ループ", "function maze_choose(obs) while true do end end", 1 },
+			{ "盤の外の壁", "function maze_choose(obs) return put_wall(9, 9, WALL_H) end", 1 },
+			{ "進めない向き", "function maze_choose(obs) return go(DIR.UP) end", 1 },
+			{ "向きが範囲外", "function maze_choose(obs) return go(7) end", 1 },
+			{ "文字列", "function maze_choose(obs) return 'go' end", 1 },
+			{ "NONE", "function maze_choose(obs) return NONE end", 1 },
+			{ "step", "function maze_choose(obs) return step(DIR.DOWN) end", 1 },
+			{ "PASS", "function maze_choose(obs) return PASS end", 1 },
+			{ "小数", "function maze_choose(obs) return put_wall(1.5, 1, 0) end", 1 },
+		};
+		for (size_t i = 0; i < sizeof(aCase) / sizeof(aCase[0]); i ++) {
+			DWORD dwID = AddScript(aCase[i].pszName, aCase[i].pszLua);
+			std::string str = Play(2, (WORD)dwID, 1, "bad");
+			const NPCBRAINSTAT *pSt = NpcBrainStatOf (dwID);
+			printf("mzl bad %s saved=%d moved=%d errors>0=%d (expect %d)\n", aCase[i].pszName, dwID != 0, Moved(str), (pSt && pSt->nErrors > 0) ? 1 : 0, aCase[i].nErr);
+		}
+		DWORD dwDecide = AddScript("村人用", "function decide(obs) return wait(1000) end");
+		printf("mzl bad nohook moved=%d\n", Moved(Play(2, (WORD)dwDecide, 1, "nohook")));
+		printf("mzl bad missing moved=%d\n", Moved(Play(2, 999, 1, "missing")));
+		DWORD dwOff = AddScript("停止", "function maze_choose(obs) return go(DIR.DOWN) end");
+		SboWebDataApply("npcScript", (int)dwOff - 1, "{\"byState\":0}", 1, "テスト");
+		printf("mzl bad off moved=%d\n", Moved(Play(2, (WORD)dwOff, 1, "off")));
+		printf("mzl bad noscript moved=%d\n", Moved(Play(2, 0, 1, "noscript")));
+	}
+
+	/* 5. 保存の検査（maze_choose だけのスクリプトも保存できる）とデータ API（wCpuScriptID の読み書き） */
+	{
+		DWORD dwID = AddScript("保存", "function maze_choose(obs) return nil end");
+		printf("mzl save maze_only=%d\n", dwID != 0);
+		int nAdd = g_aSubaGameInfo.GetSize();
+		char szJson[96];
+		sprintf(szJson, "{\"byType\":7,\"detail\":{\"wCpuScriptID\":%d}}", (int)dwID);
+		const char *psz = SboWebDataApply("subGame", nAdd, szJson, 1, "テスト");
+		printf("mzl api set ok=%d id=%d\n", (int)(psz && strstr(psz, "\"ok\":true") != NULL),
+			(g_aSubaGameInfo.GetSize() == nAdd + 1) ? ((PSUBGAME_MAZETABLEINFO)g_aSubaGameInfo[nAdd]->pInfo)->wCpuScriptID == dwID : -1);
+		const char *pszGet = SboWebDataGet("subGame", nAdd);
+		printf("mzl api get has=%d\n", (int)(pszGet && strstr(pszGet, "\"wCpuScriptID\":") != NULL));
+	}
+
+	MockTrace(0);
+	MazeOnLeave(pA);
+	MazeOnLeave(pB);
+	PuzzleRetireNpcs();
+	for (size_t i = 0; i < s_aNearNpc.size(); i ++) {
+		if (MazeIsTableNpc(s_aNearNpc[i])) {
+			delete [] s_aNearNpc[i]->pszNpcSpeech;
+			s_aNearNpc[i]->pszNpcSpeech = new char[1];
+			s_aNearNpc[i]->pszNpcSpeech[0] = '\0';
+		}
+	}
+	NearNpcClose();
+	g_dwTime = (s_dwFakeNow += 300);
+	MazeProc();
+	PuzzleProc();
+	while (g_aSubaGameInfo.GetSize() > nSubBase) {
+		PSUBGAMEINFO pDel = g_aSubaGameInfo[g_aSubaGameInfo.GetSize() - 1];
+		g_aSubaGameInfo.RemoveAt(g_aSubaGameInfo.GetSize() - 1);
+		SAFE_DELETE_ARRAY(pDel->pInfo);
+		delete pDel;
+	}
+	(void)nScriptBase;
+	QuestMovePC(pB, (int)dwMapB, (int)dwXB, (int)dwYB);
+	QuestMovePC(pA, (int)dwMapA, (int)dwXA, (int)dwYA);
+	pA->byCharState = byStateA; pA->wHP = wHPA;
+	pB->byCharState = byStateB; pB->wHP = wHPB;
+	g_dwTime = dwTimeBack;
+	printf("mzl done seats=%d idleTables=%d\n", MazeSeatCount(), MazeIdleCount());
 }
