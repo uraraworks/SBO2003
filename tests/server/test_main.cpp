@@ -31262,7 +31262,12 @@ static void TestLandBrain(const std::vector<int> &aLogin)
 			if (pG->nPhase == LANDPHASE_BUY && pG->IsCpu(pG->nTurn) && nBuyTurn != pG->nTurn + 100 * pG->nRound) {
 				nBuyTurn = pG->nTurn + 100 * pG->nRound;
 				nBuyCell = pG->nAskCell;
-				if (nPoor) pG->aPlayer[pG->nTurn].nGold = pG->Board.aCell[nBuyCell].nPrice - 1;
+				if (nPoor == 1) pG->aPlayer[pG->nTurn].nGold = pG->Board.aCell[nBuyCell].nPrice - 1;
+				if (nPoor == 2) {													/* 境目（値段＋残す額）の前後を順に振る：-1・ちょうど・+1・大きく不足・大きく余る */
+					static const int s_anOff[] = { -1, 0, 1, -150, 150 };
+					pG->aPlayer[pG->nTurn].nGold = pG->Board.aCell[nBuyCell].nPrice + LAND_CPU_RESERVE + s_anOff[R.nDecide % 5];
+					if (pG->aPlayer[pG->nTurn].nGold < 0) pG->aPlayer[pG->nTurn].nGold = 0;
+				}
 				nBuyGold = pG->aPlayer[pG->nTurn].nGold;
 				bDef = pG->CpuWantsBuy(pG->nTurn);
 			}
@@ -31296,6 +31301,9 @@ static void TestLandBrain(const std::vector<int> &aLogin)
 	printf("land brain no over=%d decide>0=%d never-bought=%d\n", (int)R.bOver, (int)(R.nDecide > 0), (int)(R.nBought == 0));
 	R = RunGame(wNil, 0);
 	printf("land brain nil over=%d decide>0=%d same-as-default=%d\n", (int)R.bOver, (int)(R.nDecide > 0), (int)(R.nDefOk == R.nDecide));
+	/* Lua だけで書いた既定（docs/land-cpu-default.lua）が、C++ の CpuWantsBuy と境目まで同じ判断になるか（所持金を境目の前後に振って全購入を突き合わせる） */
+	R = RunGame(wDocDef, 2);
+	printf("land brain doc default boundary decide>0=%d same-as-cpp=%d bought-both=%d\n", (int)(R.nDecide >= 5), (int)(R.nDefOk == R.nDecide), (int)(R.nBought > 0 && R.nBought < R.nDecide));
 	R = RunGame(wErr, 0);
 	printf("land brain error over=%d decide>0=%d same-as-default=%d\n", (int)R.bOver, (int)(R.nDecide > 0), (int)(R.nDefOk == R.nDecide));
 	R = RunGame(wObs, 0);

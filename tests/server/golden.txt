@@ -3772,6 +3772,7 @@ land brain scripts added=1 count=7
 land brain yes over=1 decide>0=1 bought=afford=1 never-short=1
 land brain no over=1 decide>0=1 never-bought=1
 land brain nil over=1 decide>0=1 same-as-default=1
+land brain doc default boundary decide>0=1 same-as-cpp=1 bought-both=1
 land brain error over=1 decide>0=1 same-as-default=1
 land brain obs over=1 decide>0=1 bought>0=1 bought=afford=1
 land brain id0 decide>0=1 same-as-default=1
