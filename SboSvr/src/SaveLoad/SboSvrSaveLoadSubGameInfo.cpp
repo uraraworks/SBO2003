@@ -175,6 +175,7 @@ static const char *s_aszNameSUGOROKU[] = {
 	"Parts_byType",			/* 種別 */
 	"Parts_wPartsID",		/* パーツID */
 	"byLandLaps",			/* 土地取りの周回数（0=既定。あとから足した項目なので末尾） */
+	"wLandScriptID",		/* 土地取りの CPU の頭脳（npcScript の番号。0=なし。あとから足した項目） */
 	"z"
 };
 
@@ -1695,6 +1696,7 @@ static PBYTE GetInfoSugoroku(PSUBGAME_SUGOROKUINFO pInfo, PDWORD pdwSize)
 		case 11:	dwDataSizeTmp = (sizeof (BYTE) * dwPartsCount);		break;	/* 種別 */
 		case 12:	dwDataSizeTmp = (sizeof (WORD) * dwPartsCount);		break;	/* パーツID */
 		case 13:	dwDataSizeTmp = sizeof (BYTE);						break;	/* 土地取りの周回数 */
+		case 14:	dwDataSizeTmp = sizeof (WORD);						break;	/* 土地取りの CPU の頭脳 */
 		}
 		aHeaderInfo[i].dwDataSize = dwDataSizeTmp;
 		dwDataSize += dwDataSizeTmp;
@@ -1799,6 +1801,10 @@ static PBYTE GetInfoSugoroku(PSUBGAME_SUGOROKUINFO pInfo, PDWORD pdwSize)
 		case 13:	/* 土地取りの周回数 */
 			CopyMemory (&pData[dwOffset], &pInfo->byLandLaps, sizeof (BYTE));
 			dwOffset += sizeof (BYTE);
+			break;
+		case 14:	/* 土地取りの CPU の頭脳 */
+			CopyMemory (&pData[dwOffset], &pInfo->wLandScriptID, sizeof (WORD));
+			dwOffset += sizeof (WORD);
 			break;
 		}
 	}
@@ -2514,6 +2520,9 @@ static PBYTE PetInfoSugoroku(PBYTE pData, PDWORD pdwSize)
 		} else if (strcmp (aHeaderInfo[i].szName, "byLandLaps") == 0) {				/* 土地取りの周回数（古いデータには無い。0=既定） */
 			CopyMemory (&pInfo->byLandLaps, &pData[dwOffsetTmp], sizeof (BYTE));
 			dwOffsetTmp += sizeof (BYTE);
+		} else if (strcmp (aHeaderInfo[i].szName, "wLandScriptID") == 0) {			/* 土地取りの CPU の頭脳（古いデータには無い。0=なし） */
+			CopyMemory (&pInfo->wLandScriptID, &pData[dwOffsetTmp], sizeof (WORD));
+			dwOffsetTmp += sizeof (WORD);
 		} else if (strcmp (aHeaderInfo[i].szName, "Event_Count") == 0) {			/* イベント数 */
 			DWORD dwTmp;
 			SUGOROKUEVENTINFO Info;

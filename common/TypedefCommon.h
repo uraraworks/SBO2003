@@ -1791,6 +1791,7 @@ typedef struct _SUBGAME_SUGOROKUINFO {
 	BYTE		byRule;												/* ルール */
 	BYTE		byMaxCount;											/* 最大参加人数 */
 	BYTE		byLandLaps;										/* 土地取りの終了する周回数（0=既定 LAND_LAPS。範囲 LAND_LAPS_MIN〜LAND_LAPS_MAX） */
+	WORD		wLandScriptID;										/* 土地取りの CPU の頭脳（npcScript の wID。0=なし＝今までの C++ の判断。docs/land-brain.md） */
 	BYTE		byState;											/* 状態 */
 	BYTE		byProcNo;											/* 処理中のキャラ番号 */
 	BYTE		byLastMove;											/* 残り歩数 */
@@ -1818,6 +1819,7 @@ typedef struct _SUBGAME_SUGOROKUINFOSAVE {
 	BYTE		byRule;												/* ルール */
 	BYTE		byMaxCount;											/* 最大参加人数 */
 	BYTE		byLandLaps;										/* 土地取りの終了する周回数（0=既定 LAND_LAPS。範囲 LAND_LAPS_MIN〜LAND_LAPS_MAX） */
+	WORD		wLandScriptID;										/* 土地取りの CPU の頭脳（npcScript の wID。0=なし＝今までの C++ の判断。docs/land-brain.md） */
 	CmyArray<SUGOROKUEVENTINFO, SUGOROKUEVENTINFO>	aEventInfo;		/* イベント情報 */
 	CmyArray<SUGOROKUPARTSINFO, SUGOROKUPARTSINFO>	aPartsInfo;		/* パーツ情報 */
 } SUBGAME_SUGOROKUINFOSAVE, *PSUBGAME_SUGOROKUINFOSAVE;

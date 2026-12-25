@@ -30,6 +30,10 @@
 #include "Glbldata.h"
 #include "SboSvrRecvCmd.h"
 #include "SboSvrSubGameProcSugoroku.h"
+#include "SboSvrNpcBrain.h"
+extern "C" {
+#include "lua.h"
+}
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -95,6 +99,8 @@ static void LandCellPos(PLANDSVR pL, int nCell, int nSlot, DWORD *pdwX, DWORD *p
 static int LandStandSlot(PLANDSVR pL, int nIdx, int nCell);									/* 止まった時の立ち位置（-1=中央 0〜3=四隅） */
 static void LandPathAdd(PLANDSVR pL, int nIdx, int nToX, int nToY);							/* 今の位置から目的のマスまで（横→縦）の歩きを足す */
 static void LandPump(PLANDSVR pL, DWORD dwTime);
+static unsigned long LandBrainKey(PSUBGAME_SUGOROKUINFO pSugoroku, int nSeat);					/* Lua の記憶（mem）の識別（台＋席。NPC の番号と混ざらない） */
+static bool LandCpuDecideBuy(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nTurn, DWORD dwTime);	/* CPU が止まった空き地を買うか（Lua の land_buy があればそれ。なし・失敗は今までの C++ の判断） */
 static BOOL LandCpuReady(PLANDSVR pL, DWORD dwTime);										/* CPU が動く時刻になったか（最初に呼ぶと 1〜2 秒後の時刻を決め、TRUE を返す時に待ちを閉じる） */
 static void LandBeginLeg(PLANDSVR pL, int nTurn, DWORD dwTime);								/* 次のコマへの 3 歩を予定に入れる */											/* 歩く予定のマスを、時刻が来た人から 1 歩ずつ進める */
 static void LandBuildState(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nMe, CMDPARA_LANDSTATE *pSt);	/* 通信の構造体を作る */
@@ -870,6 +876,7 @@ void SubLand_Start(PSUBGAME_SUGOROKUINFO pSugoroku)
 	pL->bCpuWait = FALSE;
 	pL->dwCpuAt = 0;
 	for (i = 0; i < LAND_MAX_PLAYERS; i ++) {
+		NpcBrainForgetChar (LandBrainKey (pSugoroku, i));				/* 前のゲームの Lua の記憶（mem）を持ち越さない */
 		pL->anTileX[i] = (int)pL->dwOriginX;
 		pL->anTileY[i] = (int)pL->dwOriginY;
 		pL->adwWalkNext[i] = dwTime;
@@ -1227,7 +1234,7 @@ void SubLand_Proc(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 		/* CPU の手番：少し間を置いてから、買っても所持金が LAND_CPU_RESERVE 以上残るなら買う */
 		if (pG->IsCpu (nTurn)) {
 			if (LandCpuReady (pL, dwTime)) {
-				if (pG->Buy (nTurn, pG->CpuWantsBuy (nTurn), dwTime)) {
+				if (pG->Buy (nTurn, LandCpuDecideBuy (pSugoroku, pL, nTurn, dwTime), dwTime)) {
 					LandDrain (pSugoroku, dwTime);
 				}
 			}
@@ -1242,6 +1249,97 @@ void SubLand_Proc(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 		}
 		break;
 	}
+}
+
+/* ========================================================================= */
+/* 関数名：LandBrainKey / LandCpuDecideBuy									 */
+/* 内容：CPU が止まった空き地を買うかを決める。台の wLandScriptID が指す Lua の land_buy(obs) があれば	 */
+/*		 それに聞く（true=買う false=買わない nil=既定）。スクリプトなし・失敗・不正な返り値は	 */
+/*		 今までの C++ の判断（LandGame::CpuWantsBuy）と完全に同じ（乱数は使わない）。docs/land-brain.md	 */
+/* ========================================================================= */
+static unsigned long LandBrainKey(PSUBGAME_SUGOROKUINFO pSugoroku, int nSeat)
+{
+	return 0x80000000UL | ((((unsigned long)(size_t)pSugoroku) >> 4) & 0x00FFFFFFUL) * 8UL + (unsigned long)nSeat;		/* NPC のテーブル番号（小さい整数）と混ざらない */
+}
+
+/* land_buy(obs) に渡す観測の表（Lua の表を 1 つ積む。docs/land-brain.md） */
+static void LandPushBuyObs(lua_State *L, const LandGame &G, int nTurn, int nPlayers, bool bDefault, DWORD dwTime)
+{
+	const LandCellDef &C = G.Board.aCell[G.nAskCell];
+	int i, nRegionLands = 0, nRegionMine = 0, nRegionOthers = 0;
+
+	for (i = 0; i < LAND_CELLS; i ++) {
+		if ((G.Board.aCell[i].nKind != LANDCELL_TOWN) || (G.Board.aCell[i].nRegion != C.nRegion)) {
+			continue;
+		}
+		nRegionLands ++;
+		if (G.anOwner[i] == nTurn) {
+			nRegionMine ++;
+		} else if (G.anOwner[i] >= 0) {
+			nRegionOthers ++;
+		}
+	}
+	lua_createtable (L, 0, 20);
+	lua_pushinteger (L, nTurn + 1);			lua_setfield (L, -2, "me");						/* 自分の席（1〜。players[me]） */
+	lua_pushinteger (L, G.nAskCell);		lua_setfield (L, -2, "cell");
+	lua_pushinteger (L, C.nRegion);			lua_setfield (L, -2, "region");
+	lua_pushinteger (L, C.nPrice);			lua_setfield (L, -2, "price");
+	lua_pushinteger (L, C.nToll);			lua_setfield (L, -2, "toll");
+	lua_pushinteger (L, nRegionLands);		lua_setfield (L, -2, "regionLands");
+	lua_pushinteger (L, nRegionMine);		lua_setfield (L, -2, "regionMine");
+	lua_pushinteger (L, nRegionOthers);		lua_setfield (L, -2, "regionOthers");
+	lua_pushinteger (L, LAND_CPU_RESERVE);	lua_setfield (L, -2, "reserve");
+	lua_pushinteger (L, G.nRound);			lua_setfield (L, -2, "round");
+	lua_pushinteger (L, G.nMaxLaps);		lua_setfield (L, -2, "maxLaps");
+	lua_pushboolean (L, bDefault ? 1 : 0);	lua_setfield (L, -2, "defaultBuy");
+	lua_pushinteger (L, (lua_Integer)dwTime);	lua_setfield (L, -2, "now");
+	lua_createtable (L, nPlayers, 0);
+	for (i = 0; i < nPlayers; i ++) {
+		lua_createtable (L, 0, 7);
+		lua_pushinteger (L, G.aPlayer[i].nGold);	lua_setfield (L, -2, "gold");
+		lua_pushinteger (L, G.Assets (i));			lua_setfield (L, -2, "assets");
+		lua_pushinteger (L, G.OwnedCount (i));		lua_setfield (L, -2, "lands");
+		lua_pushinteger (L, G.aPlayer[i].nLaps);	lua_setfield (L, -2, "laps");
+		lua_pushinteger (L, G.aPlayer[i].nPos);		lua_setfield (L, -2, "pos");
+		lua_pushboolean (L, G.aPlayer[i].bAlive ? 1 : 0);	lua_setfield (L, -2, "alive");
+		lua_pushboolean (L, G.IsCpu (i) ? 1 : 0);	lua_setfield (L, -2, "cpu");
+		lua_rawseti (L, -2, i + 1);
+	}
+	lua_setfield (L, -2, "players");
+}
+
+static bool LandCpuDecideBuy(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nTurn, DWORD dwTime)
+{
+	LandGame &G = pL->Game;
+	bool bDefault = G.CpuWantsBuy (nTurn);
+	NpcBrain *pBrain;
+	std::string strErr;
+	int nAns = -1;											/* -1=nil（既定どおり） 0=買わない 1=買う */
+
+	if (pSugoroku->wLandScriptID == 0) {
+		return bDefault;
+	}
+	pBrain = NpcBrainFor (pSugoroku->wLandScriptID);
+	if ((pBrain == NULL) || !pBrain->HasHook ("land_buy") || (G.nAskCell < 0) || (G.nAskCell >= LAND_CELLS)) {
+		return bDefault;
+	}
+	if (!pBrain->CallHook ("land_buy", LandBrainKey (pSugoroku, nTurn), dwTime,
+			[&](lua_State *L) { LandPushBuyObs (L, G, nTurn, G.nPlayers, bDefault, dwTime); },
+			[&](lua_State *L, std::string &strMsg) {
+				if (lua_isnil (L, -1)) {
+					nAns = -1;
+				} else if (lua_type (L, -1) == LUA_TBOOLEAN) {
+					nAns = lua_toboolean (L, -1) ? 1 : 0;
+				} else {
+					strMsg = "land_buy は true（買う）・false（買わない）・nil（既定どおり）のどれかを return してください";
+					return false;
+				}
+				return true;
+			},
+			strErr)) {
+		return bDefault;									/* 失敗の理由は NpcBrain がログと記録に残す */
+	}
+	return (nAns < 0) ? bDefault : (nAns == 1);
 }
 
 /* ========================================================================= */

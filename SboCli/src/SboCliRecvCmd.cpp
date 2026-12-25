@@ -8284,6 +8284,7 @@ void RecvDataProcSUBGAMEINFO(BYTE *pData, DWORD dwDataSize)
 				pInfo->byY = pInfoRecv->byY;
 				pInfo->byMaxCount = pInfoRecv->byMaxCount;
 				pInfo->byLandLaps = pInfoRecv->byLandLaps;
+				pInfo->wLandScriptID = pInfoRecv->wLandScriptID;
 
 				pTmp = (PBYTE)(pInfoRecv + 1);
 
