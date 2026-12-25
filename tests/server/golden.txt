@@ -4237,6 +4237,7 @@ bk plain hash=1968396150 rand=1909620225 seq=1-0-1-0-1-0-1-0-1-0-1-0-2-2- fight=
 bk same nil=1/1 other_hook=1/1 rejoin_true=1/1
 bk nil calls>0=1 errors=0
 bk repro saved=1 same=1/1 errors=0 hooks_called=ARF
+bk game_random prod_ok=1 log_matches=1 direct_ok=1 direct_untouched=1
 bk obs approach enemy=3 t=8,10 dist=3 stuck>=0=true pd=1 cw=true
 bk obs rejoin x=8,9 end=8,8 owner=8,8 hp=100/100 battle=true
 bk obs follow x=13,9 dir=0 t=8,8 d=-5,-1 dist=6 main=2 sub=0 can=falsetruetruetrue door=false owner=8,8 od=6 hp=100/100 step>=0=true dt=0 mem=table

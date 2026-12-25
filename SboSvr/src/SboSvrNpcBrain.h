@@ -415,6 +415,7 @@ public:
 	const NPCMERCITEMOBS	*m_pMercItemObs;
 	NPCMERCWALKOBS			*m_pMercWalkObs;
 	const NPCMERCREJOINOBS	*m_pMercRejoinObs;
+	bool					m_bGameRand;									/* game_random() が本体の乱数を引く（本番の頭脳だけ。NpcBrainFor が立てる） */
 	unsigned long			m_dwKey;
 	int						m_nAllow;										/* 今の decide で使える命令（NPCALLOW_*） */
 	unsigned long			m_dwDt;											/* 今の呼び出しの dt（obs.dt） */

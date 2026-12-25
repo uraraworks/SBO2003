@@ -169,6 +169,27 @@ static int L_random(lua_State *L)
 	return 1;
 }
 
+/* game_random(n)：0〜n-1 の整数（n は 1〜1000000）。ゲーム本体の乱数（genrand() % n）を 1 回引く。C++ の今までの動きが乱数を使う場面（傭兵の横よけなど）を、
+   同じ場面で同じ数だけ引けば、乱数の並びも動きも C++ と完全に同じになる。スクリプトが余計に引くと本体の乱数の並びがずれる。
+   試験場・直接作った頭脳（本番の頭脳でないもの）はゲームの乱数に触れず、random(n) と同じ種付きの乱数から 0〜n-1 を返す */
+static int L_game_random(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	lua_Integer n = luaL_checkinteger (L, 1);
+
+	luaL_argcheck (L, (n >= 1) && (n <= 1000000), 1, "1〜1000000 の整数で指定してください");
+	if (pBrain->m_bGameRand) {
+		lua_pushinteger (L, (lua_Integer)((unsigned long)genrand () % (unsigned long)n));
+		return 1;
+	}
+	pBrain->m_dwRand ^= pBrain->m_dwRand << 13;
+	pBrain->m_dwRand ^= pBrain->m_dwRand >> 17;
+	pBrain->m_dwRand ^= pBrain->m_dwRand << 5;
+	pBrain->m_dwRand &= 0xFFFFFFFFUL;
+	lua_pushinteger (L, (lua_Integer)(pBrain->m_dwRand % (unsigned long)n));
+	return 1;
+}
+
 /* log(文字列か数)：デバッグ用の控え（新しい 16 件・1 件 200 バイトまで） */
 static int L_log(lua_State *L)
 {
@@ -234,6 +255,7 @@ static int OpenSandbox(lua_State *L)
 	lua_register (L, "can_walk", L_can_walk);
 	lua_register (L, "path_dir", L_path_dir);
 	lua_register (L, "random", L_random);
+	lua_register (L, "game_random", L_game_random);
 	lua_register (L, "log", L_log);
 	/* NPC ごとの記憶の置き場（NPC のテーブル番号 → mem の表）。スクリプトからは obs.mem でしか触れない */
 	lua_newtable (L);
@@ -246,7 +268,7 @@ static int OpenSandbox(lua_State *L)
 /* ------------------------------------------------------------------------- */
 
 NpcBrain::NpcBrain()
-	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_pMercPickObs (NULL), m_pMercGiveUpObs (NULL), m_pMercItemObs (NULL), m_pMercWalkObs (NULL), m_pMercRejoinObs (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
+	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_pMercPickObs (NULL), m_pMercGiveUpObs (NULL), m_pMercItemObs (NULL), m_pMercWalkObs (NULL), m_pMercRejoinObs (NULL), m_bGameRand (false), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
 	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_bHasMagic (false), m_bHasBattle (false), m_bHasMercPick (false), m_bHasMercGiveUp (false), m_bHasMercItem (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
@@ -1874,6 +1896,8 @@ NpcBrain *NpcBrainFor(unsigned long dwScriptID)
 	if (it == s_mapBrain.end ()) {
 		std::shared_ptr<NpcBrain> p = NpcBrain::Create (dwScriptID * 2654435761UL + 12345UL);
 		std::string strErr;
+
+		p->m_bGameRand = true;												/* 本番の頭脳だけ、game_random() で本体の乱数を引く */
 
 		p->SetLogInfo (pInfo->szName, false);
 		p->Load (std::string (pInfo->szScript, strnlen (pInfo->szScript, sizeof (pInfo->szScript))), strErr);

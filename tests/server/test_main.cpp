@@ -35310,7 +35310,8 @@ static void TestNpcBrainMercWalk(const std::vector<int> &aLogin)
 		strDef += "\nlocal of, oa, orj = merc_follow, merc_approach, merc_rejoin\nlocal nf, na, nr = 0, 0, 0\n"
 			"function merc_follow(obs) nf = nf + 1 if nf == 1 then log('F') end return of(obs) end\n"
 			"function merc_approach(obs) na = na + 1 if na == 1 then log('A') end return oa(obs) end\n"
-			"function merc_rejoin(obs) nr = nr + 1 if nr == 1 then log('R') end return orj(obs) end\n";
+			"function merc_rejoin(obs) nr = nr + 1 if nr == 1 then log('R') end return orj(obs) end\n"
+			"local og, ng = game_random, 0\nfunction game_random(n) ng = ng + 1 if ng == 1 then log('G') end return og(n) end\n";
 		DWORD dwDef = BiAddScript("今までの傭兵（歩き込み）", strDef);
 		unsigned long ra, rb;
 		unsigned long ha = BjRun(E, dwDef, ra), hb = BjRun(E, dwDef, rb, NULL, 1);
@@ -35318,6 +35319,34 @@ static void TestNpcBrainMercWalk(const std::vector<int> &aLogin)
 		std::string strLog;
 		if (pSt) for (size_t i = 0; i < pSt->aLog.size(); i ++) strLog += pSt->aLog[i];
 		printf("bk repro saved=%d same=%d/%d errors=%d hooks_called=%s\n", (int)(dwDef != 0), (int)(ha == hP0 && ra == r0), (int)(hb == hP1 && rb == r1), BiErrors(dwDef), strLog.c_str());
+	}
+
+	/* (1c) game_random(n)：本番の頭脳は本体の乱数 genrand() % n を 1 回引く（並びが同じ）。直接作った頭脳は本体の乱数に触れない */
+	{
+		DWORD dwG = BiAddScript("本体の乱数", "function merc_follow(obs) log(game_random(1000) .. ',' .. game_random(2) .. ',' .. game_random(1)) return nil end");
+		NpcBrain *pP = NpcBrainFor(dwG);
+		NPCMERCWALKOBS O;
+		memset(&O, 0, sizeof(O));
+		O.dwTargetID = (unsigned long)-1; O.dwNow = 1000; O.nKind = NPCMERCWALK_FOLLOW;
+		int nAns = 0;
+		std::string strErr;
+		sgenrand(77);
+		bool bOk = pP ? pP->MercWalk(1, O, nAns, strErr) : false;
+		sgenrand(77);
+		char szExp[64];
+		long a = (long)((unsigned long)genrand() % 1000UL), b = (long)((unsigned long)genrand() % 2UL);
+		snprintf(szExp, sizeof(szExp), "%ld,%ld,0", a, b);
+		std::string strLog = (pP && !NpcBrainStatOf(dwG)->aLog.empty()) ? NpcBrainStatOf(dwG)->aLog[0] : std::string("(none)");
+		/* 直接作った頭脳：本体の乱数を消費しない */
+		std::shared_ptr<NpcBrain> pD = NpcBrain::Create(3);
+		pD->SetLogInfo("試験", true);
+		pD->Load("function merc_follow(obs) log(game_random(1000)) return nil end", strErr);
+		sgenrand(77);
+		unsigned long dwBefore = (unsigned long)genrand();
+		sgenrand(77);
+		bool bOk2 = pD->MercWalk(1, O, nAns, strErr);
+		unsigned long dwAfter = (unsigned long)genrand();
+		printf("bk game_random prod_ok=%d log_matches=%d direct_ok=%d direct_untouched=%d\n", (int)bOk, (int)(strLog.compare(0, strlen(szExp), szExp) == 0), (int)bOk2, (int)(dwBefore == dwAfter));
 	}
 
 	/* (2) 観測の項目（初回）。merc_follow・merc_approach・merc_rejoin のどれも 1 回は呼ばれる */
