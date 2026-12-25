@@ -1618,7 +1618,7 @@ bool NpcBrain::HasHook(const char *pszHook)
 	return bHas;
 }
 
-bool NpcBrain::CallHook(const char *pszHook, unsigned long dwKey, unsigned long dwNow, const NPCHOOKPUSH &fnPush, const NPCHOOKPARSE &fnParse, std::string &strErr)
+bool NpcBrain::CallHook(const char *pszHook, unsigned long dwKey, unsigned long dwNow, const NPCHOOKPUSH &fnPush, const NPCHOOKPARSE &fnParse, std::string &strErr, long nInsnLimit)
 {
 	int nRet, i;
 	bool bKnown = false;
@@ -1640,7 +1640,7 @@ bool NpcBrain::CallHook(const char *pszHook, unsigned long dwKey, unsigned long 
 	m_dwKey = dwKey;
 	m_dwDt = TakeDt (m_mapLastGeneric, dwKey, dwNow);
 	m_nInsn = 0;
-	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	m_nInsnLimit = nInsnLimit;
 	lua_settop (m_pL, 0);
 	lua_pushcfunction (m_pL, RunGeneric);
 	nRet = lua_pcall (m_pL, 0, 0, 0);
