@@ -2658,6 +2658,7 @@ static const DATAFIELD s_aFieldSgMazeTable[] = {
 	FLDS(SUBGAME_MAZETABLEINFO, szCpuName,"CPUの名前表示",		FT_STR, 0, "空なら「CPU」。対戦中の名前表示と勝敗のお知らせに使う"),
 	FLD (SUBGAME_MAZETABLEINFO, wTicketItemID,"チケットのアイテム番号",	FT_U16, 0, "item の番号。必要枚数（byTicketNum）が 1 以上の台は、席のマスでコマンド→道具→このチケットを使うと座る（Sキーでは座れない）。座る時（CPU・乱入の確認で「はい」の後）に取り上げる"),
 	FLD (SUBGAME_MAZETABLEINFO, byTicketNum,"チケットの必要枚数",	FT_U8, 0, "0=無料（Sキーで座る・既定）。1〜99=有料。チケットを配る方法は docs/maze-attack.md（配布係NPC）"),
+	FLD (SUBGAME_MAZETABLEINFO, wCpuScriptID,"CPUの頭脳スクリプト",	FT_U16, 0, "npcScript の wID（0=なし＝今までの C++ の CPU）。そのスクリプトの function maze_choose(obs) … end が CPU の 1 手を決める（サーバー再起動なしで CPU のアルゴリズムを変えられる）。nil・不正な手・エラーは今までの C++ の CPU と同じ手になる。docs/maze-attack.md"),
 };
 
 static const DATAFIELD s_aFieldSgPinball[] = {

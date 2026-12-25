@@ -39,6 +39,10 @@
 #include "SboSvrRecvCmd.h"
 #include "SboSvrQuest.h"
 #include "SboSvrMaze.h"
+#include "SboSvrNpcBrain.h"
+extern "C" {
+#include "lua.h"
+}
 #include "../../common/MazeAttack.h"
 #include "../../common/MazeTable.h"
 #include <stdio.h>
@@ -74,6 +78,7 @@ typedef struct _MAZETABLE {
 	DWORD		dwMapID;					/* 台NPCのいるマップ */
 	int			nDx, nDy;					/* 盤の左上：台のマスの左上から（タイル） */
 	int			anSdx[2], anSdy[2];			/* 座る場所：台のマスから（マス）。[0]=席 1（プレイヤー 0）・[1]=席 2（プレイヤー 1） */
+	WORD		wCpuScriptID;				/* 設定のCPUの頭脳スクリプト番号（0=なし＝C++ の CPU。NPCSCRIPTINFO の wID） */
 	WORD		wFloorA, wFloorB, wGap;		/* 見た目のマップパーツID（床の市松 A・B、隙間。0 ならクライアントがコード描画） */
 	DWORD		dwChar[2];					/* 席ごとの座っているキャラのテーブルID（いなければ MAZE_NOSEAT） */
 	DWORD		dwPID[2];					/* そのキャラのプレイヤーID（テーブルIDの使い回しを見分ける） */
@@ -204,6 +209,7 @@ static void ApplyInfo(MAZETABLE *pTable, const SUBGAME_MAZETABLEINFO *pInfo)
 	pTable->wGap = pInfo->wGap;
 	pTable->nCpuLevel = (pInfo->byCpuLevel > MAZE_CPU_LEVEL_MAX) ? MAZE_CPU_LEVEL_MAX : pInfo->byCpuLevel;
 	pTable->wCpuGrpID = pInfo->wCpuGrpID;
+	pTable->wCpuScriptID = pInfo->wCpuScriptID;
 	strncpy (pTable->szCpuName, pInfo->szCpuName[0] ? pInfo->szCpuName : "CPU", sizeof (pTable->szCpuName) - 1);
 	pTable->szCpuName[sizeof (pTable->szCpuName) - 1] = '\0';
 }
@@ -295,6 +301,11 @@ static int CountLeft(const MAZETABLE &Table)
 	return (n > MAZE_VS_COUNTDOWN_SEC) ? MAZE_VS_COUNTDOWN_SEC : n;
 }
 
+#define MAZE_BRAIN_INSN_MAX	(60000000)	/* maze_choose の 1 回の命令数の上限（「つよい」の 2 手先読みを Lua で書くと約 1600 万命令になるので、NPC の上限より大きい） */
+
+/* Lua の頭脳の mem の鍵（NPC のテーブル番号と重ならない値。台NPCのテーブルID から） */
+#define MAZE_BRAIN_KEY(t)	(0x40000000UL + (unsigned long)(t).dwNpc)
+
 /* 対戦（またはひとり練習）の盤を初期化する。nFirst は先手（ひとり練習は座っている側） */
 static void ResetBoard(MAZETABLE &Table, int nTurn)
 {
@@ -303,6 +314,9 @@ static void ResetBoard(MAZETABLE &Table, int nTurn)
 	Table.bWin = FALSE;
 	Table.anTimeout[0] = Table.anTimeout[1] = 0;
 	Table.dwCpuMove = 0;
+	if (Table.wCpuScriptID != 0) {
+		NpcBrainForgetChar (MAZE_BRAIN_KEY (Table));		/* 前の対局の Lua の記憶（obs.mem）は持ち越さない */
+	}
 }
 
 /* 対戦の始め（または続き）：盤を初期化して、カウントダウンのあと nFirst から始める */
@@ -588,6 +602,7 @@ static void InitTable(MAZETABLE *pTable, PCHARINFO pNpc, DWORD dwMapID)
 	pTable->dwMapID = dwMapID;
 	pTable->nCpuLevel = 0;
 	pTable->wCpuGrpID = 0;
+	pTable->wCpuScriptID = 0;
 	pTable->szCpuName[0] = '\0';
 	if (InfoOf (pNpc)) {
 		ApplyInfo (pTable, InfoOf (pNpc));
@@ -908,14 +923,207 @@ static void Moved(int nTable, int nSeat)
 	}
 }
 
+/* ------------------------------------------------------------------------- */
+/* CPU の Lua の頭脳（maze_choose。docs/maze-attack.md）						 */
+/* ------------------------------------------------------------------------- */
+
+/* 手 a が候補の何番目か（見つからなければ -1）。MOVE は向き、WALL は座標と向きで比べる */
+static int MazeFindCand(const MazeCpuAction *aCand, int nCand, const MazeCpuAction &a)
+{
+	int i;
+
+	for (i = 0; i < nCand; i ++) {
+		if (aCand[i].nAct != a.nAct) {
+			continue;
+		}
+		if (a.nAct == MAZE_CPU_MOVE && aCand[i].nDir == a.nDir) {
+			return i;
+		}
+		if (a.nAct == MAZE_CPU_WALL && aCand[i].nX == a.nX && aCand[i].nY == a.nY && aCand[i].nOrient == a.nOrient) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* 手 1 つを Lua の表にして積む（候補・既定の手の両方に使う。kind='go'＋dir／kind='wall'＋x,y,o。そのまま return できる形） */
+static void MazePushAction(lua_State *L, const MazeCpuAction &a)
+{
+	lua_createtable (L, 0, 6);
+	if (a.nAct == MAZE_CPU_MOVE) {
+		lua_pushstring (L, "go");		lua_setfield (L, -2, "kind");
+		lua_pushinteger (L, a.nDir);	lua_setfield (L, -2, "dir");
+	} else if (a.nAct == MAZE_CPU_WALL) {
+		lua_pushstring (L, "wall");		lua_setfield (L, -2, "kind");
+		lua_pushinteger (L, a.nX);		lua_setfield (L, -2, "x");
+		lua_pushinteger (L, a.nY);		lua_setfield (L, -2, "y");
+		lua_pushinteger (L, a.nOrient);	lua_setfield (L, -2, "o");
+	} else {
+		lua_pushstring (L, "pass");		lua_setfield (L, -2, "kind");
+	}
+}
+
+/* 観測の表を積む。自分 = nSeat。candidates は全部の合法手（自分の最短手数・相手の最短手数は、その手を指した後の値。勝つ手は win=true・myDist=0）。
+   default は C++ の CPU が選んだ手、defaultIndex はその candidates の番号（1 から。無ければ nil） */
+static void MazePushObs(lua_State *L, const MazeGame &g, int nSeat, int nLevel, const MazeCpuAction *aCand, int nCand, const MazeCpuAction &aDef, int nDefIdx, unsigned long dwNow, unsigned int dwRand)
+{
+	int i, nOpp = 1 - nSeat;
+
+	lua_createtable (L, 0, 24);
+	lua_pushinteger (L, MAZE_SIZE);						lua_setfield (L, -2, "size");
+	lua_pushinteger (L, nSeat);							lua_setfield (L, -2, "seat");
+	lua_pushinteger (L, nLevel);						lua_setfield (L, -2, "level");
+	lua_pushinteger (L, g.nPosX[nSeat]);				lua_setfield (L, -2, "x");
+	lua_pushinteger (L, g.nPosY[nSeat]);				lua_setfield (L, -2, "y");
+	lua_pushinteger (L, g.nPosX[nOpp]);					lua_setfield (L, -2, "oppX");
+	lua_pushinteger (L, g.nPosY[nOpp]);					lua_setfield (L, -2, "oppY");
+	lua_pushinteger (L, MazeGame::GoalRow (nSeat));		lua_setfield (L, -2, "goalRow");
+	lua_pushinteger (L, MazeGame::GoalRow (nOpp));		lua_setfield (L, -2, "oppGoalRow");
+	lua_pushinteger (L, g.nWallLeft[nSeat]);			lua_setfield (L, -2, "wallsLeft");
+	lua_pushinteger (L, g.nWallLeft[nOpp]);				lua_setfield (L, -2, "oppWallsLeft");
+	lua_pushinteger (L, MazeShortestDist (g, nSeat));	lua_setfield (L, -2, "myDist");
+	lua_pushinteger (L, MazeShortestDist (g, nOpp));	lua_setfield (L, -2, "oppDist");
+	lua_pushinteger (L, (lua_Integer)dwNow);			lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwRand);			lua_setfield (L, -2, "rand");
+	lua_createtable (L, g.nWallCount, 0);
+	for (i = 0; i < g.nWallCount; i ++) {
+		lua_createtable (L, 0, 4);
+		lua_pushinteger (L, g.aWall[i].nX);				lua_setfield (L, -2, "x");
+		lua_pushinteger (L, g.aWall[i].nY);				lua_setfield (L, -2, "y");
+		lua_pushinteger (L, g.aWall[i].nOrient);		lua_setfield (L, -2, "o");
+		lua_pushinteger (L, g.aWall[i].nOwner == nSeat ? 0 : 1);	lua_setfield (L, -2, "owner");	/* 0=自分の壁 1=相手の壁 */
+		lua_rawseti (L, -2, i + 1);
+	}
+	lua_setfield (L, -2, "walls");
+	lua_createtable (L, nCand, 0);
+	for (i = 0; i < nCand; i ++) {
+		MazeGame c = g;
+		bool bWin;
+
+		MazePushAction (L, aCand[i]);
+		MazeCpuApply (c, nSeat, aCand[i]);
+		bWin = (c.nWinner == nSeat);
+		lua_pushinteger (L, bWin ? 0 : MazeShortestDist (c, nSeat));	lua_setfield (L, -2, "myDist");
+		lua_pushinteger (L, bWin ? MazeShortestDist (g, nOpp) : MazeShortestDist (c, nOpp));	lua_setfield (L, -2, "oppDist");
+		lua_pushboolean (L, bWin ? 1 : 0);				lua_setfield (L, -2, "win");
+		lua_rawseti (L, -2, i + 1);
+	}
+	lua_setfield (L, -2, "candidates");
+	MazePushAction (L, aDef);							lua_setfield (L, -2, "default");
+	if (nDefIdx >= 0) {
+		lua_pushinteger (L, nDefIdx + 1);				lua_setfield (L, -2, "defaultIndex");
+	}
+}
+
+/* 返り値を読む。nil＝既定どおり（bUse=false）。go(dir)・put_wall(x,y,o)（候補にある手だけ）・PASS（候補が無い時だけ）。使えなければ false で理由 */
+static bool MazeParseAction(lua_State *L, const MazeCpuAction *aCand, int nCand, bool &bUse, MazeCpuAction &aOut, std::string &strErr)
+{
+	MazeCpuAction a;
+	int bOk1 = 0, bOk2 = 0, bOk3 = 0, nIdx, nRet = lua_gettop (L);		/* nRet = 返り値の位置 */
+	const char *pszKind;
+	lua_Integer n1, n2, n3;
+
+	bUse = false;
+	memset (&a, 0, sizeof (a));
+	if (lua_isnil (L, nRet)) {
+		return true;
+	}
+	if ((lua_type (L, nRet) != LUA_TTABLE) || (lua_getfield (L, nRet, "kind") != LUA_TSTRING)) {
+		strErr = "maze_choose は go(向き)・put_wall(x, y, o)・PASS・nil（またはそれと同じ形の obs.candidates の 1 つ）を return してください";
+		return false;
+	}
+	pszKind = lua_tostring (L, -1);
+	if (strcmp (pszKind, "go") == 0) {
+		lua_getfield (L, nRet, "dir");
+		n1 = lua_tointegerx (L, -1, &bOk1);
+		if (!bOk1 || (n1 < 0) || (n1 > 3)) {
+			strErr = "go の向きは DIR.UP・DOWN・LEFT・RIGHT（0〜3）で指定してください";
+			return false;
+		}
+		a.nAct = MAZE_CPU_MOVE;
+		a.nDir = (int)n1;
+	} else if (strcmp (pszKind, "wall") == 0) {
+		lua_getfield (L, nRet, "x");
+		lua_getfield (L, nRet, "y");
+		lua_getfield (L, nRet, "o");
+		n1 = lua_tointegerx (L, -3, &bOk1);
+		n2 = lua_tointegerx (L, -2, &bOk2);
+		n3 = lua_tointegerx (L, -1, &bOk3);
+		if (!bOk1 || !bOk2 || !bOk3) {
+			strErr = "put_wall の x・y・o は整数で指定してください（o は WALL_H か WALL_V）";
+			return false;
+		}
+		a.nAct = MAZE_CPU_WALL;
+		a.nX = (int)n1;
+		a.nY = (int)n2;
+		a.nOrient = (int)n3;
+	} else if (strcmp (pszKind, "pass") == 0) {
+		if (nCand != 0) {
+			strErr = "PASS は指せる手が 1 つも無い時だけ使えます";
+			return false;
+		}
+		aOut = a;
+		aOut.nAct = MAZE_CPU_PASS;
+		bUse = true;
+		return true;
+	} else {
+		strErr = "maze_choose は go(向き)・put_wall(x, y, o)・PASS・nil のどれかを return してください";
+		return false;
+	}
+	nIdx = MazeFindCand (aCand, nCand, a);
+	if (nIdx < 0) {
+		strErr = "maze_choose が返した手は指せません（obs.candidates にある手を返してください）";
+		return false;
+	}
+	aOut = aCand[nIdx];
+	bUse = true;
+	return true;
+}
+
+/* Lua の頭脳に 1 手を決めさせる。TRUE=aOut にスクリプトの手を入れた。FALSE=スクリプトなし・nil・エラー・指せない手（呼び側は C++ の手 aDef のまま） */
+static bool MazeBrainChoose(MAZETABLE &Table, int nSeat, const MazeCpuAction &aDef, unsigned int dwRand, MazeCpuAction &aOut)
+{
+	NpcBrain *pBrain;
+	MazeCpuAction aCand[MAZE_CPU_CAND_MAX];
+	int nCand, nDefIdx;
+	bool bUse = false;
+	std::string strErr;
+	const MazeGame &g = Table.Game;
+
+	if (Table.wCpuScriptID == 0) {
+		return false;
+	}
+	pBrain = NpcBrainFor (Table.wCpuScriptID);
+	if ((pBrain == NULL) || !pBrain->HasHook ("maze_choose")) {
+		return false;
+	}
+	nCand = MazeCpuGenerate (g, nSeat, -1, aCand);
+	if (nCand <= 0) {
+		return false;
+	}
+	nDefIdx = MazeFindCand (aCand, nCand, aDef);
+	if (!pBrain->CallHook ("maze_choose", MAZE_BRAIN_KEY (Table), g_dwTime,
+			[&](lua_State *L) { MazePushObs (L, g, nSeat, Table.nCpuLevel, aCand, nCand, aDef, nDefIdx, g_dwTime, dwRand); },
+			[&](lua_State *L, std::string &strMsg) { return MazeParseAction (L, aCand, nCand, bUse, aOut, strMsg); },
+			strErr, MAZE_BRAIN_INSN_MAX)) {
+		return false;		/* 失敗の理由は NpcBrain がログと記録に残す */
+	}
+	return bUse;
+}
+
 /* CPUが 1 手指す（CPUの手番で考える時間が過ぎた時）。人と同じ Move/PlaceWall/Pass で検証する */
 static void CpuMove(int nTable)
 {
 	MAZETABLE &Table = s_aTable[nTable];
 	MazeGame &g = Table.Game;
 	int nSeat = Table.nCpuSeat, d;
-	MazeCpuAction a = MazeCpuChoose (g, nSeat, Table.nCpuLevel, &Table.dwCpuRand);
+	unsigned int dwRand0 = Table.dwCpuRand;		/* 手を選ぶ前の乱数の状態（Lua が C++ と同じ乱数列を作れるように obs.rand で渡す） */
+	MazeCpuAction a = MazeCpuChoose (g, nSeat, Table.nCpuLevel, &Table.dwCpuRand), aBrain;
 	BOOL bOK;
+
+	if (MazeBrainChoose (Table, nSeat, a, dwRand0, aBrain)) {		/* Lua の頭脳（maze_choose）があれば、その手。無い・失敗・nil は C++ の手のまま */
+		a = aBrain;
+	}
 
 	if (a.nAct == MAZE_CPU_MOVE) {
 		bOK = g.Move (nSeat, a.nDir);

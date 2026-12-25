@@ -37,6 +37,7 @@
 | `wCpuGrpID` | CPUのコマに使うキャラ画像（NPCの見た目 `wGrpID` と同じ意味）。0なら色付きの丸 | 0 |
 | `szCpuName` | CPUの名前表示。空なら「CPU」。勝敗のお知らせ（「ロボの勝ち！」など）にも使う | 「CPU」 |
 | `wTicketItemID`, `byTicketNum` | 参加チケットのアイテム番号と必要枚数（0〜99）。`wTicketItemID` が 0 でなく `byTicketNum` が 1 以上の台は有料で、席のマスでチケットを使って座る（下の「チケットで参加する台」）。0 なら無料でSキー | 0,0 |
+| `wCpuScriptID` | CPUの頭脳スクリプトの番号（`npcScript` の `wID`。0＝なし）。付けると CPU の 1 手を Lua の `maze_choose(obs)` が決める（下の「CPUをLuaで書く」）。データAPIの `subGame` で設定する（管理者ウィンドウの画面には欄が無いが、他の欄を保存しても値は消えない） | 0 |
 
 - パーツIDがパーツ数以上（範囲外）の指定は、その部分だけコード描画に戻ります。座る場所1・2 の位置は -60〜60 に丸めるだけで、マップの外・立てないマスかどうかは調べない（席2を既定の (0,-10) から動かす時は、そこに立てることを管理者が確かめる）。
 - 既定の台は、台NPCの上に10マス以上の空きが必要です。チケットの台（`byTicketNum`≧1）は席のマスでコマンド→道具→チケットを使って座ります（下の「チケットで参加する台」）。落ち物パズルとは同時に座れません。
@@ -141,13 +142,51 @@ x=224 がプレイヤー0（茶のレンガ）、x=240 がプレイヤー1（灰
 元からある絵（窓の枠・矢印・アイテムや状態のアイコン・HP/マナのバー・隠れパーツの枠など）は触っていない。描き足した14枚の場所（x=224〜255 の右端2列）は元から黒（透過）で、ほかのコードも使っていなかった。
 透過色は黒 (0,0,0)（HP枠だけ (40,40,40)）なので、壁の絵には黒を使っていない。パレットは元のまま、未使用の索引（171〜181）に壁の10色を足した。
 
+## CPUをLuaで書く（サーバー再起動なしで調整）
+
+CPU対戦の台に頭脳スクリプトを付けると、CPUの手を Lua で決められます（NPC の動きと同じ仕組み。`docs/npc-brain.md`、データAPIの `npcScript`、画面は `/npc-script`）。
+
+1. `npcScript` にスクリプトを足す（`function maze_choose(obs) … end` を書く。見本は `docs/maze-cpu-default.lua`・`docs/maze-cpu-greedy.lua`）。
+2. 台のサブゲーム情報（`subGame`、種別 7）の `wCpuScriptID` にそのスクリプトの `wID` を入れる。
+3. スクリプトを書き換えると、次のCPUの手から読み直される（再起動不要）。外す時は `wCpuScriptID` を 0 に、または `npcScript` の `byState` を 0 に。
+
+**判断だけ Lua・実行は C++**：Lua が返した手も、人と同じ `Move`／`PlaceWall` の検証を通します。スクリプトが無い・`nil`・エラー・無限ループ・指せない手・存在しない番号・`maze_choose` が無いスクリプトは、今までの C++ の CPU と**完全に同じ手**になります（C++ の既定の手を先に最後まで計算し、乱数の消費順も変えません。台ごとの CPU の乱数は C++ 側のもの）。
+
+返せるもの：
+- `go(向き)`：その向き（`DIR.UP`・`DOWN`・`LEFT`・`RIGHT`）へ 1 マス進む。
+- `put_wall(x, y, o)`：交点 (x, y)（0〜5）に壁を置く。`o` は `WALL_H`（横壁）か `WALL_V`（縦壁）。
+- `obs.candidates` の 1 つ、または `obs.default`（C++ の CPU の手）をそのまま返してもよい（`go`/`put_wall` と同じ形の表）。
+- `nil`：C++ の既定の手。`PASS` は指せる手が 1 つも無い時だけ（その時は Lua を呼ばずパスするので、実際には使わない）。
+- 指せる手は `obs.candidates`（全部の合法手）にあるものだけ。ない手は不正（その手は C++ の既定へ退避）。
+
+観測 `obs`：
+
+| 項目 | 意味 |
+|---|---|
+| `size` | 盤の一辺（7） |
+| `seat` | CPUの席（0＝下側のプレイヤー・1＝上側。ゴールは 0 が上端 `goalRow=0`、1 が下端） |
+| `level` | 台の CPU 強さ（1〜3。スクリプトがあってもこの値は C++ の既定の手の選び方に使われる） |
+| `x`, `y`, `oppX`, `oppY` | 自分・相手のコマ（0〜6）。`goalRow`・`oppGoalRow` は各自のゴール行 |
+| `wallsLeft`, `oppWallsLeft` | 壁の残り枚数 |
+| `myDist`, `oppDist` | 今の最短手数（相手のコマ・壁を考えた最短路） |
+| `walls` | 置かれた壁 `{x, y, o, owner}`（`owner` 0＝自分の壁・1＝相手の壁） |
+| `candidates` | 全部の合法手。各 `{kind='go', dir}` か `{kind='wall', x, y, o}` に、**指した後の** `myDist`・`oppDist`（勝つ手は `myDist=0`・`win=true`）が付く |
+| `default`, `defaultIndex` | C++ の CPU が選んだ手と、それが `candidates` の何番目か（1 から。無ければ `nil`） |
+| `mem` | 台ごとの記憶の表（対局が始まるたびに空に戻る） |
+| `rand` | C++ の CPU が手を選ぶ**前**の乱数（xorshift32）の状態。これから同じ乱数列を作れば、C++ と同じくじ引きができる（`docs/maze-cpu-cpp.lua`） |
+| `now`, `dt` | サーバーの時刻（ミリ秒）・前回の判断からの経過 |
+
+再現見本：`docs/maze-cpu-cpp.lua` は、C++ の CPU（よわい・ふつう・つよい）の考え方を Lua だけで書き直したものです（`obs.level` で切り替え、`obs.rand` から C++ と同じ乱数列を作る）。`TestMazeLua` が、CPU 対 人の対局を 18 局回して毎回 `obs.default` と突き合わせ、全部（186 手）同じ手になることを確かめています。調整する時はこれを写して、評価の式・先読みの深さ・壁を置く条件を書き換えてください。「つよい」は 2 手先読みで約 1600 万命令かかるため、`maze_choose` の 1 回の命令数の上限は NPC（6 万）より大きい 6000 万にしています。
+
+それ以外の安全装置は NPC の頭脳と同じ（1 回の命令数・メモリの上限、`os`・`io`・`pcall` 等なし）。続けて失敗したスクリプトは、書き直すまで使われません。失敗の記録は `/npc-script` の「動きの記録」で見られます。
+
 ## 通信・実装の場所
 
 - `CMD_MAZEKEY`（クライアント→サーバー。`CMDPARA_MAZEKEY`＝`byAct`・`byDir`・`byX`・`byY`・`byOrient`）：`MAZEACT_MOVE`（進む。`byDir` 0=上 1=下 2=左 3=右）・`MAZEACT_WALL`（壁。`byX`・`byY`＝交点 0〜5、`byOrient` 0=横 1=縦）・`MAZEACT_LEAVE`（席を立つ）・`MAZEACT_RESTART`（ひとり練習のやり直し。サーバーは受けるが、今のクライアントは送らない）。不正・手番外は無視して状態を送り直す。
 - `CMD_MAZESTATE`（サーバー→クライアント。`CMDPARA_MAZESTATE`）：`byKind` は `MAZEKIND_FULL`（盤全体。変わるたびに全部送る）か `MAZEKIND_NONE`（見えなくなった）。`byState` のビットは `MAZESTATE_IDLE`（待機中）・`SEAT`（受け取った本人が座っている）・`WIN`（勝ちを見せている間）・`VS`（2人対戦中）・`COUNT`（カウントダウン中）・`CPU`（CPU対戦中）。ほかに盤（コマ・壁・壁の残り・手番・勝者）、`sBoardX/Y`、席の位置 `sSeatX/Y[2]`、座っているキャラ `dwChar[2]`（空席は `MAZE_NOCHAR`）、床・隙間のパーツ、対戦用の `byCount`・`byTimeLeft`・`byTimeouts`・`byHasName`・`dwTurnChar`、CPU用の `byCpuLevel`・`wCpuGrpID`・`szCpuName`。
 - サーバー：`SboSvr/src/SboSvrMaze.cpp`。台詞の番号の読み方・設定の範囲の丸めは `common/MazeTable.h`、台の設定は `SUBGAME_MAZETABLEINFO`（`common/TypedefCommon.h`）。
 - クライアント：`SboCliDrawScreen.cpp`（盤・コマ・壁の描画）、`SboCliKeyProc.cpp`（操作）、`SboCliRecvCmd.cpp`（状態の受信）。
-- テスト：`tests/server/maze_attack_test.cpp`（ルール・CPU：各強さの合法手・つよい対よわいの勝率・1手の計算時間）、`tests/server/test_main.cpp` の `TestMaze`（台詞・サブゲーム情報とデータAPI・座る・2人対戦・時間・CPU対戦・チケット・片付け）。
+- テスト：`tests/server/maze_attack_test.cpp`（ルール・CPU：各強さの合法手・つよい対よわいの勝率・1手の計算時間）、`tests/server/test_main.cpp` の `TestMaze`（台詞・サブゲーム情報とデータAPI・座る・2人対戦・時間・CPU対戦・チケット・片付け）と `TestMazeLua`（CPU の Lua フック `maze_choose`：進む／壁を置く・obs の中身・不正な手やエラーの退避・保存とデータAPI）。
 
 ## 次の段階（未実施）
 
