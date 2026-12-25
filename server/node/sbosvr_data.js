@@ -2602,7 +2602,7 @@ Module['sboData'] = (function () {
 			fail(503, 'not_ready', 'このサーバーには試験場がありません');
 		}
 		if (typeof body.hook !== 'string') {
-			fail(400, 'invalid', 'hook（decide・pick_target・should_giveup・pick_move・pick_magic・battle_decide・merc_pick_enemy・merc_giveup・merc_use_item）を指定してください');
+			fail(400, 'invalid', 'hook（decide・pick_target・should_giveup・pick_move・pick_magic・battle_decide・merc_pick_enemy・merc_giveup・merc_use_item・merc_follow・merc_approach・merc_rejoin）を指定してください');
 		}
 		if (typeof body.script !== 'string' && body.mode !== 'obs') {
 			fail(400, 'invalid', 'script（Lua のスクリプトの文字列）を指定してください');

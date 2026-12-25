@@ -330,6 +330,12 @@ std::shared_ptr<NpcBrain> MakeBrain(const std::string &strScript, unsigned long 
 		bHas = p->HasMercGiveUp ();
 	} else if (strHook == "merc_use_item") {
 		bHas = p->HasMercUseItem ();
+	} else if (strHook == "merc_follow") {
+		bHas = p->HasMercFollow ();
+	} else if (strHook == "merc_approach") {
+		bHas = p->HasMercApproach ();
+	} else if (strHook == "merc_rejoin") {
+		bHas = p->HasMercRejoin ();
 	} else {
 		bHas = p->HasBattleDecide ();
 	}
@@ -744,6 +750,13 @@ int LabPathDir(void *pCtx)
 	return BoardPathDir (*p->pB, p->nX, p->nY);
 }
 
+int LabCanStep(void *pCtx, int x, int y)
+{
+	PathCtx *p = (PathCtx *)pCtx;
+
+	return BoardCanStep (*p->pB, x, y) ? 1 : 0;
+}
+
 JVal BoolArr4(const bool *pb)
 {
 	JVal a = JArr ();
@@ -915,6 +928,64 @@ JVal DefaultObs(const std::string &strHook, const LabBoard &B, unsigned long dwN
 		Put (o, "ownerHpPct", JNum (100));
 		Put (o, "stuckMs", JNum (0));
 		Put (o, "fightMs", JNum (0));
+		Put (o, "now", JNum ((double)dwNow));
+	} else if ((strHook == "merc_follow") || (strHook == "merc_approach")) {
+		bool bFollow = (strHook == "merc_follow");
+		int nTX = bFollow ? B.nStartX : (B.bPc ? B.nPcX : B.nSelfX), nTY = bFollow ? B.nStartY : (B.bPc ? B.nPcY : B.nSelfY);
+		int tdx = nTX - B.nSelfX, tdy = nTY - B.nSelfY, nMain = -1, nSub = -1, i;
+		bool abCan[4], abDoor[4] = { false, false, false, false };
+
+		for (i = 0; i < 4; i ++) {
+			abCan[i] = BoardCanStep (B, B.nSelfX + s_anAddX[i], B.nSelfY + s_anAddY[i]);
+		}
+		if ((tdx != 0) || (tdy != 0)) {
+			if (abs (tdx) >= abs (tdy)) {
+				nMain = (tdx < 0) ? 2 : 3;
+				if (tdy) {
+					nSub = (tdy < 0) ? 0 : 1;
+				}
+			} else {
+				nMain = (tdy < 0) ? 0 : 1;
+				if (tdx) {
+					nSub = (tdx < 0) ? 2 : 3;
+				}
+			}
+		}
+		Put (o, "x", JNum (B.nSelfX));
+		Put (o, "y", JNum (B.nSelfY));
+		Put (o, "dir", JNum (B.nSelfDir));
+		Put (o, "targetX", JNum (nTX));
+		Put (o, "targetY", JNum (nTY));
+		if (!bFollow) {
+			Put (o, "enemyId", JNum ((double)LAB_TARGET_ID));
+		}
+		Put (o, "dx", JNum (tdx));
+		Put (o, "dy", JNum (tdy));
+		Put (o, "dist", JNum (abs (tdx) + abs (tdy)));
+		Put (o, "mainDir", JNum (nMain));
+		Put (o, "subDir", JNum (nSub));
+		Put (o, "canStep", BoolArr4 (abCan));
+		Put (o, "door", BoolArr4 (abDoor));
+		Put (o, "ownerX", JNum (B.nStartX));
+		Put (o, "ownerY", JNum (B.nStartY));
+		Put (o, "ownerDist", JNum (abs (B.nSelfX - B.nStartX) + abs (B.nSelfY - B.nStartY)));
+		Put (o, "hpPct", JNum (100));
+		Put (o, "ownerHpPct", JNum (100));
+		Put (o, "stuckMs", JNum (0));
+		Put (o, "stepMs", JNum (1000));
+		Put (o, "now", JNum ((double)dwNow));
+	} else if (strHook == "merc_rejoin") {
+		Put (o, "x", JNum (B.nSelfX));
+		Put (o, "y", JNum (B.nSelfY));
+		Put (o, "dir", JNum (B.nSelfDir));
+		Put (o, "endId", JNum (1));
+		Put (o, "endX", JNum (B.nStartX));
+		Put (o, "endY", JNum (B.nStartY));
+		Put (o, "ownerX", JNum (B.nStartX));
+		Put (o, "ownerY", JNum (B.nStartY));
+		Put (o, "hpPct", JNum (100));
+		Put (o, "ownerHpPct", JNum (100));
+		Put (o, "ownerBattle", JBool (false));
 		Put (o, "now", JNum ((double)dwNow));
 	} else if (strHook == "merc_use_item") {
 		int nOwnerDist = abs (B.nSelfX - B.nStartX) + abs (B.nSelfY - B.nStartY);
@@ -1470,6 +1541,142 @@ std::string RunEnemyHook(NpcBrain &Brain, const std::string &strHook, const LabB
 			}
 			Put (Out, "result", ResultJson (strAns, strDef, nSame, strAdopt, false, "", "本番は、持たせた道具があって 0.5 秒おきの判断の時に聞きます。使えるかは本番の道具の判定（HP回復の道具だけ）です。既定は、自分の HP が 4 割以下なら SELF・となりの雇い主の HP が 3 割以下なら OWNER"));
 		}
+	} else if ((strHook == "merc_follow") || (strHook == "merc_approach")) {
+		NPCMERCWALKOBS O;
+		const JVal *pCan = Obs.Get ("canStep");
+		const JVal *pDoor = Obs.Get ("door");
+		bool bFollow = (strHook == "merc_follow");
+		int nAns = NPCMERCWALK_ANS_NIL, i;
+		PathCtx PC;
+		LabBoard BT = B;
+
+		memset (&O, 0, sizeof (O));
+		O.nKind = bFollow ? NPCMERCWALK_FOLLOW : NPCMERCWALK_APPROACH;
+		if (!RdInt (Obs, "x", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nX = (int)l;
+		if (!RdInt (Obs, "y", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nY = (int)l;
+		if (!RdInt (Obs, "dir", 0, 3, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nDir = (int)l;
+		if (!RdInt (Obs, "targetX", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nTargetX = (int)l;
+		if (!RdInt (Obs, "targetY", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nTargetY = (int)l;
+		O.dwTargetID = (unsigned long)-1;
+		if (!bFollow) {
+			if (!RdInt (Obs, "enemyId", 0, 4294967294LL, l, strErr, pszPre)) { return ErrJson (strErr); }
+			O.dwTargetID = (unsigned long)l;
+		}
+		if (!RdInt (Obs, "dx", -100000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nDX = (int)l;
+		if (!RdInt (Obs, "dy", -100000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nDY = (int)l;
+		if (!RdInt (Obs, "dist", 0, 200000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nDist = (int)l;
+		if (!RdInt (Obs, "mainDir", -1, 3, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nMainDir = (int)l;
+		if (!RdInt (Obs, "subDir", -1, 3, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nSubDir = (int)l;
+		if ((pCan == NULL) || (pCan->t != JVal::ARR) || (pCan->a.size () != 4) || (pDoor == NULL) || (pDoor->t != JVal::ARR) || (pDoor->a.size () != 4)) {
+			return ErrJson ("obs.canStep・obs.door は [上,下,左,右] の true/false の 4 つで指定してください");
+		}
+		for (i = 0; i < 4; i ++) {
+			if ((pCan->a[(size_t)i].t != JVal::BOOL_) || (pDoor->a[(size_t)i].t != JVal::BOOL_)) {
+				return ErrJson ("obs.canStep・obs.door は [上,下,左,右] の true/false の 4 つで指定してください");
+			}
+			O.abCanStep[i] = pCan->a[(size_t)i].b;
+			O.abDoor[i] = pDoor->a[(size_t)i].b;
+		}
+		if (!RdInt (Obs, "ownerX", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerX = (int)l;
+		if (!RdInt (Obs, "ownerY", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerY = (int)l;
+		if (!RdInt (Obs, "ownerDist", 0, 200000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerDist = (int)l;
+		if (!RdInt (Obs, "hpPct", 0, 100, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nHpPct = (int)l;
+		if (!RdInt (Obs, "ownerHpPct", 0, 100, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerHpPct = (int)l;
+		if (!RdInt (Obs, "stuckMs", 0, 3600000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nStuckMs = (int)l;
+		if (!RdInt (Obs, "stepMs", 0, 3600000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nStepMs = (int)l;
+		O.dwNow = dwNow;
+		/* path_dir() は、行き先（follow＝雇い主・approach＝敵）を「相手」とした盤面の幅優先 */
+		BT.bPc = true;
+		BT.nPcX = O.nTargetX;
+		BT.nPcY = O.nTargetY;
+		PC.pB = &BT;
+		PC.nX = O.nX;
+		PC.nY = O.nY;
+		O.pfnPathDir = LabPathDir;
+		O.pfnCanStep = LabCanStep;
+		O.pCtx = &PC;
+		strDef = "nil（今までの歩き方：遠い軸の向きを先に、だめならもう一方の軸）";
+		bOk = Brain.MercWalk (dwKey, O, nAns, strErr);
+		if (!bOk) {
+			strAdopt = strDef + "（本番は今までの歩き方へ退避）";
+			Put (Out, "result", ResultJson ("（失敗）", strDef, -1, strAdopt, true, strErr, ""));
+		} else {
+			if (nAns == NPCMERCWALK_ANS_NIL) {
+				strAns = "nil（既定どおり）";
+				nSame = 1;
+				strAdopt = strDef;
+			} else if (nAns == NPCMERCWALK_ANS_WAIT) {
+				strAns = "WAIT（この回は歩かない）";
+				nSame = 0;
+				strAdopt = strAns;
+			} else if (nAns == NPCMERCWALK_ANS_WARP) {
+				strAns = "WARP（雇い主のとなりへ今すぐ移る）";
+				nSame = 0;
+				strAdopt = strAns;
+			} else {
+				strAns = std::string ("向き ") + DirName (nAns);
+				nSame = (nAns == O.nMainDir) ? 1 : 0;
+				strAdopt = strAns + (O.abCanStep[nAns] ? "（進める）" : (O.abDoor[nAns] ? "（閉まった扉を開ける）" : "（進めない＝その回は歩かない）"));
+			}
+			strNote = O.bPathCalled ? ("path_dir() を呼んだ（答え " + std::string (DirName (O.nPathDir)) + "）") : "path_dir() は呼ばなかった（道さがしは走りません）";
+			strNote += "。本番は、近づけない状態が続く（雇い主へは 4 秒・敵へは 3 秒）と、スクリプトの答えにかかわらず C++ が移る・あきらめる決まりです。道さがしは盤面全体の幅優先で、本番より範囲が広いです";
+			Put (Out, "result", ResultJson (strAns, strDef, nSame, strAdopt, false, "", strNote));
+		}
+	} else if (strHook == "merc_rejoin") {
+		NPCMERCREJOINOBS O;
+		int nAns = -1;
+
+		if (!RdInt (Obs, "x", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nX = (int)l;
+		if (!RdInt (Obs, "y", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nY = (int)l;
+		if (!RdInt (Obs, "dir", 0, 3, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nDir = (int)l;
+		if (!RdInt (Obs, "endId", 0, 4294967294LL, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.dwEndID = (unsigned long)l;
+		if (!RdInt (Obs, "endX", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nEndX = (int)l;
+		if (!RdInt (Obs, "endY", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nEndY = (int)l;
+		if (!RdInt (Obs, "ownerX", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerX = (int)l;
+		if (!RdInt (Obs, "ownerY", -1000, 100000, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerY = (int)l;
+		if (!RdInt (Obs, "hpPct", 0, 100, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nHpPct = (int)l;
+		if (!RdInt (Obs, "ownerHpPct", 0, 100, l, strErr, pszPre)) { return ErrJson (strErr); }
+		O.nOwnerHpPct = (int)l;
+		if (!RdBool (Obs, "ownerBattle", O.bOwnerBattle, strErr, pszPre)) { return ErrJson (strErr); }
+		O.dwNow = dwNow;
+		strDef = "true（入り直す）";
+		bOk = Brain.MercRejoin (dwKey, O, nAns, strErr);
+		if (!bOk) {
+			strAdopt = strDef + "（本番は C++ の既定へ退避）";
+			Put (Out, "result", ResultJson ("（失敗）", strDef, -1, strAdopt, true, strErr, ""));
+		} else {
+			strAns = (nAns == 1) ? "true（入り直す）" : ((nAns == 0) ? "false（入り直さない）" : "nil（既定どおり）");
+			nSame = (nAns == 0) ? 0 : 1;
+			strAdopt = (nAns == 0) ? strAns : strDef;
+			Put (Out, "result", ResultJson (strAns, strDef, nSame, strAdopt, false, "",
+				"本番は、列から外れた傭兵が列のいちばん後ろのとなりまで来て、そこが空いている時だけ 200ms おきに聞きます。false だと入り直さず、雇い主のあとをその場で追います"));
+		}
 	} else {															/* battle_decide */
 		NPCBATTLEOBS O;
 		static const char *const s_apszAct[] = { "end", "continue", "face" };
@@ -1692,8 +1899,9 @@ std::string NpcBrainLabRunJson(const char *pszRequest)
 	p = v.Get ("hook");
 	if ((p == NULL) || (p->t != JVal::STR) ||
 		((p->s != "decide") && (p->s != "pick_target") && (p->s != "should_giveup") && (p->s != "pick_move") && (p->s != "pick_magic") && (p->s != "battle_decide") &&
-		 (p->s != "merc_pick_enemy") && (p->s != "merc_giveup") && (p->s != "merc_use_item"))) {
-		return ErrJson ("hook は decide・pick_target・should_giveup・pick_move・pick_magic・battle_decide・merc_pick_enemy・merc_giveup・merc_use_item のどれかで指定してください");
+		 (p->s != "merc_pick_enemy") && (p->s != "merc_giveup") && (p->s != "merc_use_item") &&
+		 (p->s != "merc_follow") && (p->s != "merc_approach") && (p->s != "merc_rejoin"))) {
+		return ErrJson ("hook は decide・pick_target・should_giveup・pick_move・pick_magic・battle_decide・merc_pick_enemy・merc_giveup・merc_use_item・merc_follow・merc_approach・merc_rejoin のどれかで指定してください");
 	}
 	strHook = p->s;
 	/* NPC の種別（フックごとに選べる種別が決まっている。本番の byNpcType） */
@@ -1721,7 +1929,7 @@ std::string NpcBrainLabRunJson(const char *pszRequest)
 			bOk = (lType == 11);
 		}
 		if (!bOk) {
-			return ErrJson ("npcType " + std::to_string (lType) + " では " + strHook + " は使えません（decide＝2 村人・1 動かない・14 通り抜け可の動かない・8 止まるかランダム／pick_target・should_giveup・pick_move＝13 戦闘2・12 追尾（pick_target・should_giveup は 23 検索してついていく2 も）／pick_magic＝13／battle_decide＝11／merc_pick_enemy・merc_giveup・merc_use_item＝100 傭兵）");
+			return ErrJson ("npcType " + std::to_string (lType) + " では " + strHook + " は使えません（decide＝2 村人・1 動かない・14 通り抜け可の動かない・8 止まるかランダム／pick_target・should_giveup・pick_move＝13 戦闘2・12 追尾（pick_target・should_giveup は 23 検索してついていく2 も）／pick_magic＝13／battle_decide＝11／merc_pick_enemy・merc_giveup・merc_use_item・merc_follow・merc_approach・merc_rejoin＝100 傭兵）");
 		}
 		nType = (int)lType;
 	}

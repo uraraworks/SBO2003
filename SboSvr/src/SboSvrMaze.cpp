@@ -301,6 +301,8 @@ static int CountLeft(const MAZETABLE &Table)
 	return (n > MAZE_VS_COUNTDOWN_SEC) ? MAZE_VS_COUNTDOWN_SEC : n;
 }
 
+#define MAZE_BRAIN_INSN_MAX	(60000000)	/* maze_choose の 1 回の命令数の上限（「つよい」の 2 手先読みを Lua で書くと約 1600 万命令になるので、NPC の上限より大きい） */
+
 /* Lua の頭脳の mem の鍵（NPC のテーブル番号と重ならない値。台NPCのテーブルID から） */
 #define MAZE_BRAIN_KEY(t)	(0x40000000UL + (unsigned long)(t).dwNpc)
 
@@ -963,7 +965,7 @@ static void MazePushAction(lua_State *L, const MazeCpuAction &a)
 
 /* 観測の表を積む。自分 = nSeat。candidates は全部の合法手（自分の最短手数・相手の最短手数は、その手を指した後の値。勝つ手は win=true・myDist=0）。
    default は C++ の CPU が選んだ手、defaultIndex はその candidates の番号（1 から。無ければ nil） */
-static void MazePushObs(lua_State *L, const MazeGame &g, int nSeat, int nLevel, const MazeCpuAction *aCand, int nCand, const MazeCpuAction &aDef, int nDefIdx, unsigned long dwNow)
+static void MazePushObs(lua_State *L, const MazeGame &g, int nSeat, int nLevel, const MazeCpuAction *aCand, int nCand, const MazeCpuAction &aDef, int nDefIdx, unsigned long dwNow, unsigned int dwRand)
 {
 	int i, nOpp = 1 - nSeat;
 
@@ -982,6 +984,7 @@ static void MazePushObs(lua_State *L, const MazeGame &g, int nSeat, int nLevel, 
 	lua_pushinteger (L, MazeShortestDist (g, nSeat));	lua_setfield (L, -2, "myDist");
 	lua_pushinteger (L, MazeShortestDist (g, nOpp));	lua_setfield (L, -2, "oppDist");
 	lua_pushinteger (L, (lua_Integer)dwNow);			lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwRand);			lua_setfield (L, -2, "rand");
 	lua_createtable (L, g.nWallCount, 0);
 	for (i = 0; i < g.nWallCount; i ++) {
 		lua_createtable (L, 0, 4);
@@ -1078,7 +1081,7 @@ static bool MazeParseAction(lua_State *L, const MazeCpuAction *aCand, int nCand,
 }
 
 /* Lua の頭脳に 1 手を決めさせる。TRUE=aOut にスクリプトの手を入れた。FALSE=スクリプトなし・nil・エラー・指せない手（呼び側は C++ の手 aDef のまま） */
-static bool MazeBrainChoose(MAZETABLE &Table, int nSeat, const MazeCpuAction &aDef, MazeCpuAction &aOut)
+static bool MazeBrainChoose(MAZETABLE &Table, int nSeat, const MazeCpuAction &aDef, unsigned int dwRand, MazeCpuAction &aOut)
 {
 	NpcBrain *pBrain;
 	MazeCpuAction aCand[MAZE_CPU_CAND_MAX];
@@ -1100,9 +1103,9 @@ static bool MazeBrainChoose(MAZETABLE &Table, int nSeat, const MazeCpuAction &aD
 	}
 	nDefIdx = MazeFindCand (aCand, nCand, aDef);
 	if (!pBrain->CallHook ("maze_choose", MAZE_BRAIN_KEY (Table), g_dwTime,
-			[&](lua_State *L) { MazePushObs (L, g, nSeat, Table.nCpuLevel, aCand, nCand, aDef, nDefIdx, g_dwTime); },
+			[&](lua_State *L) { MazePushObs (L, g, nSeat, Table.nCpuLevel, aCand, nCand, aDef, nDefIdx, g_dwTime, dwRand); },
 			[&](lua_State *L, std::string &strMsg) { return MazeParseAction (L, aCand, nCand, bUse, aOut, strMsg); },
-			strErr)) {
+			strErr, MAZE_BRAIN_INSN_MAX)) {
 		return false;		/* 失敗の理由は NpcBrain がログと記録に残す */
 	}
 	return bUse;
@@ -1114,10 +1117,11 @@ static void CpuMove(int nTable)
 	MAZETABLE &Table = s_aTable[nTable];
 	MazeGame &g = Table.Game;
 	int nSeat = Table.nCpuSeat, d;
+	unsigned int dwRand0 = Table.dwCpuRand;		/* 手を選ぶ前の乱数の状態（Lua が C++ と同じ乱数列を作れるように obs.rand で渡す） */
 	MazeCpuAction a = MazeCpuChoose (g, nSeat, Table.nCpuLevel, &Table.dwCpuRand), aBrain;
 	BOOL bOK;
 
-	if (MazeBrainChoose (Table, nSeat, a, aBrain)) {		/* Lua の頭脳（maze_choose）があれば、その手。無い・失敗・nil は C++ の手のまま */
+	if (MazeBrainChoose (Table, nSeat, a, dwRand0, aBrain)) {		/* Lua の頭脳（maze_choose）があれば、その手。無い・失敗・nil は C++ の手のまま */
 		a = aBrain;
 	}
 

@@ -144,6 +144,108 @@ static int L_can_ball(lua_State *L)
 	return 1;
 }
 
+/* ボールが押された時に行くマス（サーバーの押す処理 CharPushByChar と同じ規則）。(bx,by) のボールを (px,py) の選手が押す。
+   押せる位置は CharPushByChar の範囲チェックと同じ（隣。ボールが選手の左にある時は 2 マス先・左上・左下も）。そうでなければ、またどこへも動けなければ false。
+   押す向きは「選手 → ボール」の向き。先が入れないマス（壁・ゴールの外・ボール以外の NPC）なら、跳ね返って選手の側（ボールの後ろ）のマスへ 1 マス動く。
+   入れるかは can_ball と同じ（SoccerField::CanBall） */
+static bool BallAfter(const SoccerField *pF, int bx, int by, int px, int py, int &nOutX, int &nOutY)
+{
+	static const int s_anDX[4] = { 0, 0, -1, 1 }, s_anDY[4] = { -1, 1, 0, 0 };
+	int nDX = bx - px, nDY = by - py, nDir;
+
+	if (pF == NULL) {
+		return false;
+	}
+	if (((nDX == 0) && (nDY == 0)) || (nDX > 1) || (nDX < -2) || (nDY > 1) || (nDY < -1) || ((nDY != 0) && (nDX > 0))) {
+		return false;
+	}
+	if (nDY == 0) {
+		nDir = (nDX < 0) ? 2 : 3;
+	} else {
+		nDir = (nDY < 0) ? 0 : 1;
+	}
+	if (pF->CanBall (bx + s_anDX[nDir], by + s_anDY[nDir])) {
+		nOutX = bx + s_anDX[nDir];
+		nOutY = by + s_anDY[nDir];
+		return true;
+	}
+	if (pF->CanBall (bx - s_anDX[nDir], by - s_anDY[nDir])) {		/* 壁の跳ね返り：押した人の側へ戻る */
+		nOutX = bx - s_anDX[nDir];
+		nOutY = by - s_anDY[nDir];
+		return true;
+	}
+	return false;
+}
+
+/* ball_after(px, py [, bx, by])：(px,py) の選手がボールを押すと、ボールが行くマス x, y と、そのマスがゴールか（boolean）。
+   ボールは省くと今の位置（bx,by で「このボールが次に来るマス」を渡せば、2 回先まで読める）。押せない位置・動けない時は nil */
+static int L_ball_after(lua_State *L)
+{
+	const SoccerBrain *pBrain = BrainOf (L);
+	const SOCCERBRAINOBS &O = *pBrain->m_pObs;
+	int nPX, nPY, nBX = O.pCtx->nBallX, nBY = O.pCtx->nBallY, nOX, nOY;
+	int bOk, bOk2;
+	lua_Integer nA = lua_tointegerx (L, 1, &bOk), nB = lua_tointegerx (L, 2, &bOk2);
+
+	if (!bOk || !bOk2 || (nA < -1000) || (nA > 100000) || (nB < -1000) || (nB > 100000)) {
+		return 0;
+	}
+	nPX = (int)nA;
+	nPY = (int)nB;
+	if (lua_gettop (L) >= 4) {
+		lua_Integer nC = lua_tointegerx (L, 3, &bOk), nD = lua_tointegerx (L, 4, &bOk2);
+
+		if (!bOk || !bOk2 || (nC < -1000) || (nC > 100000) || (nD < -1000) || (nD > 100000)) {
+			return 0;
+		}
+		nBX = (int)nC;
+		nBY = (int)nD;
+	}
+	if (!BallAfter (O.pCtx->pField, nBX, nBY, nPX, nPY, nOX, nOY)) {
+		return 0;
+	}
+	lua_pushinteger (L, nOX);
+	lua_pushinteger (L, nOY);
+	lua_pushboolean (L, ((nOX == O.nX1) || (nOX == O.nX2)) && (nOY >= O.nGoalY1) && (nOY <= O.nGoalY2));
+	return 3;
+}
+
+/* 選手が「今の向きへもう 1 歩」進んだ時のマス。歩けないマス（壁・コートの外・ボール・受付などの NPC）なら今のマス。
+   サーバー側の位置は歩き始めの瞬間に更新される（歩きの途中は無い）ので、これは「次の 1 歩」の読みで、向きだけ変えた・押した・止まっている選手には外れる（docs/soccer-brain.md の「向きの 1 歩先」） */
+static void NextCell(const SoccerField *pF, int x, int y, int nDir, int &nOutX, int &nOutY)
+{
+	static const int s_anDX[4] = { 0, 0, -1, 1 }, s_anDY[4] = { -1, 1, 0, 0 };
+
+	nOutX = x;
+	nOutY = y;
+	if ((pF != NULL) && (nDir >= 0) && (nDir <= 3) && pF->CanWalk (x + s_anDX[nDir], y + s_anDY[nDir])) {
+		nOutX = x + s_anDX[nDir];
+		nOutY = y + s_anDY[nDir];
+	}
+}
+
+/* foe_can_push_after(i)：相手の選手 i（1 から）が、今の向きへもう 1 歩進んだマス（obs.foe[i].nextX/nextY）からボールを押すと、ボールが行くマス x, y と、そのマスがゴールか（boolean）。
+   そのマスから押せない（ボールが隣でない）・動けない・i が範囲外なら nil。今のマスから押せるかは ball_after(obs.foe[i].x, obs.foe[i].y) */
+static int L_foe_can_push_after(lua_State *L)
+{
+	const SoccerBrain *pBrain = BrainOf (L);
+	const SOCCERBRAINOBS &O = *pBrain->m_pObs;
+	int bOk, nOX, nOY, nNX, nNY;
+	lua_Integer nI = lua_tointegerx (L, 1, &bOk);
+
+	if (!bOk || (nI < 1) || (nI > O.pCtx->nEnemyCount)) {
+		return 0;
+	}
+	NextCell (O.pCtx->pField, O.pCtx->anEnemyX[nI - 1], O.pCtx->anEnemyY[nI - 1], O.anFoeDir[nI - 1], nNX, nNY);
+	if (!BallAfter (O.pCtx->pField, O.pCtx->nBallX, O.pCtx->nBallY, nNX, nNY, nOX, nOY)) {
+		return 0;
+	}
+	lua_pushinteger (L, nOX);
+	lua_pushinteger (L, nOY);
+	lua_pushboolean (L, ((nOX == O.nX1) || (nOX == O.nX2)) && (nOY >= O.nGoalY1) && (nOY <= O.nGoalY2));
+	return 3;
+}
+
 /* random(n)：1〜n の整数（n は 1〜1000000）。種は試合ごとに決まり、同じ種なら同じ並び（ゲーム本体の乱数は使わない） */
 static int L_random(lua_State *L)
 {
@@ -214,6 +316,8 @@ static int OpenSandbox(lua_State *L)
 	lua_register (L, "can_walk", L_can_walk);
 	lua_register (L, "is_floor", L_is_floor);
 	lua_register (L, "can_ball", L_can_ball);
+	lua_register (L, "ball_after", L_ball_after);
+	lua_register (L, "foe_can_push_after", L_foe_can_push_after);
 	lua_register (L, "random", L_random);
 	lua_register (L, "log", L_log);
 	return 0;
@@ -409,7 +513,7 @@ static void PushObs(lua_State *L, const SOCCERBRAINOBS &O)
 	/* 自チームの選手（1 から。返す命令の並びと同じ） */
 	lua_createtable (L, C.nCount, 0);
 	for (i = 0; i < C.nCount; i ++) {
-		lua_createtable (L, 0, 10);
+		lua_createtable (L, 0, 14);
 		lua_pushinteger (L, C.anX[i]);			lua_setfield (L, -2, "x");
 		lua_pushinteger (L, C.anY[i]);			lua_setfield (L, -2, "y");
 		lua_pushinteger (L, C.anDir[i]);		lua_setfield (L, -2, "dir");
@@ -418,6 +522,15 @@ static void PushObs(lua_State *L, const SOCCERBRAINOBS &O)
 		lua_pushinteger (L, C.anPushExpX[i]);	lua_setfield (L, -2, "pushExpX");		/* その押しでボールが行くはずだったマス */
 		lua_pushinteger (L, C.anPushExpY[i]);	lua_setfield (L, -2, "pushExpY");
 		lua_pushinteger (L, C.anPushBy[i]);		lua_setfield (L, -2, "pushBy");			/* そのあとにボールを押した者（0=いない 1=味方 2=敵） */
+		{
+			int nNX, nNY;
+
+			NextCell (C.pField, C.anX[i], C.anY[i], C.anDir[i], nNX, nNY);
+			lua_pushinteger (L, nNX);				lua_setfield (L, -2, "nextX");			/* 今の向きへもう 1 歩進んだマス（歩けなければ今のマス。位置は歩き始めに更新済みなので、これは「次の 1 歩」の読み） */
+			lua_pushinteger (L, nNY);				lua_setfield (L, -2, "nextY");
+			lua_pushinteger (L, O.anMeStepAgoMs[i]);	lua_setfield (L, -2, "stepAgoMs");	/* 最後に位置が変わってから（ミリ秒。60000 で頭打ち） */
+			lua_pushboolean (L, O.abMeWalked[i]);	lua_setfield (L, -2, "walked");			/* 最後の位置の変化が今の向きへの 1 歩か */
+		}
 		lua_pushboolean (L, C.abTapDone[i]);	lua_setfield (L, -2, "tapDone");		/* 命令に act="tap" を付けて押した、その押しが済んだか（act が tap でなくなると false に戻る） */
 		lua_rawseti (L, -2, i + 1);
 	}
@@ -425,10 +538,17 @@ static void PushObs(lua_State *L, const SOCCERBRAINOBS &O)
 	/* 相手の選手 */
 	lua_createtable (L, C.nEnemyCount, 0);
 	for (i = 0; i < C.nEnemyCount; i ++) {
-		lua_createtable (L, 0, 3);
+		int nNX, nNY;
+
+		lua_createtable (L, 0, 7);
 		lua_pushinteger (L, C.anEnemyX[i]);		lua_setfield (L, -2, "x");
 		lua_pushinteger (L, C.anEnemyY[i]);		lua_setfield (L, -2, "y");
 		lua_pushinteger (L, O.anFoeDir[i]);		lua_setfield (L, -2, "dir");
+		NextCell (C.pField, C.anEnemyX[i], C.anEnemyY[i], O.anFoeDir[i], nNX, nNY);
+		lua_pushinteger (L, nNX);				lua_setfield (L, -2, "nextX");
+		lua_pushinteger (L, nNY);				lua_setfield (L, -2, "nextY");
+		lua_pushinteger (L, O.anFoeStepAgoMs[i]);	lua_setfield (L, -2, "stepAgoMs");
+		lua_pushboolean (L, O.abFoeWalked[i]);	lua_setfield (L, -2, "walked");
 		lua_rawseti (L, -2, i + 1);
 	}
 	lua_setfield (L, -2, "foe");
