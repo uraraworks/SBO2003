@@ -884,6 +884,7 @@ typedef struct _JANHOOK {
 	int		nSeat;								/* 判断する席 */
 	int		nStrength;							/* CPU の強さ（台の設定） */
 	int		nDefTile;							/* jan_discard の既定（捨てる牌） */
+	uint32_t	dwRng;							/* obs.rand 用の乱数の状態（既定の判断を始める前のゲームの乱数。本物の乱数は進めない） */
 	int		nDefClaim, nDefA, nDefB;			/* jan_claim の既定（JANJAN_CLAIM_*・組そろいで使う 2 枚） */
 	bool	bCanRon, bCanSoroi;
 	int		aGumi[JANJAN_OPTION_MAX][2];		/* 組そろいの選び方（手牌の 2 枚） */
@@ -944,6 +945,22 @@ static int L_janCount(lua_State *L)
 {
 	int t = JanArgTile (L);
 	lua_pushinteger (L, JanjanHandCount (*s_pJanHook->pG, s_pJanHook->nSeat, t));
+	return 1;
+}
+
+/* obs.rand(n)：0〜n-1。C++ の CPU（JanjanRand）と同じ並びで、判断を始める前の乱数から数える（Lua だけで同じ判断を再現できるように） */
+static int L_janRand(lua_State *L)
+{
+	lua_Integer n = luaL_checkinteger (L, 1);
+
+	if (!s_pJanHook) {
+		return luaL_error (L, "obs の関数は判断の最中にだけ使えます");
+	}
+	if ((n < 1) || (n > 1000000)) {
+		return luaL_error (L, "obs.rand の引数は 1〜1000000 です");
+	}
+	s_pJanHook->dwRng = s_pJanHook->dwRng * 1664525u + 1013904223u;
+	lua_pushinteger (L, (lua_Integer)((s_pJanHook->dwRng >> 8) % (uint32_t)n));
 	return 1;
 }
 
@@ -1025,6 +1042,7 @@ static void JanPushCommon(lua_State *L, const JANHOOK &H)
 	lua_pushcfunction (L, L_janWait);		lua_setfield (L, -2, "wait");
 	lua_pushcfunction (L, L_janUnseen);		lua_setfield (L, -2, "unseen");
 	lua_pushcfunction (L, L_janCount);		lua_setfield (L, -2, "count");
+	lua_pushcfunction (L, L_janRand);		lua_setfield (L, -2, "rand");
 }
 
 /* jan_discard の観測（共通＋default＝今までの C++ が捨てる牌） */
@@ -1220,7 +1238,7 @@ static void JanLuaForget(int nTable)
 }
 
 /* CPU が捨てる牌。nDefault は今までの C++ の選び（乱数はもう使ってある）。Lua が別の牌を返したらそれ */
-static int JanLuaDiscard(int nTable, int nSeat, int nDefault)
+static int JanLuaDiscard(int nTable, int nSeat, int nDefault, uint32_t dwRngBefore)
 {
 	JANHOOK H;
 
@@ -1231,6 +1249,7 @@ static int JanLuaDiscard(int nTable, int nSeat, int nDefault)
 	H.nSeat = nSeat;
 	H.nStrength = s_aTable[nTable].Param.nStrength;
 	H.nDefTile = nDefault;
+	H.dwRng = dwRngBefore;
 	return JanCallHook (nTable, "jan_discard", H, JanPushDiscard, JanReadDiscard) ? H.nTile : nDefault;
 }
 
@@ -1359,13 +1378,15 @@ static void DoCpuDiscard(int nTable)
 	JANTABLE &Table = s_aTable[nTable];
 	JanjanGame &g = Table.Game;
 	int s = g.nTurn, nTile;
+	uint32_t dwRngBefore;
 
 	if (JanjanCanTsumo (g, s) && JanLuaTsumo (nTable, s)) {
 		BeginWinPre (Table, s, JANJAN_HOW_TSUMO);		/* 間を置いてから宣言（JanProc の JANSTEP_WINPRE） */
 		return;
 	}
+	dwRngBefore = g.dwRng;
 	nTile = JanjanCpuDiscard (g, s, Table.Param.nStrength);
-	nTile = JanLuaDiscard (nTable, s, nTile);			/* Lua の jan_discard があれば、その牌に替える（無ければ今まで通り） */
+	nTile = JanLuaDiscard (nTable, s, nTile, dwRngBefore);			/* Lua の jan_discard があれば、その牌に替える（無ければ今まで通り） */
 	if ((nTile < 0) || !JanjanDiscard (g, s, nTile)) {
 		return;
 	}

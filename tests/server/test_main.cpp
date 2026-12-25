@@ -30215,6 +30215,139 @@ static void TestJan(const std::vector<int> &aLogin)
 			}
 			printf("jan lua claim none=%d claim-none=%d ron=%d bad-ron=%d default=%d\n", anWin[0], anWin[1], anWin[2], anWin[3], anWin[4]);
 		}
+		/* docs/janjan-brain-default.lua（今までの C++ の判断を Lua だけで書き直したもの）と C++ の突き合わせ：
+		   強さ 1・2・3 × 種 4 つで、人間 1 人（時間切れで CPU に戻る）＋ CPU の 1 局を最後まで打ち、スクリプトなしと同じ局（結果・得点・全員の川・乱数の状態）になるか */
+		{
+			static const char s_szReplica[] = R"LUA(-- SBOじゃんの CPU：今までの C++ の判断を Lua だけで書き直した見本（付けても動きは変わりません。ここから書き換えて調整します）
+-- obs.default（C++ の答え）は使わず、同じ手順を Lua で計算します。tests/server の「jan lua replica」で C++ と同じ判断になることを確かめています。
+-- 台NPC（台詞 @j<番号>）の dwNpcScriptID にこのスクリプトの番号を入れると効きます。docs/janjan.md の「CPU を Lua で変える」を見てください。
+
+-- 牌 t を残す価値（同じ絵が多いほど・同じ組の別の絵があるほど・役表の組の仲間があるほど高い。孤立牌は 0）
+local function tile_value(obs, t)
+  local v = (obs.count(t) - 1) * 4                       -- 同じ絵
+  local beg = (t // 4) * 4
+  for a = beg, beg + 3 do                                -- 同じ組の別の絵
+    if a < 16 and a ~= t and obs.count(a) > 0 then v = v + 2 end
+  end
+  for _, role in ipairs(obs.roles) do                    -- 役表の組：残り 2 つの絵のうち手牌にあるもの 1 つにつき +3
+    local tl = role.tiles
+    if tl[1] == t or tl[2] == t or tl[3] == t then
+      local skip = true
+      for j = 1, 3 do
+        if skip and tl[j] == t then
+          skip = false
+        elseif obs.count(tl[j]) > 0 then
+          v = v + 3
+        end
+      end
+    end
+  end
+  return v
+end
+
+-- 捨てる牌：強さ 1=ランダム 2=孤立牌から捨てる 3=2 に加えて待ちを保つ捨て方を優先
+-- obs.rand(n) は C++ の CPU と同じ並びの乱数（0〜n-1）。判断のあとゲームの乱数は進めない
+function jan_discard(obs)
+  local hand = obs.hand
+  local n = #hand
+  if n <= 0 then return nil end
+  if obs.strength <= 1 then
+    return hand[obs.rand(n) + 1]
+  end
+  local best, bestScore = nil, -1
+  for i = 1, n do
+    local t = hand[i]
+    if i == 1 or hand[i - 1] ~= t then                   -- 同じ牌は 1 回だけ
+      local score = 1000 - tile_value(obs, t) * 10
+      if obs.strength >= 3 then
+        score = score + obs.wait(t) * 1000               -- 待ちが残る捨て方を最優先
+      end
+      score = score * 4 + obs.rand(4)                    -- 同点はランダムで散らす
+      if score > bestScore then
+        best, bestScore = t, score
+      end
+    end
+  end
+  return best
+end
+
+-- 他の人の捨て牌への申し出：できるならロン→そろい→（強さ 2 以上で）組そろい
+function jan_claim(obs)
+  if obs.canRon then return "ron" end
+  if obs.canSoroi then return "soroi" end
+  if obs.strength >= 2 and #obs.gumi > 0 then
+    local best, bestV, bestPt = 1, 1 << 30, 0
+    for i, g in ipairs(obs.gumi) do
+      local v = tile_value(obs, g.a) + tile_value(obs, g.b)
+      local pt = g.point or 0                            -- 役表の組になる選び方を先に（点数が高いほど）。なければ残す価値の低い組み合わせ
+      if pt > bestPt or (pt == bestPt and v < bestV) then
+        best, bestV, bestPt = i, v, pt
+      end
+    end
+    return {kind = "gumi", a = obs.gumi[best].a, b = obs.gumi[best].b}
+  end
+  return "none"
+end
+
+-- 自分の番に引いて上がれる時は上がる
+function jan_tsumo(obs)
+  return true
+end
+)LUA";
+			DWORD dwRep = AddScript("janReplica", s_szReplica);
+			int nSubStart = g_aSubaGameInfo.GetSize();
+			int nSame = 0, nGames = 0, nWins = 0, nEnded = 0;
+			printf("jan lua replica script ok=%d\n", dwRep != 0);
+			for (int nLv = 1; nLv <= 3; nLv ++) {
+				char szJson[96];
+				sprintf(szJson, "{\"byType\":8,\"detail\":{\"byCpuLevel\":%d}}", nLv);
+				FlagGroupApi("subGame", g_aSubaGameInfo.GetSize(), szJson);
+				char szSp[16];
+				sprintf(szSp, "@j%d", g_aSubaGameInfo.GetSize() - 1);
+				delete [] pF->pszNpcSpeech;
+				pF->pszNpcSpeech = new char[strlen(szSp) + 1];
+				strcpy(pF->pszNpcSpeech, szSp);
+				for (int nSeed = 0; nSeed < 4; nSeed ++) {
+					std::string astrEnd[2];
+					for (int nRun = 0; nRun < 2; nRun ++) {
+						g_dwJanSeedOverride = 7000 + nLv * 100 + nSeed;
+						pF->dwNpcScriptID = nRun ? dwRep : 0;
+						JanjanGame *g = JanDeal(pA, pF, 1);
+						int nTick = 0;
+						while (g->nPhase != JANJAN_PHASE_END && nTick < 3000) {
+							/* 人間（席 1）は決まった手で打つ（ツモできれば上がる・できなければ最後の牌を捨てる・鳴き／ロンの待ちは見送る）。時間切れで抜けて卓が片付かないように */
+							if ((g->nPhase == JANJAN_PHASE_DISCARD) && (g->nTurn == 1) && (g->anHand[1] > 0)) {
+								if (JanjanCanTsumo(*g, 1)) JanKeySend(pA, JAN_ACT_TSUMO);
+								else JanKeySend(pA, JAN_ACT_DISCARD, (BYTE)g->aHand[1][g->anHand[1] - 1]);
+							} else {
+								JanKeySend(pA, JAN_ACT_PASS);
+							}
+							JanTick(JAN_CPU_MS);
+							nTick ++;
+						}
+						char sz[320];
+						sprintf(sz, "res=%d win=%d how=%d pt=%d rng=%u river=%d,%d,%d,%d score=%d,%d,%d,%d left=%d", g->nResult, g->nWinner, g->nWinHow, g->nWinPoint, (unsigned int)g->dwRng,
+							g->anRiver[0], g->anRiver[1], g->anRiver[2], g->anRiver[3], g->anScore[0], g->anScore[1], g->anScore[2], g->anScore[3], JanjanPileLeft(*g));
+						astrEnd[nRun] = sz;
+						if (nRun == 0) { nEnded += (g->nPhase == JANJAN_PHASE_END); nWins += (g->nResult == JANJAN_RESULT_WIN); }
+						JanKeySend(pA, JAN_ACT_LEAVE);
+						JanTick(JAN_OVER_MS + 300);
+					}
+					nGames ++;
+					nSame += (astrEnd[0] == astrEnd[1]);
+					if (astrEnd[0] != astrEnd[1]) printf("jan lua replica DIFF lv=%d seed=%d\n  none=%s\n  lua =%s\n", nLv, nSeed, astrEnd[0].c_str(), astrEnd[1].c_str());
+				}
+			}
+			printf("jan lua replica games=%d ended=%d same=%d wins>0=%d\n", nGames, nEnded, nSame, nWins > 0);
+			g_dwJanSeedOverride = 20261126;
+			pF->dwNpcScriptID = 0;
+			while (g_aSubaGameInfo.GetSize() > nSubStart) {
+				PSUBGAMEINFO pDel = g_aSubaGameInfo[g_aSubaGameInfo.GetSize() - 1];
+				SAFE_DELETE_ARRAY(pDel->pInfo);
+				delete pDel;
+				g_aSubaGameInfo.RemoveAt(g_aSubaGameInfo.GetSize() - 1);
+			}
+		}
 		pF->dwNpcScriptID = 0;
 		/* 足したスクリプトを消す（あとの試験の番号がずれないように） */
 		while (g_aNpcScriptInfo.GetSize() > nScriptBase) {

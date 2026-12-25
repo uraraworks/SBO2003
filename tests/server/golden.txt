@@ -3524,6 +3524,8 @@ jan lua discard none=15 default same=1,1 eight=8,1 error same=1,1 bad same=1,1 n
 jan lua discard obs tile=0 rng same=1
 jan lua tsumo none-river=0 no-river=1 yes-river=0 other-river=0
 jan lua claim none=2 claim-none=-1 ron=2 bad-ron=2 default=2
+jan lua replica script ok=1
+jan lua replica games=12 ended=12 same=12 wins>0=1
 jan done seats=0 idle=0
 == AW. Maze attack table ==
 maze speech no 0 12 -1 -1 -1 -1 -1 -1
