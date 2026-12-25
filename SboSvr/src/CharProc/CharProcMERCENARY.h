@@ -47,6 +47,11 @@ protected:
 	void	BrainFailed		(void);									/* スクリプトの失敗を数える（続けて失敗したらスクリプトが変わるまで使わない） */
 	DWORD	PickEnemyByScript(NpcBrain *pBrain, PCHARINFO pOwner, const void *pvCand, DWORD dwDefault);	/* 戦う相手をスクリプトの merc_pick_enemy に聞く（戻り：選んだ敵。聞けない・失敗は既定） */
 	BOOL	GiveUpByScript	(PCHARINFO pOwner, PCHARINFO pEnemy, DWORD dwTime);		/* 戦っている敵をあきらめるかスクリプトの merc_giveup に聞く（TRUE=あきらめる） */
+	BOOL	WalkByScript	(int nKind, PCHARINFO pTarget, int nTX, int nTY, DWORD dwEnemyID, DWORD dwTime, BOOL &bStepped, BOOL &bWarp);	/* 歩く 1 歩をスクリプトの merc_follow・merc_approach に聞く（段階 3d。TRUE＝答えがあった。FALSE＝今までの歩き方のまま） */
+	BOOL	StepScript		(int nDirection, BOOL bDoor);			/* スクリプトが選んだ向きへ 1 歩（行けない時、開けられる扉なら開ける） */
+	BOOL	RejoinByScript	(PCHARINFO pEnd, DWORD dwTime);			/* 列に入り直すかスクリプトの merc_rejoin に聞く（TRUE＝入り直す。段階 3d） */
+	static int BrainPathDir	(void *pCtx);							/* スクリプトの path_dir() の元 */
+	static int BrainCanStep	(void *pCtx, int x, int y);				/* スクリプトの can_walk() の元 */
 	PCHARINFO ItemTargetByScript(PCHARINFO pOwner, PCHARINFO pDefault, DWORD dwTime);	/* 回復の道具を使う相手をスクリプトの merc_use_item に聞く（戻り：使う相手。NULL=使わない） */
 
 protected:
@@ -69,6 +74,9 @@ protected:
 	BYTE	m_bySyncState;								/* 最後に知らせた状態 */
 	DWORD	m_dwLastItemCheck;							/* 最後に道具を使うか考えた時間 */
 	DWORD	m_dwBattleStart;							/* 今の敵と戦い始めた時間（スクリプトに教えるだけ） */
+	int		m_nWalkTX, m_nWalkTY;						/* スクリプトの path_dir() が道さがしする行き先 */
+	DWORD	m_dwRejoinLast;								/* 最後に merc_rejoin に聞いた時間（0=まだ） */
+	BOOL	m_bRejoinNo;								/* その時の答えが「入り直さない」か */
 	DWORD	m_dwGiveUpLast;								/* 最後に merc_giveup に聞いた時間（0=まだ） */
 
 	/* 道のりの表（道さがしの結果を少しの間使い回す。敵の候補ごとに道さがしをし直さないため） */

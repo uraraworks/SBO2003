@@ -7654,6 +7654,7 @@ static void TestNpcBrainLab(void);
 static void TestNpcBrainStill(const std::vector<int> &aLogin);
 static void TestNpcBrainSearch2(const std::vector<int> &aLogin);
 static void TestNpcBrainMerc(const std::vector<int> &aLogin);
+static void TestNpcBrainMercWalk(const std::vector<int> &aLogin);
 static void TestMazeLua(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
@@ -8411,6 +8412,8 @@ static void TestWorld(void)
 	TestNpcBrainSearch2(aLogin);
 	/* BJ. 傭兵（雇われた NPC）の Lua フック（段階 3c。ゲームの乱数を使うので最後） */
 	TestNpcBrainMerc(aLogin);
+	/* BK. 傭兵の歩きの Lua フック（段階 3d。BJ と同じ舞台・ゲームの乱数を使う） */
+	TestNpcBrainMercWalk(aLogin);
 	/* MZL. 迷路対戦の CPU の Lua フック maze_choose（時計を進めるので最後） */
 	TestMazeLua(aLogin);
 }
@@ -35821,6 +35824,343 @@ static void TestNpcBrainMerc(const std::vector<int> &aLogin)
 		JVal o1 = Parse(NpcBrainLabRunJson(Req("merc_giveup", 100, strDefault, "obs").c_str()));
 		JVal o2 = Parse(NpcBrainLabRunJson(Req("merc_use_item", 100, strDefault, "obs").c_str()));
 		printf("bj lab obs giveup=%d item=%d\n", Bool(o1, "ok"), Bool(o2, "ok"));
+	}
+
+	/* 片付け */
+	g_dwTime = dwTimeBack;
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+	BjTeardown(E);
+	BhEnvFree(E);
+}
+
+
+/* ========================================================================= */
+/* 関数名：	TestNpcBrainMercWalk											 */
+/* 内容：	BK. 傭兵の歩きの Lua フック merc_follow・merc_approach・merc_rejoin（docs/npc-brain.md「傭兵（段階 3d）」） */
+/* ========================================================================= */
+
+/* 横よけの舞台：雇い主（0,0＝マップの角）は戦闘モードでない。雇い主のとなり 2 マス（1,0）（0,1）を敵の NPC で塞ぎ（道さがしは行き先が無く -1）、
+   傭兵を列から外して真下 5 マス（0,5）に置く（dx=0 なので「もう一方の軸」が無く、前がふさがる＝C++ は乱数で横へよける）。4 秒近づけないと C++ が移すので、その前の 3.5 秒を 100ms 刻みで流す。
+   戻り：位置・乱数の hash。pTrail に傭兵の通った位置（重複なし） */
+static unsigned long BkRunSide(BhEnv &E, DWORD dwNpcScript, unsigned long &dwRand, std::string *pTrail, int nSeed)
+{
+	unsigned long h = 2166136261UL;
+	PCHARINFO pO = E.pPC;
+	sgenrand(9000 + nSeed);
+	pO->dwX = pO->dwStartX = 0; pO->dwY = pO->dwStartY = 0; pO->byDirection = 1; pO->dwStartMapID = E.nMap;
+	pO->wHP = pO->wMaxHP = 200; pO->byCharState = CHARSTATE_MOVE; pO->dwTargetTblID = (DWORD)-1;
+	MercenarySetBattleMode(pO, FALSE);
+	/* 雇う時に雇い主のとなりが空いている必要があるので、塞ぐ NPC は雇った後に置く（前の回の置き場所からどけておく） */
+	{
+		PCHARINFO apF[3] = { E.pNpc, E.pPut, E.pKid };
+		for (int i = 0; i < 3; i ++) { apF[i]->dwX = 12; apF[i]->dwY = 10 + i; }
+	}
+	/* 前の回に雇った傭兵の抜け殻（末尾に足された枠）が通せんぼしないよう、マップの外へ出しておく */
+	for (int i = E.nChar + 5; i < g_aCharInfo.GetSize(); i ++) {
+		g_aCharInfo[i]->dwMapID = (DWORD)-1; g_aCharInfo[i]->dwX = g_aCharInfo[i]->dwY = 0;
+	}
+	PCHARINFO pM = BjHire(E, dwNpcScript);
+	if (pM == NULL) {
+		return 0;
+	}
+	CCharProcMERCENARY *pProc = (CCharProcMERCENARY *)pM->pProc;
+	PCHARINFO apE[3] = { E.pNpc, E.pPut, E.pKid };
+	for (int i = 0; i < 3; i ++) {
+		apE[i]->wHP = apE[i]->wMaxHP = 30000; apE[i]->byCharState = CHARSTATE_MOVE; apE[i]->dwTargetTblID = (DWORD)-1;
+		apE[i]->dwX = 1; apE[i]->dwY = 1 + i;
+	}
+	apE[0]->dwX = 1; apE[0]->dwY = 0;
+	apE[1]->dwX = 0; apE[1]->dwY = 1;
+	MercenaryTailOff(pM);
+	pM->dwTailTblID = pM->dwTailBackTblID = (DWORD)-1;
+	pM->dwMapID = E.nMap; pM->dwX = 0; pM->dwY = 5; pM->byDirection = 0; pM->wMaxHP = pM->wHP = 100;
+	DWORD dwNow = E.dwBase;
+	g_dwTime = dwNow; W32SetTimeOverride(TRUE, dwNow);
+	pProc->m_dwStuckTime = dwNow;
+	pProc->m_dwOwnerX = pO->dwX; pProc->m_dwOwnerY = pO->dwY;
+	pM->dwLastDotMove = 0;
+	for (int t = 0; t < 35; t ++) {
+		dwNow += 100; g_dwTime = dwNow; W32SetTimeOverride(TRUE, dwNow);
+		BOOL bRet = pProc->Proc(dwNow);
+		h = NbHash(h, bRet ? 1 : 0); h = NbHash(h, (int)pM->dwX); h = NbHash(h, (int)pM->dwY); h = NbHash(h, (int)pM->byDirection);
+		if (pTrail) {
+			char sz[24];
+			snprintf(sz, sizeof(sz), "%d,%d ", (int)pM->dwX, (int)pM->dwY);
+			size_t nLen = strlen(sz);
+			if (pTrail->size() < nLen || pTrail->compare(pTrail->size() - nLen, nLen, sz) != 0) *pTrail += sz;
+		}
+		pM->byFlg = 0;
+	}
+	h = NbHash(h, (int)genrand());
+	MercenaryOwnerLogout(pO);
+	MercenarySetBattleMode(pO, FALSE);
+	E.dwBase += 1000000;
+	W32SetTimeOverride(FALSE, 0);
+	dwRand = (unsigned long)genrand();
+	return h;
+}
+
+static void TestNpcBrainMercWalk(const std::vector<int> &aLogin)
+{
+	(void)aLogin;
+	printf("== BK. NpcBrainMercWalk ==\n");
+	const DWORD dwTimeBack = g_dwTime;
+	BhEnv E;
+	BhEnvInit(E);
+	BjSetup(E);
+	NpcBrainClearAll();
+	for (int i = 0; i < g_aNpcScriptInfo.GetSize(); i ++) SAFE_DELETE(g_aNpcScriptInfo[i]);
+	g_aNpcScriptInfo.RemoveAll();
+
+	/* (1) スクリプトなし（BJ と同じ値）・nil だけ・フックが無いスクリプトは、スクリプトなしと同じ */
+	unsigned long r0 = 0, r1 = 0;
+	BjRes P0, P1;
+	unsigned long hP0 = BjRun(E, 0, r0, &P0), hP1 = BjRun(E, 0, r1, &P1, 1);
+	printf("bk plain hash=%lu rand=%lu seq=%s fight=%d\n", hP0, r0, P0.strSeq.c_str(), P0.nFightTicks);
+	DWORD dwNil = BiAddScript("nilだけ", "function merc_follow(obs) return nil end\nfunction merc_approach(obs) return nil end\nfunction merc_rejoin(obs) return nil end");
+	DWORD dwOther = BiAddScript("ほかのフックだけ", "function merc_giveup(obs) return false end");
+	DWORD dwTrue = BiAddScript("入り直すだけ", "function merc_rejoin(obs) return true end");
+	{
+		DWORD adwScr[3] = { dwNil, dwOther, dwTrue };
+		static const char *s_apsz[3] = { "nil", "other_hook", "rejoin_true" };
+		printf("bk same");
+		for (int i = 0; i < 3; i ++) {
+			unsigned long ra, rb;
+			unsigned long ha = BjRun(E, adwScr[i], ra), hb = BjRun(E, adwScr[i], rb, NULL, 1);
+			printf(" %s=%d/%d", s_apsz[i], (int)(ha == hP0 && ra == r0), (int)(hb == hP1 && rb == r1));
+		}
+		printf("\n");
+		printf("bk nil calls>0=%d errors=%d\n", (int)(BiCalls(dwNil) > 0), BiErrors(dwNil));
+	}
+
+	/* (1b) 今までの傭兵の再現見本（docs/npc-brain-merc-default.lua。歩き・入り直しの 3 つも含む）は、実際に歩きのフックを呼んでいて、C++ の歩きと同じ軌跡になる */
+	{
+		std::string strDef = TestScriptReadFile("docs/npc-brain-merc-default.lua");
+		strDef += "\nlocal of, oa, orj = merc_follow, merc_approach, merc_rejoin\nlocal nf, na, nr = 0, 0, 0\n"
+			"function merc_follow(obs) nf = nf + 1 if nf == 1 then log('F') end return of(obs) end\n"
+			"function merc_approach(obs) na = na + 1 if na == 1 then log('A') end return oa(obs) end\n"
+			"function merc_rejoin(obs) nr = nr + 1 if nr == 1 then log('R') end return orj(obs) end\n"
+			"local og, ng = game_random, 0\nfunction game_random(n) ng = ng + 1 if ng == 1 then log('G') end return og(n) end\n";
+		DWORD dwDef = BiAddScript("今までの傭兵（歩き込み）", strDef);
+		unsigned long ra, rb;
+		unsigned long ha = BjRun(E, dwDef, ra), hb = BjRun(E, dwDef, rb, NULL, 1);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwDef);
+		std::string strLog;
+		if (pSt) for (size_t i = 0; i < pSt->aLog.size(); i ++) strLog += pSt->aLog[i];
+		printf("bk repro saved=%d same=%d/%d errors=%d hooks_called=%s\n", (int)(dwDef != 0), (int)(ha == hP0 && ra == r0), (int)(hb == hP1 && rb == r1), BiErrors(dwDef), strLog.c_str());
+	}
+
+	/* (1b2) 横よけ（前がふさがった時に乱数で横へ）：再現見本（game_random 込み）が C++ と同じ軌跡・同じ乱数になる。何通りかの乱数の種で確かめ、横よけが実際に起きたことも確かめる */
+	{
+		std::string strDef = TestScriptReadFile("docs/npc-brain-merc-default.lua");
+		std::string strSpy = strDef + "\nlocal og, ng = game_random, 0\nfunction game_random(n) ng = ng + 1 if ng == 1 then log('G') end return og(n) end\n";
+		DWORD dwDef = BiAddScript("今までの傭兵（横よけ込み）", strDef), dwSpy = BiAddScript("横よけの観測", strSpy);
+		DWORD dwNilOnly = BiAddScript("歩きはnil", "function merc_follow(obs) return nil end\nfunction merc_approach(obs) return nil end");
+		int nSame = 0, nSameNil = 0, nSide = 0, nDiffTrail = 0;
+		std::string strFirst, strRepeat;
+		{
+			unsigned long rr;
+			BkRunSide(E, 0, rr, &strRepeat, 0);
+			std::string strRepeat2;
+			BkRunSide(E, 0, rr, &strRepeat2, 0);
+			strRepeat += " / " + strRepeat2;
+		}
+		for (int s = 0; s < 6; s ++) {
+			unsigned long r0s, r1s, r2s;
+			std::string tr0, tr1;
+			unsigned long hP = BkRunSide(E, 0, r0s, &tr0, s);
+			unsigned long hD = BkRunSide(E, dwDef, r1s, &tr1, s);
+			unsigned long hN = BkRunSide(E, dwNilOnly, r2s, NULL, s);
+			unsigned long r3s;
+			BkRunSide(E, dwSpy, r3s, NULL, s);
+			nSame += (hP == hD && r0s == r1s && tr0 == tr1) ? 1 : 0;
+			nSameNil += (hP == hN && r0s == r2s) ? 1 : 0;
+			if (s == 0) strFirst = tr0;
+			if (tr0 != strFirst) nDiffTrail ++;
+		}
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwSpy);
+		nSide = (pSt && !pSt->aLog.empty() && pSt->aLog[0] == "G") ? 1 : 0;
+		printf("bk side first plain=%s | repeat=%s\n", strFirst.c_str(), strRepeat.c_str());
+		printf("bk side same=%d/6 nil_same=%d/6 game_random_called=%d seeds_differ=%d errors=%d trail0=%s\n", nSame, nSameNil, nSide, nDiffTrail, BiErrors(dwDef), strFirst.c_str());
+	}
+
+	/* (1c) game_random(n)：本番の頭脳は本体の乱数 genrand() % n を 1 回引く（並びが同じ）。直接作った頭脳は本体の乱数に触れない */
+	{
+		DWORD dwG = BiAddScript("本体の乱数", "function merc_follow(obs) log(game_random(1000) .. ',' .. game_random(2) .. ',' .. game_random(1)) return nil end");
+		NpcBrain *pP = NpcBrainFor(dwG);
+		NPCMERCWALKOBS O;
+		memset(&O, 0, sizeof(O));
+		O.dwTargetID = (unsigned long)-1; O.dwNow = 1000; O.nKind = NPCMERCWALK_FOLLOW;
+		int nAns = 0;
+		std::string strErr;
+		sgenrand(77);
+		bool bOk = pP ? pP->MercWalk(1, O, nAns, strErr) : false;
+		sgenrand(77);
+		char szExp[64];
+		long a = (long)((unsigned long)genrand() % 1000UL), b = (long)((unsigned long)genrand() % 2UL);
+		snprintf(szExp, sizeof(szExp), "%ld,%ld,0", a, b);
+		std::string strLog = (pP && !NpcBrainStatOf(dwG)->aLog.empty()) ? NpcBrainStatOf(dwG)->aLog[0] : std::string("(none)");
+		/* 直接作った頭脳：本体の乱数を消費しない */
+		std::shared_ptr<NpcBrain> pD = NpcBrain::Create(3);
+		pD->SetLogInfo("試験", true);
+		pD->Load("function merc_follow(obs) log(game_random(1000)) return nil end", strErr);
+		sgenrand(77);
+		unsigned long dwBefore = (unsigned long)genrand();
+		sgenrand(77);
+		bool bOk2 = pD->MercWalk(1, O, nAns, strErr);
+		unsigned long dwAfter = (unsigned long)genrand();
+		printf("bk game_random prod_ok=%d log_matches=%d direct_ok=%d direct_untouched=%d\n", (int)bOk, (int)(strLog.compare(0, strlen(szExp), szExp) == 0), (int)bOk2, (int)(dwBefore == dwAfter));
+	}
+
+	/* (2) 観測の項目（初回）。merc_follow・merc_approach・merc_rejoin のどれも 1 回は呼ばれる */
+	{
+		char szLua[4096];
+		snprintf(szLua, sizeof(szLua),
+			"local a, b, c = false, false, false\n"
+			"function merc_follow(obs)\n  if not a then a = true\n"
+			"    log(string.format('follow x=%%d,%%d dir=%%d t=%%d,%%d d=%%d,%%d dist=%%d main=%%d sub=%%d can=%%s%%s%%s%%s door=%%s owner=%%d,%%d od=%%d hp=%%d/%%d step>=0=%%s dt=%%d mem=%%s', obs.x, obs.y, obs.dir, obs.targetX, obs.targetY, obs.dx, obs.dy, obs.dist, obs.mainDir, obs.subDir, tostring(obs.canStep[0]), tostring(obs.canStep[1]), tostring(obs.canStep[2]), tostring(obs.canStep[3]), tostring(obs.door[0]), obs.ownerX, obs.ownerY, obs.ownerDist, obs.hpPct, obs.ownerHpPct, tostring(obs.stepMs >= 0), obs.dt, type(obs.mem)))\n  end\n  return nil\nend\n"
+			"function merc_approach(obs)\n  if not b then b = true\n"
+			"    log(string.format('approach enemy=%%d t=%%d,%%d dist=%%d stuck>=0=%%s pd=%%s cw=%%s', obs.enemyId - %d, obs.targetX, obs.targetY, obs.dist, tostring(obs.stuckMs >= 0), tostring(path_dir()), tostring(can_walk(obs.x, obs.y))))\n  end\n  return nil\nend\n"
+			"function merc_rejoin(obs)\n  if not c then c = true\n"
+			"    log(string.format('rejoin x=%%d,%%d end=%%d,%%d owner=%%d,%%d hp=%%d/%%d battle=%%s', obs.x, obs.y, obs.endX, obs.endY, obs.ownerX, obs.ownerY, obs.hpPct, obs.ownerHpPct, tostring(obs.ownerBattle)))\n  end\n  return nil\nend\n",
+			(int)E.pNpc->dwTblID);
+		DWORD dwSpy = BiAddScript("観測", szLua);
+		unsigned long r;
+		unsigned long h = BjRun(E, dwSpy, r);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwSpy);
+		int nLogs = pSt ? (int)pSt->aLog.size() : 0;
+		for (int i = 0; i < nLogs && i < 4; i ++) printf("bk obs %s\n", pSt->aLog[i].c_str());
+		printf("bk obs logs=%d errors=%d same_as_plain=%d\n", nLogs, BiErrors(dwSpy), (int)(h == hP0 && r == r0));
+	}
+
+	/* (3) 答えが効く：approach の WAIT（敵へ近づかない）・follow の WARP・follow の WAIT・approach の向き・rejoin の false */
+	{
+		DWORD dwApWait = BiAddScript("近づかない", "function merc_approach(obs) return WAIT end");
+		DWORD dwFoWait = BiAddScript("追わない", "function merc_follow(obs) return WAIT end");
+		DWORD dwFoWarp = BiAddScript("すぐ移る", "function merc_follow(obs) return WARP end");
+		DWORD dwApDir = BiAddScript("向きで近づく", "function merc_approach(obs)\n  if obs.mainDir >= 0 and obs.canStep[obs.mainDir] then return obs.mainDir end\n  if obs.subDir >= 0 and obs.canStep[obs.subDir] then return obs.subDir end\n  return nil\nend");
+		DWORD dwNoJoin = BiAddScript("入り直さない", "function merc_rejoin(obs) return false end");
+		static const DWORD s_dwDummy = 0; (void)s_dwDummy;
+		struct W { const char *pszName; DWORD dwScr; };
+		const W aW[] = { { "approach_wait", dwApWait }, { "follow_wait", dwFoWait }, { "follow_warp", dwFoWarp }, { "approach_dir", dwApDir }, { "rejoin_false", dwNoJoin } };
+		for (int i = 0; i < 5; i ++) {
+			unsigned long r;
+			BjRes R;
+			unsigned long h = BjRun(E, aW[i].dwScr, r, &R);
+			printf("bk effect %s differs=%d seq=%s fight=%d damage=%d owner=%d merc=%d calls>0=%d errors=%d\n", aW[i].pszName, (int)(h != hP0), R.strSeq.c_str(), R.nFightTicks, R.nEnemyDamage, R.nOwnerHp, R.nMercHp, (int)(BiCalls(aW[i].dwScr) > 0), BiErrors(aW[i].dwScr));
+		}
+	}
+
+	/* (4) 不正な返り値・エラー・無限ループは、その回だけ今までの歩き方へ退避：スクリプトなしと同じ状態・乱数で、エラーが数えられる */
+	{
+		struct Bad { const char *pszName; const char *pszLua; };
+		static const Bad aBad[] = {
+			{ "follow 文字列", "function merc_follow(obs) return 'x' end" },
+			{ "follow 範囲外の数", "function merc_follow(obs) return 7 end" },
+			{ "follow 真偽値", "function merc_follow(obs) return true end" },
+			{ "follow 命令", "function merc_follow(obs) return step(DIR.UP) end" },
+			{ "follow エラー", "function merc_follow(obs) error('こわれた') end" },
+			{ "follow 無限ループ", "function merc_follow(obs) while true do end end" },
+			{ "approach WARP", "function merc_approach(obs) return WARP end" },
+			{ "approach 小数", "function merc_approach(obs) return 1.5 end" },
+			{ "approach 負の数", "function merc_approach(obs) return -1 end" },
+			{ "approach エラー", "function merc_approach(obs) error('こわれた') end" },
+			{ "approach 無限ループ", "function merc_approach(obs) while true do end end" },
+			{ "rejoin 数", "function merc_rejoin(obs) return 1 end" },
+			{ "rejoin 文字列", "function merc_rejoin(obs) return 'no' end" },
+			{ "rejoin エラー", "function merc_rejoin(obs) error('こわれた') end" },
+		};
+		int nSame = 0, nErr = 0, nAll = (int)(sizeof(aBad) / sizeof(aBad[0]));
+		for (int b = 0; b < nAll; b ++) {
+			DWORD dwBad = BiAddScript(aBad[b].pszName, aBad[b].pszLua);
+			unsigned long ra, rb;
+			unsigned long ha = BjRun(E, dwBad, ra), hb = BjRun(E, dwBad, rb, NULL, 1);
+			bool bSame = (ha == hP0 && ra == r0 && hb == hP1 && rb == r1);
+			bool bErr = BiErrors(dwBad) > 0;
+			printf("bk bad %s: saved=%d same_as_none=%d errors>0=%d\n", aBad[b].pszName, (int)(dwBad != 0), (int)bSame, (int)bErr);
+			nSame += bSame ? 1 : 0; nErr += bErr ? 1 : 0;
+		}
+		printf("bk bad total same=%d errors=%d of %d\n", nSame, nErr, nAll);
+	}
+
+	/* 直接呼び：approach は WARP を返せない・follow は返せる・向きは 0〜3 */
+	{
+		std::shared_ptr<NpcBrain> pB = NpcBrain::Create(3);
+		std::string strErr;
+		pB->SetLogInfo("試験", true);
+		pB->Load("function merc_follow(obs) return WARP end\nfunction merc_approach(obs) if obs.dist > 3 then return WARP end return DIR.LEFT end\nfunction merc_rejoin(obs) return false end", strErr);
+		NPCMERCWALKOBS O;
+		memset(&O, 0, sizeof(O));
+		O.dwTargetID = (unsigned long)-1; O.nDist = 5; O.dwNow = 1000;
+		O.nKind = NPCMERCWALK_FOLLOW;
+		int nAns = 0;
+		bool b1 = pB->MercWalk(1, O, nAns, strErr);
+		int a1 = nAns;
+		O.nKind = NPCMERCWALK_APPROACH;
+		bool b2 = pB->MercWalk(1, O, nAns, strErr);
+		O.nDist = 2;
+		bool b3 = pB->MercWalk(1, O, nAns, strErr);
+		int a3 = nAns;
+		NPCMERCREJOINOBS RO;
+		memset(&RO, 0, sizeof(RO));
+		RO.dwNow = 1000;
+		bool b4 = pB->MercRejoin(1, RO, nAns, strErr);
+		printf("bk direct follow_warp=%d/%d approach_warp_ng=%d approach_left=%d/%d rejoin=%d/%d hooks=%d%d%d\n", (int)b1, a1, (int)b2, (int)b3, a3, (int)b4, nAns, (int)pB->HasMercFollow(), (int)pB->HasMercApproach(), (int)pB->HasMercRejoin());
+	}
+
+	/* (5) ほかの種別に影響しない：傭兵の歩きのフックだけのスクリプトを付けても、村人(2)・動かない(1)・追尾(12)・戦闘2(13)・検索してついていく2(23)は呼ばれない */
+	{
+		DWORD dwMerc = BiAddScript("歩きだけ", "function merc_follow(obs) return WAIT end\nfunction merc_approach(obs) return WAIT end\nfunction merc_rejoin(obs) return false end");
+		unsigned long r2, r1, r2n, r1n;
+		unsigned long h2n = BhRunVillager(E, 0, r2n), h1n = BhRunStill(E, NPCTYPE_NOMOVE, 0, r1n);
+		unsigned long h2 = BhRunVillager(E, dwMerc, r2), h1 = BhRunStill(E, NPCTYPE_NOMOVE, dwMerc, r1);
+		unsigned long r13, r13n, r23, r23n;
+		unsigned long h13n = BhRunChase(E, NPCTYPE_BATTLE2, 0, r13n), h23n = BiRunSearch2(E, 0, r23n);
+		unsigned long h13 = BhRunChase(E, NPCTYPE_BATTLE2, dwMerc, r13), h23 = BiRunSearch2(E, dwMerc, r23);
+		printf("bk other villager=%d nomove=%d battle2=%d search2=%d calls=%d\n", (int)(h2 == h2n && r2 == r2n), (int)(h1 == h1n && r1 == r1n), (int)(h13 == h13n && r13 == r13n), (int)(h23 == h23n && r23 == r23n), BiCalls(dwMerc));
+	}
+
+	/* 保存の検査：歩きのフックだけでも保存できる */
+	printf("bk save follow_only=%d approach_only=%d rejoin_only=%d typo=%d\n",
+		(int)(BiAddScript("追うだけ", "function merc_follow(obs) return nil end") != 0), (int)(BiAddScript("近づくだけ", "function merc_approach(obs) return nil end") != 0),
+		(int)(BiAddScript("入り直しだけ", "function merc_rejoin(obs) return nil end") != 0), (int)(BiAddScript("綴り違い", "function merc_follows(obs) return nil end") != 0));
+
+	/* 試験場（/npc-script-lab）：3 つのフックは npcType 100 で 1 回試せる */
+	{
+		using DungeonGen::JVal;
+		auto Q = [](const std::string &s) -> std::string {
+			std::string o = "\"";
+			for (size_t i = 0; i < s.size(); i ++) {
+				char c = s[i];
+				if (c == '"' || c == '\\') { o += '\\'; o += c; }
+				else if (c == '\n') { o += "\\n"; }
+				else if (c == '\r') { o += "\\r"; }
+				else { o += c; }
+			}
+			return o + "\"";
+		};
+		auto Parse = [](const std::string &s) -> JVal { JVal v; if (!DungeonGen::ParseJson(s.c_str(), v)) { v = JVal(); } return v; };
+		auto Bool = [](const JVal &v, const char *k) -> int { const JVal *p = v.Get(k); return (p && p->t == JVal::BOOL_ && p->b) ? 1 : 0; };
+		auto Str = [](const JVal &v, const char *k) -> std::string { const JVal *p = v.Get(k); return (p && p->t == JVal::STR) ? p->s : std::string(); };
+		const std::string strBoard = "{\"w\":12,\"h\":9,\"walls\":[],\"self\":{\"x\":4,\"y\":3,\"dir\":1},\"start\":{\"x\":3,\"y\":3},\"pc\":{\"x\":7,\"y\":3,\"dir\":2}}";
+		auto Req = [&](const char *pszHook, int nType, const std::string &strLua) -> std::string {
+			char sz[64];
+			snprintf(sz, sizeof(sz), "%d", nType);
+			return std::string("{\"hook\":\"") + pszHook + "\",\"npcType\":" + sz + ",\"script\":" + Q(strLua) + ",\"seed\":7,\"board\":" + strBoard + "}";
+		};
+		const std::string strWalk = "function merc_follow(obs) if obs.canStep[DIR.LEFT] then return DIR.LEFT end return nil end\nfunction merc_approach(obs) return path_dir() end\nfunction merc_rejoin(obs) return false end";
+		JVal a = Parse(NpcBrainLabRunJson(Req("merc_follow", 100, strWalk).c_str()));
+		JVal b = Parse(NpcBrainLabRunJson(Req("merc_approach", 100, strWalk).c_str()));
+		JVal c = Parse(NpcBrainLabRunJson(Req("merc_rejoin", 100, strWalk).c_str()));
+		JVal d = Parse(NpcBrainLabRunJson(Req("merc_follow", 13, strWalk).c_str()));
+		JVal e = Parse(NpcBrainLabRunJson(Req("merc_follow", 100, "function merc_approach(obs) return nil end").c_str()));
+		JVal w = Parse(NpcBrainLabRunJson(Req("merc_approach", 100, "function merc_approach(obs) return WARP end").c_str()));
+		const JVal *pA = a.Get("result"), *pB2 = b.Get("result");
+		printf("bk lab follow=%d approach=%d rejoin=%d type13=%d no_hook=%d approach_warp_fallback=%d\n", Bool(a, "ok"), Bool(b, "ok"), Bool(c, "ok"), Bool(d, "ok"), Bool(e, "ok"),
+			(int)(Bool(w, "ok") && w.Get("result") && Bool(*w.Get("result"), "fallback")));
+		printf("bk lab follow answer=%s adopted=%s | approach answer=%s\n", pA ? Str(*pA, "answer").c_str() : "(none)", pA ? Str(*pA, "adopted").c_str() : "(none)", pB2 ? Str(*pB2, "answer").c_str() : "(none)");
 	}
 
 	/* 片付け */
