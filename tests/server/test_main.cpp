@@ -5191,6 +5191,82 @@ static void TestSoccerBrainLive(void)
 	TestSoccerTuneClear(&aDef);
 }
 
+/* 対戦表だけを流す（環境変数 SOCCER_TABLE_A・SOCCER_TABLE_B。docs/soccer-brain.md の「先読み」の対戦表を作る手順）。
+   各側は "id1"・"id2"（今効いている既定の作戦）か、Lua のファイル（リポジトリからの相対パス。末尾に "@1"・"@2" を付けると、整列・退避に使う基本の作戦。
+   付けなければ "2" がファイル名に入っていれば id2・なければ id1）。SOCCER_TABLE_SEEDS（既定 8）個の seed（SOCCER_TABLE_SEED0＝既定 1 から）×左右入れ替え・3 分。
+   A の得点・押した数・勝ち分け・エラーなどを 1 行に出す。TestWorld の頭で、ほかの試験を飛ばして呼ぶ（SOCCER_TABLE が設定されていれば） */
+static SoccerSimSide TestTableSide(const std::string &strSpec, std::string &strLabel)
+{
+	strLabel = strSpec;
+	if (strSpec == "id1" || strSpec == "id2") {
+		return TestBrainBase(strSpec == "id1" ? 1 : 2);
+	}
+	std::string strPath = strSpec;
+	int nFb = (strSpec.find('2') != std::string::npos) ? 1 : 0;
+	size_t nAt = strSpec.rfind('@');
+	if (nAt != std::string::npos) {
+		strPath = strSpec.substr(0, nAt);
+		nFb = (strSpec.substr(nAt + 1) == "2") ? 1 : 0;
+	}
+	std::string strLua = TestScriptReadFile(strPath.c_str());
+	if (strLua.empty()) { printf("table: cannot read %s\n", strPath.c_str()); abort(); }
+	std::vector<SOCCERTACTIC> aDef;
+	SoccerTacticDefaults(aDef);
+	SoccerSimSide S = TestBrainSide(strLua, strSpec.c_str());
+	S.Tactic = aDef[nFb];
+	S.Tactic.nID = 0;
+	S.Tactic.strName = strSpec;
+	S.Tactic.strBrain = strLua;
+	return S;
+}
+
+static void TestSoccerTable(void)
+{
+	TestSoccerRealEnv R;
+	TestSoccerRealBegin(R, 34, 61);
+	std::string strLabA, strLabB;
+	SoccerSimSide A = TestTableSide(getenv("SOCCER_TABLE_A") ? getenv("SOCCER_TABLE_A") : "id1", strLabA);
+	SoccerSimSide B = TestTableSide(getenv("SOCCER_TABLE_B") ? getenv("SOCCER_TABLE_B") : "id2", strLabB);
+	int nSeeds = getenv("SOCCER_TABLE_SEEDS") ? atoi(getenv("SOCCER_TABLE_SEEDS")) : 8;
+	int nSeed0 = getenv("SOCCER_TABLE_SEED0") ? atoi(getenv("SOCCER_TABLE_SEED0")) : 1;			/* 最初の seed（既定 1。別の seed で確かめたい時用） */
+	int nGA = 0, nGB = 0, nPA = 0, nPB = 0, nStale = 0, nRestart = 0, nIdle = 0, nWin = 0, nDraw = 0, nLose = 0, nErr = 0, nBad = 0, nInsnMax = 0, nInsnAvg = 0, nForced = 0, nMatch = 0;
+	std::string strPer;
+	for (int sd = nSeed0; sd < nSeed0 + nSeeds; sd ++) {
+		for (int side = 0; side < 2; side ++) {
+			std::string strRaw;
+			bool bBrainA = strLabA.find("id") != 0, bBrainB = strLabB.find("id") != 0;
+			TestBrainResult T = TestBrainMatch(side == 0 ? A : B, side == 0 ? B : A, (unsigned)sd, bBrainA ? side : (bBrainB ? 1 - side : -1), &strRaw);
+			if (!T.bOk) abort();
+			nMatch ++;
+			nGA += T.anScore[side]; nGB += T.anScore[1 - side];
+			nPA += T.anPush[side]; nPB += T.anPush[1 - side];
+			nStale += T.nStalemate; nRestart += T.nRestarts; nForced += T.nForced ? 1 : 0;
+			nIdle = max(nIdle, max(T.anIdleMax[0], T.anIdleMax[1]));
+			nErr += T.nErrors; nBad += T.nBadCmds; nInsnMax = max(nInsnMax, T.nInsnMax); nInsnAvg = max(nInsnAvg, T.nInsnAvg);
+			int nDiff = T.anScore[side] - T.anScore[1 - side];
+			if (nDiff > 0) nWin ++; else if (nDiff < 0) nLose ++; else nDraw ++;
+			strPer += " " + std::to_string(nDiff);
+			if (getenv("SOCCER_TABLE_DUMP") && sd == (getenv("SOCCER_TABLE_DUMP_SEED") ? atoi(getenv("SOCCER_TABLE_DUMP_SEED")) : 1) && side == 0) {				/* 指定した seed（SOCCER_TABLE_DUMP_SEED。既定 1）の A が左の試合の記録（JSON）を書き出す（動きを見る時用） */
+				FILE *fp = fopen(getenv("SOCCER_TABLE_DUMP"), "wb");
+				if (fp) { fwrite(strRaw.data(), 1, strRaw.size(), fp); fclose(fp); }
+			}
+			if (getenv("SOCCER_TABLE_LOG")) {
+				size_t nL = strRaw.find("\"log\":[");
+				if (nL != std::string::npos && atoi(getenv("SOCCER_TABLE_LOG")) >= 2) {		/* 2＝全部の頭脳の log の最後の 2 件（測定用：tools/soccer/measure-next.sh） */
+					while (nL != std::string::npos) {
+						size_t nE = strRaw.find(']', nL);
+						if (nE == std::string::npos) break;
+						if (nE - nL > 12) printf("  log seed=%d side=%d %s\n", sd, side, strRaw.substr(nE > nL + 120 ? nE - 120 : nL, nE > nL + 120 ? 120 : nE - nL).c_str());
+						nL = strRaw.find("\"log\":[", nE);
+					}
+				} else if (nL != std::string::npos) printf("  log seed=%d side=%d %s\n", sd, side, strRaw.substr(nL, 400).c_str());
+			}
+		}
+	}
+	printf("table A=%s B=%s matches=%d A-wins=%d draws=%d A-losses=%d goals=%d-%d diff=%+d pushes=%d-%d stalemates=%d restarts=%d idle-max-ms=%d errors=%d bad=%d insn-max=%d insn-avg-max=%d forced=%d per-match-diff:%s\n",
+		strLabA.c_str(), strLabB.c_str(), nMatch, nWin, nDraw, nLose, nGA, nGB, nGA - nGB, nPA, nPB, nStale, nRestart, nIdle, nErr, nBad, nInsnMax, nInsnAvg, nForced, strPer.c_str());
+}
+
 static void TestSoccerBrainBody(void)
 {
 	TestBrainUnit();
@@ -5296,6 +5372,43 @@ static void TestSoccerBrainBody(void)
 		if (nSame != nMatch || nErr || nBad || nInsnMax > SOCCERBRAIN_INSN_MAX / 2 || nRestart || nForced || nFin != nMatch) abort();
 	}
 
+	/* ⑧a2 先読みの見本（docs/soccer-brain-lookahead.lua＝id1 の先読み版・lookahead2.lua＝id2 の先読み版。既定は変えず、見本として足したもの。docs/soccer-brain.md の「先読み」）。
+	        保存の検査を通る・3 分の試合を seed 3 つ×左右入れ替えで、旧い既定（id1・id2）と対戦：エラー 0・不正な命令 0・命令数が上限の半分以下・仕切り直し 0・強制終了なし・
+	        同じ seed なら同じ記録。id1 の先読み版は、旧い id1・id2 より多く得点する（8 seed の対戦表では 16 試合すべて勝ち。ここは 6 試合の回帰）。
+	        id2 の先読み版の効果は小さく（対戦表の 16 試合で 8 勝 7 敗）、seed 3 つでは負け越すこともあるので、得点の勝ち負けは見ない */
+	{
+		static const struct { const char *pszFile; int nFb; } aLook[4] = { {"docs/soccer-brain-lookahead.lua", 1}, {"docs/soccer-brain-lookahead2.lua", 2}, {"docs/soccer-brain-lookahead-next.lua", 1}, {"docs/soccer-brain-lookahead-next2.lua", 2} };		/* 後ろの 2 つは「向きの 1 歩先」（nextX/nextY・foe_can_push_after）を足した見本 */
+		bool bBad = false;
+		for (int n = 0; n < 4; n ++) {
+			std::string strDoc = TestScriptReadFile(aLook[n].pszFile), strChk, strLab;
+			bool bChk = !strDoc.empty() && strDoc.size() <= (size_t)SOCCERBRAIN_SCRIPT_MAX && SoccerBrainCheck(strDoc, strChk);
+			SoccerSimSide Look = TestTableSide(std::string(aLook[n].pszFile) + "@" + std::to_string(aLook[n].nFb), strLab);
+			for (int o = 1; o <= 2; o ++) {
+				int nFor = 0, nAgainst = 0, nPushFor = 0, nPushAgainst = 0, nRestart = 0, nErr = 0, nBadCmd = 0, nInsnMax = 0, nForced = 0, nFin = 0, nWin = 0, nLose = 0;
+				for (unsigned sd = 1; sd <= 3; sd ++) {
+					for (int side = 0; side < 2; side ++) {
+						TestBrainResult T = TestBrainMatch(side == 0 ? Look : TestBrainBase(o), side == 0 ? TestBrainBase(o) : Look, sd, side);
+						nFor += T.anScore[side]; nAgainst += T.anScore[1 - side];
+						nPushFor += T.anPush[side]; nPushAgainst += T.anPush[1 - side];
+						nRestart += T.nRestarts; nErr += T.nErrors; nBadCmd += T.nBadCmds; nInsnMax = max(nInsnMax, T.nInsnMax); nForced += T.nForced ? 1 : 0; nFin += T.bFinished ? 1 : 0;
+						if (T.anScore[side] > T.anScore[1 - side]) nWin ++; else if (T.anScore[side] < T.anScore[1 - side]) nLose ++;
+					}
+				}
+				printf("brain lookahead%d vs id%d check=%d matches=6 wins=%d losses=%d goals=%d-%d pushes=%d-%d restarts=%d errors=%d bad=%d insn-max=%d finished=%d forced=%d\n",
+					n + 1, o, bChk, nWin, nLose, nFor, nAgainst, nPushFor, nPushAgainst, nRestart, nErr, nBadCmd, nInsnMax, nFin, nForced);
+				if (!bChk || nRestart || nErr || nBadCmd || nInsnMax > SOCCERBRAIN_INSN_MAX / 2 || nForced || nFin != 6) bBad = true;
+				if ((n == 0 || n == 2) && nFor <= nAgainst) bBad = true;
+			}
+			std::string strA, strB, strC;
+			TestBrainMatch(Look, TestBrainBase(1), 11, 0, &strA);
+			TestBrainMatch(Look, TestBrainBase(1), 11, 0, &strB);
+			TestBrainMatch(Look, TestBrainBase(1), 12, 0, &strC);
+			printf("brain lookahead%d determinism same=%d other-seed-differs=%d\n", n + 1, strA == strB, strA != strC);
+			if (strA != strB || strA == strC) bBad = true;
+		}
+		if (bBad) { printf("brain lookahead NOT GOOD\n"); abort(); }
+	}
+
 	/* ⑧b 試せるページ：頭脳がエラーを出し続けても試合は終わりまで進む（ルール表へ退避）。記録に brain-error の行と brain の項目が付く。
 	       頭脳を使わない試合の記録には brain の項目が付かない（従来と同じ形） */
 	{
@@ -5366,6 +5479,211 @@ static void TestSoccerBrainBody(void)
 }
 
 /* 試作ブレイン。後ろのテストの出力（時計・乱数に左右される行）を変えないよう、偽の時計とゲーム本体の乱数は終わったら元に戻す */
+/* 先読みの道具 ball_after(px, py [, bx, by])（docs/soccer-brain.md の「先読み」）：
+   (1) 本物のコート（マップ 7）の全マス × 選手の位置 6×5 通りで、サーバーの押す処理（CharPushByChar）を実際に呼んだ結果と、Lua の ball_after が一致する
+       （壁・隅・ゴールの口での跳ね返り、左へは 2 マスまで押せる範囲、押せない位置は nil）。
+   (2) 同じ入力なら同じ結果・引数が不正なら nil・命令数の上限は変わらない（ball_after を呼び続けても 60000 で止まる） */
+struct TestRealBallField : public SoccerField {
+	PCHARINFO pBall;
+	virtual bool IsFloor(int x, int y) const { return SoccerCellFreeNoChar(x, y); }
+	virtual bool CanWalk(int x, int y) const { return IsFloor(x, y); }
+	virtual bool CanBall(int x, int y) const { return SoccerBallCellFree(pBall, x, y) != FALSE; }
+	static bool SoccerCellFreeNoChar(int x, int y) { return SoccerInCourt(x, y) != FALSE; }
+};
+
+static void TestBrainBallAfter(void)
+{
+	TestSoccerRealEnv R;
+	TestSoccerRealBegin(R, 34, 61);
+	TestSoccerAddHuman(R.E, 46, 70);
+	SoccerTeam T0 = SoccerTeamDefault(0), T1 = SoccerTeamDefault(1);
+	T0.nTacticID = 91; T1.nTacticID = 91;
+	std::vector<SOCCERTACTIC> aDef, aTest;
+	SoccerTacticDefaults(aDef);
+	aTest = aDef;
+	SOCCERTACTIC T91;												/* 91＝全員待つ（試験の間、選手が勝手に動かないように） */
+	T91.nID = 91; T91.aRole.push_back("a"); T91.aRole.push_back("b"); T91.aRole.push_back("c");
+	T91.aRule.push_back(SOCCERRULE());
+	T91.aRule[0].aAct.resize(3);
+	aTest.push_back(T91);
+	SoccerTacticLoad(aTest);
+	TestSoccerRealToPlay(T0, T1);
+	PCHARINFO pBall = R.E.pBall, pPusher = SoccerMatchGetPlayer(0, 0);
+	const SOCCERCOURT &Court = SoccerGetCourt();
+	TestRealBallField F;
+	F.pBall = pBall;
+
+	std::shared_ptr<SoccerBrain> pB = SoccerBrain::Create(1);
+	std::string strErr;
+	/* 判断のたびに、obs.me[1] の位置から押した時のボールのマスを log に出させる（obs.ball は今のボール） */
+	bool bLoad = pB->Load("function decide(o) local x, y, g = ball_after(o.me[1].x, o.me[1].y)\n"
+		"  if x then log(x .. ',' .. y .. ',' .. (g and 1 or 0)) else log('nil') end\n"
+		"  return { WAIT, WAIT, WAIT } end", strErr);
+	int nCases = 0, nSame = 0, nMoved = 0, nBounce = 0, nNil = 0, nGoal = 0, nWide = 0;
+	std::string strFirstBad;
+	for (int by = Court.nY1 - 1; by <= Court.nY2 + 1; by ++) {
+		for (int bx = Court.nX1 - 1; bx <= Court.nX2 + 1; bx ++) {
+			if (!SoccerBallCellFree(pBall, bx, by)) continue;		/* ボールが入れるマスだけ（コートの床・ゴールの口） */
+			for (int dy = -2; dy <= 2; dy ++) {
+				for (int dx = -3; dx <= 2; dx ++) {
+					int px = bx - dx, py = by - dy;
+					pBall->dwXBack = pBall->dwX = (DWORD)bx; pBall->dwYBack = pBall->dwY = (DWORD)by;
+					pBall->dwLastDotMove = 0;						/* 動いた直後の 300ms の制限は無し */
+					pPusher->dwXBack = pPusher->dwX = (DWORD)px; pPusher->dwYBack = pPusher->dwY = (DWORD)py;
+					BOOL bRet = CharPushByChar(pPusher, pBall);
+					bool bMoved = (int)pBall->dwX != bx || (int)pBall->dwY != by;
+					int nRX = (int)pBall->dwX, nRY = (int)pBall->dwY;
+					pBall->dwXBack = pBall->dwX = (DWORD)bx; pBall->dwYBack = pBall->dwY = (DWORD)by;
+					TestBrainRun BR;
+					BR.C.pField = &F;
+					BR.C.nBallX = bx; BR.C.nBallY = by;
+					BR.C.anX[0] = px; BR.C.anY[0] = py;
+					BR.O.nX1 = Court.nX1; BR.O.nX2 = Court.nX2; BR.O.nGoalY1 = Court.nGoalY1; BR.O.nGoalY2 = Court.nGoalY2;
+					if (!bLoad || !BR.Do(*pB) || pB->Stat().aLog.empty()) abort();
+					const std::string &strGot = pB->Stat().aLog.back();
+					char szWant[64];
+					if (bMoved) snprintf(szWant, sizeof(szWant), "%d,%d,%d", nRX, nRY, SoccerIsGoalCell(nRX, nRY) ? 1 : 0); else snprintf(szWant, sizeof(szWant), "nil");
+					nCases ++;
+					if (strGot == szWant) nSame ++; else if (strFirstBad.empty()) strFirstBad = "ball=" + std::to_string(bx) + "," + std::to_string(by) + " pusher=" + std::to_string(px) + "," + std::to_string(py) + " got=" + strGot + " want=" + szWant + " ret=" + std::to_string((int)bRet);
+					if (bMoved) {
+						nMoved ++;
+						if (SoccerIsGoalCell(nRX, nRY)) nGoal ++;
+						if (dy == 0 && dx == -2) nWide ++;
+						/* 押した向きの先ではなく、押した人の側へ動いた（跳ね返り） */
+						int nPushDX = (dy == 0) ? ((dx < 0) ? -1 : 1) : 0, nPushDY = (dy == 0) ? 0 : ((dy < 0) ? -1 : 1);
+						if (nRX == bx - nPushDX && nRY == by - nPushDY) nBounce ++;
+					} else nNil ++;
+				}
+			}
+		}
+	}
+	pBall->dwXBack = pBall->dwX = (DWORD)Court.nBallX; pBall->dwYBack = pBall->dwY = (DWORD)Court.nBallY;
+	/* (2) 作り物のコート（20×10・ゴールの行 4〜6）：結果が決まった形で出る・同じ入力なら同じ・不正な引数は nil・無限に呼んでも命令数の上限で止まる */
+	auto Run = [&](const char *pszBody) -> std::string {
+		std::shared_ptr<SoccerBrain> p;
+		std::string strRet = TestBrainOnce((std::string("function decide(o) local r = {} ") + pszBody + " log(table.concat(r, ' ')) return { WAIT, WAIT, WAIT } end").c_str(), &p);
+		return strRet.substr(0, strRet.find(' ')) + "|" + ((p && !p->Stat().aLog.empty()) ? p->Stat().aLog.back() : std::string("-"));
+	};
+	std::string strMock = Run("local a, b, c = ball_after(4, 6, 5, 6) r[#r + 1] = tostring(a) .. ',' .. tostring(b) .. ',' .. tostring(c)"			/* 右へ押す → (6,6)・ゴールではない */
+		" a, b, c = ball_after(17, 5, 18, 5) r[#r + 1] = tostring(a) .. ',' .. tostring(b) .. ',' .. tostring(c)"									/* ゴールの口（19,5）へ → ゴール */
+		" a, b, c = ball_after(5, 1, 5, 0) r[#r + 1] = tostring(a) .. ',' .. tostring(b) .. ',' .. tostring(c)"										/* 上の壁ぎわを下から押す → 壁で跳ね返って選手の側 (5,1) */
+		" a, b, c = ball_after(5, 7, 5, 6) r[#r + 1] = tostring(a) .. ',' .. tostring(b)"															/* 下から上へ → (5,5) */
+		" a = (ball_after(0, 0, 5, 6)) r[#r + 1] = tostring(a)");																						/* 遠い → nil */
+	std::string strBad = Run("r[1] = tostring((ball_after('x', 1))) r[2] = tostring((ball_after(1.5, 2))) r[3] = tostring((ball_after())) r[4] = tostring((ball_after(4, 6, 'y', 2)))");
+	std::string strLoop = TestBrainOnce("function decide(o) while true do ball_after(4, 6) end end");
+	bool bDet = Run("local a, b = ball_after(4, 6) r[1] = a .. b") == Run("local a, b = ball_after(4, 6) r[1] = a .. b");
+	bool bMockOk = strMock == "ok|6,6,false 19,5,true 5,1,false 5,5 nil";
+	printf("brain ball_after cases=%d same=%d moved=%d bounced=%d refused=%d goal=%d wide-left=%d first-diff=[%s]\n", nCases, nSame, nMoved, nBounce, nNil, nGoal, nWide, strFirstBad.c_str());
+	printf("brain ball_after mock=[%s] bad-args=[%s] determinism=%d loop-limited=%d\n", strMock.c_str(), strBad.c_str(), bDet, strLoop.find("decide-fail") == 0);
+	SoccerMatchAbort();
+	SoccerTacticLoad(aDef);
+	TestSoccerRealEnd(R);
+	if (nSame != nCases || nMoved == 0 || nBounce == 0 || nGoal == 0 || nWide == 0 || !bMockOk || strBad != "ok|nil nil nil nil" || !bDet || strLoop.find("decide-fail") != 0) abort();
+}
+
+/* 向きの 1 歩先（obs.foe[i]・obs.me[i] の nextX/nextY/stepAgoMs/walked と foe_can_push_after(i)。docs/soccer-brain.md の「向きの 1 歩先」）：
+   (1) 作り物のコート（20×10・(5,5) だけ歩けない）：向きへもう 1 歩進んだマス・壁とボールの手前・歩けないマスでは今のマス・stepAgoMs/walked の受け渡し・
+       foe_can_push_after（1 歩先で押せる形か・範囲外や不正な引数は nil・押せる位置にいない時は nil）。
+   (2) 本物の試合：位置は歩き始めの瞬間に変わる（位置が変わった最初の観測で stepAgoMs が小さい＝歩きの途中の状態は無い）・
+       nextX/nextY が can_walk（向きの先のマス）と一致・walked が実際の移動の向きと一致する（全キャラ・全判断で違反 0） */
+static void TestBrainNext(void)
+{
+	auto Fmt = [](SoccerBrain &B, TestBrainRun &R) -> std::string {
+		return R.Do(B) && !B.Stat().aLog.empty() ? B.Stat().aLog.back() : std::string("fail ") + R.strErr;
+	};
+	std::shared_ptr<SoccerBrain> pB = SoccerBrain::Create(1);
+	std::string strErr;
+	bool bLoad = pB->Load("function decide(o) local r = {}\n"
+		"  for i, f in ipairs(o.foe) do r[#r + 1] = f.nextX .. ',' .. f.nextY .. ',' .. tostring(f.walked) .. ',' .. f.stepAgoMs end\n"
+		"  for i, m in ipairs(o.me) do r[#r + 1] = m.nextX .. ',' .. m.nextY .. ',' .. tostring(m.walked) .. ',' .. m.stepAgoMs end\n"
+		"  for i = 0, 4 do local x, y, g = foe_can_push_after(i) r[#r + 1] = x and (x .. ',' .. y .. ',' .. tostring(g)) or 'nil' end\n"
+		"  log(table.concat(r, ' ')) return { WAIT, WAIT, WAIT } end", strErr);
+	TestBrainRun R1;
+	/* 相手：(15,3) 左向き（左へ 1 歩）・(6,5) 左向き（先の (5,5) は歩けない）・(0,7) 左向き（壁）。自分：(2,4) 右向き・(3,4) 上向き・(5,4) 下向き（先の (5,5) は歩けない） */
+	R1.C.anEnemyX[0] = 15; R1.C.anEnemyY[0] = 3; R1.O.anFoeDir[0] = 2; R1.O.anFoeStepAgoMs[0] = 100; R1.O.abFoeWalked[0] = true;
+	R1.C.anEnemyX[1] = 6;  R1.C.anEnemyY[1] = 5; R1.O.anFoeDir[1] = 2; R1.O.anFoeStepAgoMs[1] = 0;
+	R1.C.anEnemyX[2] = 0;  R1.C.anEnemyY[2] = 7; R1.O.anFoeDir[2] = 2; R1.O.anFoeStepAgoMs[2] = 60000;
+	R1.C.anX[0] = 2; R1.C.anY[0] = 4; R1.C.anDir[0] = 3; R1.O.anMeStepAgoMs[0] = 280; R1.O.abMeWalked[0] = true;
+	R1.C.anX[1] = 3; R1.C.anY[1] = 4; R1.C.anDir[1] = 0;
+	R1.C.anX[2] = 5; R1.C.anY[2] = 4; R1.C.anDir[2] = 1;
+	std::string strBasic = bLoad ? Fmt(*pB, R1) : "load-fail";
+	bool bBasic = strBasic.rfind("14,3,true,100 6,5,false,0 0,7,false,60000 3,4,true,280 3,3,false,0 5,4,false,0 ", 0) == 0;
+	/* foe_can_push_after：ボールは (5,6)。相手 1 は (3,6) 右向き → 1 歩先 (4,6) から右へ押すとボールは (6,6)。相手 2 は (1,6) 右向き → 1 歩先 (2,6) は遠い（nil）。
+	   相手 3 は (6,5) 上向き → 先の (6,4) からはボールは遠い（nil）。相手 1 が今の位置から押せる形でも、1 歩先から押せなければ nil（向きが壁・ボールの方なら今のマスのまま）。
+	   ゴールの口へ：ボール (18,5)・相手 1 が (16,5) 右向き → 1 歩先 (17,5) から押すとボールは (19,5)＝ゴール */
+	TestBrainRun R2;
+	R2.C.anEnemyX[0] = 3; R2.C.anEnemyY[0] = 6; R2.O.anFoeDir[0] = 3;
+	R2.C.anEnemyX[1] = 1; R2.C.anEnemyY[1] = 6; R2.O.anFoeDir[1] = 3;
+	R2.C.anEnemyX[2] = 6; R2.C.anEnemyY[2] = 5; R2.O.anFoeDir[2] = 0;
+	std::string strPush = Fmt(*pB, R2);
+	TestBrainRun R3;
+	R3.C.nBallX = 18; R3.C.nBallY = 5;
+	R3.C.anEnemyX[0] = 16; R3.C.anEnemyY[0] = 5; R3.O.anFoeDir[0] = 3;
+	R3.C.anEnemyX[1] = 17; R3.C.anEnemyY[1] = 5; R3.O.anFoeDir[1] = 2;			/* 左向き（1 歩先 (16,5) はボールから遠い → nil） */
+	std::string strGoal = Fmt(*pB, R3);
+	auto Tail = [](const std::string &str) -> std::string { return str.substr(str.size() > 36 ? str.size() - 36 : 0); };
+	/* 並びは i=0（範囲外）から 4（範囲外）まで。R2：相手 1 だけ (6,6,false)。R3：相手 1 だけ 1 歩先からゴール */
+	bool bPush = strPush.find(" nil 6,6,false nil nil nil") != std::string::npos;
+	bool bGoal = strGoal.find(" nil 19,5,true nil nil nil") != std::string::npos;
+	TestBrainRun R4;			/* 不正な引数 */
+	std::shared_ptr<SoccerBrain> pB2 = SoccerBrain::Create(1);
+	bool bBadOk = pB2->Load("function decide(o) local a = foe_can_push_after('x') local b = foe_can_push_after(1.5) local c = foe_can_push_after() local d = foe_can_push_after(4) local e = foe_can_push_after(-1)\n"
+		"  log(tostring(a) .. tostring(b) .. tostring(c) .. tostring(d) .. tostring(e)) return { WAIT, WAIT, WAIT } end", strErr) && Fmt(*pB2, R4) == "nilnilnilnilnil";
+	std::string strLoop = TestBrainOnce("function decide(o) while true do foe_can_push_after(1) end end");
+	printf("brain next basic=%d push=%d goal=%d bad-args=%d loop-limited=%d [%s] [%s] [%s]\n", bBasic, bPush, bGoal, bBadOk, strLoop.find("decide-fail") == 0, strBasic.c_str(), Tail(strPush).c_str(), Tail(strGoal).c_str());
+	if (!bBasic || !bPush || !bGoal || !bBadOk || strLoop.find("decide-fail") != 0) abort();
+
+	/* (2) 本物の試合：全キャラ・全判断で、(a) 位置が変わった最初の観測（前の観測から 30ms 以内の連続した 2 回）で、stepAgoMs が前の観測からの経過以内（歩きの途中は無く、歩き始めの瞬間に位置と時刻が一緒に変わる）
+	       (b) nextX/nextY が「向きの先が can_walk なら先・でなければ今のマス」と一致 (c) 動いた向きと dir が同じなら walked が true */
+	TestSoccerRealEnv RR;
+	TestSoccerRealBegin(RR, 34, 61);
+	std::string strBase = TestScriptReadFile("docs/soccer-brain-base1.lua");
+	std::string strChk = strBase +
+		"\nlocal C_prev, C_n, C_bad, C_late, C_max, C_walk = {}, 0, 0, 0, 0, 0\n"
+		"local C_dx, C_dy = { [0] = 0, 0, -1, 1 }, { [0] = -1, 1, 0, 0 }\n"
+		"local C_decide = decide\n"
+		"function decide(obs)\n"
+		"  for t = 1, 2 do\n"
+		"    local list = t == 1 and obs.foe or obs.me\n"
+		"    for i, e in ipairs(list) do\n"
+		"      local nx, ny = e.x, e.y\n"
+		"      local ax, ay = e.x + C_dx[e.dir], e.y + C_dy[e.dir]\n"
+		"      if can_walk(ax, ay) then nx, ny = ax, ay end\n"
+		"      C_n = C_n + 1\n"
+		"      if nx ~= e.nextX or ny ~= e.nextY then C_bad = C_bad + 1 end\n"
+		"      local k = t .. ':' .. i\n"
+		"      local p = C_prev[k]\n"
+		"      if p and (p.x ~= e.x or p.y ~= e.y) and math.abs(p.x - e.x) + math.abs(p.y - e.y) == 1 and obs.now - p.t <= 30 then\n"
+		"        C_walk = C_walk + 1\n"
+		"        if e.stepAgoMs > C_max then C_max = e.stepAgoMs end\n"
+		"        if e.stepAgoMs > obs.now - p.t then C_late = C_late + 1 end\n"
+		"        if e.x - p.x == C_dx[e.dir] and e.y - p.y == C_dy[e.dir] and not e.walked then C_bad = C_bad + 1 end\n"
+		"      end\n"
+		"      C_prev[k] = { x = e.x, y = e.y, t = obs.now }\n"
+		"    end\n"
+		"  end\n"
+		"  if obs.now % 500 < 10 then log('chk ' .. C_n .. ' ' .. C_walk .. ' ' .. C_bad .. ' ' .. C_late .. ' ' .. C_max) end\n"
+		"  return C_decide(obs)\n"
+		"end\n";
+	SoccerSimSide Chk = TestBrainSide(strChk, "nextチェック");
+	{
+		std::vector<SOCCERTACTIC> aDef;
+		SoccerTacticDefaults(aDef);
+		Chk.Tactic = aDef[0];
+		Chk.Tactic.nID = 0;
+		Chk.Tactic.strName = "nextチェック";
+		Chk.Tactic.strBrain = strChk;
+	}
+	std::string strRaw;
+	TestBrainResult TR = TestBrainMatch(Chk, TestBrainBase(1), 1, 0, &strRaw);
+	long nN = 0, nWalk = 0, nBadN = -1, nLate = -1, nMax = -1;
+	size_t nAt = strRaw.rfind("chk ");
+	if (nAt != std::string::npos) sscanf(strRaw.c_str() + nAt, "chk %ld %ld %ld %ld %ld", &nN, &nWalk, &nBadN, &nLate, &nMax);
+	printf("brain next real-match checked=%ld moves=%ld bad=%ld late=%ld first-seen-ago-max-ms=%ld errors=%d\n", nN, nWalk, nBadN, nLate, nMax, TR.nErrors);
+	TestSoccerRealEnd(RR);
+	if (!TR.bOk || TR.nErrors || nN < 1000 || nWalk < 100 || nBadN != 0 || nLate != 0) abort();
+}
+
 static void TestSoccerBrain(void)
 {
 	printf("== SOCCER BRAIN ==\n");
@@ -5373,6 +5691,8 @@ static void TestSoccerBrain(void)
 	unsigned long aMt[624];
 	int nMti;
 	genrand_get_state(aMt, &nMti);
+	TestBrainBallAfter();
+	TestBrainNext();
 	TestSoccerBrainBody();
 	s_dwFakeNow = dwNowBack;
 	g_dwTime = dwTimeBack;
@@ -7335,6 +7655,7 @@ static void TestNpcBrainStill(const std::vector<int> &aLogin);
 static void TestNpcBrainSearch2(const std::vector<int> &aLogin);
 static void TestNpcBrainMerc(const std::vector<int> &aLogin);
 static void TestNpcBrainMercWalk(const std::vector<int> &aLogin);
+static void TestMazeLua(const std::vector<int> &aLogin);
 static void TestEmptyMapCheck(const std::vector<int> &aLogin);
 static void TestPutFill(void);
 static void TestDungeonTheme(void);
@@ -7528,6 +7849,10 @@ static void TestWorld(void)
 	HWND hWnd = CreateWindow("SBOSVRTEST", "t", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL, NULL, NULL);
 	if (!hWnd) {
 		printf("CreateWindow failed\n");
+		return;
+	}
+	if (getenv("SOCCER_TABLE")) {
+		TestSoccerTable();
 		return;
 	}
 	TestSoccer();
@@ -8089,6 +8414,8 @@ static void TestWorld(void)
 	TestNpcBrainMerc(aLogin);
 	/* BK. 傭兵の歩きの Lua フック（段階 3d。BJ と同じ舞台・ゲームの乱数を使う） */
 	TestNpcBrainMercWalk(aLogin);
+	/* MZL. 迷路対戦の CPU の Lua フック maze_choose（時計を進めるので最後） */
+	TestMazeLua(aLogin);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -30118,6 +30445,249 @@ static void TestJan(const std::vector<int> &aLogin)
 		SaveSubGameInfo();
 	}
 
+	/* ここから CPU の判断を Lua で変える（台NPCの dwNpcScriptID。jan_discard・jan_claim・jan_tsumo。docs/janjan.md の「CPU を Lua で変える」）。
+	   スクリプトなし・フックなし・nil・default をそのまま返す・不正な返り値・エラーは、どれも今までの C++ と同じ捨て牌・同じ乱数の流れ */
+	{
+		int nScriptBase = g_aNpcScriptInfo.GetSize();
+		auto AddScript = [&](const char *pszName, const std::string &strLua) -> DWORD {
+			int nNo = g_aNpcScriptInfo.GetSize();
+			std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":1,\"szScript\":\"";
+			for (size_t k = 0; k < strLua.size(); k ++) {
+				char c = strLua[k];
+				if (c == '\n') strJson += "\\n";
+				else if (c == '"') strJson += "\\\"";
+				else if (c == '\\') strJson += "\\\\";
+				else strJson += c;
+			}
+			strJson += "\"}";
+			const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+			bool bOk = (psz && strstr(psz, "\"ok\":true") != NULL);
+			return bOk ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+		};
+		/* 席 0 が捨てる牌と、そのあとの乱数の状態。aSeat0 の手牌に 15 を引かせる（既定は孤立牌の 15 を捨てる） */
+		auto Discard0 = [&](DWORD dwScript, int *pnTile, unsigned int *pdwRng) {
+			pF->dwNpcScriptID = dwScript;
+			JanjanGame *g = JanDeal(pA, pF, 1);
+			JanRig(g, aSet12, aNeutA, aNeutB, aFar, 15);
+			JanTick(JAN_CPU_MS);								/* 席 0 が引く */
+			JanTick(JAN_CPU_MS);								/* 席 0 が捨てる */
+			*pnTile = (g->anRiver[0] > 0) ? g->aRiver[0][0] : -1;
+			*pdwRng = g->dwRng;
+			JanKeySend(pA, JAN_ACT_LEAVE);
+			for (int k = 0; k < 3000 && JanSeatCount() > 0; k ++) JanTick(JAN_CPU_MS);	/* 人間がいなくなれば卓は片付く */
+		};
+		int nT0, nT1, nT2, nT3, nT4, nT5, nT6;
+		unsigned int dwR0, dwR1, dwR2, dwR3, dwR4, dwR5, dwR6;
+		DWORD dwDef = AddScript("janDefault", "function jan_discard(obs)\n  return obs.default\nend\n");
+		DWORD dwEight = AddScript("janEight", "function jan_discard(obs)\n  return 8\nend\n");
+		DWORD dwError = AddScript("janError", "function jan_discard(obs)\n  error('x')\nend\n");
+		DWORD dwBad = AddScript("janBad", "function jan_discard(obs)\n  return 12\nend\n");
+		DWORD dwNil = AddScript("janNil", "function jan_discard(obs)\n  return nil\nend\n");
+		DWORD dwOther = AddScript("janOther", "function decide(obs)\n  return wait(1000)\nend\n");
+		DWORD dwObs = AddScript("janObs",
+			"function jan_discard(obs)\n"
+			"  local d = obs.value(obs.default)\n"
+			"  if #obs.hand == 9 and obs.seat == 0 and obs.pile == 31 and obs.river[1] ~= nil and obs.roles ~= nil and d == obs.value(15) and obs.count(0) == 3 and obs.unseen(0) == 1 then\n"
+			"    obs.mem.n = (obs.mem.n or 0) + 1\n"
+			"    return obs.hand[1]\n"
+			"  end\n"
+			"  return obs.default\n"
+			"end\n");
+		printf("jan lua scripts ok=%d%d%d%d%d%d%d\n", dwDef != 0, dwEight != 0, dwError != 0, dwBad != 0, dwNil != 0, dwOther != 0, dwObs != 0);
+		Discard0(0, &nT0, &dwR0);
+		Discard0(dwDef, &nT1, &dwR1);
+		Discard0(dwEight, &nT2, &dwR2);
+		Discard0(dwError, &nT3, &dwR3);
+		Discard0(dwBad, &nT4, &dwR4);
+		Discard0(dwNil, &nT5, &dwR5);
+		Discard0(dwOther, &nT6, &dwR6);
+		printf("jan lua discard none=%d default same=%d,%d eight=%d,%d error same=%d,%d bad same=%d,%d nil same=%d,%d other-hook same=%d,%d\n", nT0,
+			nT1 == nT0, dwR1 == dwR0, nT2, dwR2 == dwR0, nT3 == nT0, dwR3 == dwR0, nT4 == nT0, dwR4 == dwR0, nT5 == nT0, dwR5 == dwR0, nT6 == nT0, dwR6 == dwR0);
+		{
+			int nT7; unsigned int dwR7;
+			Discard0(dwObs, &nT7, &dwR7);		/* 手牌の先頭（0）を返す＝obs の中身が想定どおりなら 0 を捨てる。違えば既定（15） */
+			printf("jan lua discard obs tile=%d rng same=%d\n", nT7, dwR7 == dwR0);
+		}
+		/* 席 0 が引いて上がれる形（ツモ）：スクリプトなしは宣言待ち・jan_tsumo が false なら上がらずに捨てる・true／nil は上がる */
+		{
+			DWORD dwNo = AddScript("janTsumoNo", "function jan_tsumo(obs)\n  return false\nend\n");
+			DWORD dwYes = AddScript("janTsumoYes", "function jan_tsumo(obs)\n  return true\nend\n");
+			int anRiver[4];
+			DWORD adwScr[4] = { 0, dwNo, dwYes, dwOther };
+			for (int k = 0; k < 4; k ++) {
+				pF->dwNpcScriptID = adwScr[k];
+				JanjanGame *g = JanDeal(pA, pF, 1);
+				JanRig(g, aSet12, aNeutA, aNeutB, aFar, 8);		/* 0,0,0,4,4,4,8,8 + 8 で上がり */
+				JanTick(JAN_CPU_MS);
+				JanTick(JAN_CPU_MS);
+				anRiver[k] = g->anRiver[0];
+				JanKeySend(pA, JAN_ACT_LEAVE);
+				for (int j = 0; j < 3000 && JanSeatCount() > 0; j ++) JanTick(JAN_CPU_MS);
+			}
+			printf("jan lua tsumo none-river=%d no-river=%d yes-river=%d other-river=%d\n", anRiver[0], anRiver[1], anRiver[2], anRiver[3]);
+		}
+		/* 席 2 がロンできる形（席 0 の 15 で上がり）：スクリプトなしは CPU がロン・jan_claim が none ならロンしない・ron／nil はロン・できない申し出は断る */
+		{
+			DWORD dwNone = AddScript("janClaimNone", "function jan_claim(obs)\n  return 'none'\nend\n");
+			DWORD dwRon = AddScript("janClaimRon", "function jan_claim(obs)\n  if obs.canRon then return 'ron' end\n  return nil\nend\n");
+			DWORD dwBadRon = AddScript("janClaimBad", "function jan_claim(obs)\n  return 'ron'\nend\n");
+			DWORD dwDefC = AddScript("janClaimDefault", "function jan_claim(obs)\n  return obs.default\nend\n");
+			int anWin[5];
+			DWORD adwScr[5] = { 0, dwNone, dwRon, dwBadRon, dwDefC };
+			for (int k = 0; k < 5; k ++) {
+				pF->dwNpcScriptID = adwScr[k];
+				JanjanGame *g = JanDeal(pA, pF, 1);
+				JanRig(g, aSet12, aNeutA, aRonH, aNeutB, 15);
+				for (int j = 0; j < 4; j ++) JanTick(JAN_CPU_MS);	/* 引く→捨てる→鳴き・ロンを決める→宣言 */
+				anWin[k] = (g->nResult == JANJAN_RESULT_WIN) ? g->nWinner : -1;
+				JanKeySend(pA, JAN_ACT_LEAVE);
+				for (int j = 0; j < 3000 && JanSeatCount() > 0; j ++) JanTick(JAN_CPU_MS);
+			}
+			printf("jan lua claim none=%d claim-none=%d ron=%d bad-ron=%d default=%d\n", anWin[0], anWin[1], anWin[2], anWin[3], anWin[4]);
+		}
+		/* docs/janjan-brain-default.lua（今までの C++ の判断を Lua だけで書き直したもの）と C++ の突き合わせ：
+		   強さ 1・2・3 × 種 4 つで、人間 1 人（時間切れで CPU に戻る）＋ CPU の 1 局を最後まで打ち、スクリプトなしと同じ局（結果・得点・全員の川・乱数の状態）になるか */
+		{
+			static const char s_szReplica[] = R"LUA(-- SBOじゃんの CPU：今までの C++ の判断を Lua だけで書き直した見本（付けても動きは変わりません。ここから書き換えて調整します）
+-- obs.default（C++ の答え）は使わず、同じ手順を Lua で計算します。tests/server の「jan lua replica」で C++ と同じ判断になることを確かめています。
+-- 台NPC（台詞 @j<番号>）の dwNpcScriptID にこのスクリプトの番号を入れると効きます。docs/janjan.md の「CPU を Lua で変える」を見てください。
+
+-- 牌 t を残す価値（同じ絵が多いほど・同じ組の別の絵があるほど・役表の組の仲間があるほど高い。孤立牌は 0）
+local function tile_value(obs, t)
+  local v = (obs.count(t) - 1) * 4                       -- 同じ絵
+  local beg = (t // 4) * 4
+  for a = beg, beg + 3 do                                -- 同じ組の別の絵
+    if a < 16 and a ~= t and obs.count(a) > 0 then v = v + 2 end
+  end
+  for _, role in ipairs(obs.roles) do                    -- 役表の組：残り 2 つの絵のうち手牌にあるもの 1 つにつき +3
+    local tl = role.tiles
+    if tl[1] == t or tl[2] == t or tl[3] == t then
+      local skip = true
+      for j = 1, 3 do
+        if skip and tl[j] == t then
+          skip = false
+        elseif obs.count(tl[j]) > 0 then
+          v = v + 3
+        end
+      end
+    end
+  end
+  return v
+end
+
+-- 捨てる牌：強さ 1=ランダム 2=孤立牌から捨てる 3=2 に加えて待ちを保つ捨て方を優先
+-- obs.rand(n) は C++ の CPU と同じ並びの乱数（0〜n-1）。判断のあとゲームの乱数は進めない
+function jan_discard(obs)
+  local hand = obs.hand
+  local n = #hand
+  if n <= 0 then return nil end
+  if obs.strength <= 1 then
+    return hand[obs.rand(n) + 1]
+  end
+  local best, bestScore = nil, -1
+  for i = 1, n do
+    local t = hand[i]
+    if i == 1 or hand[i - 1] ~= t then                   -- 同じ牌は 1 回だけ
+      local score = 1000 - tile_value(obs, t) * 10
+      if obs.strength >= 3 then
+        score = score + obs.wait(t) * 1000               -- 待ちが残る捨て方を最優先
+      end
+      score = score * 4 + obs.rand(4)                    -- 同点はランダムで散らす
+      if score > bestScore then
+        best, bestScore = t, score
+      end
+    end
+  end
+  return best
+end
+
+-- 他の人の捨て牌への申し出：できるならロン→そろい→（強さ 2 以上で）組そろい
+function jan_claim(obs)
+  if obs.canRon then return "ron" end
+  if obs.canSoroi then return "soroi" end
+  if obs.strength >= 2 and #obs.gumi > 0 then
+    local best, bestV, bestPt = 1, 1 << 30, 0
+    for i, g in ipairs(obs.gumi) do
+      local v = tile_value(obs, g.a) + tile_value(obs, g.b)
+      local pt = g.point or 0                            -- 役表の組になる選び方を先に（点数が高いほど）。なければ残す価値の低い組み合わせ
+      if pt > bestPt or (pt == bestPt and v < bestV) then
+        best, bestV, bestPt = i, v, pt
+      end
+    end
+    return {kind = "gumi", a = obs.gumi[best].a, b = obs.gumi[best].b}
+  end
+  return "none"
+end
+
+-- 自分の番に引いて上がれる時は上がる
+function jan_tsumo(obs)
+  return true
+end
+)LUA";
+			DWORD dwRep = AddScript("janReplica", s_szReplica);
+			int nSubStart = g_aSubaGameInfo.GetSize();
+			int nSame = 0, nGames = 0, nWins = 0, nEnded = 0;
+			printf("jan lua replica script ok=%d\n", dwRep != 0);
+			for (int nLv = 1; nLv <= 3; nLv ++) {
+				char szJson[96];
+				sprintf(szJson, "{\"byType\":8,\"detail\":{\"byCpuLevel\":%d}}", nLv);
+				FlagGroupApi("subGame", g_aSubaGameInfo.GetSize(), szJson);
+				char szSp[16];
+				sprintf(szSp, "@j%d", g_aSubaGameInfo.GetSize() - 1);
+				delete [] pF->pszNpcSpeech;
+				pF->pszNpcSpeech = new char[strlen(szSp) + 1];
+				strcpy(pF->pszNpcSpeech, szSp);
+				for (int nSeed = 0; nSeed < 4; nSeed ++) {
+					std::string astrEnd[2];
+					for (int nRun = 0; nRun < 2; nRun ++) {
+						g_dwJanSeedOverride = 7000 + nLv * 100 + nSeed;
+						pF->dwNpcScriptID = nRun ? dwRep : 0;
+						JanjanGame *g = JanDeal(pA, pF, 1);
+						int nTick = 0;
+						while (g->nPhase != JANJAN_PHASE_END && nTick < 3000) {
+							/* 人間（席 1）は決まった手で打つ（ツモできれば上がる・できなければ最後の牌を捨てる・鳴き／ロンの待ちは見送る）。時間切れで抜けて卓が片付かないように */
+							if ((g->nPhase == JANJAN_PHASE_DISCARD) && (g->nTurn == 1) && (g->anHand[1] > 0)) {
+								if (JanjanCanTsumo(*g, 1)) JanKeySend(pA, JAN_ACT_TSUMO);
+								else JanKeySend(pA, JAN_ACT_DISCARD, (BYTE)g->aHand[1][g->anHand[1] - 1]);
+							} else {
+								JanKeySend(pA, JAN_ACT_PASS);
+							}
+							JanTick(JAN_CPU_MS);
+							nTick ++;
+						}
+						char sz[320];
+						sprintf(sz, "res=%d win=%d how=%d pt=%d rng=%u river=%d,%d,%d,%d score=%d,%d,%d,%d left=%d", g->nResult, g->nWinner, g->nWinHow, g->nWinPoint, (unsigned int)g->dwRng,
+							g->anRiver[0], g->anRiver[1], g->anRiver[2], g->anRiver[3], g->anScore[0], g->anScore[1], g->anScore[2], g->anScore[3], JanjanPileLeft(*g));
+						astrEnd[nRun] = sz;
+						if (nRun == 0) { nEnded += (g->nPhase == JANJAN_PHASE_END); nWins += (g->nResult == JANJAN_RESULT_WIN); }
+						JanKeySend(pA, JAN_ACT_LEAVE);
+						JanTick(JAN_OVER_MS + 300);
+					}
+					nGames ++;
+					nSame += (astrEnd[0] == astrEnd[1]);
+					if (astrEnd[0] != astrEnd[1]) printf("jan lua replica DIFF lv=%d seed=%d\n  none=%s\n  lua =%s\n", nLv, nSeed, astrEnd[0].c_str(), astrEnd[1].c_str());
+				}
+			}
+			printf("jan lua replica games=%d ended=%d same=%d wins>0=%d\n", nGames, nEnded, nSame, nWins > 0);
+			g_dwJanSeedOverride = 20261126;
+			pF->dwNpcScriptID = 0;
+			while (g_aSubaGameInfo.GetSize() > nSubStart) {
+				PSUBGAMEINFO pDel = g_aSubaGameInfo[g_aSubaGameInfo.GetSize() - 1];
+				SAFE_DELETE_ARRAY(pDel->pInfo);
+				delete pDel;
+				g_aSubaGameInfo.RemoveAt(g_aSubaGameInfo.GetSize() - 1);
+			}
+		}
+		pF->dwNpcScriptID = 0;
+		/* 足したスクリプトを消す（あとの試験の番号がずれないように） */
+		while (g_aNpcScriptInfo.GetSize() > nScriptBase) {
+			PNPCSCRIPTINFO pDel = g_aNpcScriptInfo[g_aNpcScriptInfo.GetSize() - 1];
+			delete pDel;
+			g_aNpcScriptInfo.RemoveAt(g_aNpcScriptInfo.GetSize() - 1);
+		}
+	}
+
+
 	/* 片付け */
 	MockTrace(0);
 	g_dwJanSeedOverride = 0;
@@ -35600,4 +36170,255 @@ static void TestNpcBrainMercWalk(const std::vector<int> &aLogin)
 	g_aNpcScriptInfo.RemoveAll();
 	BjTeardown(E);
 	BhEnvFree(E);
+}
+
+/* ------------------------------------------------------------------------- */
+/* MZL. 迷路対戦の CPU の Lua フック maze_choose（docs/maze-attack.md）		 */
+/*   CPU の台に wCpuScriptID でスクリプトを付けると、CPU の手の代わりにスクリプトの手を指す。	 */
+/*   go(向き)・put_wall(x,y,o) はその手を指す・nil/エラー/指せない手/関数なし/存在しない番号は C++ の CPU のまま	 */
+/*   （どの場合も CPU は合法の 1 手を指し、手番が人へ戻る）。obs の中身は log() で確かめる	 */
+/* ------------------------------------------------------------------------- */
+static void TestMazeLua(const std::vector<int> &aLogin)
+{
+	printf("== MZL. Maze CPU Lua ==\n");
+	if (aLogin.size() < 2) return;
+	s_pSpLogin = &aLogin;
+	PCHARINFO pA = g_aCharInfo[aLogin[0]], pB = g_aCharInfo[aLogin[1]];
+	int nConnA = DgTestConn(pA);
+	DWORD dwMapA = pA->dwMapID, dwXA = pA->dwX, dwYA = pA->dwY, dwMapB = pB->dwMapID, dwXB = pB->dwX, dwYB = pB->dwY;
+	BYTE byStateA = pA->byCharState, byStateB = pB->byCharState;
+	WORD wHPA = pA->wHP, wHPB = pB->wHP;
+	DWORD dwTimeBack = g_dwTime;
+
+	pA->byCharState = CHARSTATE_MOVE;
+	pB->byCharState = CHARSTATE_MOVE;
+	if (pA->wHP == 0) pA->wHP = 10;
+	if (pB->wHP == 0) pB->wHP = 10;
+	QuestMovePC(pB, (int)pA->dwMapID, (int)pA->dwX + 40, (int)pA->dwY);			/* B は同じマップの遠く */
+	DWORD dwMap = pA->dwMapID, dwX = pA->dwX, dwY = pA->dwY;
+	int nSubBase = g_aSubaGameInfo.GetSize();
+	int nScriptBase = g_aNpcScriptInfo.GetSize();
+	g_dwTime = (s_dwFakeNow = max(s_dwFakeNow, g_dwTime) + 1000);
+	MockTrace(1);
+
+	/* スクリプトを足す（データ API。足せたら番号 wID。失敗は 0） */
+	auto AddScript = [&](const char *pszName, const std::string &strLua) -> DWORD {
+		int nNo = g_aNpcScriptInfo.GetSize();
+		std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":1,\"szScript\":\"";
+		for (size_t i = 0; i < strLua.size(); i ++) {
+			char c = strLua[i];
+			if (c == '\n') strJson += "\\n";
+			else if (c == '"') strJson += "\\\"";
+			else if (c == '\t') strJson += "\\t";
+			else if (c == '\\') strJson += "\\\\";
+			else strJson += c;
+		}
+		strJson += "\"}";
+		const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+		if (!(psz && strstr(psz, "\"ok\":true") != NULL)) printf("mzl addscript NG %s: %.300s\n", pszName, psz ? psz : "(null)");
+		return (psz && strstr(psz, "\"ok\":true") != NULL) ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+	};
+	int nPlace = 0;
+	/* 1 局：CPU 強さ nLevel・スクリプト番号 wScript の台で A（席 1）が座って「はい」→ カウントダウン → A が上へ 1 歩 → CPU が考えて指す。nMoves 回くりかえす。
+	   最後の盤の状態（CPU のコマ・壁・手番）を返す。台は毎回新しく置く */
+	auto Play = [&](int nLevel, WORD wScript, int nMoves, const char *pszTag) -> std::string {
+		SUBGAME_MAZETABLEINFO Info;
+		MazeTableInfoDefault(&Info);
+		Info.byCpuLevel = (BYTE)nLevel;
+		Info.wCpuScriptID = wScript;
+		QuestMovePC(pA, (int)dwMap, (int)dwX + 4 * (nPlace ++), (int)dwY);
+		MazeNpcOpen(pA, MazeInfoAdd(Info));
+		PCHARINFO pC = s_aNearNpc.back();
+		DWORD dwC = pC->dwTblID;
+		MazeAdvance(1000);
+		MazeSitAsk(pA, pC, 0, TRUE, pszTag);
+		MazeAdvance(3000);
+		for (int i = 0; i < nMoves; i ++) {
+			MazeKeySend(pA, MAZEACT_MOVE, MAZE_UP);
+			MazeAdvance(100);
+			MazeAdvance(2100);
+		}
+		std::string str = MazeCpuBrief(nConnA, dwC);
+		MazeKeySend(pA, MAZEACT_LEAVE);
+		return str;
+	};
+	/* CPU が指した（手番が人へ戻っていて、CPU のコマか壁の数のどちらかが初期と違う）か */
+	auto Moved = [&](const std::string &strBrief) -> int {
+		return (strBrief.find("turn=0") != std::string::npos) && ((strBrief.find("p1=3,0") == std::string::npos) || (strBrief.find("walls=6/6") == std::string::npos)) ? 1 : 0;
+	};
+
+	/* 1. go(DIR.DOWN)：CPU は必ず下へ（強さ 2・3 でも C++ の判断より優先） */
+	{
+		DWORD dwID = AddScript("下へ", "function maze_choose(obs) return go(DIR.DOWN) end");
+		printf("mzl go id=%d\n", dwID != 0);
+		printf("mzl go lv1 %s\n", Play(1, (WORD)dwID, 1, "go1").c_str());
+		printf("mzl go lv2 %s\n", Play(2, (WORD)dwID, 1, "go2").c_str());
+		printf("mzl go lv3 %s\n", Play(3, (WORD)dwID, 1, "go3").c_str());
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf (dwID);
+		printf("mzl go stat calls=%d errors=%d\n", pSt ? pSt->nCalls : -1, pSt ? pSt->nErrors : -1);
+	}
+
+	/* 2. put_wall(2,4,WALL_H)：A（3,5）の前を塞ぐ壁。CPU の壁が 1 枚減る */
+	{
+		DWORD dwID = AddScript("壁", "function maze_choose(obs) return put_wall(2, 4, WALL_H) end");
+		printf("mzl wall %s\n", Play(2, (WORD)dwID, 1, "wall").c_str());
+	}
+
+	/* 3. obs の中身（log）：候補の数・最短手数・自分の席・強さ・壁の残り・default・defaultIndex・mem・dt。2 手目は mem が増え、go/wall の候補は同じ表の形で返せる */
+	{
+		DWORD dwID = AddScript("観測",
+			"function maze_choose(obs)\n"
+			"  obs.mem.n = (obs.mem.n or 0) + 1\n"
+			"  local c = obs.candidates[1]\n"
+			"  log('n=' .. #obs.candidates .. ' my=' .. obs.myDist .. ' opp=' .. obs.oppDist .. ' seat=' .. obs.seat .. ' lv=' .. obs.level .. ' wl=' .. obs.wallsLeft .. '/' .. obs.oppWallsLeft .. ' pos=' .. obs.x .. ',' .. obs.y .. '/' .. obs.oppX .. ',' .. obs.oppY .. ' goal=' .. obs.goalRow .. '/' .. obs.oppGoalRow .. ' walls=' .. #obs.walls .. ' di=' .. tostring(obs.defaultIndex ~= nil) .. ' dk=' .. obs.default.kind .. ' mem=' .. obs.mem.n .. ' c1=' .. c.kind .. ' size=' .. obs.size)\n"
+			"  return obs.candidates[#obs.candidates]\n"
+			"end\n");
+		printf("mzl obs %s\n", Play(2, (WORD)dwID, 2, "obs").c_str());
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf (dwID);
+		for (size_t i = 0; pSt && i < pSt->aLog.size (); i ++) {
+			std::string str = pSt->aLog[i];
+			size_t nDi = str.find (" di=");
+			printf("mzl obs log%d %s\n", (int)i, nDi == std::string::npos ? str.c_str () : (str.substr (0, nDi) + str.substr (str.find (" dk=") + 0)).c_str ());		/* di（既定が候補の何番目か）は乱数で変わるので出さない */
+		}
+		printf("mzl obs errors=%d\n", pSt ? pSt->nErrors : -1);
+	}
+
+	/* 4. 退避：nil・エラー・指せない手・形の違う返り値・向きの範囲外・関数なし・存在しない番号・停止中。どれも CPU は合法の 1 手を指す。nil 以外はスクリプトのエラーに数える */
+	{
+		struct { const char *pszName, *pszLua; int nErr; } aCase[] = {
+			{ "nil", "function maze_choose(obs) return nil end", 0 },
+			{ "既定", "function maze_choose(obs) return obs.default end", 0 },
+			{ "エラー", "function maze_choose(obs) error('x') end", 1 },
+			{ "無限ループ", "function maze_choose(obs) while true do end end", 1 },
+			{ "盤の外の壁", "function maze_choose(obs) return put_wall(9, 9, WALL_H) end", 1 },
+			{ "進めない向き", "function maze_choose(obs) return go(DIR.UP) end", 1 },
+			{ "向きが範囲外", "function maze_choose(obs) return go(7) end", 1 },
+			{ "文字列", "function maze_choose(obs) return 'go' end", 1 },
+			{ "NONE", "function maze_choose(obs) return NONE end", 1 },
+			{ "step", "function maze_choose(obs) return step(DIR.DOWN) end", 1 },
+			{ "PASS", "function maze_choose(obs) return PASS end", 1 },
+			{ "小数", "function maze_choose(obs) return put_wall(1.5, 1, 0) end", 1 },
+		};
+		for (size_t i = 0; i < sizeof(aCase) / sizeof(aCase[0]); i ++) {
+			DWORD dwID = AddScript(aCase[i].pszName, aCase[i].pszLua);
+			std::string str = Play(2, (WORD)dwID, 1, "bad");
+			const NPCBRAINSTAT *pSt = NpcBrainStatOf (dwID);
+			printf("mzl bad %s saved=%d moved=%d errors>0=%d (expect %d)\n", aCase[i].pszName, dwID != 0, Moved(str), (pSt && pSt->nErrors > 0) ? 1 : 0, aCase[i].nErr);
+		}
+		DWORD dwDecide = AddScript("村人用", "function decide(obs) return wait(1000) end");
+		printf("mzl bad nohook moved=%d\n", Moved(Play(2, (WORD)dwDecide, 1, "nohook")));
+		printf("mzl bad missing moved=%d\n", Moved(Play(2, 999, 1, "missing")));
+		DWORD dwOff = AddScript("停止", "function maze_choose(obs) return go(DIR.DOWN) end");
+		SboWebDataApply("npcScript", (int)dwOff - 1, "{\"byState\":0}", 1, "テスト");
+		printf("mzl bad off moved=%d\n", Moved(Play(2, (WORD)dwOff, 1, "off")));
+		printf("mzl bad noscript moved=%d\n", Moved(Play(2, 0, 1, "noscript")));
+	}
+
+	/* 6. 再現見本 docs/maze-cpu-cpp.lua：C++ の CPU（よわい・ふつう・つよい）と同じ手になるか。見本を包んで、毎回 obs.default と突き合わせる（返すのは obs.default）。
+	      人の側は決まった乱数で進む・壁を置く手を指し、CPU 対 人の対局を何局も回して、いろいろな盤で比べる */
+	{
+		std::string strCpp = TestScriptReadFile("docs/maze-cpu-cpp.lua");
+		const std::string strWrap = strCpp + R"LUA(
+local real = maze_choose
+local total, diff = 0, 0
+function maze_choose(obs)
+  local r = real(obs)
+  local d = obs.default
+  local same
+  if r == nil then same = (d.kind == 'pass')
+  else same = (r.kind == d.kind and r.dir == d.dir and r.x == d.x and r.y == d.y and r.o == d.o) end
+  total = total + 1
+  if not same then diff = diff + 1 end
+  log('total=' .. total .. ' diff=' .. diff)
+  return obs.default
+end
+)LUA";
+		unsigned int dwHuman = 12345u;
+		auto HumanRand = [&](int n) -> int { dwHuman = dwHuman * 1103515245u + 12345u; return (int)((dwHuman >> 16) % (unsigned int)n); };
+		for (int nLevel = 1; nLevel <= 3; nLevel ++) {
+			char szName[32];
+			sprintf(szName, "再現%d", nLevel);
+			DWORD dwID = AddScript(szName, strCpp.empty() ? std::string("function maze_choose(obs) return nil end") : strWrap);
+			int nGames = 0, nMoves = 0;
+			for (int nGame = 0; nGame < 6; nGame ++) {
+				SUBGAME_MAZETABLEINFO Info;
+				MazeTableInfoDefault(&Info);
+				Info.byCpuLevel = (BYTE)nLevel;
+				Info.wCpuScriptID = (WORD)dwID;
+				QuestMovePC(pA, (int)dwMap, (int)dwX + 4 * (nPlace ++), (int)dwY);
+				MazeNpcOpen(pA, MazeInfoAdd(Info));
+				PCHARINFO pC = s_aNearNpc.back();
+				MazeAdvance(1000);
+				MazeSitAsk(pA, pC, 0, TRUE, "cpp");
+				MazeAdvance(3000);
+				MazeGame *pG = MazeGetGame(pA);
+				for (int nTurn = 0; pG && nTurn < 60 && pG->nWinner == MAZE_NO_WINNER; nTurn ++) {
+					/* 人の手：決まった乱数で、進む（半分）か壁（残っていれば）。指せる手が見つかるまで試す */
+					for (int nTry = 0; nTry < 60; nTry ++) {
+						if (HumanRand(2) == 0) {
+							int d = HumanRand(4);
+							if (pG->CanMove(0, d)) { MazeKeySend(pA, MAZEACT_MOVE, (BYTE)d); break; }
+						} else if (pG->nWallLeft[0] > 0) {
+							int x = HumanRand(6), y = HumanRand(6), o = HumanRand(2);
+							MazeGame c = *pG;
+							if (c.CanPlaceWall(x, y, o)) { MazeKeySend(pA, MAZEACT_WALL, 0, (BYTE)x, (BYTE)y, (BYTE)o); break; }
+						}
+					}
+					if (pG->nWinner != MAZE_NO_WINNER) break;
+					MazeAdvance(100);
+					MazeAdvance(2100);
+					nMoves ++;
+				}
+				nGames ++;
+				MazeKeySend(pA, MAZEACT_LEAVE);
+			}
+			const NPCBRAINSTAT *pSt = NpcBrainStatOf (dwID);
+			std::string strLast = (pSt && !pSt->aLog.empty ()) ? pSt->aLog.back () : "-";
+			printf("mzl cpp lv%d games=%d humanMoves>=30=%d %s errors=%d insn<limit=%d mem<2MB=%d\n", nLevel, nGames, nMoves >= 30, strLast.c_str(), pSt ? pSt->nErrors : -1,
+				pSt ? pSt->nInsnMax < 60000000 : -1, pSt ? pSt->nMemMax < 2 * 1024 * 1024 : -1);
+		}
+	}
+
+	/* 5. 保存の検査（maze_choose だけのスクリプトも保存できる）とデータ API（wCpuScriptID の読み書き） */
+	{
+		DWORD dwID = AddScript("保存", "function maze_choose(obs) return nil end");
+		printf("mzl save maze_only=%d\n", dwID != 0);
+		int nAdd = g_aSubaGameInfo.GetSize();
+		char szJson[96];
+		sprintf(szJson, "{\"byType\":7,\"detail\":{\"wCpuScriptID\":%d}}", (int)dwID);
+		const char *psz = SboWebDataApply("subGame", nAdd, szJson, 1, "テスト");
+		printf("mzl api set ok=%d id=%d\n", (int)(psz && strstr(psz, "\"ok\":true") != NULL),
+			(g_aSubaGameInfo.GetSize() == nAdd + 1) ? ((PSUBGAME_MAZETABLEINFO)g_aSubaGameInfo[nAdd]->pInfo)->wCpuScriptID == dwID : -1);
+		const char *pszGet = SboWebDataGet("subGame", nAdd);
+		printf("mzl api get has=%d\n", (int)(pszGet && strstr(pszGet, "\"wCpuScriptID\":") != NULL));
+	}
+
+	MockTrace(0);
+	MazeOnLeave(pA);
+	MazeOnLeave(pB);
+	PuzzleRetireNpcs();
+	for (size_t i = 0; i < s_aNearNpc.size(); i ++) {
+		if (MazeIsTableNpc(s_aNearNpc[i])) {
+			delete [] s_aNearNpc[i]->pszNpcSpeech;
+			s_aNearNpc[i]->pszNpcSpeech = new char[1];
+			s_aNearNpc[i]->pszNpcSpeech[0] = '\0';
+		}
+	}
+	NearNpcClose();
+	g_dwTime = (s_dwFakeNow += 300);
+	MazeProc();
+	PuzzleProc();
+	while (g_aSubaGameInfo.GetSize() > nSubBase) {
+		PSUBGAMEINFO pDel = g_aSubaGameInfo[g_aSubaGameInfo.GetSize() - 1];
+		g_aSubaGameInfo.RemoveAt(g_aSubaGameInfo.GetSize() - 1);
+		SAFE_DELETE_ARRAY(pDel->pInfo);
+		delete pDel;
+	}
+	(void)nScriptBase;
+	QuestMovePC(pB, (int)dwMapB, (int)dwXB, (int)dwYB);
+	QuestMovePC(pA, (int)dwMapA, (int)dwXA, (int)dwYA);
+	pA->byCharState = byStateA; pA->wHP = wHPA;
+	pB->byCharState = byStateB; pB->wHP = wHPB;
+	g_dwTime = dwTimeBack;
+	printf("mzl done seats=%d idleTables=%d\n", MazeSeatCount(), MazeIdleCount());
 }

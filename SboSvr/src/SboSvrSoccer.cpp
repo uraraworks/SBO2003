@@ -1093,6 +1093,26 @@ static BOOL StepDue(PCHARINFO pChar)
 	return (DWORD)(g_dwTime - pChar->dwLastDotMove) >= SoccerConfigTune (SOCCERTUNE_STEP_MS);
 }
 
+/* 最後に位置が変わってから（ミリ秒。60000 で頭打ち。歩き・置かれた・扉を開けた時に dwLastDotMove が更新される）。
+   サーバー側の位置・向きは、歩き始めの瞬間に更新される（SoccerTryStep）。歩きの途中の状態は無い（クライアントの見た目の補間だけが約 253ms かかる） */
+static int StepAgoMs(PCHARINFO pChar)
+{
+	DWORD dwAgo = (DWORD)(g_dwTime - pChar->dwLastDotMove);
+
+	return (int)((dwAgo > 60000) ? 60000 : dwAgo);
+}
+
+/* 最後の位置の変化が「今の向きへの 1 歩」か（直前の位置 dwXBack/dwYBack から今の位置までが、向きの 1 マス）。向きだけ変えた・ボールを押して向きが変わった後は、向きが歩いた向きとずれることがある */
+static BOOL StepWalked(PCHARINFO pChar)
+{
+	int nDir = (int)pChar->byDirection;
+
+	if ((nDir < 0) || (nDir > 3)) {
+		return FALSE;
+	}
+	return (((int)pChar->dwX - (int)pChar->dwXBack) == anPosAddTblX[nDir]) && (((int)pChar->dwY - (int)pChar->dwYBack) == anPosAddTblY[nDir]);
+}
+
 /* 指定の向きへ 1 歩。1=進んだ・2=閉まった扉を開けた（次の歩みで通る）・0=進めない（受付などの NPC・ボールがいる・壁など。選手・人間とは重なれる）・-1=まだ次の 1 歩の時刻ではない */
 static int StepDir(PCHARINFO pChar, int nDir)
 {
@@ -2104,6 +2124,8 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 		Obs.nStepMs = (int)SoccerConfigTune (SOCCERTUNE_STEP_MS);
 		for (i = 0; i < nCount; i ++) {
 			Obs.abReady[i] = (StepDue (apPlayer[i]) != FALSE);
+			Obs.anMeStepAgoMs[i] = StepAgoMs (apPlayer[i]);
+			Obs.abMeWalked[i] = StepWalked (apPlayer[i]);
 		}
 		for (i = 0; i < SOCCER_TEAM_MAX; i ++) {
 			PCHARINFO pEnemy = GetPlayer (1 - nTeam, i);
@@ -2118,6 +2140,8 @@ static void JudgeTeam(int nTeam, PCHARINFO pBall, DWORD dwNow)
 				}
 			}
 			Obs.anFoeDir[nEnemy] = (int)pEnemy->byDirection;
+			Obs.anFoeStepAgoMs[nEnemy] = StepAgoMs (pEnemy);
+			Obs.abFoeWalked[nEnemy] = StepWalked (pEnemy);
 		}
 		bBrain = BrainJudge (nTeam, *pT, Obs, aMove, nRule);
 	}

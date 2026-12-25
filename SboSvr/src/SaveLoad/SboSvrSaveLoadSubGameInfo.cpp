@@ -225,6 +225,7 @@ static const char *s_aszNameMAZETABLE[] = {
 	"szCpuName",		/* CPUの名前表示 */
 	"wTicketItemID",		/* チケットのアイテム番号 */
 	"byTicketNum",		/* チケットの必要枚数 */
+	"wCpuScriptID",		/* CPUの頭脳スクリプト番号 */
 	"z"
 };
 
@@ -250,6 +251,7 @@ static const MAZETABLECOL s_aMazeTableCol[] = {
 	{ 2, offsetof (SUBGAME_MAZETABLEINFO, szCpuName),	sizeof (((SUBGAME_MAZETABLEINFO *)0)->szCpuName) },
 	{ 1, offsetof (SUBGAME_MAZETABLEINFO, wTicketItemID),	2 },
 	{ 0, offsetof (SUBGAME_MAZETABLEINFO, byTicketNum),	1 },
+	{ 1, offsetof (SUBGAME_MAZETABLEINFO, wCpuScriptID),	2 },
 };
 
 /* ========================================================================= */
