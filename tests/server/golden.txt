@@ -745,6 +745,8 @@ sim script ok=1 error=1 untouched=1 no-base=1 bad-seed=1 garbage=1
 sim wait-only forced=1 truncated=0 finished=0 restart-event=1 forced-event=1 size-ok=1
 sim bases json=1 count=2
 == SOCCER BRAIN ==
+brain ball_after cases=1410 same=1410 moved=411 bounced=69 refused=999 goal=3 wide-left=47 first-diff=[]
+brain ball_after mock=[ok|6,6,false 19,5,true 5,1,false 5,5 nil] bad-args=[ok|nil nil nil nil] determinism=1 loop-limited=1
 brain cmds ok=[ok S3 T0 P] wait=[ok W W W] bad=[ok W W W] bad2=[ok W W W] short=[ok P W W] nil=[ok W W W] num=[ok W W W] float=[ok S3 W T1] extra=[ok P P P]
 brain badcount bad=6 calls=2 errors=0 no-act=1
 brain obs [ok S0 S0 S0]
@@ -759,6 +761,12 @@ brain reference id1-vs-id2 matches=6 goals=29-14 pushes=438-423 stalemates=4 res
 brain determinism same=1 other-seed-differs=1 size-ok=1
 brain base-embedded same-as-docs=1 rules-kept=1
 brain base-vs-rules matches=12 same-record=12 errors=0 bad=0 insn-max=2000 restarts=0 forced=0 finished=12 stalemates=8
+brain lookahead1 vs id1 check=1 matches=6 wins=6 losses=0 goals=30-6 pushes=366-242 restarts=0 errors=0 bad=0 insn-max=1000 finished=6 forced=0
+brain lookahead1 vs id2 check=1 matches=6 wins=6 losses=0 goals=30-2 pushes=396-314 restarts=0 errors=0 bad=0 insn-max=1000 finished=6 forced=0
+brain lookahead1 determinism same=1 other-seed-differs=1
+brain lookahead2 vs id1 check=1 matches=6 wins=4 losses=2 goals=23-22 pushes=483-468 restarts=0 errors=0 bad=0 insn-max=2000 finished=6 forced=0
+brain lookahead2 vs id2 check=1 matches=6 wins=2 losses=3 goals=17-22 pushes=470-573 restarts=0 errors=0 bad=0 insn-max=2000 finished=6 forced=0
+brain lookahead2 determinism same=1 other-seed-differs=1
 brain sim error finished=1 errors>0=1 disabled=1 event=1 pushes>0=1 no-brain-key-for-plain=1
 brain sim-json ok=1 bad-ng=1
 brain editor check-ok=1 check-bad-line=1 no-decide=1 long=1 control=1 empty=1 same-as-save=1 run-ok=1 run-bad-line=1 run-fallback-ng=1 run-no-script-ng=1 tactic-bad-line=1 sim-not-counted=1 tactics-full=1

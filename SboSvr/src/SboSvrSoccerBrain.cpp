@@ -144,6 +144,72 @@ static int L_can_ball(lua_State *L)
 	return 1;
 }
 
+/* ボールが押された時に行くマス（サーバーの押す処理 CharPushByChar と同じ規則）。(bx,by) のボールを (px,py) の選手が押す。
+   押せる位置は CharPushByChar の範囲チェックと同じ（隣。ボールが選手の左にある時は 2 マス先・左上・左下も）。そうでなければ、またどこへも動けなければ false。
+   押す向きは「選手 → ボール」の向き。先が入れないマス（壁・ゴールの外・ボール以外の NPC）なら、跳ね返って選手の側（ボールの後ろ）のマスへ 1 マス動く。
+   入れるかは can_ball と同じ（SoccerField::CanBall） */
+static bool BallAfter(const SoccerField *pF, int bx, int by, int px, int py, int &nOutX, int &nOutY)
+{
+	static const int s_anDX[4] = { 0, 0, -1, 1 }, s_anDY[4] = { -1, 1, 0, 0 };
+	int nDX = bx - px, nDY = by - py, nDir;
+
+	if (pF == NULL) {
+		return false;
+	}
+	if (((nDX == 0) && (nDY == 0)) || (nDX > 1) || (nDX < -2) || (nDY > 1) || (nDY < -1) || ((nDY != 0) && (nDX > 0))) {
+		return false;
+	}
+	if (nDY == 0) {
+		nDir = (nDX < 0) ? 2 : 3;
+	} else {
+		nDir = (nDY < 0) ? 0 : 1;
+	}
+	if (pF->CanBall (bx + s_anDX[nDir], by + s_anDY[nDir])) {
+		nOutX = bx + s_anDX[nDir];
+		nOutY = by + s_anDY[nDir];
+		return true;
+	}
+	if (pF->CanBall (bx - s_anDX[nDir], by - s_anDY[nDir])) {		/* 壁の跳ね返り：押した人の側へ戻る */
+		nOutX = bx - s_anDX[nDir];
+		nOutY = by - s_anDY[nDir];
+		return true;
+	}
+	return false;
+}
+
+/* ball_after(px, py [, bx, by])：(px,py) の選手がボールを押すと、ボールが行くマス x, y と、そのマスがゴールか（boolean）。
+   ボールは省くと今の位置（bx,by で「このボールが次に来るマス」を渡せば、2 回先まで読める）。押せない位置・動けない時は nil */
+static int L_ball_after(lua_State *L)
+{
+	const SoccerBrain *pBrain = BrainOf (L);
+	const SOCCERBRAINOBS &O = *pBrain->m_pObs;
+	int nPX, nPY, nBX = O.pCtx->nBallX, nBY = O.pCtx->nBallY, nOX, nOY;
+	int bOk, bOk2;
+	lua_Integer nA = lua_tointegerx (L, 1, &bOk), nB = lua_tointegerx (L, 2, &bOk2);
+
+	if (!bOk || !bOk2 || (nA < -1000) || (nA > 100000) || (nB < -1000) || (nB > 100000)) {
+		return 0;
+	}
+	nPX = (int)nA;
+	nPY = (int)nB;
+	if (lua_gettop (L) >= 4) {
+		lua_Integer nC = lua_tointegerx (L, 3, &bOk), nD = lua_tointegerx (L, 4, &bOk2);
+
+		if (!bOk || !bOk2 || (nC < -1000) || (nC > 100000) || (nD < -1000) || (nD > 100000)) {
+			return 0;
+		}
+		nBX = (int)nC;
+		nBY = (int)nD;
+	}
+	if (!BallAfter (O.pCtx->pField, nBX, nBY, nPX, nPY, nOX, nOY)) {
+		return 0;
+	}
+	lua_pushinteger (L, nOX);
+	lua_pushinteger (L, nOY);
+	lua_pushboolean (L, ((nOX == O.nX1) || (nOX == O.nX2)) && (nOY >= O.nGoalY1) && (nOY <= O.nGoalY2));
+	return 3;
+}
+
 /* random(n)：1〜n の整数（n は 1〜1000000）。種は試合ごとに決まり、同じ種なら同じ並び（ゲーム本体の乱数は使わない） */
 static int L_random(lua_State *L)
 {
@@ -214,6 +280,7 @@ static int OpenSandbox(lua_State *L)
 	lua_register (L, "can_walk", L_can_walk);
 	lua_register (L, "is_floor", L_is_floor);
 	lua_register (L, "can_ball", L_can_ball);
+	lua_register (L, "ball_after", L_ball_after);
 	lua_register (L, "random", L_random);
 	lua_register (L, "log", L_log);
 	return 0;
