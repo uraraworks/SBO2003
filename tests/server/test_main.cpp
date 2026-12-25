@@ -35271,6 +35271,67 @@ static void TestNpcBrainMerc(const std::vector<int> &aLogin)
 /* 内容：	BK. 傭兵の歩きの Lua フック merc_follow・merc_approach・merc_rejoin（docs/npc-brain.md「傭兵（段階 3d）」） */
 /* ========================================================================= */
 
+/* 横よけの舞台：雇い主（0,0＝マップの角）は戦闘モードでない。雇い主のとなり 2 マス（1,0）（0,1）を敵の NPC で塞ぎ（道さがしは行き先が無く -1）、
+   傭兵を列から外して真下 5 マス（0,5）に置く（dx=0 なので「もう一方の軸」が無く、前がふさがる＝C++ は乱数で横へよける）。4 秒近づけないと C++ が移すので、その前の 3.5 秒を 100ms 刻みで流す。
+   戻り：位置・乱数の hash。pTrail に傭兵の通った位置（重複なし） */
+static unsigned long BkRunSide(BhEnv &E, DWORD dwNpcScript, unsigned long &dwRand, std::string *pTrail, int nSeed)
+{
+	unsigned long h = 2166136261UL;
+	PCHARINFO pO = E.pPC;
+	sgenrand(9000 + nSeed);
+	pO->dwX = pO->dwStartX = 0; pO->dwY = pO->dwStartY = 0; pO->byDirection = 1; pO->dwStartMapID = E.nMap;
+	pO->wHP = pO->wMaxHP = 200; pO->byCharState = CHARSTATE_MOVE; pO->dwTargetTblID = (DWORD)-1;
+	MercenarySetBattleMode(pO, FALSE);
+	/* 雇う時に雇い主のとなりが空いている必要があるので、塞ぐ NPC は雇った後に置く（前の回の置き場所からどけておく） */
+	{
+		PCHARINFO apF[3] = { E.pNpc, E.pPut, E.pKid };
+		for (int i = 0; i < 3; i ++) { apF[i]->dwX = 12; apF[i]->dwY = 10 + i; }
+	}
+	/* 前の回に雇った傭兵の抜け殻（末尾に足された枠）が通せんぼしないよう、マップの外へ出しておく */
+	for (int i = E.nChar + 5; i < g_aCharInfo.GetSize(); i ++) {
+		g_aCharInfo[i]->dwMapID = (DWORD)-1; g_aCharInfo[i]->dwX = g_aCharInfo[i]->dwY = 0;
+	}
+	PCHARINFO pM = BjHire(E, dwNpcScript);
+	if (pM == NULL) {
+		return 0;
+	}
+	CCharProcMERCENARY *pProc = (CCharProcMERCENARY *)pM->pProc;
+	PCHARINFO apE[3] = { E.pNpc, E.pPut, E.pKid };
+	for (int i = 0; i < 3; i ++) {
+		apE[i]->wHP = apE[i]->wMaxHP = 30000; apE[i]->byCharState = CHARSTATE_MOVE; apE[i]->dwTargetTblID = (DWORD)-1;
+		apE[i]->dwX = 1; apE[i]->dwY = 1 + i;
+	}
+	apE[0]->dwX = 1; apE[0]->dwY = 0;
+	apE[1]->dwX = 0; apE[1]->dwY = 1;
+	MercenaryTailOff(pM);
+	pM->dwTailTblID = pM->dwTailBackTblID = (DWORD)-1;
+	pM->dwMapID = E.nMap; pM->dwX = 0; pM->dwY = 5; pM->byDirection = 0; pM->wMaxHP = pM->wHP = 100;
+	DWORD dwNow = E.dwBase;
+	g_dwTime = dwNow; W32SetTimeOverride(TRUE, dwNow);
+	pProc->m_dwStuckTime = dwNow;
+	pProc->m_dwOwnerX = pO->dwX; pProc->m_dwOwnerY = pO->dwY;
+	pM->dwLastDotMove = 0;
+	for (int t = 0; t < 35; t ++) {
+		dwNow += 100; g_dwTime = dwNow; W32SetTimeOverride(TRUE, dwNow);
+		BOOL bRet = pProc->Proc(dwNow);
+		h = NbHash(h, bRet ? 1 : 0); h = NbHash(h, (int)pM->dwX); h = NbHash(h, (int)pM->dwY); h = NbHash(h, (int)pM->byDirection);
+		if (pTrail) {
+			char sz[24];
+			snprintf(sz, sizeof(sz), "%d,%d ", (int)pM->dwX, (int)pM->dwY);
+			size_t nLen = strlen(sz);
+			if (pTrail->size() < nLen || pTrail->compare(pTrail->size() - nLen, nLen, sz) != 0) *pTrail += sz;
+		}
+		pM->byFlg = 0;
+	}
+	h = NbHash(h, (int)genrand());
+	MercenaryOwnerLogout(pO);
+	MercenarySetBattleMode(pO, FALSE);
+	E.dwBase += 1000000;
+	W32SetTimeOverride(FALSE, 0);
+	dwRand = (unsigned long)genrand();
+	return h;
+}
+
 static void TestNpcBrainMercWalk(const std::vector<int> &aLogin)
 {
 	(void)aLogin;
@@ -35319,6 +35380,40 @@ static void TestNpcBrainMercWalk(const std::vector<int> &aLogin)
 		std::string strLog;
 		if (pSt) for (size_t i = 0; i < pSt->aLog.size(); i ++) strLog += pSt->aLog[i];
 		printf("bk repro saved=%d same=%d/%d errors=%d hooks_called=%s\n", (int)(dwDef != 0), (int)(ha == hP0 && ra == r0), (int)(hb == hP1 && rb == r1), BiErrors(dwDef), strLog.c_str());
+	}
+
+	/* (1b2) 横よけ（前がふさがった時に乱数で横へ）：再現見本（game_random 込み）が C++ と同じ軌跡・同じ乱数になる。何通りかの乱数の種で確かめ、横よけが実際に起きたことも確かめる */
+	{
+		std::string strDef = TestScriptReadFile("docs/npc-brain-merc-default.lua");
+		std::string strSpy = strDef + "\nlocal og, ng = game_random, 0\nfunction game_random(n) ng = ng + 1 if ng == 1 then log('G') end return og(n) end\n";
+		DWORD dwDef = BiAddScript("今までの傭兵（横よけ込み）", strDef), dwSpy = BiAddScript("横よけの観測", strSpy);
+		DWORD dwNilOnly = BiAddScript("歩きはnil", "function merc_follow(obs) return nil end\nfunction merc_approach(obs) return nil end");
+		int nSame = 0, nSameNil = 0, nSide = 0, nDiffTrail = 0;
+		std::string strFirst, strRepeat;
+		{
+			unsigned long rr;
+			BkRunSide(E, 0, rr, &strRepeat, 0);
+			std::string strRepeat2;
+			BkRunSide(E, 0, rr, &strRepeat2, 0);
+			strRepeat += " / " + strRepeat2;
+		}
+		for (int s = 0; s < 6; s ++) {
+			unsigned long r0s, r1s, r2s;
+			std::string tr0, tr1;
+			unsigned long hP = BkRunSide(E, 0, r0s, &tr0, s);
+			unsigned long hD = BkRunSide(E, dwDef, r1s, &tr1, s);
+			unsigned long hN = BkRunSide(E, dwNilOnly, r2s, NULL, s);
+			unsigned long r3s;
+			BkRunSide(E, dwSpy, r3s, NULL, s);
+			nSame += (hP == hD && r0s == r1s && tr0 == tr1) ? 1 : 0;
+			nSameNil += (hP == hN && r0s == r2s) ? 1 : 0;
+			if (s == 0) strFirst = tr0;
+			if (tr0 != strFirst) nDiffTrail ++;
+		}
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwSpy);
+		nSide = (pSt && !pSt->aLog.empty() && pSt->aLog[0] == "G") ? 1 : 0;
+		printf("bk side first plain=%s | repeat=%s\n", strFirst.c_str(), strRepeat.c_str());
+		printf("bk side same=%d/6 nil_same=%d/6 game_random_called=%d seeds_differ=%d errors=%d trail0=%s\n", nSame, nSameNil, nSide, nDiffTrail, BiErrors(dwDef), strFirst.c_str());
 	}
 
 	/* (1c) game_random(n)：本番の頭脳は本体の乱数 genrand() % n を 1 回引く（並びが同じ）。直接作った頭脳は本体の乱数に触れない */
