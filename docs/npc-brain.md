@@ -107,7 +107,7 @@ end
 | `npc-brain-search-target-low-hp.lua` | 追尾（12）の敵が、HP の割合がいちばん低い相手を狙う（`pick_target`） |
 | `npc-brain-search2-default.lua` | 検索してついていく2（23）の今までの動きの再現（`pick_target`・`should_giveup`。付けても軌跡が変わらない） |
 | `npc-brain-search2-near-only.lua` | 検索してついていく2（23）が、近い人だけ目標にし、遠ざかられたらあきらめる（`pick_target`・`should_giveup`） |
-| `npc-brain-merc-default.lua` | 傭兵の今までの動きの再現（`merc_pick_enemy`・`merc_giveup`・`merc_use_item`。付けても軌跡が変わらない） |
+| `npc-brain-merc-default.lua` | 傭兵の今までの動きの再現（`merc_pick_enemy`・`merc_giveup`・`merc_use_item`・`merc_follow`・`merc_approach`・`merc_rejoin`。付けても軌跡が変わらない） |
 | `npc-brain-merc-walk.lua` | 傭兵の歩き：8 マス以上離れたら早めに雇い主のとなりへ移り（`merc_follow`）、敵へは道さがしの向きで近づき（`merc_approach`）、雇い主が戦闘モードの間は列に入り直さない（`merc_rejoin`） |
 | `npc-brain-merc-guard-owner.lua` | 雇い主を守る傭兵：雇い主を狙う敵を先に選び、HP が減ったら勝てない敵をあきらめ、雇い主の HP が半分以下なら雇い主に回復の道具を使う（傭兵の 3 フック） |
 

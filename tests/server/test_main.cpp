@@ -35304,6 +35304,22 @@ static void TestNpcBrainMercWalk(const std::vector<int> &aLogin)
 		printf("bk nil calls>0=%d errors=%d\n", (int)(BiCalls(dwNil) > 0), BiErrors(dwNil));
 	}
 
+	/* (1b) 今までの傭兵の再現見本（docs/npc-brain-merc-default.lua。歩き・入り直しの 3 つも含む）は、実際に歩きのフックを呼んでいて、C++ の歩きと同じ軌跡になる */
+	{
+		std::string strDef = TestScriptReadFile("docs/npc-brain-merc-default.lua");
+		strDef += "\nlocal of, oa, orj = merc_follow, merc_approach, merc_rejoin\nlocal nf, na, nr = 0, 0, 0\n"
+			"function merc_follow(obs) nf = nf + 1 if nf == 1 then log('F') end return of(obs) end\n"
+			"function merc_approach(obs) na = na + 1 if na == 1 then log('A') end return oa(obs) end\n"
+			"function merc_rejoin(obs) nr = nr + 1 if nr == 1 then log('R') end return orj(obs) end\n";
+		DWORD dwDef = BiAddScript("今までの傭兵（歩き込み）", strDef);
+		unsigned long ra, rb;
+		unsigned long ha = BjRun(E, dwDef, ra), hb = BjRun(E, dwDef, rb, NULL, 1);
+		const NPCBRAINSTAT *pSt = NpcBrainStatOf(dwDef);
+		std::string strLog;
+		if (pSt) for (size_t i = 0; i < pSt->aLog.size(); i ++) strLog += pSt->aLog[i];
+		printf("bk repro saved=%d same=%d/%d errors=%d hooks_called=%s\n", (int)(dwDef != 0), (int)(ha == hP0 && ra == r0), (int)(hb == hP1 && rb == r1), BiErrors(dwDef), strLog.c_str());
+	}
+
 	/* (2) 観測の項目（初回）。merc_follow・merc_approach・merc_rejoin のどれも 1 回は呼ばれる */
 	{
 		char szLua[4096];
