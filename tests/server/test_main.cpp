@@ -35302,11 +35302,13 @@ static void TestMazeLua(const std::vector<int> &aLogin)
 			char c = strLua[i];
 			if (c == '\n') strJson += "\\n";
 			else if (c == '"') strJson += "\\\"";
+			else if (c == '\t') strJson += "\\t";
 			else if (c == '\\') strJson += "\\\\";
 			else strJson += c;
 		}
 		strJson += "\"}";
 		const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+		if (!(psz && strstr(psz, "\"ok\":true") != NULL)) printf("mzl addscript NG %s: %.300s\n", pszName, psz ? psz : "(null)");
 		return (psz && strstr(psz, "\"ok\":true") != NULL) ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
 	};
 	int nPlace = 0;
@@ -35403,6 +35405,71 @@ static void TestMazeLua(const std::vector<int> &aLogin)
 		SboWebDataApply("npcScript", (int)dwOff - 1, "{\"byState\":0}", 1, "テスト");
 		printf("mzl bad off moved=%d\n", Moved(Play(2, (WORD)dwOff, 1, "off")));
 		printf("mzl bad noscript moved=%d\n", Moved(Play(2, 0, 1, "noscript")));
+	}
+
+	/* 6. 再現見本 docs/maze-cpu-cpp.lua：C++ の CPU（よわい・ふつう・つよい）と同じ手になるか。見本を包んで、毎回 obs.default と突き合わせる（返すのは obs.default）。
+	      人の側は決まった乱数で進む・壁を置く手を指し、CPU 対 人の対局を何局も回して、いろいろな盤で比べる */
+	{
+		std::string strCpp = TestScriptReadFile("docs/maze-cpu-cpp.lua");
+		const std::string strWrap = strCpp + R"LUA(
+local real = maze_choose
+local total, diff = 0, 0
+function maze_choose(obs)
+  local r = real(obs)
+  local d = obs.default
+  local same
+  if r == nil then same = (d.kind == 'pass')
+  else same = (r.kind == d.kind and r.dir == d.dir and r.x == d.x and r.y == d.y and r.o == d.o) end
+  total = total + 1
+  if not same then diff = diff + 1 end
+  log('total=' .. total .. ' diff=' .. diff)
+  return obs.default
+end
+)LUA";
+		unsigned int dwHuman = 12345u;
+		auto HumanRand = [&](int n) -> int { dwHuman = dwHuman * 1103515245u + 12345u; return (int)((dwHuman >> 16) % (unsigned int)n); };
+		for (int nLevel = 1; nLevel <= 3; nLevel ++) {
+			char szName[32];
+			sprintf(szName, "再現%d", nLevel);
+			DWORD dwID = AddScript(szName, strCpp.empty() ? std::string("function maze_choose(obs) return nil end") : strWrap);
+			int nGames = 0, nMoves = 0;
+			for (int nGame = 0; nGame < 6; nGame ++) {
+				SUBGAME_MAZETABLEINFO Info;
+				MazeTableInfoDefault(&Info);
+				Info.byCpuLevel = (BYTE)nLevel;
+				Info.wCpuScriptID = (WORD)dwID;
+				QuestMovePC(pA, (int)dwMap, (int)dwX + 4 * (nPlace ++), (int)dwY);
+				MazeNpcOpen(pA, MazeInfoAdd(Info));
+				PCHARINFO pC = s_aNearNpc.back();
+				MazeAdvance(1000);
+				MazeSitAsk(pA, pC, 0, TRUE, "cpp");
+				MazeAdvance(3000);
+				MazeGame *pG = MazeGetGame(pA);
+				for (int nTurn = 0; pG && nTurn < 60 && pG->nWinner == MAZE_NO_WINNER; nTurn ++) {
+					/* 人の手：決まった乱数で、進む（半分）か壁（残っていれば）。指せる手が見つかるまで試す */
+					for (int nTry = 0; nTry < 60; nTry ++) {
+						if (HumanRand(2) == 0) {
+							int d = HumanRand(4);
+							if (pG->CanMove(0, d)) { MazeKeySend(pA, MAZEACT_MOVE, (BYTE)d); break; }
+						} else if (pG->nWallLeft[0] > 0) {
+							int x = HumanRand(6), y = HumanRand(6), o = HumanRand(2);
+							MazeGame c = *pG;
+							if (c.CanPlaceWall(x, y, o)) { MazeKeySend(pA, MAZEACT_WALL, 0, (BYTE)x, (BYTE)y, (BYTE)o); break; }
+						}
+					}
+					if (pG->nWinner != MAZE_NO_WINNER) break;
+					MazeAdvance(100);
+					MazeAdvance(2100);
+					nMoves ++;
+				}
+				nGames ++;
+				MazeKeySend(pA, MAZEACT_LEAVE);
+			}
+			const NPCBRAINSTAT *pSt = NpcBrainStatOf (dwID);
+			std::string strLast = (pSt && !pSt->aLog.empty ()) ? pSt->aLog.back () : "-";
+			printf("mzl cpp lv%d games=%d humanMoves>=30=%d %s errors=%d insn<limit=%d mem<2MB=%d\n", nLevel, nGames, nMoves >= 30, strLast.c_str(), pSt ? pSt->nErrors : -1,
+				pSt ? pSt->nInsnMax < 60000000 : -1, pSt ? pSt->nMemMax < 2 * 1024 * 1024 : -1);
+		}
 	}
 
 	/* 5. 保存の検査（maze_choose だけのスクリプトも保存できる）とデータ API（wCpuScriptID の読み書き） */
