@@ -1028,39 +1028,35 @@ static void JanPushCommon(lua_State *L, const JANHOOK &H)
 }
 
 /* jan_discard の観測（共通＋default＝今までの C++ が捨てる牌） */
-static int JanPushDiscard(lua_State *L, void *pCtx)
+static void JanPushDiscard(lua_State *L, JANHOOK &H)
 {
-	JANHOOK &H = *(JANHOOK *)pCtx;
 
 	JanPushCommon (L, H);
 	lua_pushinteger (L, H.nDefTile);		lua_setfield (L, -2, "default");
-	return 1;
 }
 
 /* 返り値：手牌にある牌の番号か nil（既定どおり） */
-static int JanReadDiscard(lua_State *L, void *pCtx)
+static bool JanReadDiscard(lua_State *L, std::string &strErr, JANHOOK &H)
 {
-	JANHOOK &H = *(JANHOOK *)pCtx;
 
 	H.bHas = false;
 	if (lua_isnil (L, -1)) {
-		return 0;
+		return true;
 	}
 	if (!lua_isinteger (L, -1)) {
-		return luaL_error (L, "jan_discard は捨てる牌の番号（整数）か nil を return してください");
+		{ strErr = "jan_discard は捨てる牌の番号（整数）か nil を return してください"; return false; }
 	}
 	H.nTile = (int)lua_tointeger (L, -1);
 	if ((H.nTile < 0) || (H.nTile >= JANJAN_KINDS) || (JanjanHandCount (*H.pG, H.nSeat, H.nTile) <= 0)) {
-		return luaL_error (L, "jan_discard が返した牌（%d）は手牌にありません", H.nTile);
+		{ strErr = "jan_discard が返した牌（" + std::to_string ((long long)H.nTile) + "）は手牌にありません"; return false; }
 	}
 	H.bHas = true;
-	return 0;
+	return true;
 }
 
 /* jan_claim の観測（共通＋直前の捨て牌・できる申し出・組そろいの選び方・default＝今までの C++ の申し出） */
-static int JanPushClaim(lua_State *L, void *pCtx)
+static void JanPushClaim(lua_State *L, JANHOOK &H)
 {
-	JANHOOK &H = *(JANHOOK *)pCtx;
 	const JanjanGame &g = *H.pG;
 	int i;
 
@@ -1090,49 +1086,47 @@ static int JanPushClaim(lua_State *L, void *pCtx)
 		lua_pushinteger (L, H.nDefB);	lua_setfield (L, -2, "b");
 	}
 	lua_setfield (L, -2, "default");
-	return 1;
 }
 
 /* 返り値："ron"・"soroi"・"none"・{kind="gumi", a=, b=}（default をそのまま返してもよい）・nil（既定どおり）。できない申し出は不正 */
-static int JanReadClaim(lua_State *L, void *pCtx)
+static bool JanReadClaim(lua_State *L, std::string &strErr, JANHOOK &H)
 {
-	JANHOOK &H = *(JANHOOK *)pCtx;
 	const char *pszKind = NULL;
 	int nA = 0, nB = 0, i;
 
 	H.bHas = false;
 	if (lua_isnil (L, -1)) {
-		return 0;
+		return true;
 	}
 	if (lua_type (L, -1) == LUA_TSTRING) {
 		pszKind = lua_tostring (L, -1);
 	} else if (lua_type (L, -1) == LUA_TTABLE) {
 		if (lua_getfield (L, -1, "kind") != LUA_TSTRING) {
-			return luaL_error (L, "jan_claim の表には kind（\"ron\"・\"soroi\"・\"gumi\"・\"none\"）が要ります");
+			{ strErr = "jan_claim の表には kind（\"ron\"・\"soroi\"・\"gumi\"・\"none\"）が要ります"; return false; }
 		}
 		pszKind = lua_tostring (L, -1);
 		lua_pop (L, 1);
 		if (strcmp (pszKind, "gumi") == 0) {
 			if ((lua_getfield (L, -1, "a") != LUA_TNUMBER) || (lua_getfield (L, -2, "b") != LUA_TNUMBER)) {
-				return luaL_error (L, "jan_claim の gumi には a・b（手牌の 2 枚の牌の番号）が要ります");
+				{ strErr = "jan_claim の gumi には a・b（手牌の 2 枚の牌の番号）が要ります"; return false; }
 			}
 			nA = (int)lua_tointeger (L, -2);
 			nB = (int)lua_tointeger (L, -1);
 			lua_pop (L, 2);
 		}
 	} else {
-		return luaL_error (L, "jan_claim は \"ron\"・\"soroi\"・\"none\"・{kind=\"gumi\", a=, b=}・nil のどれかを return してください");
+		{ strErr = "jan_claim は \"ron\"・\"soroi\"・\"none\"・{kind=\"gumi\", a=, b=}・nil のどれかを return してください"; return false; }
 	}
 	if (strcmp (pszKind, "none") == 0) {
 		H.nClaim = JANJAN_CLAIM_NONE;
 	} else if (strcmp (pszKind, "ron") == 0) {
 		if (!H.bCanRon) {
-			return luaL_error (L, "jan_claim が ron を返しましたが、ロンできません（obs.canRon が true の時だけ）");
+			{ strErr = "jan_claim が ron を返しましたが、ロンできません（obs.canRon が true の時だけ）"; return false; }
 		}
 		H.nClaim = JANJAN_CLAIM_RON;
 	} else if (strcmp (pszKind, "soroi") == 0) {
 		if (!H.bCanSoroi) {
-			return luaL_error (L, "jan_claim が soroi を返しましたが、そろいできません（obs.canSoroi が true の時だけ）");
+			{ strErr = "jan_claim が soroi を返しましたが、そろいできません（obs.canSoroi が true の時だけ）"; return false; }
 		}
 		H.nClaim = JANJAN_CLAIM_SOROI;
 	} else if (strcmp (pszKind, "gumi") == 0) {
@@ -1145,43 +1139,40 @@ static int JanReadClaim(lua_State *L, void *pCtx)
 			}
 		}
 		if (!bOk) {
-			return luaL_error (L, "jan_claim の gumi の a・b は obs.gumi にある選び方にしてください");
+			{ strErr = "jan_claim の gumi の a・b は obs.gumi にある選び方にしてください"; return false; }
 		}
 		H.nClaim = JANJAN_CLAIM_GUMI;
 		H.nA = nA;
 		H.nB = nB;
 	} else {
-		return luaL_error (L, "jan_claim の kind は \"ron\"・\"soroi\"・\"gumi\"・\"none\" のどれかです");
+		{ strErr = "jan_claim の kind は \"ron\"・\"soroi\"・\"gumi\"・\"none\" のどれかです"; return false; }
 	}
 	H.bHas = true;
-	return 0;
+	return true;
 }
 
 /* jan_tsumo の観測（共通。ツモ上がりできる時だけ呼ぶ。default は true） */
-static int JanPushTsumo(lua_State *L, void *pCtx)
+static void JanPushTsumo(lua_State *L, JANHOOK &H)
 {
-	JANHOOK &H = *(JANHOOK *)pCtx;
 
 	JanPushCommon (L, H);
 	lua_pushboolean (L, 1);		lua_setfield (L, -2, "default");
-	return 1;
 }
 
 /* 返り値：true（ツモ上がりする）・false（しない＝手を進めて捨てる）・nil（既定どおり＝する） */
-static int JanReadTsumo(lua_State *L, void *pCtx)
+static bool JanReadTsumo(lua_State *L, std::string &strErr, JANHOOK &H)
 {
-	JANHOOK &H = *(JANHOOK *)pCtx;
 
 	H.bHas = false;
 	if (lua_isnil (L, -1)) {
-		return 0;
+		return true;
 	}
 	if (lua_type (L, -1) != LUA_TBOOLEAN) {
-		return luaL_error (L, "jan_tsumo は true・false・nil のどれかを return してください");
+		{ strErr = "jan_tsumo は true・false・nil のどれかを return してください"; return false; }
 	}
 	H.bAnswer = lua_toboolean (L, -1) ? true : false;
 	H.bHas = true;
-	return 0;
+	return true;
 }
 
 /* この卓の台NPCが指す頭脳（jan_xxx フックを持っていれば。無ければ NULL） */
@@ -1194,29 +1185,26 @@ static NpcBrain *JanBrainFor(const JANTABLE &Table, const char *pszHook)
 		return NULL;
 	}
 	pBrain = NpcBrainFor (pNpc->dwNpcScriptID);
-	return (pBrain && pBrain->HasGameHook (pszHook)) ? pBrain : NULL;
+	return (pBrain && pBrain->HasHook (pszHook)) ? pBrain : NULL;
 }
 
 /* フックを呼ぶ（TRUE=値を受け取った＝H の出力が有効。FALSE=既定どおり）。席ごとの記憶 mem は卓×席の番号で引き出す */
-static BOOL JanCallHook(int nTable, const char *pszHook, JANHOOK &H, int (*pfnPush)(lua_State *, void *), int (*pfnRead)(lua_State *, void *))
+static BOOL JanCallHook(int nTable, const char *pszHook, JANHOOK &H, void (*pfnPush)(lua_State *, JANHOOK &), bool (*pfnRead)(lua_State *, std::string &, JANHOOK &))
 {
 	NpcBrain *pBrain = JanBrainFor (s_aTable[nTable], pszHook);
-	NPCGAMECALL Call;
 	std::string strErr;
 	BOOL bRet;
+	unsigned long dwNow = g_dwTime;
 
 	if (pBrain == NULL) {
 		return FALSE;
 	}
 	H.pG = &s_aTable[nTable].Game;
 	H.bHas = false;
-	Call.pszHook = pszHook;
-	Call.pfnPush = pfnPush;
-	Call.pfnRead = pfnRead;
-	Call.pCtx = &H;
-	Call.dwNow = g_dwTime;
 	s_pJanHook = &H;
-	bRet = pBrain->CallGame (JAN_LUA_KEY_BASE + (unsigned long)nTable * 8 + (unsigned long)H.nSeat, Call, strErr);
+	bRet = pBrain->CallHook (pszHook, JAN_LUA_KEY_BASE + (unsigned long)nTable * 8 + (unsigned long)H.nSeat, dwNow,
+		[&](lua_State *L) { pfnPush (L, H); lua_pushinteger (L, (lua_Integer)dwNow); lua_setfield (L, -2, "now"); },
+		[&](lua_State *L, std::string &strE) { return pfnRead (L, strE, H); }, strErr);
 	s_pJanHook = NULL;
 	return (bRet && H.bHas) ? TRUE : FALSE;
 }
