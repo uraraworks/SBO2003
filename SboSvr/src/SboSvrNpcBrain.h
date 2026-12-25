@@ -269,6 +269,48 @@ typedef struct _NPCMERCITEMOBS {
 	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
 } NPCMERCITEMOBS;
 
+/* 観測（merc_follow・merc_approach 用。傭兵の歩く 1 歩。段階 3d）
+   merc_follow＝雇い主の列から外れた傭兵が雇い主へ近づく 1 歩、merc_approach＝戦う敵へ近づく 1 歩。
+   道さがしの結果は高いので観測には入れず、スクリプトが path_dir() を呼んだ時だけ pfnPathDir で調べる（1 回の判断で最大 1 回） */
+#define NPCMERCWALK_FOLLOW		(0)									/* merc_follow */
+#define NPCMERCWALK_APPROACH	(1)									/* merc_approach */
+#define NPCMERCWALK_ANS_NIL		(-1)								/* nil＝C++ の既定どおり */
+#define NPCMERCWALK_ANS_WAIT	(4)									/* この回は歩かない（WAIT） */
+#define NPCMERCWALK_ANS_WARP	(5)									/* 雇い主のとなりへ今すぐ移る（WARP。merc_follow だけ） */
+typedef struct _NPCMERCWALKOBS {
+	int		nKind;													/* NPCMERCWALK_FOLLOW・APPROACH */
+	int		nX, nY, nDir;											/* 自分（傭兵）の位置・向き */
+	int		nTargetX, nTargetY;										/* 近づく先（follow＝雇い主・approach＝敵）の位置 */
+	unsigned long	dwTargetID;										/* approach の時の敵のテーブル番号（follow は (unsigned long)-1） */
+	int		nDX, nDY;												/* 近づく先との差（先 - 自分） */
+	int		nDist;													/* |dx|+|dy| */
+	int		nMainDir, nSubDir;										/* C++ の既定の遠い軸・もう一方の軸の向き（無ければ -1） */
+	bool	abCanStep[4];											/* 上下左右へ 1 歩進めるか（CanStep） */
+	bool	abDoor[4];												/* 上下左右に、開ければ通れる閉まった扉があるか（その向きを返すと開ける） */
+	int		nOwnerX, nOwnerY, nOwnerDist;							/* 雇い主の位置・自分との |dx|+|dy| */
+	int		nHpPct, nOwnerHpPct;									/* 自分・雇い主の HP（%） */
+	int		nStuckMs;												/* follow＝雇い主に近づけないままの時間（4000 で C++ が強制的に移る）・approach＝殴れず近づけない時間（3000 でその敵をあきらめる） */
+	int		nStepMs;												/* 前の 1 歩からの時間 */
+	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
+	int		(*pfnPathDir)(void *pCtx);								/* path_dir() の元（道さがし。向き 0〜3 か -1） */
+	int		(*pfnCanStep)(void *pCtx, int x, int y);				/* can_walk() の元（1 歩進めるか 0/1） */
+	void	*pCtx;
+	bool	bPathCalled;											/* （出力）path_dir() を呼んだ */
+	int		nPathDir;												/* （出力）その答え */
+} NPCMERCWALKOBS;
+
+/* 観測（merc_rejoin 用。列から外れた傭兵が、列のいちばん後ろのとなりまで来て、列に入り直せる時。段階 3d） */
+#define NPCMERCREJOIN_ANS_NIL	(-1)								/* nil＝C++ の既定どおり（入り直す） */
+typedef struct _NPCMERCREJOINOBS {
+	int		nX, nY, nDir;											/* 自分（傭兵）の位置・向き */
+	unsigned long	dwEndID;										/* 列のいちばん後ろ（雇い主かその後ろの人）のテーブル番号 */
+	int		nEndX, nEndY;											/* その位置 */
+	int		nOwnerX, nOwnerY;										/* 雇い主の位置 */
+	int		nHpPct, nOwnerHpPct;									/* 自分・雇い主の HP（%） */
+	bool	bOwnerBattle;											/* 雇い主が戦闘モードか */
+	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
+} NPCMERCREJOINOBS;
+
 /* 頭脳 1 つ分（スクリプト 1 本）の記録（テスト・調べもの用） */
 typedef struct _NPCBRAINSTAT {
 	int			nLoads;												/* 読み込んだ回数（スクリプトが変わるたび 1 ずつ） */
@@ -333,6 +375,14 @@ public:
 	   FALSE=だめ（merc_use_item が無い・エラー・上限超え・SELF でも OWNER でも NONE でも nil でもない返り値・OWNER なのに bOwnerNear が false。呼び側が C++ の既定へ退避する） */
 	bool MercUseItem(unsigned long dwKey, const NPCMERCITEMOBS &Obs, int &nAnswer, std::string &strErr);
 
+	/* 傭兵の歩く 1 歩（段階 3d）。Obs.nKind が FOLLOW なら merc_follow、APPROACH なら merc_approach を呼ぶ。nAnswer：0〜3=その向きへ 1 歩試す（閉まった扉なら開ける）・NPCMERCWALK_ANS_WAIT・WARP（FOLLOW だけ）・NIL（何も返さない＝C++ の既定どおり）。
+	   FALSE=だめ（フックが無い・エラー・上限超え・向き／WAIT／WARP／nil 以外の返り値・approach で WARP。呼び側が C++ の既定へ退避する） */
+	bool MercWalk(unsigned long dwKey, NPCMERCWALKOBS &Obs, int &nAnswer, std::string &strErr);
+
+	/* 傭兵が列に入り直すか（段階 3d）。nAnswer：1=入り直す 0=入り直さない -1=何も返さない（C++ の既定＝入り直す）。
+	   FALSE=だめ（merc_rejoin が無い・エラー・上限超え・真偽でも nil でもない返り値。呼び側が C++ の既定へ退避する） */
+	bool MercRejoin(unsigned long dwKey, const NPCMERCREJOINOBS &Obs, int &nAnswer, std::string &strErr);
+
 	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び、should_giveup=敵のあきらめ、pick_move=敵の追う 1 歩、pick_magic=敵の特技の枠選び、battle_decide=戦闘 1 の敵の戦い方 */
 	bool HasDecide(void) const { return m_bHasDecide; }
 	bool HasPickTarget(void) const { return m_bHasPick; }
@@ -343,6 +393,9 @@ public:
 	bool HasMercPickEnemy(void) const { return m_bHasMercPick; }
 	bool HasMercGiveUp(void) const { return m_bHasMercGiveUp; }
 	bool HasMercUseItem(void) const { return m_bHasMercItem; }
+	bool HasMercFollow(void) const { return m_bHasMercFollow; }
+	bool HasMercApproach(void) const { return m_bHasMercApproach; }
+	bool HasMercRejoin(void) const { return m_bHasMercRejoin; }
 
 	/* その NPC の記憶（mem）を捨てる（NPC が消えた時・失敗した時） */
 	void Forget(unsigned long dwKey);
@@ -360,6 +413,8 @@ public:
 	const NPCMERCPICKOBS	*m_pMercPickObs;
 	const NPCMERCGIVEUPOBS	*m_pMercGiveUpObs;
 	const NPCMERCITEMOBS	*m_pMercItemObs;
+	NPCMERCWALKOBS			*m_pMercWalkObs;
+	const NPCMERCREJOINOBS	*m_pMercRejoinObs;
 	unsigned long			m_dwKey;
 	int						m_nAllow;										/* 今の decide で使える命令（NPCALLOW_*） */
 	unsigned long			m_dwDt;											/* 今の呼び出しの dt（obs.dt） */
@@ -383,7 +438,7 @@ private:
 	std::string			m_strScript;
 	unsigned long		m_dwSeed;
 	unsigned long		m_dwGen;
-	bool				m_bHasDecide, m_bHasPick, m_bHasGiveUp, m_bHasMove, m_bHasMagic, m_bHasBattle, m_bHasMercPick, m_bHasMercGiveUp, m_bHasMercItem;
+	bool				m_bHasDecide, m_bHasPick, m_bHasGiveUp, m_bHasMove, m_bHasMagic, m_bHasBattle, m_bHasMercPick, m_bHasMercGiveUp, m_bHasMercItem, m_bHasMercFollow, m_bHasMercApproach, m_bHasMercRejoin;
 	int					m_nFailRun;									/* 成功なしで続けて失敗した回数（スクリプト全体） */
 	int					m_nLogged;									/* ログに出したエラーの数（出しすぎない） */
 	std::string			m_strLabel;
@@ -397,6 +452,8 @@ private:
 	std::map<unsigned long, unsigned long>	m_mapLastMercPick;		/* 同、merc_pick_enemy */
 	std::map<unsigned long, unsigned long>	m_mapLastMercGiveUp;	/* 同、merc_giveup */
 	std::map<unsigned long, unsigned long>	m_mapLastMercItem;		/* 同、merc_use_item */
+	std::map<unsigned long, unsigned long>	m_mapLastMercWalk[2];	/* 同、merc_follow・merc_approach */
+	std::map<unsigned long, unsigned long>	m_mapLastMercRejoin;	/* 同、merc_rejoin */
 	unsigned long		TakeDt(std::map<unsigned long, unsigned long> &mapLast, unsigned long dwKey, unsigned long dwNow);
 	NPCBRAINSTAT		m_Stat;
 };

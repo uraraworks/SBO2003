@@ -136,6 +136,10 @@ CCharProcMERCENARY::CCharProcMERCENARY()
 	m_dwLastItemCheck = 0;
 	m_dwBattleStart	= 0;
 	m_dwGiveUpLast	= 0;
+	m_nWalkTX		= 0;
+	m_nWalkTY		= 0;
+	m_dwRejoinLast	= 0;
+	m_bRejoinNo		= FALSE;
 	m_aPathField[0].bValid = FALSE;
 	m_aPathField[1].bValid = FALSE;
 }
@@ -254,7 +258,8 @@ BOOL CCharProcMERCENARY::Proc(DWORD dwTime)
 	MercenaryTailOff (m_pChar);
 	PCHARINFO pEnd = GetTailEnd (pOwner);
 	if ((pEnd->dwTailBackTblID == (DWORD)-1) &&
-		(abs ((int)pEnd->dwX - (int)m_pChar->dwX) + abs ((int)pEnd->dwY - (int)m_pChar->dwY) == 1)) {
+		(abs ((int)pEnd->dwX - (int)m_pChar->dwX) + abs ((int)pEnd->dwY - (int)m_pChar->dwY) == 1) &&
+		RejoinByScript (pEnd, dwTime)) {
 		m_pChar->dwTailTblID	= pEnd->dwTblID;
 		m_pChar->dwTailBackTblID = (DWORD)-1;
 		pEnd->dwTailBackTblID	= m_pChar->dwTblID;
@@ -352,6 +357,12 @@ NpcBrain *CCharProcMERCENARY::BrainFor(int nHook)
 		bHas = pBrain->HasMercPickEnemy ();
 	} else if (nHook == 1) {
 		bHas = pBrain->HasMercGiveUp ();
+	} else if (nHook == 3) {
+		bHas = pBrain->HasMercFollow ();
+	} else if (nHook == 4) {
+		bHas = pBrain->HasMercApproach ();
+	} else if (nHook == 5) {
+		bHas = pBrain->HasMercRejoin ();
 	} else {
 		bHas = pBrain->HasMercUseItem ();
 	}
@@ -675,6 +686,18 @@ BOOL CCharProcMERCENARY::ProcFollow(PCHARINFO pOwner, DWORD dwTime)
 	if ((DWORD)(dwTime - m_pChar->dwLastDotMove) < MERC_FOLLOWSTEPTIME) {
 		return FALSE;
 	}
+	/* スクリプトの merc_follow に近づく 1 歩を聞く（段階 3d。無い・失敗・nil は今までの歩き方） */
+	{
+		BOOL bStepped = FALSE, bWarp = FALSE;
+
+		if (WalkByScript (NPCMERCWALK_FOLLOW, pOwner, (int)pOwner->dwX, (int)pOwner->dwY, (DWORD)-1, dwTime, bStepped, bWarp)) {
+			if (bWarp) {
+				m_dwStuckTime = dwTime;
+				return WarpNearOwner (pOwner);
+			}
+			return bStepped;
+		}
+	}
 	return StepToward ((int)pOwner->dwX, (int)pOwner->dwY);
 }
 
@@ -807,7 +830,14 @@ BOOL CCharProcMERCENARY::ProcBattle(PCHARINFO pOwner, DWORD dwTime)
 			m_dwEnemy = (DWORD)-1;
 			return FALSE;
 		}
-		if (StepToward ((int)pEnemy->dwX, (int)pEnemy->dwY)) {
+		/* スクリプトの merc_approach に近づく 1 歩を聞く（段階 3d。無い・失敗・nil は今までの歩き方） */
+		BOOL bStepped = FALSE, bWarp = FALSE;
+
+		if (WalkByScript (NPCMERCWALK_APPROACH, pEnemy, (int)pEnemy->dwX, (int)pEnemy->dwY, m_dwEnemy, dwTime, bStepped, bWarp)) {
+			if (bStepped) {
+				m_dwBattleProgress = dwTime;
+			}
+		} else if (StepToward ((int)pEnemy->dwX, (int)pEnemy->dwY)) {
 			m_dwBattleProgress = dwTime;
 		}
 	}
@@ -1363,6 +1393,212 @@ BOOL CCharProcMERCENARY::StepDirection(int nDirection)
 	m_pChar->dwLastDotMove		= g_dwTime;
 
 	return TRUE;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMERCENARY::BrainPathDir・BrainCanStep					 */
+/* 内容：	スクリプトの path_dir()・can_walk() の元（段階 3d）				 */
+/* ========================================================================= */
+
+int CCharProcMERCENARY::BrainPathDir(void *pCtx)
+{
+	CCharProcMERCENARY *p = (CCharProcMERCENARY *)pCtx;
+	int nDir;
+
+	nDir = p->PathDir (p->m_nWalkTX, p->m_nWalkTY, MERC_PATHDIST);
+	return (nDir >= 0) ? nDir : -1;
+}
+
+int CCharProcMERCENARY::BrainCanStep(void *pCtx, int x, int y)
+{
+	CCharProcMERCENARY *p = (CCharProcMERCENARY *)pCtx;
+
+	if ((x < 0) || (y < 0) || (x >= g_aMapInfo[p->m_pChar->dwMapID]->nCX) || (y >= g_aMapInfo[p->m_pChar->dwMapID]->nCY)) {
+		return 0;
+	}
+	return p->CanStep (x, y) ? 1 : 0;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMERCENARY::StepScript									 */
+/* 内容：	スクリプトが選んだ向きへ 1 歩（段階 3d）						 */
+/*			行けない時は、その先が開けられる閉まった扉なら、その向きを向いて開ける	 */
+/*			（歩きは次の回。今までの道さがしの歩きと同じ）					 */
+/* ========================================================================= */
+
+BOOL CCharProcMERCENARY::StepScript(int nDirection, BOOL bDoor)
+{
+	int x, y;
+
+	if (StepDirection (nDirection)) {
+		return TRUE;
+	}
+	if (bDoor == FALSE) {
+		return FALSE;
+	}
+	x = (int)m_pChar->dwX + anPosAddTblX[nDirection];
+	y = (int)m_pChar->dwY + anPosAddTblY[nDirection];
+	if (OpenDoor (x, y)) {
+		if (m_pChar->byDirection != (BYTE)nDirection) {
+			m_pChar->byDirection = (BYTE)nDirection;
+			m_pChar->byFlg |= CHARINFOFLG_DIRECTION;
+		}
+		m_pChar->dwLastDotMove = g_dwTime;
+		return TRUE;
+	}
+	return FALSE;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMERCENARY::WalkByScript								 */
+/* 内容：	歩く 1 歩をスクリプトの merc_follow・merc_approach に聞く（段階 3d）	 */
+/*			戻り TRUE＝答えがあった（bStepped＝歩けた［扉を開けたのも含む］・	 */
+/*			bWarp＝雇い主のとなりへ今すぐ移る［follow だけ］。向きは1回試すだけ・	 */
+/*			もう一方の軸へは行かない。WAIT は歩かない）。					 */
+/*			FALSE＝使えない・失敗・nil なので、呼び側が今までの歩き方のまま	 */
+/* ========================================================================= */
+
+BOOL CCharProcMERCENARY::WalkByScript(int nKind, PCHARINFO pTarget, int nTX, int nTY, DWORD dwEnemyID, DWORD dwTime, BOOL &bStepped, BOOL &bWarp)
+{
+	NpcBrain *pBrain;
+	NPCMERCWALKOBS Obs;
+	std::string strErr;
+	PCHARINFO pOwner;
+	int i, nDX, nDY, nAnswer;
+
+	bStepped = FALSE;
+	bWarp = FALSE;
+	pBrain = BrainFor ((nKind == NPCMERCWALK_FOLLOW) ? 3 : 4);
+	if (pBrain == NULL) {
+		return FALSE;
+	}
+	pOwner = GetMercenaryOwner (m_pChar);
+	if (pOwner == NULL) {
+		return FALSE;
+	}
+
+	nDX = nTX - (int)m_pChar->dwX;
+	nDY = nTY - (int)m_pChar->dwY;
+	Obs.nKind		= nKind;
+	Obs.nX			= (int)m_pChar->dwX;
+	Obs.nY			= (int)m_pChar->dwY;
+	Obs.nDir		= (int)m_pChar->byDirection;
+	Obs.nTargetX	= nTX;
+	Obs.nTargetY	= nTY;
+	Obs.dwTargetID	= dwEnemyID;
+	Obs.nDX			= nDX;
+	Obs.nDY			= nDY;
+	Obs.nDist		= abs (nDX) + abs (nDY);
+	/* 既定（StepToward）の遠い軸・もう一方の軸 */
+	Obs.nMainDir	= -1;
+	Obs.nSubDir		= -1;
+	if ((nDX != 0) || (nDY != 0)) {
+		if (abs (nDX) >= abs (nDY)) {
+			Obs.nMainDir = (nDX < 0) ? 2 : 3;
+			if (nDY) {
+				Obs.nSubDir = (nDY < 0) ? 0 : 1;
+			}
+		} else {
+			Obs.nMainDir = (nDY < 0) ? 0 : 1;
+			if (nDX) {
+				Obs.nSubDir = (nDX < 0) ? 2 : 3;
+			}
+		}
+	}
+	for (i = 0; i < 4; i ++) {
+		int x = (int)m_pChar->dwX + anPosAddTblX[i];
+		int y = (int)m_pChar->dwY + anPosAddTblY[i];
+
+		Obs.abCanStep[i] = CanStep (x, y) ? true : false;
+		Obs.abDoor[i] = ((GetDoor (m_pChar->dwMapID, x, y, NULL) != NULL) && !CanWalk (x, y) && CanWalk (x, y, TRUE)) ? true : false;
+	}
+	Obs.nOwnerX		= (int)pOwner->dwX;
+	Obs.nOwnerY		= (int)pOwner->dwY;
+	Obs.nOwnerDist	= abs ((int)pOwner->dwX - (int)m_pChar->dwX) + abs ((int)pOwner->dwY - (int)m_pChar->dwY);
+	Obs.nHpPct		= (m_pChar->wMaxHP > 0) ? (int)((DWORD)m_pChar->wHP * 100 / m_pChar->wMaxHP) : 100;
+	Obs.nOwnerHpPct	= (pOwner->wMaxHP > 0) ? (int)((DWORD)pOwner->wHP * 100 / pOwner->wMaxHP) : 100;
+	Obs.nStuckMs	= (int)(DWORD)(dwTime - ((nKind == NPCMERCWALK_FOLLOW) ? m_dwStuckTime : m_dwBattleProgress));
+	Obs.nStepMs		= (int)(DWORD)(dwTime - m_pChar->dwLastDotMove);
+	Obs.dwNow		= dwTime;
+	Obs.pfnPathDir	= BrainPathDir;
+	Obs.pfnCanStep	= BrainCanStep;
+	Obs.pCtx		= this;
+	Obs.bPathCalled	= false;
+	Obs.nPathDir	= -1;
+	m_nWalkTX		= nTX;
+	m_nWalkTY		= nTY;
+
+	nAnswer = NPCMERCWALK_ANS_NIL;
+	if (pBrain->MercWalk (m_Brain.dwKey, Obs, nAnswer, strErr) == FALSE) {
+		BrainFailed ();
+		return FALSE;
+	}
+	m_Brain.nFail = 0;
+	if (nAnswer == NPCMERCWALK_ANS_NIL) {
+		return FALSE;
+	}
+	if (nAnswer == NPCMERCWALK_ANS_WARP) {
+		bWarp = TRUE;
+	} else if ((nAnswer >= 0) && (nAnswer <= 3)) {
+		bStepped = StepScript (nAnswer, Obs.abDoor[nAnswer] ? TRUE : FALSE);
+	}
+	return TRUE;
+}
+
+
+/* ========================================================================= */
+/* 関数名：	CCharProcMERCENARY::RejoinByScript								 */
+/* 内容：	列のいちばん後ろのとなりまで来た時、列に入り直すかスクリプトの	 */
+/*			merc_rejoin に聞く（段階 3d）。聞くのは 200ms おき（その間は前の答え）。	 */
+/*			TRUE＝入り直す（今までと同じ。無い・失敗・nil も）・FALSE＝入り直さない	 */
+/* ========================================================================= */
+
+BOOL CCharProcMERCENARY::RejoinByScript(PCHARINFO pEnd, DWORD dwTime)
+{
+	NpcBrain *pBrain;
+	NPCMERCREJOINOBS Obs;
+	std::string strErr;
+	PCHARINFO pOwner;
+	int nAnswer;
+
+	pBrain = BrainFor (5);
+	if (pBrain == NULL) {
+		return TRUE;
+	}
+	pOwner = GetMercenaryOwner (m_pChar);
+	if (pOwner == NULL) {
+		return TRUE;
+	}
+	if ((m_dwRejoinLast != 0) && ((DWORD)(dwTime - m_dwRejoinLast) < MERC_GIVEUPCHECK)) {
+		return m_bRejoinNo ? FALSE : TRUE;
+	}
+	m_dwRejoinLast = dwTime;
+
+	Obs.nX			= (int)m_pChar->dwX;
+	Obs.nY			= (int)m_pChar->dwY;
+	Obs.nDir		= (int)m_pChar->byDirection;
+	Obs.dwEndID		= pEnd->dwTblID;
+	Obs.nEndX		= (int)pEnd->dwX;
+	Obs.nEndY		= (int)pEnd->dwY;
+	Obs.nOwnerX		= (int)pOwner->dwX;
+	Obs.nOwnerY		= (int)pOwner->dwY;
+	Obs.nHpPct		= (m_pChar->wMaxHP > 0) ? (int)((DWORD)m_pChar->wHP * 100 / m_pChar->wMaxHP) : 100;
+	Obs.nOwnerHpPct	= (pOwner->wMaxHP > 0) ? (int)((DWORD)pOwner->wHP * 100 / pOwner->wMaxHP) : 100;
+	Obs.bOwnerBattle = IsOwnerBattleMode (pOwner) ? true : false;
+	Obs.dwNow		= dwTime;
+
+	nAnswer = -1;
+	if (pBrain->MercRejoin (m_Brain.dwKey, Obs, nAnswer, strErr) == FALSE) {
+		BrainFailed ();
+		m_bRejoinNo = FALSE;
+		return TRUE;
+	}
+	m_Brain.nFail = 0;
+	m_bRejoinNo = (nAnswer == 0) ? TRUE : FALSE;
+	return m_bRejoinNo ? FALSE : TRUE;
 }
 
 

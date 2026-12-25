@@ -104,7 +104,17 @@ static int L_can_walk(lua_State *L)
 	int bX, bY;
 	lua_Integer nX = lua_tointegerx (L, 1, &bX), nY = lua_tointegerx (L, 2, &bY);
 	const NPCBRAINOBS *pObs = BrainOf (L)->m_pObs;
+	NPCMERCWALKOBS *pWalk = BrainOf (L)->m_pMercWalkObs;
 
+	if (pWalk != NULL) {
+		/* 傭兵の merc_follow・merc_approach の中：傭兵が 1 歩進めるか（CanStep） */
+		if (!bX || !bY || (nX < -1000) || (nX > 100000) || (nY < -1000) || (nY > 100000) || (pWalk->pfnCanStep == NULL)) {
+			lua_pushboolean (L, 0);
+		} else {
+			lua_pushboolean (L, pWalk->pfnCanStep (pWalk->pCtx, (int)nX, (int)nY) ? 1 : 0);
+		}
+		return 1;
+	}
 	if (!bX || !bY || (nX < -1000) || (nX > 100000) || (nY < -1000) || (nY > 100000) || (pObs == NULL) || (pObs->pfnCanWalk == NULL)) {
 		lua_pushboolean (L, 0);
 	} else {
@@ -117,7 +127,21 @@ static int L_can_walk(lua_State *L)
 static int L_path_dir(lua_State *L)
 {
 	NPCMOVEOBS *pObs = BrainOf (L)->m_pMoveObs;
+	NPCMERCWALKOBS *pWalk = BrainOf (L)->m_pMercWalkObs;
 
+	if (pWalk != NULL) {
+		/* 傭兵の merc_follow・merc_approach の中：近づく先への道さがしの最初の 1 歩（道が無ければ -1） */
+		if (pWalk->pfnPathDir == NULL) {
+			lua_pushinteger (L, -1);
+			return 1;
+		}
+		if (!pWalk->bPathCalled) {
+			pWalk->bPathCalled = true;
+			pWalk->nPathDir = pWalk->pfnPathDir (pWalk->pCtx);
+		}
+		lua_pushinteger (L, pWalk->nPathDir);
+		return 1;
+	}
 	if ((pObs == NULL) || (pObs->pfnPathDir == NULL)) {
 		lua_pushinteger (L, -1);
 		return 1;
@@ -176,7 +200,8 @@ static const char s_szPrelude[] =
 	"END = {kind = 'end'}\n"
 	"CONTINUE = {kind = 'continue'}\n"
 	"SELF = {kind = 'self'}\n"
-	"OWNER = {kind = 'owner'}\n";
+	"OWNER = {kind = 'owner'}\n"
+	"WARP = {kind = 'warp'}\n";
 
 /* ライブラリを開いて、使えない関数を外す（lua_pcall の中で呼ぶ） */
 static int OpenSandbox(lua_State *L)
@@ -221,7 +246,7 @@ static int OpenSandbox(lua_State *L)
 /* ------------------------------------------------------------------------- */
 
 NpcBrain::NpcBrain()
-	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_pMercPickObs (NULL), m_pMercGiveUpObs (NULL), m_pMercItemObs (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
+	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_pMercPickObs (NULL), m_pMercGiveUpObs (NULL), m_pMercItemObs (NULL), m_pMercWalkObs (NULL), m_pMercRejoinObs (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
 	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_bHasMagic (false), m_bHasBattle (false), m_bHasMercPick (false), m_bHasMercGiveUp (false), m_bHasMercItem (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
@@ -305,6 +330,11 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_bHasMercPick = false;
 	m_bHasMercGiveUp = false;
 	m_bHasMercItem = false;
+	m_bHasMercFollow = false;
+	m_bHasMercApproach = false;
+	m_bHasMercRejoin = false;
+	m_pMercWalkObs = NULL;
+	m_pMercRejoinObs = NULL;
 	m_pMercPickObs = NULL;
 	m_pMercGiveUpObs = NULL;
 	m_pMercItemObs = NULL;
@@ -323,6 +353,9 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_mapLastMercPick.clear ();
 	m_mapLastMercGiveUp.clear ();
 	m_mapLastMercItem.clear ();
+	m_mapLastMercWalk[0].clear ();
+	m_mapLastMercWalk[1].clear ();
+	m_mapLastMercRejoin.clear ();
 	m_nMemUsed = 0;
 	m_nMemMax = 0;
 	m_dwRand = m_dwSeed ? m_dwSeed : 0x2545F491UL;					/* xorshift は 0 では止まる */
@@ -396,8 +429,17 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	lua_getglobal (m_pL, "merc_use_item");
 	m_bHasMercItem = lua_isfunction (m_pL, -1) ? true : false;
 	lua_pop (m_pL, 1);
-	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic && !m_bHasBattle && !m_bHasMercPick && !m_bHasMercGiveUp && !m_bHasMercItem) {
-		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end、傭兵の戦う相手選びは function merc_pick_enemy(obs) … end、傭兵のあきらめは function merc_giveup(obs) … end、傭兵の回復の道具は function merc_use_item(obs) … end を書いてください）";
+	lua_getglobal (m_pL, "merc_follow");
+	m_bHasMercFollow = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	lua_getglobal (m_pL, "merc_approach");
+	m_bHasMercApproach = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	lua_getglobal (m_pL, "merc_rejoin");
+	m_bHasMercRejoin = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic && !m_bHasBattle && !m_bHasMercPick && !m_bHasMercGiveUp && !m_bHasMercItem && !m_bHasMercFollow && !m_bHasMercApproach && !m_bHasMercRejoin) {
+		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end、傭兵の戦う相手選びは function merc_pick_enemy(obs) … end、傭兵のあきらめは function merc_giveup(obs) … end、傭兵の回復の道具は function merc_use_item(obs) … end、傭兵の雇い主へ近づく歩きは function merc_follow(obs) … end、傭兵の敵へ近づく歩きは function merc_approach(obs) … end、傭兵の列への入り直しは function merc_rejoin(obs) … end を書いてください）";
 		m_Stat.strLastError = strErr;
 		LogError ("読み込み失敗", strErr);
 		Close ();
@@ -1557,6 +1599,213 @@ bool NpcBrain::MercUseItem(unsigned long dwKey, const NPCMERCITEMOBS &Obs, int &
 	NPC_MERC_FAIL ("傭兵の回復の道具の判断に失敗（今までの判断へ退避）");
 }
 
+/* ------------------------------------------------------------------------- */
+/* 傭兵の歩き（merc_follow・merc_approach・merc_rejoin。段階 3d）			 */
+/* ------------------------------------------------------------------------- */
+
+static void PushMercWalkObs(lua_State *L, const NPCMERCWALKOBS &O, unsigned long dwDt)
+{
+	int i;
+
+	lua_createtable (L, 0, 24);
+	lua_pushinteger (L, O.nX);				lua_setfield (L, -2, "x");
+	lua_pushinteger (L, O.nY);				lua_setfield (L, -2, "y");
+	lua_pushinteger (L, O.nDir);			lua_setfield (L, -2, "dir");
+	lua_pushinteger (L, O.nTargetX);		lua_setfield (L, -2, "targetX");
+	lua_pushinteger (L, O.nTargetY);		lua_setfield (L, -2, "targetY");
+	if (O.nKind == NPCMERCWALK_APPROACH) {
+		lua_pushinteger (L, (lua_Integer)O.dwTargetID);	lua_setfield (L, -2, "enemyId");
+	}
+	lua_pushinteger (L, O.nDX);				lua_setfield (L, -2, "dx");
+	lua_pushinteger (L, O.nDY);				lua_setfield (L, -2, "dy");
+	lua_pushinteger (L, O.nDist);			lua_setfield (L, -2, "dist");
+	lua_pushinteger (L, O.nMainDir);		lua_setfield (L, -2, "mainDir");
+	lua_pushinteger (L, O.nSubDir);			lua_setfield (L, -2, "subDir");
+	lua_createtable (L, 4, 0);												/* canStep[0..3]（DIR.* で引く） */
+	for (i = 0; i < 4; i ++) {
+		lua_pushboolean (L, O.abCanStep[i] ? 1 : 0);
+		lua_rawseti (L, -2, i);
+	}
+	lua_setfield (L, -2, "canStep");
+	lua_createtable (L, 4, 0);												/* door[0..3] */
+	for (i = 0; i < 4; i ++) {
+		lua_pushboolean (L, O.abDoor[i] ? 1 : 0);
+		lua_rawseti (L, -2, i);
+	}
+	lua_setfield (L, -2, "door");
+	lua_pushinteger (L, O.nOwnerX);			lua_setfield (L, -2, "ownerX");
+	lua_pushinteger (L, O.nOwnerY);			lua_setfield (L, -2, "ownerY");
+	lua_pushinteger (L, O.nOwnerDist);		lua_setfield (L, -2, "ownerDist");
+	lua_pushinteger (L, O.nHpPct);			lua_setfield (L, -2, "hpPct");
+	lua_pushinteger (L, O.nOwnerHpPct);		lua_setfield (L, -2, "ownerHpPct");
+	lua_pushinteger (L, O.nStuckMs);		lua_setfield (L, -2, "stuckMs");
+	lua_pushinteger (L, O.nStepMs);			lua_setfield (L, -2, "stepMs");
+	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwDt);	lua_setfield (L, -2, "dt");
+}
+
+/* 本体：観測を作る → mem を付ける → merc_follow か merc_approach を呼ぶ → 返り値を検める（向き 0〜3・WAIT=4・WARP=5［follow だけ］・nil=-1） */
+static int RunMercWalk(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	NPCMERCWALKOBS &O = *pBrain->m_pMercWalkObs;
+	const char *pszName = (O.nKind == NPCMERCWALK_FOLLOW) ? "merc_follow" : "merc_approach";
+	int bOk = 0;
+	lua_Integer nDir;
+
+	lua_getglobal (L, pszName);
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "%s が関数ではなくなっています（上書きしていませんか）", pszName);
+	}
+	PushMercWalkObs (L, O, pBrain->m_dwDt);
+	PushMem (L, (lua_Integer)pBrain->m_dwKey);
+	lua_setfield (L, -2, "mem");
+	lua_call (L, 1, 1);
+
+	if (lua_isnil (L, -1)) {
+		lua_pushinteger (L, NPCMERCWALK_ANS_NIL);
+		return 1;
+	}
+	if (lua_type (L, -1) == LUA_TTABLE) {
+		if (lua_getfield (L, -1, "kind") == LUA_TSTRING) {
+			if (strcmp (lua_tostring (L, -1), "wait") == 0) {
+				lua_pushinteger (L, NPCMERCWALK_ANS_WAIT);
+				return 1;
+			}
+			if (strcmp (lua_tostring (L, -1), "warp") == 0) {
+				if (O.nKind != NPCMERCWALK_FOLLOW) {
+					return luaL_error (L, "merc_approach は WARP を返せません（向き・WAIT・nil のどれか。雇い主のとなりへ移るのは merc_follow だけ）");
+				}
+				lua_pushinteger (L, NPCMERCWALK_ANS_WARP);
+				return 1;
+			}
+		}
+		return luaL_error (L, "%s は向き（DIR.UP など 0〜3）・WAIT%s・nil のどれかを return してください（step(…)・face(…) は使えません）", pszName, (O.nKind == NPCMERCWALK_FOLLOW) ? "・WARP" : "");
+	}
+	nDir = lua_tointegerx (L, -1, &bOk);
+	if ((lua_type (L, -1) != LUA_TNUMBER) || !bOk || (nDir < 0) || (nDir > 3)) {
+		return luaL_error (L, "%s は向き（DIR.UP・DIR.DOWN・DIR.LEFT・DIR.RIGHT の 0〜3）・WAIT%s・nil のどれかを return してください", pszName, (O.nKind == NPCMERCWALK_FOLLOW) ? "・WARP" : "");
+	}
+	lua_pushinteger (L, nDir);
+	return 1;
+}
+
+bool NpcBrain::MercWalk(unsigned long dwKey, NPCMERCWALKOBS &Obs, int &nAnswer, std::string &strErr)
+{
+	int nRet;
+	bool bHas = (Obs.nKind == NPCMERCWALK_FOLLOW) ? m_bHasMercFollow : m_bHasMercApproach;
+
+	nAnswer = NPCMERCWALK_ANS_NIL;
+	Obs.bPathCalled = false;
+	Obs.nPathDir = -1;
+	m_Stat.nCalls ++;
+	if ((m_pL == NULL) || m_Stat.bDisabled || !bHas) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (bHas ? "頭脳が使えません" : ((Obs.nKind == NPCMERCWALK_FOLLOW) ? "merc_follow 関数がありません" : "merc_approach 関数がありません")) : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pMercWalkObs = &Obs;
+	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastMercWalk[(Obs.nKind == NPCMERCWALK_FOLLOW) ? 0 : 1], dwKey, Obs.dwNow);
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunMercWalk);
+	nRet = lua_pcall (m_pL, 0, 1, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pMercWalkObs = NULL;
+	NPC_MERC_STAT ();
+	if (nRet == LUA_OK) {
+		nAnswer = (int)lua_tointeger (m_pL, 1);
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	if (Obs.nKind == NPCMERCWALK_FOLLOW) {
+		NPC_MERC_FAIL ("傭兵の雇い主へ近づく歩きの判断に失敗（今までの歩き方へ退避）");
+	}
+	NPC_MERC_FAIL ("傭兵の敵へ近づく歩きの判断に失敗（今までの歩き方へ退避）");
+}
+
+static void PushMercRejoinObs(lua_State *L, const NPCMERCREJOINOBS &O, unsigned long dwDt)
+{
+	lua_createtable (L, 0, 14);
+	lua_pushinteger (L, O.nX);				lua_setfield (L, -2, "x");
+	lua_pushinteger (L, O.nY);				lua_setfield (L, -2, "y");
+	lua_pushinteger (L, O.nDir);			lua_setfield (L, -2, "dir");
+	lua_pushinteger (L, (lua_Integer)O.dwEndID);	lua_setfield (L, -2, "endId");
+	lua_pushinteger (L, O.nEndX);			lua_setfield (L, -2, "endX");
+	lua_pushinteger (L, O.nEndY);			lua_setfield (L, -2, "endY");
+	lua_pushinteger (L, O.nOwnerX);			lua_setfield (L, -2, "ownerX");
+	lua_pushinteger (L, O.nOwnerY);			lua_setfield (L, -2, "ownerY");
+	lua_pushinteger (L, O.nHpPct);			lua_setfield (L, -2, "hpPct");
+	lua_pushinteger (L, O.nOwnerHpPct);		lua_setfield (L, -2, "ownerHpPct");
+	lua_pushboolean (L, O.bOwnerBattle ? 1 : 0);	lua_setfield (L, -2, "ownerBattle");
+	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwDt);	lua_setfield (L, -2, "dt");
+}
+
+/* 本体：merc_rejoin を呼ぶ → 返り値（true=1 false=0 nil=-1）を整数 1 つにして返す */
+static int RunMercRejoin(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	const NPCMERCREJOINOBS &O = *pBrain->m_pMercRejoinObs;
+
+	lua_getglobal (L, "merc_rejoin");
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "merc_rejoin が関数ではなくなっています（上書きしていませんか）");
+	}
+	PushMercRejoinObs (L, O, pBrain->m_dwDt);
+	PushMem (L, (lua_Integer)pBrain->m_dwKey);
+	lua_setfield (L, -2, "mem");
+	lua_call (L, 1, 1);
+
+	if (lua_isnil (L, -1)) {
+		lua_pushinteger (L, -1);
+		return 1;
+	}
+	if (lua_type (L, -1) != LUA_TBOOLEAN) {
+		return luaL_error (L, "merc_rejoin は true（入り直す）・false（入り直さない）・nil（既定どおり）のどれかを return してください");
+	}
+	lua_pushinteger (L, lua_toboolean (L, -1) ? 1 : 0);
+	return 1;
+}
+
+bool NpcBrain::MercRejoin(unsigned long dwKey, const NPCMERCREJOINOBS &Obs, int &nAnswer, std::string &strErr)
+{
+	int nRet;
+
+	nAnswer = -1;
+	m_Stat.nCalls ++;
+	if ((m_pL == NULL) || m_Stat.bDisabled || !m_bHasMercRejoin) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (m_bHasMercRejoin ? "頭脳が使えません" : "merc_rejoin 関数がありません") : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pMercRejoinObs = &Obs;
+	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastMercRejoin, dwKey, Obs.dwNow);
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunMercRejoin);
+	nRet = lua_pcall (m_pL, 0, 1, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pMercRejoinObs = NULL;
+	NPC_MERC_STAT ();
+	if (nRet == LUA_OK) {
+		nAnswer = (int)lua_tointeger (m_pL, 1);
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	NPC_MERC_FAIL ("傭兵の列への入り直しの判断に失敗（今までの判断へ退避）");
+}
+
 static int ForgetMem(lua_State *L)
 {
 	lua_Integer nKey = lua_tointeger (L, 1);
@@ -1578,6 +1827,9 @@ void NpcBrain::Forget(unsigned long dwKey)
 	m_mapLastMercPick.erase (dwKey);
 	m_mapLastMercGiveUp.erase (dwKey);
 	m_mapLastMercItem.erase (dwKey);
+	m_mapLastMercWalk[0].erase (dwKey);
+	m_mapLastMercWalk[1].erase (dwKey);
+	m_mapLastMercRejoin.erase (dwKey);
 	if (m_pL == NULL) {
 		return;
 	}

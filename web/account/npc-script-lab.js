@@ -29,7 +29,7 @@
 		'stoprand-interval': 'npc-brain-stoprand-interval.lua',
 		'search-low-hp': 'npc-brain-search-target-low-hp.lua',
 		'search2-default': 'npc-brain-search2-default.lua', 'search2-near-only': 'npc-brain-search2-near-only.lua',
-		'merc-default': 'npc-brain-merc-default.lua', 'merc-guard-owner': 'npc-brain-merc-guard-owner.lua'
+		'merc-default': 'npc-brain-merc-default.lua', 'merc-guard-owner': 'npc-brain-merc-guard-owner.lua', 'merc-walk': 'npc-brain-merc-walk.lua'
 	};
 	/* 見本を選んだ時に、試すフックも合わせる */
 	var SAMPLE_HOOK = {
@@ -40,10 +40,10 @@
 		'magic-default': 'pick_magic', 'magic-heal-first': 'pick_magic',
 		'battle1-default': 'battle_decide', 'battle1-flee-low-hp': 'battle_decide',
 		'still-look-around': 'decide', 'stoprand-interval': 'decide', 'search-low-hp': 'pick_target', 'search2-default': 'pick_target', 'search2-near-only': 'pick_target',
-		'merc-default': 'merc_pick_enemy', 'merc-guard-owner': 'merc_pick_enemy'
+		'merc-default': 'merc_pick_enemy', 'merc-guard-owner': 'merc_pick_enemy', 'merc-walk': 'merc_follow'
 	};
 	/* 見本を選んだ時に合わせる NPC の種類（byNpcType。無い見本は今の種類のまま。種類がフックに合わない時は既定） */
-	var SAMPLE_TYPE = { 'still-look-around': 1, 'stoprand-interval': 8, 'search-low-hp': 12, 'search2-default': 23, 'search2-near-only': 23, 'merc-default': 100, 'merc-guard-owner': 100 };
+	var SAMPLE_TYPE = { 'still-look-around': 1, 'stoprand-interval': 8, 'search-low-hp': 12, 'search2-default': 23, 'search2-near-only': 23, 'merc-default': 100, 'merc-guard-owner': 100, 'merc-walk': 100 };
 	/* フックごとに試せる NPC の種類（先頭が既定。本番の byNpcType） */
 	var NTYPES = {
 		decide: [[2, 'ランダム移動の村人（2）'], [1, '動かない（1）'], [14, '通り抜け可の動かない（14）'], [8, '止まるかランダム（8）']],
@@ -54,7 +54,10 @@
 		battle_decide: [[11, '戦闘1の敵（11）']],
 		merc_pick_enemy: [[100, '傭兵（100。雇われた NPC）']],
 		merc_giveup: [[100, '傭兵（100。雇われた NPC）']],
-		merc_use_item: [[100, '傭兵（100。雇われた NPC）']]
+		merc_use_item: [[100, '傭兵（100。雇われた NPC）']],
+		merc_follow: [[100, '傭兵（100。雇われた NPC）']],
+		merc_approach: [[100, '傭兵（100。雇われた NPC）']],
+		merc_rejoin: [[100, '傭兵（100。雇われた NPC）']]
 	};
 	var DIRS = ['上', '下', '左', '右'];
 	var DX = [0, 0, -1, 1], DY = [-1, 1, 0, 0];
@@ -173,7 +176,7 @@
 			S.areaX = clampInt(d.areaX, 0, 255, 0);
 			S.areaY = clampInt(d.areaY, 0, 255, 0);
 			if (typeof d.script === 'string') { $('script').value = d.script; }
-			if (typeof d.hook === 'string' && /^(decide|pick_target|should_giveup|pick_move|pick_magic|battle_decide|merc_pick_enemy|merc_giveup|merc_use_item)$/.test(d.hook)) { $('hook').value = d.hook; }
+			if (typeof d.hook === 'string' && /^(decide|pick_target|should_giveup|pick_move|pick_magic|battle_decide|merc_pick_enemy|merc_giveup|merc_use_item|merc_follow|merc_approach|merc_rejoin)$/.test(d.hook)) { $('hook').value = d.hook; }
 			fillTypes(Number(d.ntype));
 			if (d.seed != null) { $('seed').value = clampInt(d.seed, 0, 4294967295, 1); }
 			return true;
@@ -856,7 +859,7 @@
 			if (imp != null) {
 				localStorage.removeItem('sbo-npc-script-lab-import');
 				setScript(imp.replace(/\t/g, '  '));
-				var m = /function\s+(decide|pick_target|should_giveup|pick_move|pick_magic|battle_decide|merc_pick_enemy|merc_giveup|merc_use_item)\s*\(/.exec(imp);
+				var m = /function\s+(decide|pick_target|should_giveup|pick_move|pick_magic|battle_decide|merc_pick_enemy|merc_giveup|merc_use_item|merc_follow|merc_approach|merc_rejoin)\s*\(/.exec(imp);
 				if (m) { $('hook').value = m[1]; onHookChange(); }
 				setMsg('ok', '村人の動きのエディタで編集中のテキストを取り込みました（保存はされていません）。');
 			}
