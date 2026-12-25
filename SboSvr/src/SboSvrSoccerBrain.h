@@ -48,6 +48,10 @@ typedef struct _SOCCERBRAINOBS {
 	int		nStepMs;												/* 選手の歩きの間隔（ミリ秒。次の 1 歩・押しの時刻まで命令は効かない） */
 	bool	abReady[SOCCER_TEAM_MAX];								/* その選手が今、歩く・押せる時刻になっているか */
 	int		anFoeDir[SOCCER_TEAM_MAX];								/* 相手の選手の向き（位置は pCtx->anEnemyX/Y） */
+	int		anFoeStepAgoMs[SOCCER_TEAM_MAX];						/* 相手の選手が最後に位置を変えてから（ミリ秒。60000 で頭打ち。nextX/nextY・stepAgoMs の元） */
+	bool	abFoeWalked[SOCCER_TEAM_MAX];							/* 相手の選手の最後の位置の変化が、今の向きへの 1 歩だったか（向きだけ変えた・押した・飛ばされた時は false） */
+	int		anMeStepAgoMs[SOCCER_TEAM_MAX];							/* 自チームの選手の同じもの（pCtx の選手の並び） */
+	bool	abMeWalked[SOCCER_TEAM_MAX];
 } SOCCERBRAINOBS;
 
 /* 頭脳 1 つ分の記録（テスト・試せるページの結果用） */
