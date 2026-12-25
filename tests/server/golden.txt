@@ -745,6 +745,10 @@ sim script ok=1 error=1 untouched=1 no-base=1 bad-seed=1 garbage=1
 sim wait-only forced=1 truncated=0 finished=0 restart-event=1 forced-event=1 size-ok=1
 sim bases json=1 count=2
 == SOCCER BRAIN ==
+brain ball_after cases=1410 same=1410 moved=411 bounced=69 refused=999 goal=3 wide-left=47 first-diff=[]
+brain ball_after mock=[ok|6,6,false 19,5,true 5,1,false 5,5 nil] bad-args=[ok|nil nil nil nil] determinism=1 loop-limited=1
+brain next basic=1 push=1 goal=1 bad-args=1 loop-limited=1 [14,3,true,100 6,5,false,0 0,7,false,60000 3,4,true,280 3,3,false,0 5,4,false,0 nil nil 5,7,false nil nil] [,4,false,0 nil 6,6,false nil nil nil] [,4,false,0 nil 19,5,true nil nil nil]
+brain next real-match checked=12408 moves=451 bad=0 late=0 first-seen-ago-max-ms=20 errors=0
 brain cmds ok=[ok S3 T0 P] wait=[ok W W W] bad=[ok W W W] bad2=[ok W W W] short=[ok P W W] nil=[ok W W W] num=[ok W W W] float=[ok S3 W T1] extra=[ok P P P]
 brain badcount bad=6 calls=2 errors=0 no-act=1
 brain obs [ok S0 S0 S0]
@@ -759,6 +763,18 @@ brain reference id1-vs-id2 matches=6 goals=29-14 pushes=438-423 stalemates=4 res
 brain determinism same=1 other-seed-differs=1 size-ok=1
 brain base-embedded same-as-docs=1 rules-kept=1
 brain base-vs-rules matches=12 same-record=12 errors=0 bad=0 insn-max=2000 restarts=0 forced=0 finished=12 stalemates=8
+brain lookahead1 vs id1 check=1 matches=6 wins=6 losses=0 goals=30-6 pushes=366-242 restarts=0 errors=0 bad=0 insn-max=1000 finished=6 forced=0
+brain lookahead1 vs id2 check=1 matches=6 wins=6 losses=0 goals=30-2 pushes=396-314 restarts=0 errors=0 bad=0 insn-max=1000 finished=6 forced=0
+brain lookahead1 determinism same=1 other-seed-differs=1
+brain lookahead2 vs id1 check=1 matches=6 wins=4 losses=2 goals=23-22 pushes=483-468 restarts=0 errors=0 bad=0 insn-max=2000 finished=6 forced=0
+brain lookahead2 vs id2 check=1 matches=6 wins=2 losses=3 goals=17-22 pushes=470-573 restarts=0 errors=0 bad=0 insn-max=2000 finished=6 forced=0
+brain lookahead2 determinism same=1 other-seed-differs=1
+brain lookahead3 vs id1 check=1 matches=6 wins=6 losses=0 goals=30-7 pushes=368-251 restarts=0 errors=0 bad=0 insn-max=1000 finished=6 forced=0
+brain lookahead3 vs id2 check=1 matches=6 wins=6 losses=0 goals=30-1 pushes=351-248 restarts=0 errors=0 bad=0 insn-max=1000 finished=6 forced=0
+brain lookahead3 determinism same=1 other-seed-differs=1
+brain lookahead4 vs id1 check=1 matches=6 wins=3 losses=3 goals=23-23 pushes=531-514 restarts=0 errors=0 bad=0 insn-max=2000 finished=6 forced=0
+brain lookahead4 vs id2 check=1 matches=6 wins=2 losses=3 goals=17-22 pushes=470-573 restarts=0 errors=0 bad=0 insn-max=2000 finished=6 forced=0
+brain lookahead4 determinism same=1 other-seed-differs=1
 brain sim error finished=1 errors>0=1 disabled=1 event=1 pushes>0=1 no-brain-key-for-plain=1
 brain sim-json ok=1 bad-ng=1
 brain editor check-ok=1 check-bad-line=1 no-decide=1 long=1 control=1 empty=1 same-as-save=1 run-ok=1 run-bad-line=1 run-fallback-ng=1 run-no-script-ng=1 tactic-bad-line=1 sim-not-counted=1 tactics-full=1
@@ -4268,24 +4284,34 @@ mzl bad nil saved=1 moved=1 errors>0=0 (expect 0)
 maze cpuask bad asked=1 cpu=1 swap=0 yes=1 seated(before)=0
 mzl bad 既定 saved=1 moved=1 errors>0=0 (expect 0)
 maze cpuask bad asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+[npc-brain] スクリプト「エラー」 汎用フックの判断に失敗（今までの判断へ退避）: npc:1: x
 mzl bad エラー saved=1 moved=1 errors>0=1 (expect 1)
 maze cpuask bad asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+[npc-brain] スクリプト「無限ループ」 汎用フックの判断に失敗（今までの判断へ退避）: 命令数の上限（20000000）を超えました（無限ループ？）
 mzl bad 無限ループ saved=1 moved=1 errors>0=1 (expect 1)
 maze cpuask bad asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+[npc-brain] スクリプト「盤の外の壁」 汎用フックの判断に失敗（今までの判断へ退避）: maze_choose が返した手は指せません（obs.candidates にある手を返してください）
 mzl bad 盤の外の壁 saved=1 moved=1 errors>0=1 (expect 1)
 maze cpuask bad asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+[npc-brain] スクリプト「進めない向き」 汎用フックの判断に失敗（今までの判断へ退避）: maze_choose が返した手は指せません（obs.candidates にある手を返してください）
 mzl bad 進めない向き saved=1 moved=1 errors>0=1 (expect 1)
 maze cpuask bad asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+[npc-brain] スクリプト「向きが範囲外」 汎用フックの判断に失敗（今までの判断へ退避）: go の向きは DIR.UP・DOWN・LEFT・RIGHT（0〜3）で指定してください
 mzl bad 向きが範囲外 saved=1 moved=1 errors>0=1 (expect 1)
 maze cpuask bad asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+[npc-brain] スクリプト「文字列」 汎用フックの判断に失敗（今までの判断へ退避）: maze_choose は go(向き)・put_wall(x, y, o)・PASS・nil（またはそれと同じ形の obs.candidates の 1 つ）を return してください
 mzl bad 文字列 saved=1 moved=1 errors>0=1 (expect 1)
 maze cpuask bad asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+[npc-brain] スクリプト「NONE」 汎用フックの判断に失敗（今までの判断へ退避）: maze_choose は go(向き)・put_wall(x, y, o)・PASS・nil のどれかを return してください
 mzl bad NONE saved=1 moved=1 errors>0=1 (expect 1)
 maze cpuask bad asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+[npc-brain] スクリプト「step」 汎用フックの判断に失敗（今までの判断へ退避）: maze_choose は go(向き)・put_wall(x, y, o)・PASS・nil のどれかを return してください
 mzl bad step saved=1 moved=1 errors>0=1 (expect 1)
 maze cpuask bad asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+[npc-brain] スクリプト「PASS」 汎用フックの判断に失敗（今までの判断へ退避）: PASS は指せる手が 1 つも無い時だけ使えます
 mzl bad PASS saved=1 moved=1 errors>0=1 (expect 1)
 maze cpuask bad asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+[npc-brain] スクリプト「小数」 汎用フックの判断に失敗（今までの判断へ退避）: put_wall の x・y・o は整数で指定してください（o は WALL_H か WALL_V）
 mzl bad 小数 saved=1 moved=1 errors>0=1 (expect 1)
 maze cpuask nohook asked=1 cpu=1 swap=0 yes=1 seated(before)=0
 mzl bad nohook moved=1
@@ -4295,6 +4321,27 @@ maze cpuask off asked=1 cpu=1 swap=0 yes=1 seated(before)=0
 mzl bad off moved=1
 maze cpuask noscript asked=1 cpu=1 swap=0 yes=1 seated(before)=0
 mzl bad noscript moved=1
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+mzl cpp lv1 games=6 humanMoves>=30=1 total=58 diff=0 errors=0 insn<limit=1 mem<2MB=1
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+mzl cpp lv2 games=6 humanMoves>=30=1 total=40 diff=0 errors=0 insn<limit=1 mem<2MB=1
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+maze cpuask cpp asked=1 cpu=1 swap=0 yes=1 seated(before)=0
+mzl cpp lv3 games=6 humanMoves>=30=1 total=88 diff=0 errors=0 insn<limit=1 mem<2MB=1
 mzl save maze_only=1
 mzl api set ok=1 id=1
 mzl api get has=1

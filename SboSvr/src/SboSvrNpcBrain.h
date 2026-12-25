@@ -339,10 +339,10 @@ public:
 	   fnPush：観測の表を 1 つ積む（lua_* だけ。エラーを投げない）。fnParse：スタックの一番上の返り値を読み、使えれば true・使えなければ false で strErr に理由
 	   （nil＝既定どおりの扱いは呼び側が決める。fnParse の中で luaL_error を呼ばないこと）。
 	   FALSE=だめ（その関数が無い・エラー・上限超え・fnParse が false。理由は strErr。呼び側が今までの C++ の動きへ退避する）。
-	   dwKey は mem の引き出し（NPC のテーブル番号と重ならない値にすること）、dwNow は obs.dt の計算用の時刻 */
+	   nInsnLimit は 1 回の判断の命令数の上限（重い判断だけ上げる）。dwKey は mem の引き出し（NPC のテーブル番号と重ならない値にすること）、dwNow は obs.dt の計算用の時刻 */
 	typedef std::function<void(lua_State *)> NPCHOOKPUSH;
 	typedef std::function<bool(lua_State *, std::string &)> NPCHOOKPARSE;
-	bool CallHook(const char *pszHook, unsigned long dwKey, unsigned long dwNow, const NPCHOOKPUSH &fnPush, const NPCHOOKPARSE &fnParse, std::string &strErr);
+	bool CallHook(const char *pszHook, unsigned long dwKey, unsigned long dwNow, const NPCHOOKPUSH &fnPush, const NPCHOOKPARSE &fnParse, std::string &strErr, long nInsnLimit = NPCBRAIN_INSN_MAX);
 	bool HasHook(const char *pszHook);
 
 	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び、should_giveup=敵のあきらめ、pick_move=敵の追う 1 歩、pick_magic=敵の特技の枠選び、battle_decide=戦闘 1 の敵の戦い方 */
