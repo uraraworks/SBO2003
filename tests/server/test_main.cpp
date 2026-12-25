@@ -5252,7 +5252,14 @@ static void TestSoccerTable(void)
 			}
 			if (getenv("SOCCER_TABLE_LOG")) {
 				size_t nL = strRaw.find("\"log\":[");
-				if (nL != std::string::npos) printf("  log seed=%d side=%d %s\n", sd, side, strRaw.substr(nL, 400).c_str());
+				if (nL != std::string::npos && atoi(getenv("SOCCER_TABLE_LOG")) >= 2) {		/* 2＝全部の頭脳の log の最後の 2 件（測定用：tools/soccer/measure-next.sh） */
+					while (nL != std::string::npos) {
+						size_t nE = strRaw.find(']', nL);
+						if (nE == std::string::npos) break;
+						if (nE - nL > 12) printf("  log seed=%d side=%d %s\n", sd, side, strRaw.substr(nE > nL + 120 ? nE - 120 : nL, nE > nL + 120 ? 120 : nE - nL).c_str());
+						nL = strRaw.find("\"log\":[", nE);
+					}
+				} else if (nL != std::string::npos) printf("  log seed=%d side=%d %s\n", sd, side, strRaw.substr(nL, 400).c_str());
 			}
 		}
 	}
@@ -5370,9 +5377,9 @@ static void TestSoccerBrainBody(void)
 	        同じ seed なら同じ記録。id1 の先読み版は、旧い id1・id2 より多く得点する（8 seed の対戦表では 16 試合すべて勝ち。ここは 6 試合の回帰）。
 	        id2 の先読み版の効果は小さく（対戦表の 16 試合で 8 勝 7 敗）、seed 3 つでは負け越すこともあるので、得点の勝ち負けは見ない */
 	{
-		static const struct { const char *pszFile; int nFb; } aLook[2] = { {"docs/soccer-brain-lookahead.lua", 1}, {"docs/soccer-brain-lookahead2.lua", 2} };
+		static const struct { const char *pszFile; int nFb; } aLook[4] = { {"docs/soccer-brain-lookahead.lua", 1}, {"docs/soccer-brain-lookahead2.lua", 2}, {"docs/soccer-brain-lookahead-next.lua", 1}, {"docs/soccer-brain-lookahead-next2.lua", 2} };		/* 後ろの 2 つは「向きの 1 歩先」（nextX/nextY・foe_can_push_after）を足した見本 */
 		bool bBad = false;
-		for (int n = 0; n < 2; n ++) {
+		for (int n = 0; n < 4; n ++) {
 			std::string strDoc = TestScriptReadFile(aLook[n].pszFile), strChk, strLab;
 			bool bChk = !strDoc.empty() && strDoc.size() <= (size_t)SOCCERBRAIN_SCRIPT_MAX && SoccerBrainCheck(strDoc, strChk);
 			SoccerSimSide Look = TestTableSide(std::string(aLook[n].pszFile) + "@" + std::to_string(aLook[n].nFb), strLab);
@@ -5390,7 +5397,7 @@ static void TestSoccerBrainBody(void)
 				printf("brain lookahead%d vs id%d check=%d matches=6 wins=%d losses=%d goals=%d-%d pushes=%d-%d restarts=%d errors=%d bad=%d insn-max=%d finished=%d forced=%d\n",
 					n + 1, o, bChk, nWin, nLose, nFor, nAgainst, nPushFor, nPushAgainst, nRestart, nErr, nBadCmd, nInsnMax, nFin, nForced);
 				if (!bChk || nRestart || nErr || nBadCmd || nInsnMax > SOCCERBRAIN_INSN_MAX / 2 || nForced || nFin != 6) bBad = true;
-				if (n == 0 && nFor <= nAgainst) bBad = true;
+				if ((n == 0 || n == 2) && nFor <= nAgainst) bBad = true;
 			}
 			std::string strA, strB, strC;
 			TestBrainMatch(Look, TestBrainBase(1), 11, 0, &strA);
@@ -5574,6 +5581,109 @@ static void TestBrainBallAfter(void)
 	if (nSame != nCases || nMoved == 0 || nBounce == 0 || nGoal == 0 || nWide == 0 || !bMockOk || strBad != "ok|nil nil nil nil" || !bDet || strLoop.find("decide-fail") != 0) abort();
 }
 
+/* 向きの 1 歩先（obs.foe[i]・obs.me[i] の nextX/nextY/stepAgoMs/walked と foe_can_push_after(i)。docs/soccer-brain.md の「向きの 1 歩先」）：
+   (1) 作り物のコート（20×10・(5,5) だけ歩けない）：向きへもう 1 歩進んだマス・壁とボールの手前・歩けないマスでは今のマス・stepAgoMs/walked の受け渡し・
+       foe_can_push_after（1 歩先で押せる形か・範囲外や不正な引数は nil・押せる位置にいない時は nil）。
+   (2) 本物の試合：位置は歩き始めの瞬間に変わる（位置が変わった最初の観測で stepAgoMs が小さい＝歩きの途中の状態は無い）・
+       nextX/nextY が can_walk（向きの先のマス）と一致・walked が実際の移動の向きと一致する（全キャラ・全判断で違反 0） */
+static void TestBrainNext(void)
+{
+	auto Fmt = [](SoccerBrain &B, TestBrainRun &R) -> std::string {
+		return R.Do(B) && !B.Stat().aLog.empty() ? B.Stat().aLog.back() : std::string("fail ") + R.strErr;
+	};
+	std::shared_ptr<SoccerBrain> pB = SoccerBrain::Create(1);
+	std::string strErr;
+	bool bLoad = pB->Load("function decide(o) local r = {}\n"
+		"  for i, f in ipairs(o.foe) do r[#r + 1] = f.nextX .. ',' .. f.nextY .. ',' .. tostring(f.walked) .. ',' .. f.stepAgoMs end\n"
+		"  for i, m in ipairs(o.me) do r[#r + 1] = m.nextX .. ',' .. m.nextY .. ',' .. tostring(m.walked) .. ',' .. m.stepAgoMs end\n"
+		"  for i = 0, 4 do local x, y, g = foe_can_push_after(i) r[#r + 1] = x and (x .. ',' .. y .. ',' .. tostring(g)) or 'nil' end\n"
+		"  log(table.concat(r, ' ')) return { WAIT, WAIT, WAIT } end", strErr);
+	TestBrainRun R1;
+	/* 相手：(15,3) 左向き（左へ 1 歩）・(6,5) 左向き（先の (5,5) は歩けない）・(0,7) 左向き（壁）。自分：(2,4) 右向き・(3,4) 上向き・(5,4) 下向き（先の (5,5) は歩けない） */
+	R1.C.anEnemyX[0] = 15; R1.C.anEnemyY[0] = 3; R1.O.anFoeDir[0] = 2; R1.O.anFoeStepAgoMs[0] = 100; R1.O.abFoeWalked[0] = true;
+	R1.C.anEnemyX[1] = 6;  R1.C.anEnemyY[1] = 5; R1.O.anFoeDir[1] = 2; R1.O.anFoeStepAgoMs[1] = 0;
+	R1.C.anEnemyX[2] = 0;  R1.C.anEnemyY[2] = 7; R1.O.anFoeDir[2] = 2; R1.O.anFoeStepAgoMs[2] = 60000;
+	R1.C.anX[0] = 2; R1.C.anY[0] = 4; R1.C.anDir[0] = 3; R1.O.anMeStepAgoMs[0] = 280; R1.O.abMeWalked[0] = true;
+	R1.C.anX[1] = 3; R1.C.anY[1] = 4; R1.C.anDir[1] = 0;
+	R1.C.anX[2] = 5; R1.C.anY[2] = 4; R1.C.anDir[2] = 1;
+	std::string strBasic = bLoad ? Fmt(*pB, R1) : "load-fail";
+	bool bBasic = strBasic.rfind("14,3,true,100 6,5,false,0 0,7,false,60000 3,4,true,280 3,3,false,0 5,4,false,0 ", 0) == 0;
+	/* foe_can_push_after：ボールは (5,6)。相手 1 は (3,6) 右向き → 1 歩先 (4,6) から右へ押すとボールは (6,6)。相手 2 は (1,6) 右向き → 1 歩先 (2,6) は遠い（nil）。
+	   相手 3 は (6,5) 上向き → 先の (6,4) からはボールは遠い（nil）。相手 1 が今の位置から押せる形でも、1 歩先から押せなければ nil（向きが壁・ボールの方なら今のマスのまま）。
+	   ゴールの口へ：ボール (18,5)・相手 1 が (16,5) 右向き → 1 歩先 (17,5) から押すとボールは (19,5)＝ゴール */
+	TestBrainRun R2;
+	R2.C.anEnemyX[0] = 3; R2.C.anEnemyY[0] = 6; R2.O.anFoeDir[0] = 3;
+	R2.C.anEnemyX[1] = 1; R2.C.anEnemyY[1] = 6; R2.O.anFoeDir[1] = 3;
+	R2.C.anEnemyX[2] = 6; R2.C.anEnemyY[2] = 5; R2.O.anFoeDir[2] = 0;
+	std::string strPush = Fmt(*pB, R2);
+	TestBrainRun R3;
+	R3.C.nBallX = 18; R3.C.nBallY = 5;
+	R3.C.anEnemyX[0] = 16; R3.C.anEnemyY[0] = 5; R3.O.anFoeDir[0] = 3;
+	R3.C.anEnemyX[1] = 17; R3.C.anEnemyY[1] = 5; R3.O.anFoeDir[1] = 2;			/* 左向き（1 歩先 (16,5) はボールから遠い → nil） */
+	std::string strGoal = Fmt(*pB, R3);
+	auto Tail = [](const std::string &str) -> std::string { return str.substr(str.size() > 36 ? str.size() - 36 : 0); };
+	/* 並びは i=0（範囲外）から 4（範囲外）まで。R2：相手 1 だけ (6,6,false)。R3：相手 1 だけ 1 歩先からゴール */
+	bool bPush = strPush.find(" nil 6,6,false nil nil nil") != std::string::npos;
+	bool bGoal = strGoal.find(" nil 19,5,true nil nil nil") != std::string::npos;
+	TestBrainRun R4;			/* 不正な引数 */
+	std::shared_ptr<SoccerBrain> pB2 = SoccerBrain::Create(1);
+	bool bBadOk = pB2->Load("function decide(o) local a = foe_can_push_after('x') local b = foe_can_push_after(1.5) local c = foe_can_push_after() local d = foe_can_push_after(4) local e = foe_can_push_after(-1)\n"
+		"  log(tostring(a) .. tostring(b) .. tostring(c) .. tostring(d) .. tostring(e)) return { WAIT, WAIT, WAIT } end", strErr) && Fmt(*pB2, R4) == "nilnilnilnilnil";
+	std::string strLoop = TestBrainOnce("function decide(o) while true do foe_can_push_after(1) end end");
+	printf("brain next basic=%d push=%d goal=%d bad-args=%d loop-limited=%d [%s] [%s] [%s]\n", bBasic, bPush, bGoal, bBadOk, strLoop.find("decide-fail") == 0, strBasic.c_str(), Tail(strPush).c_str(), Tail(strGoal).c_str());
+	if (!bBasic || !bPush || !bGoal || !bBadOk || strLoop.find("decide-fail") != 0) abort();
+
+	/* (2) 本物の試合：全キャラ・全判断で、(a) 位置が変わった最初の観測（前の観測から 30ms 以内の連続した 2 回）で、stepAgoMs が前の観測からの経過以内（歩きの途中は無く、歩き始めの瞬間に位置と時刻が一緒に変わる）
+	       (b) nextX/nextY が「向きの先が can_walk なら先・でなければ今のマス」と一致 (c) 動いた向きと dir が同じなら walked が true */
+	TestSoccerRealEnv RR;
+	TestSoccerRealBegin(RR, 34, 61);
+	std::string strBase = TestScriptReadFile("docs/soccer-brain-base1.lua");
+	std::string strChk = strBase +
+		"\nlocal C_prev, C_n, C_bad, C_late, C_max, C_walk = {}, 0, 0, 0, 0, 0\n"
+		"local C_dx, C_dy = { [0] = 0, 0, -1, 1 }, { [0] = -1, 1, 0, 0 }\n"
+		"local C_decide = decide\n"
+		"function decide(obs)\n"
+		"  for t = 1, 2 do\n"
+		"    local list = t == 1 and obs.foe or obs.me\n"
+		"    for i, e in ipairs(list) do\n"
+		"      local nx, ny = e.x, e.y\n"
+		"      local ax, ay = e.x + C_dx[e.dir], e.y + C_dy[e.dir]\n"
+		"      if can_walk(ax, ay) then nx, ny = ax, ay end\n"
+		"      C_n = C_n + 1\n"
+		"      if nx ~= e.nextX or ny ~= e.nextY then C_bad = C_bad + 1 end\n"
+		"      local k = t .. ':' .. i\n"
+		"      local p = C_prev[k]\n"
+		"      if p and (p.x ~= e.x or p.y ~= e.y) and math.abs(p.x - e.x) + math.abs(p.y - e.y) == 1 and obs.now - p.t <= 30 then\n"
+		"        C_walk = C_walk + 1\n"
+		"        if e.stepAgoMs > C_max then C_max = e.stepAgoMs end\n"
+		"        if e.stepAgoMs > obs.now - p.t then C_late = C_late + 1 end\n"
+		"        if e.x - p.x == C_dx[e.dir] and e.y - p.y == C_dy[e.dir] and not e.walked then C_bad = C_bad + 1 end\n"
+		"      end\n"
+		"      C_prev[k] = { x = e.x, y = e.y, t = obs.now }\n"
+		"    end\n"
+		"  end\n"
+		"  if obs.now % 500 < 10 then log('chk ' .. C_n .. ' ' .. C_walk .. ' ' .. C_bad .. ' ' .. C_late .. ' ' .. C_max) end\n"
+		"  return C_decide(obs)\n"
+		"end\n";
+	SoccerSimSide Chk = TestBrainSide(strChk, "nextチェック");
+	{
+		std::vector<SOCCERTACTIC> aDef;
+		SoccerTacticDefaults(aDef);
+		Chk.Tactic = aDef[0];
+		Chk.Tactic.nID = 0;
+		Chk.Tactic.strName = "nextチェック";
+		Chk.Tactic.strBrain = strChk;
+	}
+	std::string strRaw;
+	TestBrainResult TR = TestBrainMatch(Chk, TestBrainBase(1), 1, 0, &strRaw);
+	long nN = 0, nWalk = 0, nBadN = -1, nLate = -1, nMax = -1;
+	size_t nAt = strRaw.rfind("chk ");
+	if (nAt != std::string::npos) sscanf(strRaw.c_str() + nAt, "chk %ld %ld %ld %ld %ld", &nN, &nWalk, &nBadN, &nLate, &nMax);
+	printf("brain next real-match checked=%ld moves=%ld bad=%ld late=%ld first-seen-ago-max-ms=%ld errors=%d\n", nN, nWalk, nBadN, nLate, nMax, TR.nErrors);
+	TestSoccerRealEnd(RR);
+	if (!TR.bOk || TR.nErrors || nN < 1000 || nWalk < 100 || nBadN != 0 || nLate != 0) abort();
+}
+
 static void TestSoccerBrain(void)
 {
 	printf("== SOCCER BRAIN ==\n");
@@ -5582,6 +5692,7 @@ static void TestSoccerBrain(void)
 	int nMti;
 	genrand_get_state(aMt, &nMti);
 	TestBrainBallAfter();
+	TestBrainNext();
 	TestSoccerBrainBody();
 	s_dwFakeNow = dwNowBack;
 	g_dwTime = dwTimeBack;

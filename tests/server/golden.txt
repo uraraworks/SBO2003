@@ -747,6 +747,8 @@ sim bases json=1 count=2
 == SOCCER BRAIN ==
 brain ball_after cases=1410 same=1410 moved=411 bounced=69 refused=999 goal=3 wide-left=47 first-diff=[]
 brain ball_after mock=[ok|6,6,false 19,5,true 5,1,false 5,5 nil] bad-args=[ok|nil nil nil nil] determinism=1 loop-limited=1
+brain next basic=1 push=1 goal=1 bad-args=1 loop-limited=1 [14,3,true,100 6,5,false,0 0,7,false,60000 3,4,true,280 3,3,false,0 5,4,false,0 nil nil 5,7,false nil nil] [,4,false,0 nil 6,6,false nil nil nil] [,4,false,0 nil 19,5,true nil nil nil]
+brain next real-match checked=12408 moves=451 bad=0 late=0 first-seen-ago-max-ms=20 errors=0
 brain cmds ok=[ok S3 T0 P] wait=[ok W W W] bad=[ok W W W] bad2=[ok W W W] short=[ok P W W] nil=[ok W W W] num=[ok W W W] float=[ok S3 W T1] extra=[ok P P P]
 brain badcount bad=6 calls=2 errors=0 no-act=1
 brain obs [ok S0 S0 S0]
@@ -767,6 +769,12 @@ brain lookahead1 determinism same=1 other-seed-differs=1
 brain lookahead2 vs id1 check=1 matches=6 wins=4 losses=2 goals=23-22 pushes=483-468 restarts=0 errors=0 bad=0 insn-max=2000 finished=6 forced=0
 brain lookahead2 vs id2 check=1 matches=6 wins=2 losses=3 goals=17-22 pushes=470-573 restarts=0 errors=0 bad=0 insn-max=2000 finished=6 forced=0
 brain lookahead2 determinism same=1 other-seed-differs=1
+brain lookahead3 vs id1 check=1 matches=6 wins=6 losses=0 goals=30-7 pushes=368-251 restarts=0 errors=0 bad=0 insn-max=1000 finished=6 forced=0
+brain lookahead3 vs id2 check=1 matches=6 wins=6 losses=0 goals=30-1 pushes=351-248 restarts=0 errors=0 bad=0 insn-max=1000 finished=6 forced=0
+brain lookahead3 determinism same=1 other-seed-differs=1
+brain lookahead4 vs id1 check=1 matches=6 wins=3 losses=3 goals=23-23 pushes=531-514 restarts=0 errors=0 bad=0 insn-max=2000 finished=6 forced=0
+brain lookahead4 vs id2 check=1 matches=6 wins=2 losses=3 goals=17-22 pushes=470-573 restarts=0 errors=0 bad=0 insn-max=2000 finished=6 forced=0
+brain lookahead4 determinism same=1 other-seed-differs=1
 brain sim error finished=1 errors>0=1 disabled=1 event=1 pushes>0=1 no-brain-key-for-plain=1
 brain sim-json ok=1 bad-ng=1
 brain editor check-ok=1 check-bad-line=1 no-decide=1 long=1 control=1 empty=1 same-as-save=1 run-ok=1 run-bad-line=1 run-fallback-ng=1 run-no-script-ng=1 tactic-bad-line=1 sim-not-counted=1 tactics-full=1
