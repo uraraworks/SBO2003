@@ -2429,6 +2429,7 @@ void SendCmdSUBGAMEINFO(int nNo)
 			pInfoSend->byRule = pInfoTmp->byRule;
 			pInfoSend->byMaxCount = pInfoTmp->byMaxCount;
 			pInfoSend->byLandLaps = pInfoTmp->byLandLaps;
+			pInfoSend->wLandScriptID = pInfoTmp->wLandScriptID;
 
 			pTmp = (PBYTE)(pInfoSend + 1);
 			CopyMemory (pTmp, &dwEventCount, sizeof (dwEventCount));

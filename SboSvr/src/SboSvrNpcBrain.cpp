@@ -221,8 +221,8 @@ static int OpenSandbox(lua_State *L)
 /* ------------------------------------------------------------------------- */
 
 NpcBrain::NpcBrain()
-	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_pMercPickObs (NULL), m_pMercGiveUpObs (NULL), m_pMercItemObs (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
-	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_bHasMagic (false), m_bHasBattle (false), m_bHasMercPick (false), m_bHasMercGiveUp (false), m_bHasMercItem (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
+	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_pMercPickObs (NULL), m_pMercGiveUpObs (NULL), m_pMercItemObs (NULL), m_pLandBuyObs (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
+	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_bHasMagic (false), m_bHasBattle (false), m_bHasMercPick (false), m_bHasMercGiveUp (false), m_bHasMercItem (false), m_bHasLandBuy (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
 
@@ -305,6 +305,8 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_bHasMercPick = false;
 	m_bHasMercGiveUp = false;
 	m_bHasMercItem = false;
+	m_bHasLandBuy = false;
+	m_pLandBuyObs = NULL;
 	m_pMercPickObs = NULL;
 	m_pMercGiveUpObs = NULL;
 	m_pMercItemObs = NULL;
@@ -323,6 +325,7 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_mapLastMercPick.clear ();
 	m_mapLastMercGiveUp.clear ();
 	m_mapLastMercItem.clear ();
+	m_mapLastLandBuy.clear ();
 	m_nMemUsed = 0;
 	m_nMemMax = 0;
 	m_dwRand = m_dwSeed ? m_dwSeed : 0x2545F491UL;					/* xorshift は 0 では止まる */
@@ -396,8 +399,11 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	lua_getglobal (m_pL, "merc_use_item");
 	m_bHasMercItem = lua_isfunction (m_pL, -1) ? true : false;
 	lua_pop (m_pL, 1);
-	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic && !m_bHasBattle && !m_bHasMercPick && !m_bHasMercGiveUp && !m_bHasMercItem) {
-		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end、傭兵の戦う相手選びは function merc_pick_enemy(obs) … end、傭兵のあきらめは function merc_giveup(obs) … end、傭兵の回復の道具は function merc_use_item(obs) … end を書いてください）";
+	lua_getglobal (m_pL, "land_buy");
+	m_bHasLandBuy = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic && !m_bHasBattle && !m_bHasMercPick && !m_bHasMercGiveUp && !m_bHasMercItem && !m_bHasLandBuy) {
+		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end、傭兵の戦う相手選びは function merc_pick_enemy(obs) … end、傭兵のあきらめは function merc_giveup(obs) … end、傭兵の回復の道具は function merc_use_item(obs) … end、土地取りすごろくの CPU の購入は function land_buy(obs) … end を書いてください）";
 		m_Stat.strLastError = strErr;
 		LogError ("読み込み失敗", strErr);
 		Close ();
@@ -1557,6 +1563,105 @@ bool NpcBrain::MercUseItem(unsigned long dwKey, const NPCMERCITEMOBS &Obs, int &
 	NPC_MERC_FAIL ("傭兵の回復の道具の判断に失敗（今までの判断へ退避）");
 }
 
+/* ------------------------------------------------------------------------- */
+/* 土地取りすごろくの CPU の購入（land_buy。docs/land-brain.md）				 */
+/* ------------------------------------------------------------------------- */
+
+static void PushLandBuyObs(lua_State *L, const NPCLANDBUYOBS &O, unsigned long dwDt)
+{
+	int i;
+
+	lua_createtable (L, 0, 20);
+	lua_pushinteger (L, O.nMe + 1);			lua_setfield (L, -2, "me");						/* 自分の席（1〜。players[me]） */
+	lua_pushinteger (L, O.nCell);			lua_setfield (L, -2, "cell");
+	lua_pushinteger (L, O.nRegion);			lua_setfield (L, -2, "region");
+	lua_pushinteger (L, O.nPrice);			lua_setfield (L, -2, "price");
+	lua_pushinteger (L, O.nToll);			lua_setfield (L, -2, "toll");
+	lua_pushinteger (L, O.nRegionLands);	lua_setfield (L, -2, "regionLands");
+	lua_pushinteger (L, O.nRegionMine);		lua_setfield (L, -2, "regionMine");
+	lua_pushinteger (L, O.nRegionOthers);	lua_setfield (L, -2, "regionOthers");
+	lua_pushinteger (L, O.nReserve);		lua_setfield (L, -2, "reserve");
+	lua_pushinteger (L, O.nRound);			lua_setfield (L, -2, "round");
+	lua_pushinteger (L, O.nMaxLaps);		lua_setfield (L, -2, "maxLaps");
+	lua_pushboolean (L, O.bDefault ? 1 : 0);	lua_setfield (L, -2, "defaultBuy");
+	lua_pushinteger (L, (lua_Integer)O.dwNow);	lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)dwDt);	lua_setfield (L, -2, "dt");
+	lua_createtable (L, O.nPlayers, 0);
+	for (i = 0; i < O.nPlayers; i ++) {
+		const NPCLANDPLAYER &P = O.aPlayer[i];
+
+		lua_createtable (L, 0, 7);
+		lua_pushinteger (L, P.nGold);		lua_setfield (L, -2, "gold");
+		lua_pushinteger (L, P.nAssets);		lua_setfield (L, -2, "assets");
+		lua_pushinteger (L, P.nLands);		lua_setfield (L, -2, "lands");
+		lua_pushinteger (L, P.nLaps);		lua_setfield (L, -2, "laps");
+		lua_pushinteger (L, P.nPos);		lua_setfield (L, -2, "pos");
+		lua_pushboolean (L, P.bAlive ? 1 : 0);	lua_setfield (L, -2, "alive");
+		lua_pushboolean (L, P.bCpu ? 1 : 0);	lua_setfield (L, -2, "cpu");
+		lua_rawseti (L, -2, i + 1);
+	}
+	lua_setfield (L, -2, "players");
+}
+
+/* 本体：land_buy を呼ぶ → 返り値（true=1 false=0 nil=-1）を整数 1 つにして返す */
+static int RunLandBuy(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	const NPCLANDBUYOBS &O = *pBrain->m_pLandBuyObs;
+
+	lua_getglobal (L, "land_buy");
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "land_buy が関数ではなくなっています（上書きしていませんか）");
+	}
+	PushLandBuyObs (L, O, pBrain->m_dwDt);
+	PushMem (L, (lua_Integer)pBrain->m_dwKey);
+	lua_setfield (L, -2, "mem");
+	lua_call (L, 1, 1);
+
+	if (lua_isnil (L, -1)) {
+		lua_pushinteger (L, NPCLAND_ANS_NIL);
+		return 1;
+	}
+	if (lua_type (L, -1) != LUA_TBOOLEAN) {
+		return luaL_error (L, "land_buy は true（買う）・false（買わない）・nil（既定どおり）のどれかを return してください");
+	}
+	lua_pushinteger (L, lua_toboolean (L, -1) ? NPCLAND_ANS_YES : NPCLAND_ANS_NO);
+	return 1;
+}
+
+bool NpcBrain::LandBuy(unsigned long dwKey, const NPCLANDBUYOBS &Obs, int &nAnswer, std::string &strErr)
+{
+	int nRet;
+
+	nAnswer = NPCLAND_ANS_NIL;
+	m_Stat.nCalls ++;
+	if ((m_pL == NULL) || m_Stat.bDisabled || !m_bHasLandBuy) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (m_bHasLandBuy ? "頭脳が使えません" : "land_buy 関数がありません") : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pLandBuyObs = &Obs;
+	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastLandBuy, dwKey, Obs.dwNow);
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunLandBuy);
+	nRet = lua_pcall (m_pL, 0, 1, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pLandBuyObs = NULL;
+	NPC_MERC_STAT ();
+	if (nRet == LUA_OK) {
+		nAnswer = (int)lua_tointeger (m_pL, 1);
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	NPC_MERC_FAIL ("土地取りの CPU の購入判断に失敗（今までの判断へ退避）");
+}
+
 static int ForgetMem(lua_State *L)
 {
 	lua_Integer nKey = lua_tointeger (L, 1);
@@ -1578,6 +1683,7 @@ void NpcBrain::Forget(unsigned long dwKey)
 	m_mapLastMercPick.erase (dwKey);
 	m_mapLastMercGiveUp.erase (dwKey);
 	m_mapLastMercItem.erase (dwKey);
+	m_mapLastLandBuy.erase (dwKey);
 	if (m_pL == NULL) {
 		return;
 	}

@@ -3767,6 +3767,18 @@ cpu human waiting state=3 land=0
 cpu human full start state=8 land=1 players=2 cpu=0 msg=1
 cpu recruit join wanted=0 players=1 state=3
 cpu recruit left wanted=0 state=0 players=0
+== AY4. Land sugoroku CPU land_buy ==
+land brain scripts added=1 count=5
+land brain yes over=1 decide>0=1 bought=afford=1 never-short=1
+land brain no over=1 decide>0=1 never-bought=1
+land brain nil over=1 decide>0=1 same-as-default=1
+land brain error over=1 decide>0=1 same-as-default=1
+land brain obs over=1 decide>0=1 bought>0=1 bought=afford=1
+land brain id0 decide>0=1 same-as-default=1
+land brain missing-id decide>0=1 same-as-default=1
+land brain short-gold yes decide>0=1 never-bought=1
+land brain short-gold no decide>0=1 never-bought=1
+land brain saveload ok=1 id=4321 rule=2
 == BA. NpcBrain ==
 npcscript api add ok=1 wid=1 count=1
 npcscript api bad syntax ok=0 msg=1

@@ -30,6 +30,7 @@
 #include "Glbldata.h"
 #include "SboSvrRecvCmd.h"
 #include "SboSvrSubGameProcSugoroku.h"
+#include "SboSvrNpcBrain.h"
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -95,6 +96,8 @@ static void LandCellPos(PLANDSVR pL, int nCell, int nSlot, DWORD *pdwX, DWORD *p
 static int LandStandSlot(PLANDSVR pL, int nIdx, int nCell);									/* 止まった時の立ち位置（-1=中央 0〜3=四隅） */
 static void LandPathAdd(PLANDSVR pL, int nIdx, int nToX, int nToY);							/* 今の位置から目的のマスまで（横→縦）の歩きを足す */
 static void LandPump(PLANDSVR pL, DWORD dwTime);
+static unsigned long LandBrainKey(PSUBGAME_SUGOROKUINFO pSugoroku, int nSeat);					/* Lua の記憶（mem）の識別（台＋席。NPC の番号と混ざらない） */
+static bool LandCpuDecideBuy(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nTurn, DWORD dwTime);	/* CPU が止まった空き地を買うか（Lua の land_buy があればそれ。なし・失敗は今までの C++ の判断） */
 static BOOL LandCpuReady(PLANDSVR pL, DWORD dwTime);										/* CPU が動く時刻になったか（最初に呼ぶと 1〜2 秒後の時刻を決め、TRUE を返す時に待ちを閉じる） */
 static void LandBeginLeg(PLANDSVR pL, int nTurn, DWORD dwTime);								/* 次のコマへの 3 歩を予定に入れる */											/* 歩く予定のマスを、時刻が来た人から 1 歩ずつ進める */
 static void LandBuildState(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nMe, CMDPARA_LANDSTATE *pSt);	/* 通信の構造体を作る */
@@ -870,6 +873,7 @@ void SubLand_Start(PSUBGAME_SUGOROKUINFO pSugoroku)
 	pL->bCpuWait = FALSE;
 	pL->dwCpuAt = 0;
 	for (i = 0; i < LAND_MAX_PLAYERS; i ++) {
+		NpcBrainForgetChar (LandBrainKey (pSugoroku, i));				/* 前のゲームの Lua の記憶（mem）を持ち越さない */
 		pL->anTileX[i] = (int)pL->dwOriginX;
 		pL->anTileY[i] = (int)pL->dwOriginY;
 		pL->adwWalkNext[i] = dwTime;
@@ -1227,7 +1231,7 @@ void SubLand_Proc(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 		/* CPU の手番：少し間を置いてから、買っても所持金が LAND_CPU_RESERVE 以上残るなら買う */
 		if (pG->IsCpu (nTurn)) {
 			if (LandCpuReady (pL, dwTime)) {
-				if (pG->Buy (nTurn, pG->CpuWantsBuy (nTurn), dwTime)) {
+				if (pG->Buy (nTurn, LandCpuDecideBuy (pSugoroku, pL, nTurn, dwTime), dwTime)) {
 					LandDrain (pSugoroku, dwTime);
 				}
 			}
@@ -1242,6 +1246,78 @@ void SubLand_Proc(PSUBGAME_SUGOROKUINFO pSugoroku, DWORD dwTime)
 		}
 		break;
 	}
+}
+
+/* ========================================================================= */
+/* 関数名：LandBrainKey / LandCpuDecideBuy									 */
+/* 内容：CPU が止まった空き地を買うかを決める。台の wLandScriptID が指す Lua の land_buy(obs) があれば	 */
+/*		 それに聞く（true=買う false=買わない nil=既定）。スクリプトなし・失敗・不正な返り値は	 */
+/*		 今までの C++ の判断（LandGame::CpuWantsBuy）と完全に同じ（乱数は使わない）。docs/land-brain.md	 */
+/* ========================================================================= */
+static unsigned long LandBrainKey(PSUBGAME_SUGOROKUINFO pSugoroku, int nSeat)
+{
+	return 0x80000000UL | ((((unsigned long)(size_t)pSugoroku) >> 4) & 0x00FFFFFFUL) * 8UL + (unsigned long)nSeat;		/* NPC のテーブル番号（小さい整数）と混ざらない */
+}
+
+static bool LandCpuDecideBuy(PSUBGAME_SUGOROKUINFO pSugoroku, PLANDSVR pL, int nTurn, DWORD dwTime)
+{
+	LandGame &G = pL->Game;
+	bool bDefault = G.CpuWantsBuy (nTurn);
+	NpcBrain *pBrain;
+	NPCLANDBUYOBS O;
+	std::string strErr;
+	int i, nAns;
+
+	if (pSugoroku->wLandScriptID == 0) {
+		return bDefault;
+	}
+	pBrain = NpcBrainFor (pSugoroku->wLandScriptID);
+	if ((pBrain == NULL) || !pBrain->HasLandBuy () || (G.nAskCell < 0) || (G.nAskCell >= LAND_CELLS)) {
+		return bDefault;
+	}
+	memset (&O, 0, sizeof (O));
+	const LandCellDef &C = G.Board.aCell[G.nAskCell];
+	O.nMe = nTurn;
+	O.nPlayers = (G.nPlayers > NPCLAND_PLAYERS_MAX) ? NPCLAND_PLAYERS_MAX : G.nPlayers;
+	for (i = 0; i < O.nPlayers; i ++) {
+		O.aPlayer[i].nGold = G.aPlayer[i].nGold;
+		O.aPlayer[i].nAssets = G.Assets (i);
+		O.aPlayer[i].nLands = G.OwnedCount (i);
+		O.aPlayer[i].nLaps = G.aPlayer[i].nLaps;
+		O.aPlayer[i].nPos = G.aPlayer[i].nPos;
+		O.aPlayer[i].bAlive = G.aPlayer[i].bAlive;
+		O.aPlayer[i].bCpu = G.IsCpu (i);
+	}
+	O.nCell = G.nAskCell;
+	O.nRegion = C.nRegion;
+	O.nPrice = C.nPrice;
+	O.nToll = C.nToll;
+	for (i = 0; i < LAND_CELLS; i ++) {
+		if ((G.Board.aCell[i].nKind != LANDCELL_TOWN) || (G.Board.aCell[i].nRegion != C.nRegion)) {
+			continue;
+		}
+		O.nRegionLands ++;
+		if (G.anOwner[i] == nTurn) {
+			O.nRegionMine ++;
+		} else if (G.anOwner[i] >= 0) {
+			O.nRegionOthers ++;
+		}
+	}
+	O.nReserve = LAND_CPU_RESERVE;
+	O.nRound = G.nRound;
+	O.nMaxLaps = G.nMaxLaps;
+	O.bDefault = bDefault;
+	O.dwNow = dwTime;
+	if (!pBrain->LandBuy (LandBrainKey (pSugoroku, nTurn), O, nAns, strErr)) {
+		return bDefault;
+	}
+	if (nAns == NPCLAND_ANS_YES) {
+		return true;
+	}
+	if (nAns == NPCLAND_ANS_NO) {
+		return false;
+	}
+	return bDefault;
 }
 
 /* ========================================================================= */

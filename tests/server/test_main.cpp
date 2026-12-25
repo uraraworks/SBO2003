@@ -7314,6 +7314,7 @@ static void TestJan(const std::vector<int> &aLogin);
 static void TestLandSugoroku(const std::vector<int> &aLogin);
 static void TestLandEventsApi(void);
 static void TestLandCpu(const std::vector<int> &aLogin);
+static void TestLandBrain(const std::vector<int> &aLogin);
 static void TestBotDeclare(const std::vector<int> &aLogin);
 static void TestBossBotHide(const std::vector<int> &aLogin);
 /* BA/BB 共通：頭脳の log の控えを "," でつないだ文字列にする */
@@ -8066,6 +8067,8 @@ static void TestWorld(void)
 	TestSummonHits(aLogin);
 	/* AY3. 土地取りすごろくの CPU（CPU つきの一人遊び・手番の自動進行・購入の判断・人数の上限・人間が全員抜けたら終了。乱数を使うので最後） */
 	TestLandCpu(aLogin);
+	/* AY4. 土地取りすごろくの CPU の購入を Lua（land_buy）で決める（台の wLandScriptID。乱数を使うので最後） */
+	TestLandBrain(aLogin);
 	/* BA. NPC（村人）の動きの Lua スクリプト（段階 1。docs/npc-brain.md。ゲームの乱数を使う（種を固定する）ので、いちばん最後に流す） */
 	TestNpcBrain(aLogin);
 	/* BB. 敵（戦闘 2）の狙い選びの Lua フック（段階 2a。docs/npc-brain.md。これもゲームの乱数を使うので最後） */
@@ -31165,6 +31168,176 @@ static void TestLandCpu(const std::vector<int> &aLogin)
 	pA->byCharState = byStateA; pB->byCharState = byStateB;
 	memcpy(pA->abySubStatus, abyBackA, sizeof(abyBackA));
 	memcpy(pB->abySubStatus, abyBackB, sizeof(abyBackB));
+	g_dwTime = dwTimeBack;
+	s_dwFakeNow = max(dwFakeBack, s_dwFakeNow);
+}
+
+/* ------------------------------------------------------------------------- */
+/* AY4. 土地取りすごろくの CPU の購入を Lua（land_buy）で決める（台の wLandScriptID）	 */
+/*   true=買う（所持金が足りる時だけ）・false=買わない・nil/エラー/番号 0/存在しない番号=今までの判断	 */
+/*   obs の中身・所持金が足りない土地に true を返しても買えない・保存→読み込みで番号が残る。乱数を使う	 */
+/* ------------------------------------------------------------------------- */
+static void TestLandBrain(const std::vector<int> &aLogin)
+{
+	extern BOOL SaveNpcScriptInfo(void);
+	printf("== AY4. Land sugoroku CPU land_buy ==\n");
+	if (aLogin.size() < 2) return;
+	s_pSpLogin = &aLogin;
+	PCHARINFO pA = g_aCharInfo[aLogin[0]];
+	DWORD dwXA = pA->dwX, dwYA = pA->dwY, dwMapA = pA->dwMapID;
+	DWORD dwTimeBack = g_dwTime, dwFakeBack = s_dwFakeNow;
+	BYTE byStateA = pA->byCharState;
+	BYTE abyBackA[sizeof(pA->abySubStatus)];
+	memcpy(abyBackA, pA->abySubStatus, sizeof(abyBackA));
+	pA->byCharState = CHARSTATE_MOVE;
+	MockTrace(1);
+
+	/* スクリプトを足す（データ API。足せたら番号 wID・失敗は 0） */
+	int nScript0 = g_aNpcScriptInfo.GetSize();
+	auto AddScript = [&](const char *pszName, const std::string &strLua) -> WORD {
+		int nNo = g_aNpcScriptInfo.GetSize();
+		std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":1,\"szScript\":\"";
+		for (size_t i = 0; i < strLua.size(); i ++) {
+			char c = strLua[i];
+			if (c == '\n') strJson += "\\n";
+			else if (c == '"') strJson += "\\\"";
+			else if (c == '\\') strJson += "\\\\";
+			else strJson += c;
+		}
+		strJson += "\"}";
+		const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+		bool bOk = (psz && strstr(psz, "\"ok\":true") != NULL);
+		return bOk ? g_aNpcScriptInfo[nNo]->wID : (WORD)0;
+	};
+	WORD wYes = AddScript("land yes", "function land_buy(obs) return true end\n");
+	WORD wNo = AddScript("land no", "function land_buy(obs) return false end\n");
+	WORD wNil = AddScript("land nil", "function land_buy(obs) return nil end\n");
+	WORD wErr = AddScript("land err", "function land_buy(obs) error(\"x\") end\n");
+	WORD wObs = AddScript("land obs", "function land_buy(obs)\n  local me = obs.players[obs.me]\n  return obs.price > 0 and #obs.players == 3 and obs.me >= 1 and obs.me <= 3 and obs.regionLands == 3\n    and type(obs.defaultBuy) == 'boolean' and me ~= nil and me.cpu == true and me.gold >= 0\nend\n");
+	printf("land brain scripts added=%d count=%d\n", (int)(wYes && wNo && wNil && wErr && wObs), g_aNpcScriptInfo.GetSize() - nScript0);
+
+	PSUBGAME_SUGOROKUINFO pSg = new SUBGAME_SUGOROKUINFO;
+	ZeroMemory(pSg, sizeof(SUBGAME_SUGOROKUINFO));
+	pSg->dwMapID = pA->dwMapID;
+	pSg->byX = (BYTE)pA->dwX;
+	pSg->byY = (BYTE)pA->dwY;
+	pSg->byRule = SUBGAME_SUGOROKU_RULE_LAND;
+	pSg->byMaxCount = 4;
+	SUGOROKUEVENTINFO Ev;
+	ZeroMemory(&Ev, sizeof(Ev));
+	Ev.byX = (BYTE)(pA->dwX + 1);
+	Ev.byY = (BYTE)(pA->dwY + 1);
+	Ev.byEventType = SUBGAME_SUGOROKU_EVENT_START;
+	pSg->aEventInfo.Add(Ev);
+	PSUBGAMEINFO pInfo = new SUBGAMEINFO;
+	pInfo->byType = SUBGAMEID_SUGOROKU;
+	pInfo->pInfo = pSg;
+	DWORD nID = g_aSubaGameInfo.Add(pInfo);
+
+	struct Res { bool bOver; int nDecide, nBought, nDefOk, nAffordOk, nNever; };
+	/* 台に wScript を入れ、CPU 2 人と 1 試合。CPU の購入ごとに「買ったか」を、既定・買える（所持金≧値段）と照らす。
+	   nPoor=1 なら CPU の購入待ちのたびに所持金を値段−1 にする（買えない土地） */
+	auto RunGame = [&](WORD wScript, int nPoor) -> Res {
+		Res R = {false, 0, 0, 0, 0, 0};
+		pSg->wLandScriptID = wScript;
+		sgenrand(4357);
+		PSUBSTATUS_SUGOROKU pSub = (PSUBSTATUS_SUGOROKU)pA->abySubStatus;
+		ZeroMemory(pSub, sizeof(SUBSTATUS_SUGOROKU));
+		pSub->byType = SUBGAMEID_SUGOROKU;
+		pSub->byID = (BYTE)nID;
+		pSub->byState = SUBGAME_SUGOROKU_STATE_JOINMODE;
+		LandSend(pA, CMDSUBSUGOROKU_JOINMODE, 3);
+		LandAdvance(nID, 100, 1);
+		LandGame *pG = SubLand_GetGame(pSg);
+		if (pG == NULL) return R;
+		pG->nMaxLaps = 3;
+		int nBuyTurn = -1, nBuyCell = -1, nBuyGold = 0;
+		bool bDef = false;
+		for (int nIter = 0; nIter < 20000 && !pG->IsOver(); nIter ++) {
+			if (pG->nPhase == LANDPHASE_BUY && pG->IsCpu(pG->nTurn) && nBuyTurn != pG->nTurn + 100 * pG->nRound) {
+				nBuyTurn = pG->nTurn + 100 * pG->nRound;
+				nBuyCell = pG->nAskCell;
+				if (nPoor) pG->aPlayer[pG->nTurn].nGold = pG->Board.aCell[nBuyCell].nPrice - 1;
+				nBuyGold = pG->aPlayer[pG->nTurn].nGold;
+				bDef = pG->CpuWantsBuy(pG->nTurn);
+			}
+			int nPhase0 = pG->nPhase, nTurn0 = pG->nTurn;
+			if (pG->nPhase == LANDPHASE_ROLL && pG->nTurn == 0) {
+				LandSend(pA, CMDSUBSUGOROKU_DICE, 0);
+			} else if (pG->nPhase == LANDPHASE_BUY && pG->nTurn == 0) {
+				LandSend(pA, CMDSUBSUGOROKU_LANDBUY, 1);
+			}
+			LandAdvance(nID, 100, 1);
+			if (nPhase0 == LANDPHASE_BUY && pG->IsCpu(nTurn0) && pG->nPhase != LANDPHASE_BUY && nBuyCell >= 0) {
+				int nPrice = pG->Board.aCell[nBuyCell].nPrice;
+				bool bBought = (pG->anOwner[nBuyCell] == nTurn0);
+				R.nDecide ++;
+				if (bBought) R.nBought ++;
+				if (bBought == bDef) R.nDefOk ++;
+				if (bBought == (nBuyGold >= nPrice)) R.nAffordOk ++;
+				if (bBought && nBuyGold < nPrice) R.nNever ++;
+				nBuyCell = -1;
+			}
+		}
+		R.bOver = pG->IsOver();
+		LandAdvance(nID, 9000, 1);
+		LandAdvance(nID, 9000, 1);
+		return R;
+	};
+
+	Res R = RunGame(wYes, 0);
+	printf("land brain yes over=%d decide>0=%d bought=afford=%d never-short=%d\n", (int)R.bOver, (int)(R.nDecide > 0), (int)(R.nAffordOk == R.nDecide), (int)(R.nNever == 0));
+	R = RunGame(wNo, 0);
+	printf("land brain no over=%d decide>0=%d never-bought=%d\n", (int)R.bOver, (int)(R.nDecide > 0), (int)(R.nBought == 0));
+	R = RunGame(wNil, 0);
+	printf("land brain nil over=%d decide>0=%d same-as-default=%d\n", (int)R.bOver, (int)(R.nDecide > 0), (int)(R.nDefOk == R.nDecide));
+	R = RunGame(wErr, 0);
+	printf("land brain error over=%d decide>0=%d same-as-default=%d\n", (int)R.bOver, (int)(R.nDecide > 0), (int)(R.nDefOk == R.nDecide));
+	R = RunGame(wObs, 0);
+	printf("land brain obs over=%d decide>0=%d bought>0=%d bought=afford=%d\n", (int)R.bOver, (int)(R.nDecide > 0), (int)(R.nBought > 0), (int)(R.nAffordOk == R.nDecide));
+	R = RunGame(0, 0);
+	printf("land brain id0 decide>0=%d same-as-default=%d\n", (int)(R.nDecide > 0), (int)(R.nDefOk == R.nDecide));
+	R = RunGame((WORD)(wObs + 500), 0);
+	printf("land brain missing-id decide>0=%d same-as-default=%d\n", (int)(R.nDecide > 0), (int)(R.nDefOk == R.nDecide));
+	R = RunGame(wYes, 1);
+	printf("land brain short-gold yes decide>0=%d never-bought=%d\n", (int)(R.nDecide > 0), (int)(R.nBought == 0));
+	R = RunGame(wNo, 1);
+	printf("land brain short-gold no decide>0=%d never-bought=%d\n", (int)(R.nDecide > 0), (int)(R.nBought == 0));
+
+	/* 保存→読み込みで wLandScriptID が残る（読み込みは空の表に入れる作りなので、今の表を退避して空にしてから読む） */
+	pSg->wLandScriptID = 4321;
+	{
+		SaveSubGameInfo();
+		std::vector<PSUBGAMEINFO> aOrig;
+		for (int i = 0; i < g_aSubaGameInfo.GetSize(); i ++) aOrig.push_back(g_aSubaGameInfo[i]);
+		int nCount = (int)aOrig.size();
+		g_aSubaGameInfo.RemoveAll();
+		LoadSubGameInfo();
+		PSUBGAME_SUGOROKUINFO pL = (g_aSubaGameInfo.GetSize() == nCount && g_aSubaGameInfo[(int)nID]->byType == SUBGAMEID_SUGOROKU) ? (PSUBGAME_SUGOROKUINFO)g_aSubaGameInfo[(int)nID]->pInfo : NULL;
+		printf("land brain saveload ok=%d id=%d rule=%d\n", pL != NULL, pL ? (int)pL->wLandScriptID : -1, pL ? (int)pL->byRule : -1);
+		for (int i = 0; i < g_aSubaGameInfo.GetSize(); i ++) {
+			PSUBGAMEINFO pDel = g_aSubaGameInfo[i];
+			SAFE_DELETE_ARRAY(pDel->pInfo);
+			delete pDel;
+		}
+		g_aSubaGameInfo.RemoveAll();
+		for (int i = 0; i < nCount; i ++) g_aSubaGameInfo.Add(aOrig[i]);
+	}
+	MockTrace(0);
+
+	/* 片付け（足したスクリプトも外す。あとのテストの番号がずれないように） */
+	g_aSubaGameInfo.RemoveAt(nID);
+	delete pInfo;
+	delete pSg;
+	for (int i = g_aNpcScriptInfo.GetSize() - 1; i >= nScript0; i --) {
+		SAFE_DELETE(g_aNpcScriptInfo[i]);
+		g_aNpcScriptInfo.RemoveAt(i);
+	}
+	NpcBrainClearAll();
+	SaveNpcScriptInfo();
+	pA->dwX = dwXA; pA->dwY = dwYA; pA->dwMapID = dwMapA;
+	pA->byCharState = byStateA;
+	memcpy(pA->abySubStatus, abyBackA, sizeof(abyBackA));
 	g_dwTime = dwTimeBack;
 	s_dwFakeNow = max(dwFakeBack, s_dwFakeNow);
 }

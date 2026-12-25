@@ -2641,6 +2641,7 @@ static const DATAFIELD s_aFieldSgSugoroku[] = {
 	FLD (SUBGAME_SUGOROKUINFO, byRule,	"ルール",				FT_U8, 0, NULL),
 	FLD (SUBGAME_SUGOROKUINFO, byMaxCount,"最大参加人数",		FT_U8, 0, NULL),
 	FLD (SUBGAME_SUGOROKUINFO, byLandLaps,"土地取りの周回数",	FT_U8, 0, "ルールが土地取り（byRule 2）の時の終了する周回数。0=既定（6周）。2〜30"),
+	FLD (SUBGAME_SUGOROKUINFO, wLandScriptID,"土地取りのCPUの頭脳",	FT_U16, 0, "ルールが土地取り（byRule 2）の時の CPU の判断（空き地を買うか）を決める Lua の npcScript の wID。0=なし（今までの C++ の判断＝買っても所持金が 300G 以上残るなら買う）。npcScript に function land_buy(obs) … end を書く（docs/land-brain.md）。サーバーの再起動なしで入れ替えられる"),
 };
 static const DATAFIELD s_aFieldSgMazeTable[] = {
 	FLDS(SUBGAME_MAZETABLEINFO, szName,	"台の名前",				FT_STR, 0, "管理用の呼び名（ゲーム中は使わない）"),
@@ -6133,6 +6134,11 @@ static bool SubGameApply(int nID, bool bAdd, const JVal &chg, bool bApply, std::
 		BYTE byLaps = ((const SUBGAME_SUGOROKUINFO *)&aWork[0])->byLandLaps;
 		if ((byLaps != 0) && ((byLaps < LAND_LAPS_MIN) || (byLaps > LAND_LAPS_MAX))) {
 			strErr = "detail.byLandLaps（土地取りの周回数）は 0（既定）か 2〜30 で指定してください";
+			return false;
+		}
+		WORD wScript = ((const SUBGAME_SUGOROKUINFO *)&aWork[0])->wLandScriptID;
+		if ((wScript != 0) && (wScript > (WORD)g_aNpcScriptInfo.GetSize())) {
+			strErr = "detail.wLandScriptID は npcScript の番号（wID。1〜" + JsonNum(g_aNpcScriptInfo.GetSize()) + "）か 0（なし）で指定してください。先に npcScript を足してください";
 			return false;
 		}
 	}
