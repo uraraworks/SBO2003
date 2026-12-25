@@ -164,6 +164,9 @@ static int L_log(lua_State *L)
 /* 汎用のフック（CallHook）の名前の一覧。サブゲームの CPU などが 1 行ずつ足す（最後は NULL） */
 static const char *const s_apszGenericHooks[] = {
 	"maze_choose",													/* 迷路対戦の CPU の 1 手（SboSvrMaze.cpp） */
+	"jan_discard",													/* SBOじゃんの CPU の捨て牌（SboSvrJan.cpp） */
+	"jan_claim",													/* 同、他の人の捨て牌への申し出 */
+	"jan_tsumo",													/* 同、ツモ上がりするか */
 	NULL
 };
 
@@ -419,7 +422,7 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 		lua_pop (m_pL, 1);
 	}
 	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic && !m_bHasBattle && !m_bHasMercPick && !m_bHasMercGiveUp && !m_bHasMercItem && !m_bHasGeneric) {
-		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end、傭兵の戦う相手選びは function merc_pick_enemy(obs) … end、傭兵のあきらめは function merc_giveup(obs) … end、傭兵の回復の道具は function merc_use_item(obs) … end、迷路対戦の CPU は function maze_choose(obs) … end を書いてください）";
+		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end、傭兵の戦う相手選びは function merc_pick_enemy(obs) … end、傭兵のあきらめは function merc_giveup(obs) … end、傭兵の回復の道具は function merc_use_item(obs) … end、迷路対戦の CPU は function maze_choose(obs) … end、SBOじゃんの CPU は function jan_discard(obs)・jan_claim(obs)・jan_tsumo(obs) … end を書いてください）";
 		m_Stat.strLastError = strErr;
 		LogError ("読み込み失敗", strErr);
 		Close ();
