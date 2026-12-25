@@ -269,6 +269,18 @@ typedef struct _NPCMERCITEMOBS {
 	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
 } NPCMERCITEMOBS;
 
+/* サブゲームの CPU のフック（SBOじゃん jan_discard・jan_claim・jan_tsumo など。名前の関数を呼ぶ汎用の入口）。
+   pfnPush は観測の表を 1 つ積む。pfnRead は返り値（スタックの一番上。nil もありうる）を検めて pCtx に書く（不正なら luaL_error。lua_pcall の中で呼ばれる）。
+   now・dt・mem は NpcBrain が観測の表に足す */
+struct lua_State;
+typedef struct _NPCGAMECALL {
+	const char	*pszHook;											/* フック関数の名前（NpcBrainGameHookNames にあるもの） */
+	int			(*pfnPush)(lua_State *L, void *pCtx);
+	int			(*pfnRead)(lua_State *L, void *pCtx);
+	void		*pCtx;
+	unsigned long	dwNow;											/* 時刻（ミリ秒。サーバーの時計） */
+} NPCGAMECALL;
+
 /* 頭脳 1 つ分（スクリプト 1 本）の記録（テスト・調べもの用） */
 typedef struct _NPCBRAINSTAT {
 	int			nLoads;												/* 読み込んだ回数（スクリプトが変わるたび 1 ずつ） */
@@ -333,6 +345,11 @@ public:
 	   FALSE=だめ（merc_use_item が無い・エラー・上限超え・SELF でも OWNER でも NONE でも nil でもない返り値・OWNER なのに bOwnerNear が false。呼び側が C++ の既定へ退避する） */
 	bool MercUseItem(unsigned long dwKey, const NPCMERCITEMOBS &Obs, int &nAnswer, std::string &strErr);
 
+	/* サブゲームの CPU のフック（上の NPCGAMECALL）。dwKey は mem の引き出し（呼び側が NPC のテーブル番号と重ならない値にする）。
+	   TRUE=呼べた（返り値の中身は pfnRead が pCtx に書いた）。FALSE=だめ（フックが無い・エラー・上限超え・不正な返り値。呼び側が今までの C++ の判断へ退避する） */
+	bool CallGame(unsigned long dwKey, const NPCGAMECALL &Call, std::string &strErr);
+	bool HasGameHook(const char *pszHook) const;
+
 	/* 定義してあるフック（Load が調べる）。decide=村人の動き、pick_target=敵の狙い選び、should_giveup=敵のあきらめ、pick_move=敵の追う 1 歩、pick_magic=敵の特技の枠選び、battle_decide=戦闘 1 の敵の戦い方 */
 	bool HasDecide(void) const { return m_bHasDecide; }
 	bool HasPickTarget(void) const { return m_bHasPick; }
@@ -360,6 +377,7 @@ public:
 	const NPCMERCPICKOBS	*m_pMercPickObs;
 	const NPCMERCGIVEUPOBS	*m_pMercGiveUpObs;
 	const NPCMERCITEMOBS	*m_pMercItemObs;
+	const NPCGAMECALL		*m_pGameCall;
 	unsigned long			m_dwKey;
 	int						m_nAllow;										/* 今の decide で使える命令（NPCALLOW_*） */
 	unsigned long			m_dwDt;											/* 今の呼び出しの dt（obs.dt） */
@@ -397,6 +415,8 @@ private:
 	std::map<unsigned long, unsigned long>	m_mapLastMercPick;		/* 同、merc_pick_enemy */
 	std::map<unsigned long, unsigned long>	m_mapLastMercGiveUp;	/* 同、merc_giveup */
 	std::map<unsigned long, unsigned long>	m_mapLastMercItem;		/* 同、merc_use_item */
+	std::map<std::string, std::map<unsigned long, unsigned long> >	m_mapLastGame;	/* 同、サブゲームのフック（フックの名前ごと） */
+	std::vector<std::string>	m_aGameHook;						/* 定義してあるサブゲームのフックの名前 */
 	unsigned long		TakeDt(std::map<unsigned long, unsigned long> &mapLast, unsigned long dwKey, unsigned long dwNow);
 	NPCBRAINSTAT		m_Stat;
 };

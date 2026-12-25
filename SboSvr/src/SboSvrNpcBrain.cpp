@@ -45,6 +45,9 @@ extern "C" {
 #define NPCBRAIN_HOOK_COUNT		(1000)
 #define NPCBRAIN_CHUNK			"=npc"
 
+/* サブゲームの CPU のフックの名前（Load が定義の有無を調べる。足す時はここに 1 行） */
+static const char *const s_apszGameHook[] = { "jan_discard", "jan_claim", "jan_tsumo" };
+
 /* ------------------------------------------------------------------------- */
 /* Lua 専用の割り当て関数（メモリの上限）										 */
 /* ------------------------------------------------------------------------- */
@@ -221,7 +224,7 @@ static int OpenSandbox(lua_State *L)
 /* ------------------------------------------------------------------------- */
 
 NpcBrain::NpcBrain()
-	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_pMercPickObs (NULL), m_pMercGiveUpObs (NULL), m_pMercItemObs (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
+	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_pMercPickObs (NULL), m_pMercGiveUpObs (NULL), m_pMercItemObs (NULL), m_pGameCall (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
 	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_bHasMagic (false), m_bHasBattle (false), m_bHasMercPick (false), m_bHasMercGiveUp (false), m_bHasMercItem (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
@@ -308,6 +311,9 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_pMercPickObs = NULL;
 	m_pMercGiveUpObs = NULL;
 	m_pMercItemObs = NULL;
+	m_pGameCall = NULL;
+	m_aGameHook.clear ();
+	m_mapLastGame.clear ();
 	m_pPickObs = NULL;
 	m_pGiveUpObs = NULL;
 	m_pMoveObs = NULL;
@@ -396,8 +402,19 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	lua_getglobal (m_pL, "merc_use_item");
 	m_bHasMercItem = lua_isfunction (m_pL, -1) ? true : false;
 	lua_pop (m_pL, 1);
-	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic && !m_bHasBattle && !m_bHasMercPick && !m_bHasMercGiveUp && !m_bHasMercItem) {
-		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end、傭兵の戦う相手選びは function merc_pick_enemy(obs) … end、傭兵のあきらめは function merc_giveup(obs) … end、傭兵の回復の道具は function merc_use_item(obs) … end を書いてください）";
+	{
+		size_t i;
+
+		for (i = 0; i < sizeof (s_apszGameHook) / sizeof (s_apszGameHook[0]); i ++) {
+			lua_getglobal (m_pL, s_apszGameHook[i]);
+			if (lua_isfunction (m_pL, -1)) {
+				m_aGameHook.push_back (s_apszGameHook[i]);
+			}
+			lua_pop (m_pL, 1);
+		}
+	}
+	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic && !m_bHasBattle && !m_bHasMercPick && !m_bHasMercGiveUp && !m_bHasMercItem && m_aGameHook.empty ()) {
+		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end、傭兵の戦う相手選びは function merc_pick_enemy(obs) … end、傭兵のあきらめは function merc_giveup(obs) … end、傭兵の回復の道具は function merc_use_item(obs) … end、SBOじゃんの CPU は function jan_discard(obs)・jan_claim(obs)・jan_tsumo(obs) … end を書いてください）";
 		m_Stat.strLastError = strErr;
 		LogError ("読み込み失敗", strErr);
 		Close ();
@@ -1557,6 +1574,76 @@ bool NpcBrain::MercUseItem(unsigned long dwKey, const NPCMERCITEMOBS &Obs, int &
 	NPC_MERC_FAIL ("傭兵の回復の道具の判断に失敗（今までの判断へ退避）");
 }
 
+/* ------------------------------------------------------------------------- */
+/* サブゲームの CPU のフック（汎用。SBOじゃんなど）							 */
+/* ------------------------------------------------------------------------- */
+
+/* 本体：フックを呼ぶ → 観測を作って now・dt・mem を足す → 返り値を pfnRead で検める */
+static int RunGame(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+	const NPCGAMECALL &C = *pBrain->m_pGameCall;
+
+	lua_getglobal (L, C.pszHook);
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "%s が関数ではなくなっています（上書きしていませんか）", C.pszHook);
+	}
+	C.pfnPush (L, C.pCtx);
+	lua_pushinteger (L, (lua_Integer)C.dwNow);		lua_setfield (L, -2, "now");
+	lua_pushinteger (L, (lua_Integer)pBrain->m_dwDt);	lua_setfield (L, -2, "dt");
+	PushMem (L, (lua_Integer)pBrain->m_dwKey);
+	lua_setfield (L, -2, "mem");
+	lua_call (L, 1, 1);
+	C.pfnRead (L, C.pCtx);
+	return 0;
+}
+
+bool NpcBrain::HasGameHook(const char *pszHook) const
+{
+	size_t i;
+
+	if ((m_pL == NULL) || m_Stat.bDisabled) {
+		return false;
+	}
+	for (i = 0; i < m_aGameHook.size (); i ++) {
+		if (m_aGameHook[i] == pszHook) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool NpcBrain::CallGame(unsigned long dwKey, const NPCGAMECALL &Call, std::string &strErr)
+{
+	int nRet;
+
+	m_Stat.nCalls ++;
+	if (!HasGameHook (Call.pszHook)) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (Call.pszHook) + " 関数がありません" : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pGameCall = &Call;
+	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastGame[Call.pszHook], dwKey, Call.dwNow);
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunGame);
+	nRet = lua_pcall (m_pL, 0, 0, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pGameCall = NULL;
+	NPC_MERC_STAT ();
+	if (nRet == LUA_OK) {
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	NPC_MERC_FAIL ("サブゲームの CPU の判断に失敗（今までの判断へ退避）");
+}
+
 static int ForgetMem(lua_State *L)
 {
 	lua_Integer nKey = lua_tointeger (L, 1);
@@ -1578,6 +1665,13 @@ void NpcBrain::Forget(unsigned long dwKey)
 	m_mapLastMercPick.erase (dwKey);
 	m_mapLastMercGiveUp.erase (dwKey);
 	m_mapLastMercItem.erase (dwKey);
+	{
+		std::map<std::string, std::map<unsigned long, unsigned long> >::iterator it;
+
+		for (it = m_mapLastGame.begin (); it != m_mapLastGame.end (); ++ it) {
+			it->second.erase (dwKey);
+		}
+	}
 	if (m_pL == NULL) {
 		return;
 	}

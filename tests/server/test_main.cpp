@@ -30115,6 +30115,116 @@ static void TestJan(const std::vector<int> &aLogin)
 		SaveSubGameInfo();
 	}
 
+	/* ここから CPU の判断を Lua で変える（台NPCの dwNpcScriptID。jan_discard・jan_claim・jan_tsumo。docs/janjan.md の「CPU を Lua で変える」）。
+	   スクリプトなし・フックなし・nil・default をそのまま返す・不正な返り値・エラーは、どれも今までの C++ と同じ捨て牌・同じ乱数の流れ */
+	{
+		int nScriptBase = g_aNpcScriptInfo.GetSize();
+		auto AddScript = [&](const char *pszName, const std::string &strLua) -> DWORD {
+			int nNo = g_aNpcScriptInfo.GetSize();
+			std::string strJson = std::string("{\"szName\":\"") + pszName + "\",\"byState\":1,\"szScript\":\"";
+			for (size_t k = 0; k < strLua.size(); k ++) {
+				char c = strLua[k];
+				if (c == '\n') strJson += "\\n";
+				else if (c == '"') strJson += "\\\"";
+				else if (c == '\\') strJson += "\\\\";
+				else strJson += c;
+			}
+			strJson += "\"}";
+			const char *psz = SboWebDataApply("npcScript", nNo, strJson.c_str(), 1, "テスト");
+			bool bOk = (psz && strstr(psz, "\"ok\":true") != NULL);
+			return bOk ? (DWORD)g_aNpcScriptInfo[nNo]->wID : 0;
+		};
+		/* 席 0 が捨てる牌と、そのあとの乱数の状態。aSeat0 の手牌に 15 を引かせる（既定は孤立牌の 15 を捨てる） */
+		auto Discard0 = [&](DWORD dwScript, int *pnTile, unsigned int *pdwRng) {
+			pF->dwNpcScriptID = dwScript;
+			JanjanGame *g = JanDeal(pA, pF, 1);
+			JanRig(g, aSet12, aNeutA, aNeutB, aFar, 15);
+			JanTick(JAN_CPU_MS);								/* 席 0 が引く */
+			JanTick(JAN_CPU_MS);								/* 席 0 が捨てる */
+			*pnTile = (g->anRiver[0] > 0) ? g->aRiver[0][0] : -1;
+			*pdwRng = g->dwRng;
+			JanKeySend(pA, JAN_ACT_LEAVE);
+			for (int k = 0; k < 3000 && JanSeatCount() > 0; k ++) JanTick(JAN_CPU_MS);	/* 人間がいなくなれば卓は片付く */
+		};
+		int nT0, nT1, nT2, nT3, nT4, nT5, nT6;
+		unsigned int dwR0, dwR1, dwR2, dwR3, dwR4, dwR5, dwR6;
+		DWORD dwDef = AddScript("janDefault", "function jan_discard(obs)\n  return obs.default\nend\n");
+		DWORD dwEight = AddScript("janEight", "function jan_discard(obs)\n  return 8\nend\n");
+		DWORD dwError = AddScript("janError", "function jan_discard(obs)\n  error('x')\nend\n");
+		DWORD dwBad = AddScript("janBad", "function jan_discard(obs)\n  return 12\nend\n");
+		DWORD dwNil = AddScript("janNil", "function jan_discard(obs)\n  return nil\nend\n");
+		DWORD dwOther = AddScript("janOther", "function decide(obs)\n  return wait(1000)\nend\n");
+		DWORD dwObs = AddScript("janObs",
+			"function jan_discard(obs)\n"
+			"  local d = obs.value(obs.default)\n"
+			"  if #obs.hand == 9 and obs.seat == 0 and obs.pile == 31 and obs.river[1] ~= nil and obs.roles ~= nil and d == obs.value(15) and obs.count(0) == 3 and obs.unseen(0) == 1 then\n"
+			"    obs.mem.n = (obs.mem.n or 0) + 1\n"
+			"    return obs.hand[1]\n"
+			"  end\n"
+			"  return obs.default\n"
+			"end\n");
+		printf("jan lua scripts ok=%d%d%d%d%d%d%d\n", dwDef != 0, dwEight != 0, dwError != 0, dwBad != 0, dwNil != 0, dwOther != 0, dwObs != 0);
+		Discard0(0, &nT0, &dwR0);
+		Discard0(dwDef, &nT1, &dwR1);
+		Discard0(dwEight, &nT2, &dwR2);
+		Discard0(dwError, &nT3, &dwR3);
+		Discard0(dwBad, &nT4, &dwR4);
+		Discard0(dwNil, &nT5, &dwR5);
+		Discard0(dwOther, &nT6, &dwR6);
+		printf("jan lua discard none=%d default same=%d,%d eight=%d,%d error same=%d,%d bad same=%d,%d nil same=%d,%d other-hook same=%d,%d\n", nT0,
+			nT1 == nT0, dwR1 == dwR0, nT2, dwR2 == dwR0, nT3 == nT0, dwR3 == dwR0, nT4 == nT0, dwR4 == dwR0, nT5 == nT0, dwR5 == dwR0, nT6 == nT0, dwR6 == dwR0);
+		{
+			int nT7; unsigned int dwR7;
+			Discard0(dwObs, &nT7, &dwR7);		/* 手牌の先頭（0）を返す＝obs の中身が想定どおりなら 0 を捨てる。違えば既定（15） */
+			printf("jan lua discard obs tile=%d rng same=%d\n", nT7, dwR7 == dwR0);
+		}
+		/* 席 0 が引いて上がれる形（ツモ）：スクリプトなしは宣言待ち・jan_tsumo が false なら上がらずに捨てる・true／nil は上がる */
+		{
+			DWORD dwNo = AddScript("janTsumoNo", "function jan_tsumo(obs)\n  return false\nend\n");
+			DWORD dwYes = AddScript("janTsumoYes", "function jan_tsumo(obs)\n  return true\nend\n");
+			int anRiver[4];
+			DWORD adwScr[4] = { 0, dwNo, dwYes, dwOther };
+			for (int k = 0; k < 4; k ++) {
+				pF->dwNpcScriptID = adwScr[k];
+				JanjanGame *g = JanDeal(pA, pF, 1);
+				JanRig(g, aSet12, aNeutA, aNeutB, aFar, 8);		/* 0,0,0,4,4,4,8,8 + 8 で上がり */
+				JanTick(JAN_CPU_MS);
+				JanTick(JAN_CPU_MS);
+				anRiver[k] = g->anRiver[0];
+				JanKeySend(pA, JAN_ACT_LEAVE);
+				for (int j = 0; j < 3000 && JanSeatCount() > 0; j ++) JanTick(JAN_CPU_MS);
+			}
+			printf("jan lua tsumo none-river=%d no-river=%d yes-river=%d other-river=%d\n", anRiver[0], anRiver[1], anRiver[2], anRiver[3]);
+		}
+		/* 席 2 がロンできる形（席 0 の 15 で上がり）：スクリプトなしは CPU がロン・jan_claim が none ならロンしない・ron／nil はロン・できない申し出は断る */
+		{
+			DWORD dwNone = AddScript("janClaimNone", "function jan_claim(obs)\n  return 'none'\nend\n");
+			DWORD dwRon = AddScript("janClaimRon", "function jan_claim(obs)\n  if obs.canRon then return 'ron' end\n  return nil\nend\n");
+			DWORD dwBadRon = AddScript("janClaimBad", "function jan_claim(obs)\n  return 'ron'\nend\n");
+			DWORD dwDefC = AddScript("janClaimDefault", "function jan_claim(obs)\n  return obs.default\nend\n");
+			int anWin[5];
+			DWORD adwScr[5] = { 0, dwNone, dwRon, dwBadRon, dwDefC };
+			for (int k = 0; k < 5; k ++) {
+				pF->dwNpcScriptID = adwScr[k];
+				JanjanGame *g = JanDeal(pA, pF, 1);
+				JanRig(g, aSet12, aNeutA, aRonH, aNeutB, 15);
+				for (int j = 0; j < 4; j ++) JanTick(JAN_CPU_MS);	/* 引く→捨てる→鳴き・ロンを決める→宣言 */
+				anWin[k] = (g->nResult == JANJAN_RESULT_WIN) ? g->nWinner : -1;
+				JanKeySend(pA, JAN_ACT_LEAVE);
+				for (int j = 0; j < 3000 && JanSeatCount() > 0; j ++) JanTick(JAN_CPU_MS);
+			}
+			printf("jan lua claim none=%d claim-none=%d ron=%d bad-ron=%d default=%d\n", anWin[0], anWin[1], anWin[2], anWin[3], anWin[4]);
+		}
+		pF->dwNpcScriptID = 0;
+		/* 足したスクリプトを消す（あとの試験の番号がずれないように） */
+		while (g_aNpcScriptInfo.GetSize() > nScriptBase) {
+			PNPCSCRIPTINFO pDel = g_aNpcScriptInfo[g_aNpcScriptInfo.GetSize() - 1];
+			delete pDel;
+			g_aNpcScriptInfo.RemoveAt(g_aNpcScriptInfo.GetSize() - 1);
+		}
+	}
+
+
 	/* 片付け */
 	MockTrace(0);
 	g_dwJanSeedOverride = 0;
