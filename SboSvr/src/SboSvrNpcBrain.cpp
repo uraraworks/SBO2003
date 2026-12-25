@@ -161,6 +161,12 @@ static int L_log(lua_State *L)
 	return 0;
 }
 
+/* 汎用のフック（CallHook）の名前の一覧。サブゲームの CPU などが 1 行ずつ足す（最後は NULL） */
+static const char *const s_apszGenericHooks[] = {
+	"maze_choose",													/* 迷路対戦の CPU の 1 手（SboSvrMaze.cpp） */
+	NULL
+};
+
 /* 呼び出し側が最初に実行する前置き（命令を作る道具）。スクリプトが上書きしてもかまわない */
 static const char s_szPrelude[] =
 	"DIR = {UP = 0, DOWN = 1, LEFT = 2, RIGHT = 3}\n"
@@ -171,6 +177,11 @@ static const char s_szPrelude[] =
 	"function face(d) return {kind = 'face', dir = d} end\n"
 	"function wait(ms) return {kind = 'wait', ms = ms} end\n"
 	"function effect(n) return {kind = 'effect', n = n} end\n"
+	"WALL_H = 0\n"
+	"WALL_V = 1\n"
+	"function go(d) return {kind = 'go', dir = d} end\n"
+	"function put_wall(x, y, o) return {kind = 'wall', x = x, y = y, o = o} end\n"
+	"PASS = {kind = 'pass'}\n"
 	"WAIT = {kind = 'wait', ms = 0}\n"
 	"NONE = {kind = 'none'}\n"
 	"END = {kind = 'end'}\n"
@@ -221,8 +232,8 @@ static int OpenSandbox(lua_State *L)
 /* ------------------------------------------------------------------------- */
 
 NpcBrain::NpcBrain()
-	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_pMercPickObs (NULL), m_pMercGiveUpObs (NULL), m_pMercItemObs (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
-	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_bHasMagic (false), m_bHasBattle (false), m_bHasMercPick (false), m_bHasMercGiveUp (false), m_bHasMercItem (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
+	: m_pObs (NULL), m_pPickObs (NULL), m_pGiveUpObs (NULL), m_pMoveObs (NULL), m_pMagicObs (NULL), m_pBattleObs (NULL), m_pMercPickObs (NULL), m_pMercGiveUpObs (NULL), m_pMercItemObs (NULL), m_pGenPush (NULL), m_pGenParse (NULL), m_dwKey (0), m_nAllow (NPCALLOW_VILLAGER), m_dwDt (0), m_dwRand (1), m_nInsn (0), m_nInsnLimit (0), m_nMemUsed (0), m_nMemLimit (NPCBRAIN_MEM_MAX), m_nMemMax (0),
+	  m_pL (NULL), m_dwSeed (1), m_dwGen (0), m_bHasDecide (false), m_bHasPick (false), m_bHasGiveUp (false), m_bHasMove (false), m_bHasMagic (false), m_bHasBattle (false), m_bHasMercPick (false), m_bHasMercGiveUp (false), m_bHasMercItem (false), m_bHasGeneric (false), m_nFailRun (0), m_nLogged (0), m_bQuiet (false)
 {
 }
 
@@ -305,6 +316,10 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	m_bHasMercPick = false;
 	m_bHasMercGiveUp = false;
 	m_bHasMercItem = false;
+	m_bHasGeneric = false;
+	m_pGenPush = NULL;
+	m_pGenParse = NULL;
+	m_mapLastGeneric.clear ();
 	m_pMercPickObs = NULL;
 	m_pMercGiveUpObs = NULL;
 	m_pMercItemObs = NULL;
@@ -396,8 +411,15 @@ bool NpcBrain::Load(const std::string &strScript, std::string &strErr)
 	lua_getglobal (m_pL, "merc_use_item");
 	m_bHasMercItem = lua_isfunction (m_pL, -1) ? true : false;
 	lua_pop (m_pL, 1);
-	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic && !m_bHasBattle && !m_bHasMercPick && !m_bHasMercGiveUp && !m_bHasMercItem) {
-		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end、傭兵の戦う相手選びは function merc_pick_enemy(obs) … end、傭兵のあきらめは function merc_giveup(obs) … end、傭兵の回復の道具は function merc_use_item(obs) … end を書いてください）";
+	for (int nHook = 0; s_apszGenericHooks[nHook] != NULL; nHook ++) {
+		lua_getglobal (m_pL, s_apszGenericHooks[nHook]);
+		if (lua_isfunction (m_pL, -1)) {
+			m_bHasGeneric = true;
+		}
+		lua_pop (m_pL, 1);
+	}
+	if (!m_bHasDecide && !m_bHasPick && !m_bHasGiveUp && !m_bHasMove && !m_bHasMagic && !m_bHasBattle && !m_bHasMercPick && !m_bHasMercGiveUp && !m_bHasMercItem && !m_bHasGeneric) {
+		strErr = "フック関数がありません（村人の動きは function decide(obs) … end、敵の狙い選びは function pick_target(obs) … end、敵のあきらめは function should_giveup(obs) … end、敵の追う 1 歩は function pick_move(obs) … end、敵の特技の枠選びは function pick_magic(obs) … end、戦闘 1 の敵の戦い方は function battle_decide(obs) … end、傭兵の戦う相手選びは function merc_pick_enemy(obs) … end、傭兵のあきらめは function merc_giveup(obs) … end、傭兵の回復の道具は function merc_use_item(obs) … end、迷路対戦の CPU は function maze_choose(obs) … end を書いてください）";
 		m_Stat.strLastError = strErr;
 		LogError ("読み込み失敗", strErr);
 		Close ();
@@ -1557,6 +1579,82 @@ bool NpcBrain::MercUseItem(unsigned long dwKey, const NPCMERCITEMOBS &Obs, int &
 	NPC_MERC_FAIL ("傭兵の回復の道具の判断に失敗（今までの判断へ退避）");
 }
 
+/* 汎用のフック：観測を作る → mem を付ける → 名前の関数を呼ぶ → 返り値を fnParse に読ませる。
+   ここに壊れやすい（non-trivial な）ローカルを置かない（luaL_error の longjmp で destructor が飛ばされるため） */
+static int RunGeneric(lua_State *L)
+{
+	NpcBrain *pBrain = BrainOf (L);
+
+	lua_getglobal (L, pBrain->m_strGenHook.c_str ());
+	if (!lua_isfunction (L, -1)) {
+		return luaL_error (L, "%s が関数ではなくなっています（上書きしていませんか）", pBrain->m_strGenHook.c_str ());
+	}
+	(*pBrain->m_pGenPush) (L);
+	PushMem (L, (lua_Integer)pBrain->m_dwKey);
+	lua_setfield (L, -2, "mem");
+	lua_pushinteger (L, (lua_Integer)pBrain->m_dwDt);
+	lua_setfield (L, -2, "dt");
+	lua_call (L, 1, 1);
+	pBrain->m_strGenErr.clear ();
+	if (!(*pBrain->m_pGenParse) (L, pBrain->m_strGenErr)) {
+		return luaL_error (L, "%s", pBrain->m_strGenErr.c_str ());
+	}
+	return 0;
+}
+
+bool NpcBrain::HasHook(const char *pszHook)
+{
+	bool bHas;
+
+	if ((m_pL == NULL) || m_Stat.bDisabled || (pszHook == NULL)) {
+		return false;
+	}
+	lua_getglobal (m_pL, pszHook);
+	bHas = lua_isfunction (m_pL, -1) ? true : false;
+	lua_pop (m_pL, 1);
+	return bHas;
+}
+
+bool NpcBrain::CallHook(const char *pszHook, unsigned long dwKey, unsigned long dwNow, const NPCHOOKPUSH &fnPush, const NPCHOOKPARSE &fnParse, std::string &strErr)
+{
+	int nRet, i;
+	bool bKnown = false;
+
+	m_Stat.nCalls ++;
+	for (i = 0; (pszHook != NULL) && (s_apszGenericHooks[i] != NULL); i ++) {
+		if (strcmp (s_apszGenericHooks[i], pszHook) == 0) {
+			bKnown = true;
+		}
+	}
+	if ((m_pL == NULL) || m_Stat.bDisabled || !bKnown || !HasHook (pszHook)) {
+		strErr = (m_Stat.strLastError.empty () || !m_Stat.bDisabled) ? std::string (bKnown ? "頭脳が使えません" : "未対応のフックです") + (bKnown ? "" : std::string (" ") + (pszHook ? pszHook : "")) : m_Stat.strLastError;
+		m_Stat.nErrors ++;
+		return false;
+	}
+	m_pGenPush = &fnPush;
+	m_pGenParse = &fnParse;
+	m_strGenHook = pszHook;
+	m_dwKey = dwKey;
+	m_dwDt = TakeDt (m_mapLastGeneric, dwKey, dwNow);
+	m_nInsn = 0;
+	m_nInsnLimit = NPCBRAIN_INSN_MAX;
+	lua_settop (m_pL, 0);
+	lua_pushcfunction (m_pL, RunGeneric);
+	nRet = lua_pcall (m_pL, 0, 0, 0);
+	if (nRet != LUA_OK) {
+		strErr = PopError (m_pL, nRet);
+	}
+	m_pGenPush = NULL;
+	m_pGenParse = NULL;
+	NPC_MERC_STAT ();
+	if (nRet == LUA_OK) {
+		lua_settop (m_pL, 0);
+		m_nFailRun = 0;
+		return true;
+	}
+	NPC_MERC_FAIL ("汎用フックの判断に失敗（今までの判断へ退避）");
+}
+
 static int ForgetMem(lua_State *L)
 {
 	lua_Integer nKey = lua_tointeger (L, 1);
@@ -1578,6 +1676,7 @@ void NpcBrain::Forget(unsigned long dwKey)
 	m_mapLastMercPick.erase (dwKey);
 	m_mapLastMercGiveUp.erase (dwKey);
 	m_mapLastMercItem.erase (dwKey);
+	m_mapLastGeneric.erase (dwKey);
 	if (m_pL == NULL) {
 		return;
 	}
