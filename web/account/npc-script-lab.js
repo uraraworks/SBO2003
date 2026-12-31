@@ -836,6 +836,10 @@
 		var ta = $('script');
 		ta.addEventListener('input', function () { noTabs(); S.errLine = 0; $('script-err').textContent = ''; renderGutter(); save(); });
 		ta.addEventListener('scroll', function () { $('gutter').scrollTop = ta.scrollTop; });
+		/* 行番号欄の高さは入力欄に合わせる（行数が多くても枠が伸びないように） */
+		var syncGutterH = function () { $('gutter').style.height = ta.offsetHeight + 'px'; };
+		syncGutterH();
+		if (window.ResizeObserver) { new ResizeObserver(syncGutterH).observe(ta); }
 		ta.addEventListener('keydown', onKeyDown);
 		$('src').addEventListener('change', pickSaved);
 		$('sample').addEventListener('change', pickSample);

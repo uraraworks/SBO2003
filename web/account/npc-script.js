@@ -425,6 +425,10 @@
 	function init() {
 		$('script').addEventListener('input', function () { noTabs(); S.errLine = 0; renderGutter(); });
 		$('script').addEventListener('scroll', function () { $('gutter').scrollTop = $('script').scrollTop; });
+		/* 行番号欄の高さは入力欄に合わせる（行数が多くても枠が伸びないように） */
+		var syncGutterH = function () { $('gutter').style.height = $('script').offsetHeight + 'px'; };
+		syncGutterH();
+		if (window.ResizeObserver) { new ResizeObserver(syncGutterH).observe($('script')); }
 		$('script').addEventListener('keydown', onKeyDown);
 		$('new-open').addEventListener('click', openNew);
 		$('check').addEventListener('click', check);
