@@ -156,8 +156,7 @@
 	/* 試験場の追加分 */
 	header { flex-wrap: wrap; }
 	main { max-width: 1180px; }
-	.lab { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 14px; align-items: start; }
-	@media (max-width: 860px) { .lab { grid-template-columns: 1fr; } }
+	.lab { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
 	.tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 	.tools label { border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; cursor: pointer; background: var(--field); user-select: none; }
 	.tools label.on { border-color: var(--accent); color: var(--accent); }
@@ -233,48 +232,8 @@
 			<div class="sub">相手が自分の方を向いて目の前（となり）に立つと「向かい合い」になり、村人は歩き去らず振り向いて待ちます。敵のフックでは、相手は盤面の 1 人だけです（観測の候補は下で足し引きできます）。</div>
 		</section>
 
-		<section class="card" id="script-card">
-			<h2>② スクリプトとフック</h2>
-			<div class="row">
-				<div>
-					<label class="f" for="src">スクリプトを選ぶ</label>
-					<select id="src"><option value="">（読み込み中…）</option></select>
-				</div>
-				<div>
-					<label class="f" for="sample">見本</label>
-					<select id="sample">
-						<option value="">（選ぶ）</option>
-						<option value="random-walk">ランダムに歩く（decide）</option>
-						<option value="look-around">立ち止まって見回す（decide）</option>
-						<option value="plaza">広場の近くをうろうろする（decide）</option>
-						<option value="pick-default">今までの狙い方（pick_target）</option>
-						<option value="pick-lowest-hp">HP 最低を狙う（pick_target）</option>
-						<option value="giveup-default">今までのあきらめ方（should_giveup）</option>
-						<option value="giveup-low-hp">HP が半分以下で早く諦める（should_giveup）</option>
-						<option value="move-default">今までの追い方（pick_move）</option>
-						<option value="move-diagonal">ななめに近づく（pick_move）</option>
-						<option value="magic-default">今までの特技の選び方（pick_magic）</option>
-						<option value="magic-heal-first">回復優先（pick_magic）</option>
-						<option value="battle1-default">今までの戦い方（battle_decide）</option>
-						<option value="battle1-flee-low-hp">HP が減ったら終える（battle_decide）</option>
-						<option value="still-look-around">動かない NPC が見回す（decide）</option>
-						<option value="stoprand-interval">止まるかランダムが一定間隔で効果を変える（decide）</option>
-						<option value="search-low-hp">追尾の敵が HP の低い相手を狙う（pick_target）</option>
-						<option value="search2-default">検索してついていく2の今までの動き（pick_target・should_giveup）</option>
-						<option value="search2-near-only">検索してついていく2が近い人だけ追う（pick_target・should_giveup）</option>
-						<option value="merc-default">傭兵の今までの動き（merc_pick_enemy・merc_giveup・merc_use_item）</option>
-						<option value="merc-guard-owner">雇い主を守る傭兵（merc_pick_enemy・merc_giveup・merc_use_item）</option>
-						<option value="merc-walk">傭兵の歩き（merc_follow・merc_approach・merc_rejoin）</option>
-					</select>
-				</div>
-				<span class="sub" id="bytes"></span>
-			</div>
-			<div class="editor">
-				<div class="gutter" id="gutter" aria-hidden="true"></div>
-				<textarea id="script" spellcheck="false" wrap="off" aria-label="Lua のスクリプト（保存していないテキストでも試せます）"></textarea>
-			</div>
-			<div class="sub">ここのテキストをそのまま試します（<b>保存はしません</b>。貼り付けも編集もできます）。タブキーは空白 2 つになります。</div>
-			<div id="script-err"></div>
+		<section class="card" id="run-card">
+			<h2>② 試すフックと結果</h2>
 			<div class="row">
 				<div>
 					<label class="f" for="hook">試すフック</label>
@@ -329,13 +288,56 @@
 					<div class="sub">敵が毎回 pick_move に 1 歩を聞き、進める向きなら 1 歩進みます（相手は指定の向きへ 1 歩ずつ動き、壁に着くと止まります）。この時の観測は盤面から毎回作り直します。</div>
 				</div>
 			</div>
+			<div id="result-card" hidden style="margin-top:12px">
+				<h2>結果</h2>
+				<div id="result"></div>
+			</div>
+		</section>
+		<section class="card" id="script-card">
+			<h2>③ スクリプト</h2>
+			<div class="row">
+				<div>
+					<label class="f" for="src">スクリプトを選ぶ</label>
+					<select id="src"><option value="">（読み込み中…）</option></select>
+				</div>
+				<div>
+					<label class="f" for="sample">見本</label>
+					<select id="sample">
+						<option value="">（選ぶ）</option>
+						<option value="random-walk">ランダムに歩く（decide）</option>
+						<option value="look-around">立ち止まって見回す（decide）</option>
+						<option value="plaza">広場の近くをうろうろする（decide）</option>
+						<option value="pick-default">今までの狙い方（pick_target）</option>
+						<option value="pick-lowest-hp">HP 最低を狙う（pick_target）</option>
+						<option value="giveup-default">今までのあきらめ方（should_giveup）</option>
+						<option value="giveup-low-hp">HP が半分以下で早く諦める（should_giveup）</option>
+						<option value="move-default">今までの追い方（pick_move）</option>
+						<option value="move-diagonal">ななめに近づく（pick_move）</option>
+						<option value="magic-default">今までの特技の選び方（pick_magic）</option>
+						<option value="magic-heal-first">回復優先（pick_magic）</option>
+						<option value="battle1-default">今までの戦い方（battle_decide）</option>
+						<option value="battle1-flee-low-hp">HP が減ったら終える（battle_decide）</option>
+						<option value="still-look-around">動かない NPC が見回す（decide）</option>
+						<option value="stoprand-interval">止まるかランダムが一定間隔で効果を変える（decide）</option>
+						<option value="search-low-hp">追尾の敵が HP の低い相手を狙う（pick_target）</option>
+						<option value="search2-default">検索してついていく2の今までの動き（pick_target・should_giveup）</option>
+						<option value="search2-near-only">検索してついていく2が近い人だけ追う（pick_target・should_giveup）</option>
+						<option value="merc-default">傭兵の今までの動き（merc_pick_enemy・merc_giveup・merc_use_item）</option>
+						<option value="merc-guard-owner">雇い主を守る傭兵（merc_pick_enemy・merc_giveup・merc_use_item）</option>
+						<option value="merc-walk">傭兵の歩き（merc_follow・merc_approach・merc_rejoin）</option>
+					</select>
+				</div>
+				<span class="sub" id="bytes"></span>
+			</div>
+			<div class="editor">
+				<div class="gutter" id="gutter" aria-hidden="true"></div>
+				<textarea id="script" spellcheck="false" wrap="off" aria-label="Lua のスクリプト（保存していないテキストでも試せます）"></textarea>
+			</div>
+			<div class="sub">ここのテキストをそのまま試します（<b>保存はしません</b>。貼り付けも編集もできます）。タブキーは空白 2 つになります。</div>
+			<div id="script-err"></div>
 		</section>
 	</div>
 
-	<section class="card" id="result-card" hidden>
-		<h2>③ 結果</h2>
-		<div id="result"></div>
-	</section>
 </main>
 <script src="npc-script-lab.js"></script>
 </body>
