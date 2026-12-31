@@ -611,7 +611,6 @@
 			draw();
 			after(r.data);
 			$('result-card').hidden = false;
-			$('result-card').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 		});
 	}
 
